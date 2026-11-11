@@ -357,6 +357,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
   { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
   { name: "scripts/test-careerspage-adapter.ts", command: "npx tsx scripts/test-careerspage-adapter.ts", classification: "offline" },
+  { name: "scripts/test-rls-coverage.ts", command: "npx tsx scripts/test-rls-coverage.ts", classification: "offline" },
 ];
 
 export interface RunSummary {
