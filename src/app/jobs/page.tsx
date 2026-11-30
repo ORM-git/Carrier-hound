@@ -2578,6 +2578,7 @@ function JobsPageInner() {
                               index={index}
                               isPro={isPro}
                               locationVisible={Boolean(user)}
+                              salaryVisible={Boolean(user)}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}
