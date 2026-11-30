@@ -37,6 +37,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/billing/razorpay/receipt"
+  to = "/.netlify/functions/billing-razorpay-receipt"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/ai"
   to = "/.netlify/functions/ai"
   status = 200
