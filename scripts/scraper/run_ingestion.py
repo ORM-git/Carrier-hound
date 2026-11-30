@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -43,6 +44,7 @@ from .engine import (
     ingestion_has_errors,
 )
 from . import fetch_aggregators_and_india as aggregators_mod
+from .fetch_evidence import build_source_run_evidence, persist_fetch_evidence
 from .fetch_aggregators_and_india import (
     fetch_adzuna,
     fetch_arbeitnow,
@@ -116,28 +118,36 @@ async def run_isolated_source(
     conditional: ConditionalContext | None = None,
 ) -> dict[str, Any]:
     """Executes a single source coroutine with complete error isolation."""
+    run_started_at = datetime.now(timezone.utc).isoformat()
+
+    def _timed(result: dict[str, Any]) -> dict[str, Any]:
+        # Row 78 fetch evidence: when this source ran. Extra keys are ignored by existing consumers.
+        result["run_started_at"] = run_started_at
+        result["run_finished_at"] = datetime.now(timezone.utc).isoformat()
+        return result
+
     try:
         raw_result = await coro_factory()
         if isinstance(raw_result, BoardUnchanged):
             # Handled before any list coercion: an unchanged board is never an empty board. It must name this
             # board and the URL that carried validators this run, else it is a failure.
             if conditional is not None and conditional.validate_unchanged(raw_result, source_id):
-                return {
+                return _timed({
                     "source": source_id, "source_type": source_type, "status": "unchanged", "completed": True,
                     "is_full_coverage": False, "unchanged": True, "fetched": 0, "jobs": [], "error": None,
-                }
-            return {
+                })
+            return _timed({
                 "source": source_id, "source_type": source_type, "status": "failed", "completed": False,
                 "is_full_coverage": False, "unchanged": False, "fetched": 0, "jobs": [],
                 "error": "Unexpected unchanged result: no validators were sent for this board",
-            }
+            })
         if isinstance(raw_result, tuple) and len(raw_result) == 2:
             jobs, error_msg = raw_result
         else:
             jobs, error_msg = raw_result, None
 
         has_error = error_msg is not None
-        return {
+        return _timed({
             "source": source_id,
             "source_type": source_type,
             "status": "failed" if has_error else "ok",
@@ -147,10 +157,10 @@ async def run_isolated_source(
             "fetched": len(jobs) if isinstance(jobs, list) else 0,
             "jobs": jobs if isinstance(jobs, list) else [],
             "error": redact_sensitive_params(error_msg) if error_msg else None,
-        }
+        })
     except Exception as exc:
         clean_err = redact_sensitive_params(str(exc))
-        return {
+        return _timed({
             "source": source_id,
             "source_type": source_type,
             "status": "failed",
@@ -160,7 +170,7 @@ async def run_isolated_source(
             "fetched": 0,
             "jobs": [],
             "error": f"{type(exc).__name__}: {clean_err}",
-        }
+        })
 
 
 def _matches_source_filter(source_filter: set[str], *candidates: str) -> bool:
@@ -435,6 +445,8 @@ async def run_master_ingestion(
                     "fetched": rep["fetched"],
                     "error": rep["error"],
                     "unchanged": rep.get("unchanged", False),
+                    "run_started_at": rep.get("run_started_at"),
+                    "run_finished_at": rep.get("run_finished_at"),
                 }
             )
             if not rep["completed"] or rep["status"] == "failed":
@@ -454,6 +466,7 @@ async def run_master_ingestion(
         all_jobs, sanitized = sanitize_salaries(all_jobs)  # NaN/inf salary -> null salary, job kept
         all_jobs, rejected = prevalidate_jobs(all_jobs)  # before dedupe: dedupe ranks on int(source_priority)
         validated_count = len(all_jobs)
+        mapped_by_source = Counter(j.get("source_id") for j in all_jobs)  # row 78: jobs that survived mapping, per board
         unique_jobs = select_unique_jobs(all_jobs, None)
         all_jobs = unique_jobs if max_rows is None else unique_jobs[:max_rows]
         selected_count = len(all_jobs)
@@ -520,6 +533,42 @@ async def run_master_ingestion(
             else:
                 sync_res = await writer.sync_jobs_set_diff(client, all_jobs, company_map)
                 db_stats.update(sync_res)
+
+        # Row 78: persist per-source fetch evidence in write mode. The zero-write veto is absolute:
+        # when it fires, NO table is touched, evidence included - and since guarded expiry treats
+        # missing evidence as incomplete, the vetoed board stays shielded either way. A failed
+        # Workday board still gets page_error evidence whenever other writes go through. A
+        # persistence failure (DB unhealthy) also skips evidence: no extra writes against an
+        # unhealthy database. Build and persist failures are non-fatal and never block ingestion
+        # or expiry decisions; a missing rpc disables evidence for the rest of the run.
+        evidence_persisted = 0
+        evidence_disabled = False
+        if credentials is not None and writes_attempted and not db_stats["persistence_failed"]:
+            for source_report in source_reports:
+                if evidence_disabled:
+                    break
+                sid = source_report["source_id"]
+                try:
+                    evidence = build_source_run_evidence(
+                        source=source_report["source_type"],
+                        board=sid.split(":", 1)[1] if ":" in sid else sid,
+                        started_at=source_report.get("run_started_at") or started_at,
+                        finished_at=source_report.get("run_finished_at") or source_report.get("run_started_at") or started_at,
+                        fetched=source_report["fetched"],
+                        mapped=mapped_by_source.get(sid, 0),
+                        ok=bool(source_report["completed"]),
+                    )
+                except Exception as exc:
+                    print(f"   [Fetch Evidence] build failed for {sid} (non-fatal): {type(exc).__name__}: {exc}")
+                    continue
+                ev_ok, ev_err = await persist_fetch_evidence(client, credentials, evidence)
+                if ev_ok:
+                    evidence_persisted += 1
+                else:
+                    print(f"   [Fetch Evidence] persist failed for {sid} (non-fatal): {ev_err}")
+                    if ev_err and ("PGRST202" in ev_err or "42883" in ev_err or "HTTP 404" in ev_err):
+                        evidence_disabled = True
+                        print("   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run")
 
         # Expiration safety checks:
         # 1. Any persistence failure vetos expiry completely.
@@ -828,6 +877,7 @@ async def run_master_ingestion(
             "expiry_vetoed": expiry_vetoed,
             "expiry_reports": expiry_reports,
             "enrichment_warnings": enrichment_warnings,
+            "fetch_evidence_persisted": evidence_persisted,
             "failed_sources": failed_sources,
             "sources": source_reports,
             "greenhouse_inspection": greenhouse_inspection,
