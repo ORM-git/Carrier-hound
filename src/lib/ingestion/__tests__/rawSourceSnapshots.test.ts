@@ -187,6 +187,13 @@ describe("20261130a raw_source_snapshots contract (PGlite)", () => {
     for (const leak of ["user", "pw", "ID", "KEY", "access_token", "cookie"]) expect(stored).not.toContain(leak);
     await expect(direct(db, enc("a"), { url: "https://x.example/jobs?token=abc" })).rejects.toThrow(/raw_source_snapshots_url_safe/);
     await expect(direct(db, enc("b"), { url: "https://u:p@x.example/jobs" })).rejects.toThrow(/raw_source_snapshots_url_safe/);
+    // app_id is stripped by both writers, so the database floor must refuse it too
+    const appIdUrls = ["https://x.example/jobs?app_id=ID", "https://x.example/jobs?what=dev&APP_ID=ID", "https://x.example/jobs?my_app_id_v2=ID"];
+    for (let i = 0; i < appIdUrls.length; i++) {
+      const u = appIdUrls[i];
+      await expect(direct(db, enc(`app${i}`), { url: u })).rejects.toThrow(/raw_source_snapshots_url_safe/);
+    }
+    await expect(direct(db, enc("ok"), { url: "https://x.example/jobs?what=dev&appid_not_a_match=1" })).resolves.toBeDefined();
   });
 
   it("8. flag on but migration missing is a structured skip; write errors never stop ingestion", async () => {
@@ -273,6 +280,22 @@ describe("negative controls", () => {
     expect(MIGRATION).toContain(from);
     return MIGRATION.split(from).join(to);
   };
+
+  it("without app_id in the URL CHECK, the database accepts an app_id URL (control for the app_id test)", async () => {
+    const db = await setup(mutate("credential|app_id)[^=&]*='", "credential)[^=&]*='"));
+    await expect(direct(db, enc("x"), { url: "https://x.example/jobs?app_id=ID" })).resolves.toBeDefined();
+  });
+
+  it("URL secret-parameter names agree across the TS writer, the Python writer and the SQL CHECK", () => {
+    const root = path.resolve(__dirname, "../../../..");
+    const names = (src: string, re: RegExp) => (re.exec(src)?.[1] ?? "").split("|").sort();
+    const ts = names(fs.readFileSync(path.join(root, "src/lib/ingestion/rawSourceSnapshot.ts"), "utf8"), /SECRET_PARAM = \/([^/]+)\//);
+    const py = names(fs.readFileSync(path.join(root, "scripts/scraper/raw_snapshots.py"), "utf8"), /_SECRET_PARAM = re\.compile\(r"([^"]+)"/);
+    const sql = names(MIGRATION, /\[\?&\]\[\^=&\]\*\(([^)]+)\)\[\^=&\]\*=/);
+    expect(ts.length).toBeGreaterThan(5);
+    expect(py).toEqual(ts);
+    expect(sql).toEqual(ts);
+  });
 
   it("without the immutability trigger, the immutability assertion fails", async () => {
     const db = await setup(mutate(
