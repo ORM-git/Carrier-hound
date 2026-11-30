@@ -62,10 +62,10 @@ function formatDate(dateStr?: string | null): string {
  * Personalized Recommended Jobs endpoint using onboarding answers, plus the parsed onboarding
  * resume / LinkedIn PDF (soft boost, Step 2 flag on) when the user has one.
  * Enforces server-level Pro gating:
- * - Free users see the recommended list in the same masked listing format
- *   (company "Verified Employer", no salary, applyUrl "", description "", skills []).
+ * - Free users see the recommended list in the masked listing format with salary shown
+ *   (owner, 24 Nov): company "Verified Employer", applyUrl "", description "", skills [].
  * - Pro users receive full unmasked job details.
- * - Detail, company, salary, and apply stay Pro only.
+ * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
 export async function GET(req: Request) {
@@ -599,9 +599,9 @@ export async function GET(req: Request) {
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
-        salary: "",
-        salary_display: null,
-        salary_original: null,
+        salary: isSignedIn ? (displaySalary || "") : "",
+        salary_display: isSignedIn ? displaySalary : null,
+        salary_original: isSignedIn ? originalSalary : null,
         category: row.category || "engineering",
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
