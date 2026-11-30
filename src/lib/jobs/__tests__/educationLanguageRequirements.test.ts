@@ -118,6 +118,46 @@ describe("extractEducationLanguageRequirements (offline, unwired)", () => {
     notStated(r);
   });
 
+  describe("a language name used as a subject modifier is not a language requirement", () => {
+    it("does not report German tax law or German GAAP as German", () => {
+      for (const bullet of ["Knowledge of German tax law", "Advanced understanding of German tax law", "Experience with German GAAP", "Proficient in German GAAP reporting"]) {
+        const r = extract(`Requirements\n- ${bullet}`);
+        expect(r.languages, bullet).toEqual([]);
+      }
+    });
+
+    it("keeps 'Working knowledge of German GAAP' as ambiguous evidence, not fluency", () => {
+      const r = extract("Requirements\n- Working knowledge of German GAAP");
+      expect(r.languages).toEqual([]);
+      expect(r.ambiguous).toEqual([{ domain: "language", reason: "language_as_modifier", sourceText: "Working knowledge of German GAAP", provenance: "requirements_section" }]);
+      expect(r.languageStatus).toBe("stated"); // the post says something; we just can't classify it
+    });
+
+    it("still detects real German language requirements, with evidence", () => {
+      const cases: [string, string][] = [
+        ["Fluent in German", "Fluent"],
+        ["German B2", "B2"],
+        ["Native German speaker", "Native"],
+        ["Basic knowledge of German", "Basic"],
+      ];
+      for (const [bullet, proficiency] of cases) {
+        const r = extract(`Requirements\n- ${bullet}`);
+        expect(r.languages, bullet).toEqual([{ language: "German", proficiency, bucket: "required", evidence: { sourceText: bullet, provenance: "requirements_section" } }]);
+        expect(r.ambiguous, bullet).toEqual([]);
+      }
+    });
+
+    it("negative control: an output reporting German GAAP or tax law as German fluency fails the check", () => {
+      const noGerman = (r: EducationLanguageRequirements) => expect(r.languages.some((l) => l.language === "German")).toBe(false);
+      for (const bullet of ["Working knowledge of German GAAP", "Advanced understanding of German tax law"]) {
+        const real = extract(`Requirements\n- ${bullet}`);
+        noGerman(real);
+        const wrong = { ...real, languages: [{ language: "German", proficiency: "Working knowledge", bucket: "required" as const, evidence: { sourceText: bullet, provenance: "requirements_section" as const } }] };
+        expect(() => noGerman(wrong)).toThrow();
+      }
+    });
+  });
+
   it("negative control: an output that infers an unstated degree or language fails the not-stated check", () => {
     const hinted = "Senior Data Scientist (PhD)\nOur Munich office works in German.\nRequirements\n- 7+ years of Python";
     const real = extract(hinted);
