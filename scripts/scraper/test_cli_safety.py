@@ -53,6 +53,14 @@ class Recorder:
     def db_calls(self):
         return [c for c in self.calls if c[1] == FAKE_HOST]
 
+    def job_calls(self):
+        # Job/expiry table traffic only; the row 78 fetch-evidence rpc is a separate
+        # best-effort channel tracked by evidence_calls().
+        return [c for c in self.db_calls() if not c[2].endswith("/rpc/record_job_fetch_evidence")]
+
+    def evidence_calls(self):
+        return [c for c in self.db_calls() if c[2].endswith("/rpc/record_job_fetch_evidence")]
+
 
 @contextlib.contextmanager
 def isolated(env: dict[str, str]):
@@ -254,6 +262,7 @@ class DryRunZeroWriteTests(unittest.TestCase):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 sources=[BOARD], dry_run=True, transport=httpx.MockTransport(rec), jobspy_scrape_fn=jobspy))
         self.assertEqual(rec.db_calls(), [])
+        self.assertEqual(rec.evidence_calls(), [])
         self.assertEqual(report["sources_requested"], [BOARD])
         self.assertEqual({(m, h) for m, h, _ in rec.calls}, {("GET", "boards-api.greenhouse.io")})
         self.assertEqual(len(rec.calls), 2, rec.calls)  # board list plus selected job pay details
@@ -282,6 +291,7 @@ class DryRunZeroWriteTests(unittest.TestCase):
             asyncio.run(engine.run_ingestion(dry_run=True, max_seeds_per_layer=1, transport=httpx.MockTransport(rec)))
         self.assertTrue(rec.calls, "fetchers should have run against the mock transport")
         self.assertEqual(rec.db_calls(), [])
+        self.assertEqual(rec.evidence_calls(), [])
 
     def test_library_write_mode_without_credentials_raises_before_fetching(self):
         rec = Recorder()
@@ -291,6 +301,122 @@ class DryRunZeroWriteTests(unittest.TestCase):
             with self.assertRaises(engine.WriteAuthorizationError):
                 asyncio.run(run_ingestion.run_master_ingestion(sources=[BOARD], dry_run=False, transport=httpx.MockTransport(rec)))
         self.assertEqual(rec.calls, [])
+
+    def _two_board_seeds(self) -> str:
+        seeds = {
+            "rate_limit": {"default_rps_per_host": 4.0, "burst_per_host": 1.0},
+            "layer1_public_ats": [
+                {"ats": "greenhouse", "slug": "alpha", "source_priority": 1},
+                {"ats": "greenhouse", "slug": "beta", "source_priority": 1},
+            ],
+            "layer2_enterprise_json": {},
+        }
+        tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
+        json.dump(seeds, tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink, True)
+        return tmp.name
+
+    @staticmethod
+    def _board_job(slug: str) -> dict:
+        return {
+            "source_type": "greenhouse", "source_id": f"greenhouse:{slug}",
+            "source_job_id": f"{slug}-1", "company": slug.title(), "company_slug": slug,
+            "title": "Engineer", "source_priority": 1,
+        }
+
+    class _NoopWriter:
+        persistence_failed = False
+        failed_writes = 0
+        write_errors: list = []
+
+        async def sync_companies(self, _client, jobs):
+            return {j["company_slug"]: f"company-{j['company_slug']}" for j in jobs}
+
+        async def sync_jobs_set_diff(self, _client, selected, _company_map):
+            return {
+                "inserted": len(selected), "updated": 0, "skipped_unchanged": 0,
+                "failed_writes": 0, "persistence_failed": False, "write_errors": [],
+                "persisted_ids": [f"row-{i}" for i in range(len(selected))],
+                "persisted_source_keys": [[j["source_id"], j["source_job_id"]] for j in selected],
+            }
+
+    def test_failed_non_workday_source_vetoes_evidence_writes_too(self):
+        # Mutation check for the writes_attempted gate: one non-Workday source fails, another is
+        # fine. The zero-write veto must withhold EVERY DB write, evidence rpc included.
+        seeds_path = self._two_board_seeds()
+
+        async def fake_fetch(_client, _limiter, seed):
+            if seed["slug"] == "beta":
+                raise RuntimeError("board exploded")
+            return [self._board_job("alpha")]
+
+        rec = Recorder()
+        with isolated(FAKE_ENV), patch.object(run_ingestion, "fetch_layer1_seed", side_effect=fake_fetch), \
+                patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=self._NoopWriter()):
+            report = asyncio.run(run_ingestion.run_master_ingestion(
+                sources=["greenhouse"], seeds_path=seeds_path, dry_run=False, max_rows=10,
+                transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertEqual([f["source"] for f in report["failed_sources"]], ["greenhouse:beta"])
+        self.assertEqual(rec.job_calls(), [])
+        self.assertEqual(rec.evidence_calls(), [])
+
+    def test_missing_evidence_rpc_disables_evidence_after_first_404(self):
+        # Two healthy boards; the rpc answers 404 (owner SQL not applied). Exactly ONE evidence
+        # POST may escape; the second source must be skipped after the disable trip.
+        seeds_path = self._two_board_seeds()
+
+        async def fake_fetch(_client, _limiter, seed):
+            return [self._board_job(seed["slug"])]
+
+        class RpcMissingRecorder(Recorder):
+            def __call__(self, request: httpx.Request) -> httpx.Response:
+                if request.url.host == FAKE_HOST and request.url.path.endswith("/rpc/record_job_fetch_evidence"):
+                    self.calls.append((request.method, request.url.host, request.url.path))
+                    return httpx.Response(404, json={"code": "PGRST202", "message": "function not found"})
+                return super().__call__(request)
+
+        rec = RpcMissingRecorder()
+        with isolated(FAKE_ENV), patch.object(run_ingestion, "fetch_layer1_seed", side_effect=fake_fetch), \
+                patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=self._NoopWriter()):
+            report = asyncio.run(run_ingestion.run_master_ingestion(
+                sources=["greenhouse"], seeds_path=seeds_path, dry_run=False, max_rows=10,
+                transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertEqual(report["failed_sources"], [])
+        self.assertEqual(len(rec.evidence_calls()), 1)  # disabled after the first 404
+        self.assertEqual(report["fetch_evidence_persisted"], 0)
+
+    def test_evidence_builder_exception_is_swallowed_with_writes_intact(self):
+        # A builder throw for one board is logged and skipped; the other board's evidence and the
+        # job writes both proceed.
+        seeds_path = self._two_board_seeds()
+
+        async def fake_fetch(_client, _limiter, seed):
+            return [self._board_job(seed["slug"])]
+
+        real_build = run_ingestion.build_source_run_evidence
+
+        def flaky_build(**kwargs):
+            if kwargs["board"] == "alpha":
+                raise ValueError("bad timestamp")
+            return real_build(**kwargs)
+
+        rec = Recorder()
+        with isolated(FAKE_ENV), patch.object(run_ingestion, "fetch_layer1_seed", side_effect=fake_fetch), \
+                patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=self._NoopWriter()), \
+                patch.object(run_ingestion, "build_source_run_evidence", side_effect=flaky_build):
+            report = asyncio.run(run_ingestion.run_master_ingestion(
+                sources=["greenhouse"], seeds_path=seeds_path, dry_run=False, max_rows=10,
+                transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertEqual(report["failed_sources"], [])
+        self.assertEqual(report["persisted_counts"]["inserted"], 2)  # job writes intact
+        self.assertEqual(len(rec.evidence_calls()), 1)  # only beta's evidence POST
 
     def test_company_lookup_failure_prevents_all_persistence_and_expiry_requests(self):
         rec = Recorder()
@@ -318,6 +444,8 @@ class DryRunZeroWriteTests(unittest.TestCase):
         db_calls = rec.db_calls()
         self.assertEqual([call[0] for call in db_calls], ["GET"])
         self.assertIn("companies", db_calls[0][2])
+        # DB unhealthy (persistence_failed): evidence persistence must not add writes.
+        self.assertEqual(rec.evidence_calls(), [])
         self.assertEqual(report["expiry_reports"], [])
 
     def test_write_cap_is_global_across_sources_and_larger_than_one_writer_batch(self):
@@ -388,7 +516,8 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(report["skipped_by_cap"], 65)
         self.assertEqual(calls["companies"], expected)
         self.assertEqual(calls["jobs"], expected)
-        self.assertEqual(rec.db_calls(), [])
+        self.assertEqual(rec.job_calls(), [])
+        self.assertEqual(len(rec.evidence_calls()), len(report["sources"]))  # one POST per source
         self.assertIs(report["dry_run"], False)
         self.assertEqual(report["persisted_counts"]["inserted"], 55)
         self.assertEqual(report["expiry_reports"], [])
@@ -445,7 +574,10 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(report["selected"], 55)
         self.assertEqual(report["skipped_by_cap"], 5)
         self.assertEqual(synced, {"companies": 55, "jobs": 55})
-        self.assertEqual(rec.db_calls(), [])
+        self.assertEqual(rec.job_calls(), [])
+        # engine.run_ingestion is a separate orchestrator with no evidence wiring in this slice
+        # (master pipeline only); a future slice that wires it must update this assertion.
+        self.assertEqual(rec.evidence_calls(), [])
         self.assertEqual(report["persisted_counts"]["inserted"], 55)
 
     def test_partial_source_canary_never_queries_or_patches_for_expiry(self):
@@ -495,7 +627,8 @@ class DryRunZeroWriteTests(unittest.TestCase):
 
         self.assertFalse(report["sources"][0]["is_full_coverage"])
         self.assertEqual(report["expiry_reports"][0]["status"], "skipped_partial_coverage")
-        self.assertEqual(rec.db_calls(), [])
+        self.assertEqual(rec.job_calls(), [])
+        self.assertEqual(len(rec.evidence_calls()), 1)  # one POST per source
 
     def test_expire_flag_runs_the_existing_full_coverage_expiry_path(self):
         seeds = {
@@ -562,7 +695,8 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(report["expiry_reports"][0]["status"], "completed", (report["expiry_reports"], rec.calls))
         self.assertEqual(report["expiry_reports"][0]["expired"], 1)
         self.assertEqual(report["db"]["expired"], 1)
-        self.assertEqual([method for method, host, _ in rec.calls if host == FAKE_HOST], ["GET", "PATCH"])
+        self.assertEqual([call[0] for call in rec.job_calls()], ["GET", "PATCH"])
+        self.assertEqual(len(rec.evidence_calls()), 1)  # one POST per source
         baseline_req, expiry_req = rec.requests
         self.assertEqual(baseline_req.url.params["source_id"], f"eq.{BOARD}")
         self.assertEqual(expiry_req.url.params["source_id"], f"eq.{BOARD}")
