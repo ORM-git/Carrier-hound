@@ -1,5 +1,6 @@
 "use client";
 
+import { applyDestinationLabel } from "@/lib/jobs/applyDestination";
 import React, { useId } from "react";
 import Link from "next/link";
 import { ArrowRight, Briefcase, Clock, DollarSign, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
@@ -22,6 +23,8 @@ export interface JobCardContentProps {
   isPro: boolean;
   /** Signed-in users (Free or Pro) see the job location; guests keep the lock. Defaults to isPro. */
   locationVisible?: boolean;
+  /** Signed-in users (Free or Pro) see salary when present; guests keep the mask. Defaults to isPro. (owner, 24 Nov) */
+  salaryVisible?: boolean;
   isSaved: boolean;
   matchScore: number | null;
   cardZeroSkills: boolean;
@@ -55,9 +58,11 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   const mode = workModelLabel(job);
+  const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   const canSeeLocation = locationVisible ?? isPro;
+  const canSeeSalary = salaryVisible ?? isPro;
   const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(locInfo.primary, mode, locInfo.extraCount);
   const arrivalAt = cmArrivalAt(job);
   return <>
@@ -169,13 +174,13 @@ export default function JobCardContent({ job, index, isPro, locationVisible, isS
                                   {/* Row 1, Col 3: Salary (highlighted with stronger weight) */}
                                   <div
                                     className="flex items-center gap-1.5 min-w-0 truncate h-5"
-                                    title={isPro && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
                                     <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
                                     <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
-                                      {job.salary ? (isPro ? job.salary : "••••••••") : "Salary unlisted"}
+                                      {job.salary ? (canSeeSalary ? job.salary : "••••••••") : "Salary unlisted"}
                                     </span>
-                                    {isPro && job.salary_original && job.salary_original !== job.salary && (
+                                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
                                       <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
                                         ({job.salary_original})
                                       </span>
@@ -297,15 +302,16 @@ export default function JobCardContent({ job, index, isPro, locationVisible, isS
                                     </div>
                                   </div>
 
+                                  {isPro && job.applyUrl && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
                                   <div className="w-full pt-2 border-t border-white/10 mt-2">
                                     <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">
                                       <div className="flex items-center gap-1.5 text-slate-300">
                                         <span className="text-blue-300 font-bold">✓</span>
-                                        <span className="truncate">{job.remote ? "Remote Eligible" : "Verified Direct"}</span>
+                                        <span className="truncate">{job.remote ? "Remote Eligible" : mode}</span>
                                       </div>
                                       <div className="flex items-center gap-1.5 text-slate-300">
                                         <span className="text-blue-300 font-bold">✓</span>
-                                        <span className="truncate">{scoreDescription ? "Sample score" : (job.directSource ? "Direct Feed" : "Active Feed")}</span>
+                                        <span className="truncate">{scoreDescription ? "Sample score" : (job.directSource ? "Source Feed" : "Active Feed")}</span>
                                       </div>
                                     </div>
                                   </div>
@@ -394,6 +400,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, isS
                                 {mobilePreviewTitle || job.title}
                               </h2>
 
+                              {isPro && job.applyUrl && <p data-testid="mobile-apply-destination" className="text-[11px] text-[#64748B]" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</p>}
+
                               {/* Title and metadata remain one uninterrupted group. */}
 
                               {/* Small wrapping metadata chips beneath title: roughly 24px high, 12px text (posted time not duplicated here) */}
@@ -428,12 +436,12 @@ export default function JobCardContent({ job, index, isPro, locationVisible, isS
                                 {job.salary && (
                                   <span
                                     className="min-h-6 h-auto max-w-full flex-wrap whitespace-normal break-words px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1"
-                                    title={isPro && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
                                     <DollarSign className="w-3 h-3 text-[#475569]" />
-                                    {isPro ? job.salary : "••••••••"}
+                                    {canSeeSalary ? job.salary : "••••••••"}
                                     {/* Original-currency value visible on touch, not only in a hover title */}
-                                    {isPro && job.salary_original && job.salary_original !== job.salary && (
+                                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
                                       <span className="font-normal text-[#64748B]">({job.salary_original})</span>
                                     )}
                                   </span>
