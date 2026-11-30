@@ -14823,7 +14823,7 @@ CREATE TABLE IF NOT EXISTS public.raw_source_snapshots (
   CONSTRAINT raw_source_snapshots_url_safe CHECK (
     char_length(source_url) <= 2048
     AND source_url ~* '^https?://[^/@[:space:]]+(/|$)'
-    AND source_url !~* '[?&][^=&]*(key|token|secret|sig|auth|pass|session|cookie|credential)[^=&]*='
+    AND source_url !~* '[?&][^=&]*(key|token|secret|sig|auth|pass|session|cookie|credential|app_id)[^=&]*='
   ),
   CONSTRAINT raw_source_snapshots_content_type_safe CHECK (
     char_length(content_type) <= 200 AND content_type ~* '^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+'
