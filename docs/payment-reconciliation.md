@@ -41,4 +41,15 @@ changing table can still need a rerun.
 - Never run against live data by this change. Whether the live tables match the migrations is
   unproven. No schedule or alert is wired (owner decision).
 
+## Boundary with provider incident flags
+
+- This report stays DB orders vs DB entitlements only.
+- Separately, verified Razorpay `refund.*`, `payment.dispute.*` and `payment.failed` webhooks are now
+  flagged in `failed_events` as source `razorpay_payment_incident`.
+  - They are record-only: never replayed, never dead-lettered, and no order, access or refund change.
+  - Owners read them through the existing admin `GET /api/admin/replay?source=razorpay_payment_incident`.
+- `payment.failed` covers only failures Razorpay reports by webhook. It is not sent for every
+  authorisation-stage failure, and a later `payment.captured` can follow it.
+- Neither this report nor those flags, alone or together, proves settlement reconciliation.
+
 See also: [free-trial-design.md](free-trial-design.md). A trial row has no payment order, so it would need an explicit reconciliation rule (design note only, nothing implemented).

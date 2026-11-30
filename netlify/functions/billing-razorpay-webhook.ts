@@ -4,6 +4,13 @@ import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { recordFailedEvent } from "../../src/lib/events/failedEvents";
 import { retireUnentitledMandate } from "../../src/lib/billing/retireMandate";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
+import {
+  PAYMENT_INCIDENT_EVENTS,
+  PAYMENT_INCIDENT_SOURCE,
+  describePaymentIncident,
+  paymentIncidentKey,
+  summarizePaymentIncident,
+} from "../../src/lib/billing/paymentIncident";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
 
@@ -929,7 +936,86 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
       }
 
       // -------------------------------------------------------------------------
-      // Non-fulfillment events (payment.failed, refund.created, etc.)
+      // Provider incident flags (refund.*, payment.dispute.*, payment.failed): record-only owner review.
+      // Reads payment_orders only to match; never changes orders, access, subscriptions, credits, refunds or
+      // provider state. The dedupe receipt is written only AFTER the incident is recorded, so a recording
+      // failure returns 500 and Razorpay retries. Errors are handled here and never reach the outer catch,
+      // which would store the raw payload.
+      // -------------------------------------------------------------------------
+      if (PAYMENT_INCIDENT_EVENTS.has(eventType)) {
+        const fail = (statusCode: number, code: string, error: string) => ({
+          statusCode,
+          headers,
+          body: JSON.stringify({ error, code }),
+        });
+        const summary = summarizePaymentIncident(
+          eventType,
+          payload,
+          event.headers?.["x-razorpay-event-id"] || event.headers?.["X-Razorpay-Event-Id"]
+        );
+        if (!summary) return fail(400, "MALFORMED_PAYLOAD", "Malformed payload for payment incident event");
+
+        try {
+          let paymentOrderId: string | null = null;
+          if (summary.provider_order_id) {
+            const { data: row, error: rowErr } = await supabaseAdmin
+              .from("payment_orders")
+              .select("id, provider, mode, provider_order_id")
+              .eq("provider_order_id", summary.provider_order_id)
+              .maybeSingle();
+            if (rowErr) return fail(500, "INCIDENT_LOOKUP_FAILED", "Payment incident could not be recorded");
+            if (row) {
+              if (row.provider && row.provider !== "razorpay") return fail(400, "INVALID_PROVIDER", "Invalid payment provider");
+              const rowMode = row.mode || (row.provider_order_id?.startsWith("order_test_") ? "test" : "live");
+              if (rowMode !== serverMode) {
+                safeLog.error(`[Razorpay Webhook] Mode mismatch on ${eventType}: order mode ${rowMode} vs server mode ${serverMode}`);
+                return fail(400, "MODE_MISMATCH", "Webhook mode does not match the order mode");
+              }
+              paymentOrderId = row.id ?? null;
+            }
+          }
+
+          const { data: seen, error: seenErr } = await supabaseAdmin
+            .from("webhook_events")
+            .select("event_id")
+            .eq("event_id", eventId)
+            .maybeSingle();
+          if (seenErr) return fail(500, "INCIDENT_DEDUPE_FAILED", "Payment incident could not be recorded");
+          if (seen) {
+            return { statusCode: 200, headers, body: JSON.stringify({ received: true, alreadyProcessed: true, eventId }) };
+          }
+
+          const incident = { ...summary, mode: serverMode, payment_order_id: paymentOrderId };
+          const recorded = await recordFailedEvent({
+            source: PAYMENT_INCIDENT_SOURCE,
+            eventId: paymentIncidentKey(summary),
+            payload: incident,
+            error: describePaymentIncident(incident),
+            supabaseClient: supabaseAdmin,
+          });
+          if (!recorded?.ok) {
+            safeLog.error(`[Razorpay Webhook] Payment incident not recorded for ${eventType}; no dedupe receipt written`);
+            return fail(500, "INCIDENT_RECORD_FAILED", "Payment incident could not be recorded");
+          }
+
+          const { error: receiptErr } = await supabaseAdmin
+            .from("webhook_events")
+            .upsert({ event_id: eventId, provider: "razorpay", event_type: eventType }, { onConflict: "event_id" });
+          if (receiptErr) return fail(500, "INCIDENT_RECEIPT_FAILED", "Payment incident dedupe receipt failed");
+
+          return {
+            statusCode: 200,
+            headers,
+            body: JSON.stringify({ received: true, recorded: true, recordOnly: true, event: eventType, eventId }),
+          };
+        } catch {
+          safeLog.error(`[Razorpay Webhook] Payment incident handling failed for ${eventType}`);
+          return fail(500, "INCIDENT_RECORD_FAILED", "Payment incident could not be recorded");
+        }
+      }
+
+      // -------------------------------------------------------------------------
+      // Other non-fulfillment events: acknowledged and ignored.
       // -------------------------------------------------------------------------
       await supabaseAdmin.from("webhook_events").insert({
         event_id: eventId,
