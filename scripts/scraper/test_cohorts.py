@@ -172,6 +172,14 @@ class CohortRunTests(unittest.TestCase):
         self.db_calls: list[tuple[str, str]] = []
         self.workday_requests = 0
 
+    def job_calls(self) -> list[tuple[str, str]]:
+        # Job/expiry table traffic only; the row 78 fetch-evidence rpc is a separate
+        # best-effort channel tracked by evidence_calls().
+        return [c for c in self.db_calls if not c[1].endswith("/rpc/record_job_fetch_evidence")]
+
+    def evidence_calls(self) -> list[tuple[str, str]]:
+        return [c for c in self.db_calls if c[1].endswith("/rpc/record_job_fetch_evidence")]
+
     def make_writer(self, *, company_sync_fails: bool = False):
         writer_cls = MagicMock(name="SupabaseSetDiffWriter")
         inst = writer_cls.return_value
@@ -310,7 +318,8 @@ class CohortRunTests(unittest.TestCase):
         self.assertEqual(report["failed_sources"], [], report["sources"])
         writer.return_value.sync_jobs_set_diff.assert_awaited_once()
         self.assertEqual([e["status"] for e in report["expiry_reports"]], ["skipped_partial_coverage"])
-        self.assertFalse(self.db_calls, "no baseline query and no expiry PATCH for partial-coverage Workday")
+        self.assertFalse(self.job_calls(), "no baseline query and no expiry PATCH for partial-coverage Workday")
+        self.assertEqual(len(self.evidence_calls()), 1)  # one POST per source
         self.assertEqual(report["db"]["expired"], 0)
 
     def test_full_coverage_expiry_stays_scoped_to_this_cohort(self):
