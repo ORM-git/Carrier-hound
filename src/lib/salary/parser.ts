@@ -52,14 +52,21 @@ export function formatSalary(
     ? { displayCurrency: optionsOrDisplayCurrency }
     : optionsOrDisplayCurrency;
 
-  const cleanPeriod = (period === 'monthly' || period === 'hourly' ? period : 'yearly') as SalaryPeriod;
+  // Daily and weekly are labelled as stated; they are never shown as "/yr".
+  const cleanPeriod = (
+    period === 'monthly' || period === 'hourly' || period === 'daily' || period === 'weekly' ? period : 'yearly'
+  ) as SalaryPeriod | 'daily' | 'weekly';
   const periodSuffix = options?.omitSuffix
     ? ''
     : cleanPeriod === 'hourly'
       ? ' /hr'
-      : cleanPeriod === 'monthly'
-        ? ' /mo'
-        : ' /yr';
+      : cleanPeriod === 'daily'
+        ? ' /day'
+        : cleanPeriod === 'weekly'
+          ? ' /wk'
+          : cleanPeriod === 'monthly'
+            ? ' /mo'
+            : ' /yr';
 
   const sourceCurr = (currency || 'USD').toUpperCase().trim();
   const targetCurr = (options?.displayCurrency || sourceCurr).toUpperCase().trim();
