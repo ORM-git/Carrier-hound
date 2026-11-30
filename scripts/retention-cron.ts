@@ -14,6 +14,10 @@
  * row #11) to rebuild bloated public-schema indexes; that step is fail-open
  * and skips with a warning until the migration is applied.
  *
+ * Also, only when RAW_SOURCE_SNAPSHOTS_ENABLED=true, calls
+ * public.purge_raw_source_snapshots (migration 20261130a, row 25): deletes only
+ * expired raw source snapshot rows, bounded per call. Fail-open like archival.
+ *
  * Usage:
  *   npx tsx scripts/retention-cron.ts         # real purge
  *   npx tsx scripts/retention-cron.ts --dry   # counts only, no deletes
@@ -27,6 +31,7 @@ import { createClient } from "@supabase/supabase-js";
 import { reportCronFailure } from "./lib/cron-sentry";
 import { startCronHeartbeat } from "./lib/cron-heartbeat";
 import { summarizeReindexResults, type ReindexRow } from "../src/lib/maintenance/reindex";
+import { purgeRawSourceSnapshots } from "../src/lib/ingestion/rawSnapshotRetention";
 
 type PurgeRow = {
   table_name: string;
@@ -154,6 +159,8 @@ async function main() {
       console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
     }
   }
+
+  await purgeRawSourceSnapshots(supabase, dry);
 
   // Index maintenance (migration 20261106m, Database row #11): rebuilds
   // public-schema indexes above the size threshold (plain REINDEX in the
