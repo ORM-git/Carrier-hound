@@ -26,6 +26,8 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
+import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
 // ISO alpha-2 -> display name for the legacy `country` text column (kept in sync with country_code)
 const COUNTRY_NAMES: Record<string, string> = {
@@ -627,6 +629,12 @@ async function main() {
     cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
   };
 
+  // Row 25 raw source snapshots (migration 20261130a): off unless RAW_SOURCE_SNAPSHOTS_ENABLED=true, live runs only.
+  // Results go to the run log only; they never change job writes, stats, ingest_runs or the exit code.
+  const snapshotCfg = rawSnapshotConfig();
+  const snapshotsOn = snapshotCfg.enabled && Boolean(supabase) && !isDryRun;
+  const snapshotTotals = emptySnapshotTotals();
+
   // In-run dedupe by requisition identity (same source+id, or apply URL held by another source)
   const seenRequisitions = new RequisitionTracker();
   let totalAccumulatedJobs = 0;
@@ -651,12 +659,24 @@ async function main() {
     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
     try {
-      const adapter = getAdapter(source.type);
-      if (!adapter) {
+      const sourceAdapter = getAdapter(source.type);
+      if (!sourceAdapter) {
         throw new Error(`No adapter implemented for source type: ${source.type}`);
       }
+      // Row 25: with snapshots off this is the unchanged adapter.
+      const capture = snapshotsOn ? createRawCapture() : null;
+      const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
       const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source), getSourceTimeoutMs(source), source.name);
+      if (capture) {
+        const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
+        const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
+        console.log(
+          `   [Raw Snapshots] ${results.length} captured: ${results.map((r) => (r.status === 'skipped' || r.status === 'failed' ? `${r.status}:${r.reason}` : r.status)).join(', ') || 'none'}` +
+            (capture.dropped ? ` (+${capture.dropped} over per-source cap)` : '') +
+            (problem && 'detail' in problem && problem.detail ? ` | ${problem.detail}` : '')
+        );
+      }
       stats.fetched = rawJobs.length;
       summary.totalFetched += rawJobs.length;
 
@@ -1191,6 +1211,9 @@ async function main() {
   if (!isSkipCleanup && supabase) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
+  }
+  if (snapshotsOn) {
+    console.log(`Raw Snapshots:    written=${snapshotTotals.written} duplicate=${snapshotTotals.duplicate} skipped=${snapshotTotals.skipped} failed=${snapshotTotals.failed}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
   console.log(`======================================================\n`);
