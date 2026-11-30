@@ -129,7 +129,7 @@ export default function AuthCallbackPage() {
       // 1. token_hash confirmation (works from any browser; no stored verifier needed)
       if (tokenHash && otpType) {
         if (!EMAIL_OTP_TYPES.has(otpType)) {
-          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}`);
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
           return;
         }
         const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: otpType } as any);
@@ -148,7 +148,7 @@ export default function AuthCallbackPage() {
         // Never log the token_hash itself; only the error message.
         console.error("[Auth Callback] verifyOtp error:", error.message || error);
         if (isLinkUnusable(error)) {
-          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}`);
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
         } else {
           finish(`/login?error=${encodeURIComponent(error.message || "Could not authenticate session. Please try again.")}`);
         }
@@ -177,7 +177,7 @@ export default function AuthCallbackPage() {
         if (isVerifierMissing(error)) {
           // Confirmation link opened without the initiating browser's verifier (different
           // browser, or an older email after a resend): recover on /signup where resend lives.
-          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}`);
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
         } else {
           const safeErrorMessage = error.message || "Could not authenticate session. Please try again.";
           finish(`/login?error=${encodeURIComponent(safeErrorMessage)}`);
