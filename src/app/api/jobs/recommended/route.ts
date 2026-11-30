@@ -1,8 +1,12 @@
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
+import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { leanProListFields } from "@/lib/jobs/leanList";
+import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
@@ -58,10 +62,10 @@ function formatDate(dateStr?: string | null): string {
  * Personalized Recommended Jobs endpoint using onboarding answers, plus the parsed onboarding
  * resume / LinkedIn PDF (soft boost, Step 2 flag on) when the user has one.
  * Enforces server-level Pro gating:
- * - Free users see the recommended list in the same masked listing format
- *   (company "Verified Employer", no salary, applyUrl "", description "", skills []).
+ * - Free users see the recommended list in the masked listing format with salary shown
+ *   (owner, 24 Nov): company "Verified Employer", applyUrl "", description "", skills [].
  * - Pro users receive full unmasked job details.
- * - Detail, company, salary, and apply stay Pro only.
+ * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
 export async function GET(req: Request) {
@@ -565,11 +569,17 @@ export async function GET(req: Request) {
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
           country: row.country_code || row.country || "",
-          type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
+          type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
           applyUrl: row.apply_url || "",
-          description: row.description || "",
-          skills: row.skills || [],
+          applyDestination: classifyApplyDestination(row.apply_url || ""),
+          // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).
+          role_category: row.role_category || detectRoleCategory(row.title || "Untitled Position", row.category || "engineering", row.skills),
+          top_keywords: Array.isArray(row.top_keywords) && row.top_keywords.length > 0
+            ? row.top_keywords.slice(0, 8)
+            : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
+          // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
+          ...leanProListFields(row),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
@@ -589,17 +599,18 @@ export async function GET(req: Request) {
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
-        salary: "",
-        salary_display: null,
-        salary_original: null,
+        salary: isSignedIn ? (displaySalary || "") : "",
+        salary_display: isSignedIn ? displaySalary : null,
+        salary_original: isSignedIn ? originalSalary : null,
         category: row.category || "engineering",
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
         country: row.country_code || row.country || "",
-        type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
+        type: wireJobType(row.job_type),
         directSource: Boolean(row.verified ?? true),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         postedAt: row.posted_at || row.created_at,

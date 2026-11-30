@@ -19,6 +19,7 @@ const mockReplace = vi.fn();
 const mockUnsubscribe = vi.fn();
 const mockGetSession = vi.fn();
 const mockExchangeCodeForSession = vi.fn();
+const mockVerifyOtp = vi.fn();
 let activeSession: any = null;
 const mockOnAuthStateChange = vi.fn((cb: any) => {
   const wrappedCb = (event: any, session: any) => {
@@ -63,6 +64,11 @@ vi.mock("@/lib/supabase/client", () => ({
       },
       exchangeCodeForSession: async (...args: any[]) => {
         const res = await mockExchangeCodeForSession(...args);
+        if (res?.data?.session) activeSession = res.data.session;
+        return res;
+      },
+      verifyOtp: async (...args: any[]) => {
+        const res = await mockVerifyOtp(...args);
         if (res?.data?.session) activeSession = res.data.session;
         return res;
       },
@@ -136,6 +142,7 @@ describe("AuthCallbackPage unmount while getSession is pending", () => {
     mockUnsubscribe.mockReset();
     mockGetSession.mockReset();
     mockExchangeCodeForSession.mockReset();
+    mockVerifyOtp.mockReset();
     mockOnAuthStateChange.mockClear();
   });
 
@@ -262,6 +269,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     mockUnsubscribe.mockReset();
     mockGetSession.mockReset();
     mockExchangeCodeForSession.mockReset();
+    mockVerifyOtp.mockReset();
     mockOnAuthStateChange.mockClear();
     fakeDb = createFakeSupabase();
   });
@@ -487,5 +495,144 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     await settle();
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(mockReplace).not.toHaveBeenCalledWith(expect.stringContaining("/login?error"));
+  });
+});
+
+describe("AuthCallbackPage token_hash confirmation and link-unusable recovery", () => {
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    activeSession = null;
+    globalThis.fetch = vi.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes("/api/account/status")) {
+        const userId = activeSession?.user?.id;
+        const completed = userId ? await checkAccountOnboardingCompleted(fakeDb.client, userId) : false;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ onboardingCompleted: completed, deletionPending: false }),
+        } as any;
+      }
+      return { ok: false, status: 404 } as any;
+    }) as any;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    activeSession = null;
+    if (root) {
+      act(() => {
+        root?.unmount();
+      });
+      root = null;
+    }
+    container?.remove();
+    container = null;
+    window.history.replaceState(null, "", "/auth/callback");
+    vi.useRealTimers();
+    mockReplace.mockReset();
+    mockUnsubscribe.mockReset();
+    mockGetSession.mockReset();
+    mockExchangeCodeForSession.mockReset();
+    mockVerifyOtp.mockReset();
+    mockOnAuthStateChange.mockClear();
+    fakeDb = createFakeSupabase();
+  });
+
+  function mountAt(url: string) {
+    window.history.replaceState(null, "", url);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(createElement(AuthCallbackPage));
+    });
+  }
+
+  async function settle() {
+    for (let i = 0; i < 6; i++) await flushMicrotasks();
+  }
+
+  const session = (id: string) => ({ user: { id }, access_token: "t" });
+
+  it("token_hash: verifyOtp success signs in without any stored verifier", async () => {
+    const user = fakeDb.signUp("hash@example.test");
+    seedCompletedAccount(fakeDb, user.id);
+    mockVerifyOtp.mockResolvedValueOnce({ data: { session: session(user.id) }, error: null });
+    mountAt("/auth/callback?token_hash=abc123&type=email&returnTo=%2Fjobs");
+    await settle();
+    expect(mockVerifyOtp).toHaveBeenCalledWith({ token_hash: "abc123", type: "email" });
+    expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledWith("/jobs");
+  });
+
+  it("token_hash: a non-email OTP type is rejected locally with the recovery message", async () => {
+    mountAt("/auth/callback?token_hash=abc123&type=bogus");
+    await settle();
+    expect(mockVerifyOtp).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringMatching(/^\/signup\?error=/));
+  });
+
+  it("token_hash: an expired token gets the friendly recovery message, not the raw SDK error", async () => {
+    mockVerifyOtp.mockResolvedValueOnce({
+      data: { session: null },
+      error: { message: "Token has expired or is invalid" },
+    });
+    mountAt("/auth/callback?token_hash=abc123&type=email");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    const dest = mockReplace.mock.calls[0][0] as string;
+    expect(dest.startsWith("/signup?error=")).toBe(true);
+    expect(dest).not.toContain("Token%20has%20expired");
+    expect(decodeURIComponent(dest)).toContain("different browser");
+  });
+
+  it("PKCE: a missing verifier error recovers on /signup with friendly copy, not the raw SDK text", async () => {
+    mockExchangeCodeForSession.mockResolvedValueOnce({
+      data: { session: null },
+      error: { message: "PKCE code verifier not found in storage" },
+    });
+    mockGetSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+    mountAt("/auth/callback?code=stale");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    const dest = mockReplace.mock.calls[0][0] as string;
+    expect(dest.startsWith("/signup?error=")).toBe(true);
+    expect(decodeURIComponent(dest)).not.toContain("code verifier");
+    expect(decodeURIComponent(dest)).toContain("different browser");
+  });
+
+  it("PKCE: unrelated exchange errors keep going to /login unchanged", async () => {
+    mockExchangeCodeForSession.mockResolvedValueOnce({ data: { session: null }, error: { message: "bad code" } });
+    mockGetSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+    mountAt("/auth/callback?code=bad");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledWith(`/login?error=${encodeURIComponent("bad code")}`);
+  });
+
+  it("PKCE: an OAuth invalid_grant failure never reroutes to the signup verification copy", async () => {
+    mockExchangeCodeForSession.mockResolvedValueOnce({
+      data: { session: null },
+      error: { message: "invalid_grant: Invalid login credentials" },
+    });
+    mockGetSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+    mountAt("/auth/callback?code=oauth_failed");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    const dest = mockReplace.mock.calls[0][0] as string;
+    expect(dest.startsWith("/login?error=")).toBe(true);
+    expect(decodeURIComponent(dest)).not.toContain("different browser");
+  });
+
+  it("token_hash: a null session without an error fails closed instead of routing as signed in", async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ data: { session: null, user: null }, error: null });
+    mountAt("/auth/callback?token_hash=abc123&type=email");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledWith(
+      `/login?error=${encodeURIComponent("Could not authenticate session. Please try again.")}`
+    );
   });
 });
