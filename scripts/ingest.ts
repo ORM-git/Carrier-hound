@@ -5,6 +5,43 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+
+/** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
+let fetchEvidenceDisabled = false;
+const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
+async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
+  if (fetchEvidenceDisabled) return;
+  try {
+    const evidence = buildSourceRunEvidence(input);
+    let rpcTimer: ReturnType<typeof setTimeout> | undefined;
+    let persisted: PersistResult;
+    try {
+      persisted = await Promise.race([
+        persistFetchEvidence(supabase, evidence),
+        new Promise<PersistResult>((resolve) => {
+          rpcTimer = setTimeout(
+            () => resolve({ ok: false as const, error: `evidence rpc timed out after ${FETCH_EVIDENCE_RPC_TIMEOUT_MS}ms` }),
+            FETCH_EVIDENCE_RPC_TIMEOUT_MS
+          );
+        }),
+      ]);
+    } finally {
+      if (rpcTimer !== undefined) clearTimeout(rpcTimer); // never hold process exit open for the timeout
+    }
+    if (!persisted.ok) {
+      console.warn(`   [Fetch Evidence] persist failed (non-fatal): ${persisted.error}`);
+      if (/does not exist|PGRST202|42883|function not found/i.test(persisted.error)) {
+        fetchEvidenceDisabled = true;
+        console.warn('   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run');
+      }
+    }
+  } catch (e) {
+    console.warn(`   [Fetch Evidence] evidence build failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -658,6 +695,7 @@ async function main() {
 
     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
+    const sourceStartedAt = new Date().toISOString();
     try {
       const sourceAdapter = getAdapter(source.type);
       if (!sourceAdapter) {
@@ -724,6 +762,15 @@ async function main() {
 
       stats.normalized = validJobs.length;
       console.log(`   Fetched: ${stats.fetched} | Valid: ${stats.normalized} | Skipped: ${stats.skipped}`);
+
+      // Row 78: persist this run's fetch evidence (best-effort; never blocks ingestion).
+      if (supabase && !isDryRun) {
+        await recordSourceEvidence(supabase, {
+          source: source.type, board: source.target, startedAt: sourceStartedAt,
+          finishedAt: new Date().toISOString(),
+          outcome: { ok: true, fetched: rawJobs.length, mapped: validJobs.length },
+        });
+      }
 
       if (validJobs.length > 0) {
         if (isDryRun || !supabase) {
@@ -1035,6 +1082,14 @@ async function main() {
       }
     } catch (err: any) {
       recordSourceFailure(stats, err);
+      // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
+      if (supabase && !isDryRun) {
+        await recordSourceEvidence(supabase, {
+          source: source.type, board: source.target, startedAt: sourceStartedAt,
+          finishedAt: new Date().toISOString(),
+          outcome: { ok: false },
+        });
+      }
       console.warn(`   ⚠️ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
 
       // Track consecutive board failures
