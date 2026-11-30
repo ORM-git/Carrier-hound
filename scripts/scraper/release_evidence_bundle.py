@@ -346,7 +346,7 @@ def owner_summary(bundle: dict, a: dict, gates: list[dict]) -> dict:
         "live_checks_required": ["live verification wave (<= 200 boards) with cached evidence collected by the owner",
                                  "live canary of the approved wave, then re-run #946 on real fetch events",
                                  "alert delivery test to a real target, after the owner picks one",
-                                 "production check for legacy source_type='jobspy' rows (#943 O1)"],
+                                 "production check for hidden legacy-source rows left by the #943 review (O1)"],
         "rollback_notes": ["#945 DRY_RUN_ONLY.rollback.json removes only rows the plan added (enabled:false)",
                            "#946 rollback review lists the wave's added rows; it generates no command",
                            "no cleanup, expiry, archive or source disabling is authorized by any artifact"],
