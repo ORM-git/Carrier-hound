@@ -30,6 +30,11 @@ on:
         options:
           - dry-run
           - write
+      company_ids:
+        description: 'Optional, dry-run only: comma-separated company UUIDs (max 20) to preview instead of the queue head'
+        required: false
+        default: ''
+        type: string
       verify:
         description: 'Hosted logos re-verified (0-100); 0 touches no company outside the cap'
         required: true
@@ -67,6 +72,7 @@ jobs:
           INPUT_LIMIT: ${{ github.event.inputs.limit }}
           INPUT_MODE: ${{ github.event.inputs.mode }}
           INPUT_VERIFY: ${{ github.event.inputs.verify }}
+          INPUT_IDS: ${{ github.event.inputs.company_ids }}
           VAR_LIMIT: ${{ vars.LOGO_REPAIR_LIMIT }}
           EVENT: ${{ github.event_name }}
           WRITE_ENABLED: ${{ vars.LOGO_REPAIR_ENABLED }}
@@ -85,9 +91,21 @@ jobs:
             echo "::error::Every workflow write requires approved LOGO_REPAIR_ENABLED=true; use the reviewed manifest command for a canary."
             exit 2
           fi
+          ids="${INPUT_IDS:-}"
+          if [[ -n "$ids" ]]; then
+            if [[ "$EVENT" != "workflow_dispatch" || "$mode" != "dry-run" || "$verify" != "0" ]]; then
+              echo "::error::company_ids is a manual dry-run preview only (mode dry-run, verify 0)."
+              exit 2
+            fi
+            if ! [[ "$ids" =~ ^[0-9A-Fa-f-]{36}(,[[:space:]]*[0-9A-Fa-f-]{36}){0,19}$ ]]; then
+              echo "::error::company_ids must be 1-20 comma-separated company UUIDs."
+              exit 2
+            fi
+          fi
           echo "LIMIT=$limit" >> "$GITHUB_ENV"
           echo "MODE=$mode" >> "$GITHUB_ENV"
           echo "VERIFY=$verify" >> "$GITHUB_ENV"
+          echo "IDS=${ids// /}" >> "$GITHUB_ENV"
 
       - name: Run logo repair
         env:
@@ -96,6 +114,7 @@ jobs:
         run: |
           args=(--limit "$LIMIT" --concurrency 4 --verify "$VERIFY" --trigger sweep)
           if [[ "$MODE" == "write" ]]; then args+=(--write); fi
+          if [[ -n "$IDS" ]]; then args+=(--ids "$IDS"); fi
           npx tsx scripts/repair-company-logos.ts "${args[@]}"
 
       - name: Upload run summary
