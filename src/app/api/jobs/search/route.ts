@@ -24,6 +24,7 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
@@ -412,6 +413,7 @@ async function getHandler(req: Request) {
 
     const sortByParam = searchParams.get("sortBy") || "match";
 
+    let ftsDisabled = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -568,7 +570,11 @@ async function getHandler(req: Request) {
     if (cleanQuery) {
       const parts = cleanQuery.split(" ").filter((p) => p.length >= 2);
       if (hasServiceKey) {
-        if (parts.length > 1) {
+        if (shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
+          // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
+          // (zero recall regression). One-shot legacy fallback below if the column is absent.
+          query = query.or(ftsOrClause(cleanQuery));
+        } else if (parts.length > 1) {
           for (const p of parts) {
             query = query.or(
               `title.ilike.%${p}%,company.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%,description.ilike.%${p}%`
@@ -654,6 +660,11 @@ async function getHandler(req: Request) {
         const winLimit = pageSize + 1; // +1 to determine if raw rows have more
 
         let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+          log.warn("search_vector FTS unavailable; falling back to substring matching");
+          ftsDisabled = true;
+          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        }
         if (
           isFirst &&
           queryResult.error &&
@@ -739,6 +750,11 @@ async function getHandler(req: Request) {
       approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
     } else {
       let queryResult = await buildSearchQuery(initialCountMode);
+      if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+        log.warn("search_vector FTS unavailable; falling back to substring matching");
+        ftsDisabled = true;
+        queryResult = await buildSearchQuery(initialCountMode);
+      }
 
       if (
         queryResult.error &&
