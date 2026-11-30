@@ -1787,7 +1787,7 @@ export default function JobRadarGlobe() {
   };
 
   return (
-    <div className="radar-reference relative w-full flex-1 h-full min-h-[580px] bg-[#031727] text-white overflow-hidden select-none font-sans">
+    <div className="radar-reference relative w-full flex-1 h-full min-h-[min(580px,calc(100vh-56px))] bg-[#031727] text-white overflow-hidden select-none font-sans">
       {/* 3D WebGL Canvas Container */}
       {webglSupported ? (
         <div
