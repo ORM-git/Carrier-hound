@@ -230,6 +230,8 @@ export default function JobDetailView({
   const isUnlocked = isPro && !job.proUnlockError;
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   const canSeeLocation = isUnlocked || Boolean(user);
+  // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
+  const canSeeSalary = isUnlocked || Boolean(user);
   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
   const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
   const cookieNoticeHeight = useCookieNoticeHeight();
@@ -859,7 +861,7 @@ export default function JobDetailView({
               <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                 <span className="whitespace-normal break-words min-w-0">
-                  {Boolean(job.salary && String(job.salary).trim()) ? (isUnlocked ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
+                  {Boolean(job.salary && String(job.salary).trim()) ? (canSeeSalary ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
                 </span>
               </li>
             </ul>
@@ -925,13 +927,13 @@ export default function JobDetailView({
                 {Boolean(job.salary && String(job.salary).trim()) && (
                   <div
                     className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
-                    title={isUnlocked && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                   >
                     <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                     <span className="min-w-0 break-words">
-                      {isUnlocked ? job.salary : "••••••••"}
+                      {canSeeSalary ? job.salary : "••••••••"}
                     </span>
-                    {isUnlocked && job.salary_original && job.salary_original !== job.salary && (
+                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
                       <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
                     )}
                   </div>
