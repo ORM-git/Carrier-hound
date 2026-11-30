@@ -15,9 +15,10 @@
  * - Several degree levels in one bullet joined by "or" / "/" are alternatives (`levels`, any one of them); joined
  *   any other way they go to `ambiguous`. "or equivalent" is kept as `orEquivalent`.
  * - A proficiency is attached only when the bullet names exactly one language and one proficiency.
- * - A language name counts only where it is used as the language: at the end of a clause, or before "speaker",
- *   "skills", a CEFR level, "and"/"or" or a cue. Before any other word it is a subject modifier ("German tax law",
- *   "German GAAP"): never a language, and kept in `ambiguous` as `language_as_modifier` if the bullet is a candidate.
+ * - Language names joined by ","/"/"/"and"/"or"/a space form a chain, read from what follows its last member. It
+ *   counts as languages only at the end of a clause, or before "speaker", "skills", a CEFR level, "and"/"or" or a
+ *   cue. Before any other word the whole chain is a subject modifier ("German tax law", "English and German GAAP"):
+ *   no member is a language, and they are kept in `ambiguous` as `language_as_modifier` (with `mentions`).
  * - Negations ("no degree required") and candidate bullets with nothing recognisable go to `ambiguous` with
  *   their source text. Requirements that disagree are all kept and listed in `conflicts`, never merged.
  * - Empty lists with status "not_stated" mean the post does not say. They never mean "no requirement".
@@ -59,6 +60,8 @@ export interface LanguageRequirement {
 export interface AmbiguousItem extends Evidence {
   domain: "education" | "language";
   reason: "mixed_cues" | "negated" | "levels_not_alternatives" | "proficiency_unclear" | "language_as_modifier" | "unrecognized";
+  /** For language_as_modifier: the language names that were not counted. */
+  mentions?: string[];
 }
 
 export interface EducationLanguageRequirements {
@@ -87,10 +90,12 @@ const EQUIVALENT = /\bor (?:an? )?equivalent\b/i;
 
 const LANGUAGE_NAMES = ["English", "Spanish", "French", "German", "Portuguese", "Italian", "Dutch", "Mandarin", "Chinese", "Cantonese", "Japanese", "Korean", "Hindi", "Arabic", "Russian", "Polish", "Turkish", "Swedish", "Norwegian", "Danish", "Finnish", "Hebrew", "Greek", "Vietnamese", "Thai", "Indonesian", "Malay", "Tagalog", "Bengali", "Urdu", "Tamil", "Telugu", "Marathi", "Gujarati", "Punjabi", "Kannada", "Malayalam", "Czech", "Hungarian", "Romanian", "Ukrainian", "Farsi", "Persian", "Swahili"];
 const LANGUAGE = new RegExp(`\\b(${LANGUAGE_NAMES.join("|")})\\b(?!-)`, "g"); // case-sensitive; "Spanish-speaking" is not a language requirement
-// What may follow a language name used as the language itself; any other word makes it a modifier ("German GAAP").
-const LANGUAGE_USE = new RegExp(`\\b(${LANGUAGE_NAMES.join("|")})(?=\\s*(?:[,.;:()/!]|$)|\\s+(?:and|or|is|are|required|preferred|mandatory|essential|desired|a plus|nice|speaker|speakers|language|languages|skills|proficiency|fluency|communication|level|[ABC][12])\\b)`, "g");
+// Names joined by ",", "/", "and", "or" or a space ("English German or French") form one chain.
+const LANGUAGE_CHAIN = new RegExp(`\\b(?:${LANGUAGE_NAMES.join("|")})(?:(?:\\s*[,/]\\s*|\\s+)(?:(?:and|or)\\s+)?(?:${LANGUAGE_NAMES.join("|")}))*\\b(?!-)`, "g");
+// What may follow a chain used as languages; any other word makes the whole chain a modifier ("English and German GAAP").
+const USED_AS_LANGUAGE = /^(?:\s*(?:[,.;:()/!]|$)|\s+(?:and|or|is|are|required|preferred|mandatory|essential|desired|a plus|nice|speaker|speakers|language|languages|skills|proficiency|fluency|communication|level|[ABC][12])\b)/;
 const PROFICIENCY = /\b(?:native(?:[- ]level)?|bilingual|fluent|fluency|proficient|proficiency|conversational|basic|intermediate|advanced|business[- ]level|professional working|working knowledge|[ABC][12])\b/gi;
-const LANGUAGE_CONTEXT = /\b(?:speak|speaking|spoken|written|writing|verbal|language|languages|communication)\b/i;
+const LANGUAGE_CONTEXT = /\b(?:speak|speaker|speakers|speaking|spoken|written|writing|verbal|language|languages|communication)\b/i;
 
 const PREFERRED_CUE = /\b(?:preferred|nice[- ]to[- ]have|a plus|bonus|ideally|desirable|desired|advantage|advantageous)\b/i;
 const REQUIRED_CUE = /\b(?:required|requirement|mandatory|must|essential|minimum)\b/i;
@@ -140,14 +145,21 @@ export function extractEducationLanguageRequirements(description?: string | null
         else result.education.push({ levels, field: sourceText.match(FIELD)?.[1].trim() ?? null, orEquivalent: EQUIVALENT.test(sourceText), bucket, evidence });
       }
 
-      const mentioned = all(LANGUAGE, sourceText).length > 0;
-      const languages = Array.from(new Set(all(LANGUAGE_USE, sourceText).map((m) => m[1])));
+      // Every member of a chain takes the reading of what follows its last member.
+      const used = new Set<string>(), modifiers = new Set<string>();
+      for (const chain of all(LANGUAGE_CHAIN, sourceText)) {
+        const target = USED_AS_LANGUAGE.test(sourceText.slice(chain.index! + chain[0].length)) ? used : modifiers;
+        for (const member of all(LANGUAGE, chain[0])) target.add(member[1]);
+      }
+      const mentioned = used.size + modifiers.size > 0;
+      const languages = Array.from(used);
       const proficiencies = all(PROFICIENCY, sourceText).map((m) => m[0]);
       if (provenance === "languages_section" || (mentioned && provenance !== "education_section" && (proficiencies.length || LANGUAGE_CONTEXT.test(sourceText)))) {
         const bucket = bucketOf(sourceText, provenance);
+        if (modifiers.size && !NEGATED.test(sourceText)) result.ambiguous.push({ domain: "language", reason: "language_as_modifier", mentions: Array.from(modifiers), ...evidence });
         if (!mentioned) ambiguous("language", "unrecognized");
         else if (NEGATED.test(sourceText)) ambiguous("language", "negated");
-        else if (!languages.length) ambiguous("language", "language_as_modifier");
+        else if (!languages.length) continue;
         else if (!bucket) ambiguous("language", "mixed_cues");
         else {
           const clear = languages.length === 1 && proficiencies.length === 1;

@@ -129,8 +129,46 @@ describe("extractEducationLanguageRequirements (offline, unwired)", () => {
     it("keeps 'Working knowledge of German GAAP' as ambiguous evidence, not fluency", () => {
       const r = extract("Requirements\n- Working knowledge of German GAAP");
       expect(r.languages).toEqual([]);
-      expect(r.ambiguous).toEqual([{ domain: "language", reason: "language_as_modifier", sourceText: "Working knowledge of German GAAP", provenance: "requirements_section" }]);
+      expect(r.ambiguous).toEqual([{ domain: "language", reason: "language_as_modifier", mentions: ["German"], sourceText: "Working knowledge of German GAAP", provenance: "requirements_section" }]);
       expect(r.languageStatus).toBe("stated"); // the post says something; we just can't classify it
+    });
+
+    it("does not report any member of a language chain that shares a domain-noun modifier", () => {
+      const cases: [string, string[]][] = [
+        ["Basic understanding of English and German tax law required", ["English", "German"]],
+        ["Working knowledge of English and German GAAP required", ["English", "German"]],
+        ["Fluency in English and German tax law required", ["English", "German"]],
+        ["Knowledge of spoken English and German tax law", ["English", "German"]],
+        ["German and French labour law communication required", ["German", "French"]],
+      ];
+      for (const [bullet, mentions] of cases) {
+        const r = extract(`Requirements\n- ${bullet}`);
+        expect(r.languages, bullet).toEqual([]);
+        expect(r.ambiguous, bullet).toEqual([{ domain: "language", reason: "language_as_modifier", mentions, sourceText: bullet, provenance: "requirements_section" }]);
+      }
+    });
+
+    it("still reads a real language chain from what follows its last member", () => {
+      const both = extract("Requirements\n- Fluent in German and English required");
+      expect(both.languages.map((l) => [l.language, l.evidence.sourceText])).toEqual([
+        ["German", "Fluent in German and English required"],
+        ["English", "Fluent in German and English required"],
+      ]);
+      const three = extract("Requirements\n- English German or French speakers welcome");
+      expect(three.languages.map((l) => [l.language, l.evidence])).toEqual(
+        ["English", "German", "French"].map((language) => [language, { sourceText: "English German or French speakers welcome", provenance: "requirements_section" }]),
+      );
+      expect([both.ambiguous.filter((a) => a.reason === "language_as_modifier"), three.ambiguous]).toEqual([[], []]);
+    });
+
+    it("negative control: an output reporting a chained tax law / GAAP / labour law / communication phrase as a language fails", () => {
+      const noLanguage = (r: EducationLanguageRequirements) => expect(r.languages).toEqual([]);
+      for (const bullet of ["Basic understanding of English and German tax law required", "Working knowledge of English and German GAAP required", "German and French labour law communication required"]) {
+        const real = extract(`Requirements\n- ${bullet}`);
+        noLanguage(real);
+        const wrong = { ...real, languages: [{ language: "English", proficiency: "Fluency", bucket: "required" as const, evidence: { sourceText: bullet, provenance: "requirements_section" as const } }] };
+        expect(() => noLanguage(wrong)).toThrow();
+      }
     });
 
     it("still detects real German language requirements, with evidence", () => {
