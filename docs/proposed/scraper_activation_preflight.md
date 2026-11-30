@@ -87,6 +87,66 @@ not as an ingestion source. Examples: `src/lib/onboarding/step2.ts`, `src/lib/jo
 past production workflow runs, and it does not inspect the production `jobs` table for legacy `source_type='jobspy'`
 rows. That needs owner-run read-only evidence (owner checklist, item O1).
 
+### Deny-list gates for #890 `_SKIP_HOSTS` and #883 `_THIRD_PARTY` (follow-up to #943)
+
+Two unmerged deny-lists name the audited hosts so that they can be *rejected*:
+- `scripts/scraper/ats_discovery.py` `_SKIP_HOSTS`: 22 hosts (#890).
+- `scripts/scraper/seed_proposal.py` `_THIRD_PARTY`: 13 hosts (#883).
+
+Without a gate, the fail-closed scan reports their lines as `active_code_path`.
+
+The gates below cover them, **only while every entry in the code has been reviewed**.
+
+**Reviewed file.** `scripts/scraper/preflight_deny_lists.reviewed.json` (`preflight-deny-list-review-v1`):
+
+```json
+{"contract_version": "preflight-deny-list-review-v1", "note": "…not owner approval…",
+ "lists": {"_SKIP_HOSTS": {"path": "scripts/scraper/ats_discovery.py",
+                           "entries": [{"entry": "angel.co", "reason": "former AngelList job board domain; never a company careers page",
+                                        "source_ref": "#890 feat/ats-discovery@322512f4 scripts/scraper/ats_discovery.py:41"}, …22]},
+           "_THIRD_PARTY": {"path": "scripts/scraper/seed_proposal.py", "entries": [… 13 …]}}}
+```
+
+The entries are sorted and unique. An entry whose `reason` or `source_ref` is blank counts as unreviewed. The checker
+excludes this file from its own scan, as it does `activation_preflight.py`, because the file names every host by
+design.
+
+**Gate logic** (`review_deny_lists`, `deny_list_gates`):
+1. Each list is read with `ast` from the module-level assignment and is **never imported**. A list that is not a
+   literal tuple, list or set of strings fails as `unparseable`.
+2. **Ungated:** a code entry with no reviewed record. The list's status becomes `failed`, and the report names
+   `{entry, list, path, line}`. The list's block lines then get an explicit `active_code_path` gate whose reason
+   names the ungated entries. So any audited host in the block fails the scan, and `audit_passed` is false.
+3. **Stale:** a reviewed record no longer in the code. It is listed as `stale` with a warning. The list can still
+   pass, and other gates are untouched.
+4. **`source_absent` / `list_absent`:** the file, or the constant, is not on this tree (as on `main` today, before
+   #890 and #883 merge). This is reported as a warning, never as a silent pass.
+5. A missing or invalid reviewed file fails both lists.
+6. A mention outside the constant (for example `FALLBACK = "https://linkedin.com/jobs"` elsewhere in the file) is
+   not covered by the gate and stays `active_code_path`.
+
+**Report fields added:**
+- `deny_list_review`: `{contract_version, status: passed|failed, lists[], warnings[]}`. Each list has `list, path,
+  pr, status (passed|failed|source_absent|list_absent), line, code_entries, reviewed_entries, ungated[], stale[],
+  problems[]`.
+- `audit_passed`: no `active_code_path` hit for any source, **and** the deny-list review passed.
+
+The CLI exits 0 when the audit passes and 1 otherwise (it was always 0 before).
+
+**Results:**
+
+| Tree | `_SKIP_HOSTS` | `_THIRD_PARTY` | `active_code_path` | `audit_passed` | exit |
+|---|---|---|---|---|---|
+| `main` `22957f7e` (with this change) | `source_absent` | `source_absent` | 0 | true | 0 |
+| Temporary merge with #883 `fa2e7aed` and #890 `322512f4` | `passed` (22/22, line 41) | `passed` (13/13, line 46) | 0 | true | 0 |
+| The same merge with `"newjobboard.example"` added to `_SKIP_HOSTS` | `failed` | `passed` | 1 each for linkedin, indeed, naukri and glassdoor | false | 1 |
+
+In the last case the report names the ungated entry:
+`ungated: [{"entry": "newjobboard.example", "list": "_SKIP_HOSTS", "path": "scripts/scraper/ats_discovery.py", "line": 41}]`.
+
+This changes nothing in `_SKIP_HOSTS` or `_THIRD_PARTY`. Reviewing a deny-list entry is not owner approval, live
+readiness or production capacity.
+
 ---
 
 ## 2. Stack activation preflight
