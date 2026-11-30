@@ -1,0 +1,31 @@
+{
+  "contract_version": "raw-snapshot-store-config-v1",
+  "limits": {
+    "max_snapshots_per_source": 10,
+    "max_bytes_per_source": 5000000
+  },
+  "retention_classes": {
+    "evidence_keep": {
+      "kind": "evidence_keep"
+    },
+    "rolling_1": {
+      "kind": "rolling_n",
+      "n": 1
+    }
+  },
+  "assign": [
+    {
+      "when": "registry_action_in",
+      "values": [
+        "add",
+        "update",
+        "conflict"
+      ],
+      "class": "evidence_keep"
+    },
+    {
+      "when": "default",
+      "class": "rolling_1"
+    }
+  ]
+}
