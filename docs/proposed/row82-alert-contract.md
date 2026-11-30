@@ -4,6 +4,11 @@
 or is proposed to be built from this file yet. Every line reference was re-read on `main` @ `b49d6a1f`, 30 Nov 2026
 (previous read: `71339758` / `61cd5b6e`, 27 Nov 2026).
 
+**Implementation status (30 Nov 2026):** an unwired offline evaluator now exists at
+`src/lib/observability/row82AlertEvaluator.ts` (fixture tests only; no thresholds, delivery or activation). It treats
+`cooldown_reason: "completed"` as not cooldown, because every completed Workday board gets that reason and a future
+`next_eligible_at` (`workday_schedule.py:108-109`). This needs owner confirmation. Nothing below is changed by it.
+
 **No alert can fire yet.** No metric here is qualified: thresholds are not established for any of them, including
 `workday_freshness_lag` (section 5), and the collision-rate denominator is still not qualified (3.1). The only open
 items are thresholds, live baselines, that denominator, and delivery (section 7). Labels: **from source (file:line)** =
