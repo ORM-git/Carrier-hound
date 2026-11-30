@@ -293,6 +293,145 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(rec.db_calls(), [])
         self.assertEqual(rec.evidence_calls(), [])
 
+    def _engine_seeds(self, *, workday: bool) -> str:
+        seeds = {
+            "rate_limit": {"default_rps_per_host": 4.0, "burst_per_host": 1.0},
+            "layer1_public_ats": [
+                {"ats": "greenhouse", "slug": "alpha", "source_priority": 1},
+                {"ats": "greenhouse", "slug": "beta", "source_priority": 1},
+            ],
+            "layer2_enterprise_json": (
+                {"workday_cxs": [{"slug": "acme", "tenant": "acme", "site": "AcmeJobs"}]} if workday else {}
+            ),
+        }
+        tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
+        json.dump(seeds, tmp)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink, True)
+        return tmp.name
+
+    @staticmethod
+    def _engine_job(slug: str) -> dict:
+        return {
+            "source_type": "greenhouse", "source_id": f"greenhouse:{slug}",
+            "source_job_id": f"{slug}-1", "company": slug.title(), "company_slug": slug,
+            "title": "Engineer", "source_priority": 1,
+        }
+
+    class _EngineNoopWriter:
+        persistence_failed = False
+        failed_writes = 0
+        write_errors: list = []
+
+        async def sync_companies(self, _client, jobs):
+            return {j["company_slug"]: f"company-{j['company_slug']}" for j in jobs}
+
+        async def sync_jobs_set_diff(self, _client, selected, _company_map):
+            return {
+                "inserted": len(selected), "updated": 0, "skipped_unchanged": 0,
+                "failed_writes": 0, "persistence_failed": False, "write_errors": [],
+                "persisted_ids": [f"row-{i}" for i in range(len(selected))],
+                "persisted_source_keys": [[j["source_id"], j["source_job_id"]] for j in selected],
+            }
+
+    def test_engine_source_error_vetoes_evidence_writes_too(self):
+        # engine.run_ingestion: ANY source error withholds every write, evidence rpc included.
+        seeds_path = self._engine_seeds(workday=True)
+
+        async def fake_layer1(_client, _limiter, seed):
+            return [self._engine_job(seed["slug"])]
+
+        async def exploding_workday(*_a, **_k):
+            raise RuntimeError("workday exploded")
+
+        rec = Recorder()
+        with isolated(FAKE_ENV), patch.object(engine, "fetch_layer1_seed", side_effect=fake_layer1), \
+                patch.object(engine, "fetch_workday_cxs", side_effect=exploding_workday), \
+                patch.object(engine, "SupabaseSetDiffWriter", return_value=self._EngineNoopWriter()):
+            report = asyncio.run(engine.run_ingestion(
+                seeds_path=seeds_path, dry_run=False, max_rows=10, transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertTrue(report["errors"])
+        self.assertEqual(rec.job_calls(), [])
+        self.assertEqual(rec.evidence_calls(), [])
+
+    def test_engine_persistence_failure_skips_evidence_writes(self):
+        # Writer reports persistence_failed (DB unhealthy): evidence must not add writes.
+        seeds_path = self._engine_seeds(workday=False)
+
+        async def fake_layer1(_client, _limiter, seed):
+            return [self._engine_job(seed["slug"])]
+
+        class FailingWriter(self._EngineNoopWriter):
+            persistence_failed = True
+            failed_writes = 1
+            write_errors = ["jobs write failed"]
+
+            async def sync_companies(self, _client, jobs):
+                # Real writer signals DB failure via the persistence_failed flag, not by raising.
+                return {}
+
+        rec = Recorder()
+        with isolated(FAKE_ENV), patch.object(engine, "fetch_layer1_seed", side_effect=fake_layer1), \
+                patch.object(engine, "SupabaseSetDiffWriter", return_value=FailingWriter()):
+            report = asyncio.run(engine.run_ingestion(
+                seeds_path=seeds_path, dry_run=False, max_rows=10, transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertTrue(report["db"]["persistence_failed"])
+        self.assertEqual(rec.job_calls(), [])
+        self.assertEqual(rec.evidence_calls(), [])
+
+    def test_engine_missing_evidence_rpc_disables_after_first_404(self):
+        seeds_path = self._engine_seeds(workday=False)
+
+        async def fake_layer1(_client, _limiter, seed):
+            return [self._engine_job(seed["slug"])]
+
+        class RpcMissingRecorder(Recorder):
+            def __call__(self, request: httpx.Request) -> httpx.Response:
+                if request.url.host == FAKE_HOST and request.url.path.endswith("/rpc/record_job_fetch_evidence"):
+                    self.calls.append((request.method, request.url.host, request.url.path))
+                    return httpx.Response(404, json={"code": "PGRST202", "message": "function not found"})
+                return super().__call__(request)
+
+        rec = RpcMissingRecorder()
+        with isolated(FAKE_ENV), patch.object(engine, "fetch_layer1_seed", side_effect=fake_layer1), \
+                patch.object(engine, "SupabaseSetDiffWriter", return_value=self._EngineNoopWriter()):
+            report = asyncio.run(engine.run_ingestion(
+                seeds_path=seeds_path, dry_run=False, max_rows=10, transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(len(rec.evidence_calls()), 1)  # disabled after the first 404
+        self.assertEqual(report["fetch_evidence_persisted"], 0)
+
+    def test_engine_evidence_builder_exception_is_swallowed_with_writes_intact(self):
+        seeds_path = self._engine_seeds(workday=False)
+
+        async def fake_layer1(_client, _limiter, seed):
+            return [self._engine_job(seed["slug"])]
+
+        real_build = engine.build_source_run_evidence
+
+        def flaky_build(**kwargs):
+            if kwargs["board"] == "alpha":
+                raise ValueError("bad timestamp")
+            return real_build(**kwargs)
+
+        rec = Recorder()
+        with isolated(FAKE_ENV), patch.object(engine, "fetch_layer1_seed", side_effect=fake_layer1), \
+                patch.object(engine, "SupabaseSetDiffWriter", return_value=self._EngineNoopWriter()), \
+                patch.object(engine, "build_source_run_evidence", side_effect=flaky_build):
+            report = asyncio.run(engine.run_ingestion(
+                seeds_path=seeds_path, dry_run=False, max_rows=10, transport=httpx.MockTransport(rec),
+            ))
+
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["persisted_counts"]["inserted"], 2)  # job writes intact
+        self.assertEqual(len(rec.evidence_calls()), 1)  # only beta's evidence POST
+
     def test_library_write_mode_without_credentials_raises_before_fetching(self):
         rec = Recorder()
         with isolated(NO_CREDS):
@@ -575,9 +714,7 @@ class DryRunZeroWriteTests(unittest.TestCase):
         self.assertEqual(report["skipped_by_cap"], 5)
         self.assertEqual(synced, {"companies": 55, "jobs": 55})
         self.assertEqual(rec.job_calls(), [])
-        # engine.run_ingestion is a separate orchestrator with no evidence wiring in this slice
-        # (master pipeline only); a future slice that wires it must update this assertion.
-        self.assertEqual(rec.evidence_calls(), [])
+        self.assertEqual(len(rec.evidence_calls()), 1)  # one POST per source
         self.assertEqual(report["persisted_counts"]["inserted"], 55)
 
     def test_partial_source_canary_never_queries_or_patches_for_expiry(self):
