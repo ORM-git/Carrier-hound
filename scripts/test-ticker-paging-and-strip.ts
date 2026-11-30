@@ -92,6 +92,11 @@ async function testTickerPagingUnderDominantCompanyFlood() {
             name: "MegaFloodInc",
             logo_url: "https://mock.supabase.co/storage/v1/object/public/company-logos/megaflood.png",
           },
+          ...Array.from({ length: 85 }, (_, k) => ({
+            id: `comp-diverse-${k + 6}`,
+            name: `DiverseCo_${k + 6}`,
+            logo_url: `https://mock.supabase.co/storage/v1/object/public/company-logos/diverse${k + 6}.png`,
+          })),
           {
             id: "comp-diverse-1",
             name: "DiverseCo_1",
@@ -133,12 +138,18 @@ async function testTickerPagingUnderDominantCompanyFlood() {
       `Expected exactly 20 items returned despite single company flood, but got ${items.length}`
     );
 
-    const assertLogoFallback = (rows: any[]) => {
+    const assertLogoFallback = (rows: any[], logoOnly = false) => {
       assert(rows.filter(r => r.company === "DiverseCo_1").every(r => r.logo_url?.endsWith("diverse1.png")), "Company logo retains priority");
       assert(rows.filter(r => r.company === "DiverseCo_2").every(r => r.logo_url?.endsWith("job-fallback.png")), "Stored job logo recovers absent company logo");
-      assert(rows.filter(r => ["DiverseCo_3", "DiverseCo_4", "DiverseCo_5"].includes(r.company)).every(r => r.logo_url === null), "Untrusted job logos remain null");
+      const untrusted = rows.filter(r => ["DiverseCo_3", "DiverseCo_4", "DiverseCo_5"].includes(r.company));
+      if (logoOnly) {
+        assert.strictEqual(untrusted.length, 0, "Logo-less companies (untrusted job logos) are excluded from the ticker");
+        assert(rows.every(r => typeof r.logo_url === "string" && r.logo_url.length > 0), "Every ticker item has a real logo");
+      } else {
+        assert(untrusted.every(r => r.logo_url === null), "Untrusted job logos remain null");
+      }
     };
-    assertLogoFallback(items);
+    assertLogoFallback(items, true);
     // Verify company capping
     const floodCount = items.filter((j: any) => j.company.toLowerCase() === "megafloodinc").length;
     assert.strictEqual(
