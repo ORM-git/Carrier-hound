@@ -100,8 +100,8 @@ async function main() {
   // 5. Timezone treatment of source dates (normalizeDate is the shared adapter parser).
   check('offset-qualified date converts to UTC', normalizeDate('2026-11-20T10:00:00+05:30') === '2026-11-20T04:30:00.000Z');
   check('date-only string is UTC midnight (ECMAScript rule)', normalizeDate('2026-11-20') === '2026-11-20T00:00:00.000Z');
-  // ASSUMPTION, not a guarantee: an offset-less date-time is read in the RUNNER's local zone (ECMAScript),
-  // so it is UTC only because CI runners run with TZ=UTC. The same input shifts under another TZ.
+  // naive = UTC regardless of runner TZ (row 38 fix: normalizeDate assumes UTC for offset-less
+  // date-times, so the result no longer depends on the machine's local zone).
   const prevTz = process.env.TZ;
   process.env.TZ = 'UTC';
   const naiveUtc = normalizeDate('2026-11-20T10:00:00');
@@ -109,7 +109,7 @@ async function main() {
   const naiveIst = normalizeDate('2026-11-20T10:00:00');
   if (prevTz === undefined) delete process.env.TZ; else process.env.TZ = prevTz;
   check('naive date-time under TZ=UTC is read as UTC', naiveUtc === '2026-11-20T10:00:00.000Z', naiveUtc);
-  check('naive date-time is runner-TZ dependent (TZ=Asia/Kolkata shifts it -5:30)', naiveIst === '2026-11-20T04:30:00.000Z', naiveIst);
+  check('naive date-time is read as UTC regardless of runner TZ (TZ=Asia/Kolkata)', naiveIst === '2026-11-20T10:00:00.000Z', naiveIst);
 
   // 6. Regression for #761 parity: unknown source posting dates stay unknown, never the current run time.
   check('numeric epoch zero remains a real date', normalizeDate(0) === '1970-01-01T00:00:00.000Z');
