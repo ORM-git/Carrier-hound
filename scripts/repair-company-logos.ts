@@ -29,7 +29,7 @@ import { fetchWithTimeout, resolveCompanyLogo, type JobUrlInfo, type ResolvedLog
 import { candidateRejection, KNOWN_VENDOR_DEFAULT_SHA256, repairCompanyLogo, sha256Hex, verifyHostedLogo, type ClaimedCompany, type LogoRepairDeps, type RepairOutcome } from "../src/lib/companies/logoRepair";
 
 export type Trigger = "ingest-ts" | "ingest-python" | "sweep" | "backfill";
-export interface RepairArgs { write: boolean; limit: number; concurrency: number; verify: number; leaseSeconds: number; trigger: Trigger; manifest: string | null; outDir: string }
+export interface RepairArgs { write: boolean; limit: number; concurrency: number; verify: number; leaseSeconds: number; trigger: Trigger; manifest: string | null; ids: string[] | null; outDir: string }
 
 export function parseArgs(argv: string[]): RepairArgs {
   const get = (flag: string) => {
@@ -49,16 +49,26 @@ export function parseArgs(argv: string[]): RepairArgs {
     if (n < min || n > max) throw new Error(`${flag} must be ${min}..${max} (got ${n})`);
     return n;
   };
-  const known = new Set(["--write", "--limit", "--concurrency", "--verify", "--lease-seconds", "--trigger", "--manifest", "--out"]);
+  const known = new Set(["--write", "--limit", "--concurrency", "--verify", "--lease-seconds", "--trigger", "--manifest", "--ids", "--out"]);
   for (const a of argv) if (a.startsWith("--") && !known.has(a)) throw new Error(`unknown flag ${a}`);
   const trigger = (get("--trigger") ?? "sweep") as Trigger;
   if (!["ingest-ts", "ingest-python", "sweep", "backfill"].includes(trigger)) throw new Error(`--trigger must be ingest-ts|ingest-python|sweep|backfill`);
   const write = argv.includes("--write");
   const manifest = get("--manifest") ?? null;
   if (trigger === "backfill" && write && !manifest) throw new Error("--trigger backfill --write requires --manifest <reviewed manifest>");
-  const verify = int("--verify", get("--verify"), 0, 100, manifest ? 0 : 25);
+  // --ids: dry-run preview of exactly these companies (a way to look at companies that have a real source).
+  // It never writes: a write still needs the manifest the dry-run produced and its own review.
+  const idsRaw = get("--ids");
+  let ids: string[] | null = null;
+  if (idsRaw !== undefined) {
+    if (write) throw new Error("--ids is dry-run only; a write needs a reviewed --manifest");
+    if (manifest) throw new Error("--ids and --manifest cannot be combined");
+    ids = Array.from(new Set(idsRaw.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)));
+    if (!ids.length || ids.length > 20 || ids.some((x) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x))) throw new Error("--ids needs 1..20 comma-separated company UUIDs");
+  }
+  const verify = int("--verify", get("--verify"), 0, 100, manifest || ids ? 0 : 25);
   // The verification pass is unscoped: it would touch companies outside the reviewed manifest.
-  if (manifest && verify !== 0) throw new Error("--manifest runs must use --verify 0 (verification would touch companies outside the manifest)");
+  if ((manifest || ids) && verify !== 0) throw new Error("--manifest and --ids runs must use --verify 0 (verification would touch companies outside the list)");
   return {
     write,
     limit: int("--limit", get("--limit"), 1, 200),
@@ -67,6 +77,7 @@ export function parseArgs(argv: string[]): RepairArgs {
     leaseSeconds: int("--lease-seconds", get("--lease-seconds"), 60, 3600, 900),
     trigger,
     manifest,
+    ids,
     outDir: get("--out") ?? "reports/logo-repair",
   };
 }
@@ -297,6 +308,7 @@ async function main() {
     const { data } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url").order("id").limit(5000);
     let rows = ((data || []) as any[]).filter((r) => !isBlocked(r.id)); // same rule as claim_company_logo_batch
     if (manifest) rows = rows.filter((r) => manifest!.some((m) => m.id === r.id));
+    else if (args.ids) rows = rows.filter((r) => args.ids!.includes(String(r.id).toLowerCase()));
     else rows = rows.filter((r) => !eligibleLogoUrl(r.logo_url, supabaseUrl) && (!live || live.has(r.id)));
     if (live) rows.sort((a, b) => (live.get(b.id) || 0) - (live.get(a.id) || 0));
     claimed = rows.slice(0, args.limit).map((r) => ({ ...r, logo_attempts: 0, claim_token: "dry-run" }));
