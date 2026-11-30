@@ -3,6 +3,7 @@
  */
 
 import { withJitter } from "../../src/lib/reliability/jitter";
+import { captureRawBody, rawCaptureActive } from "./rawSnapshotCapture";
 
 const USER_AGENT = 'CareerMonkeBot/1.0';
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -269,7 +270,16 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
  */
 export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptions): Promise<T> {
   const res = await politeFetch(url, options);
-  return (await res.json()) as T;
+  if (!rawCaptureActive()) return (await res.json()) as T; // snapshots off: unchanged path
+  const body = await readCapturedBody(res, url);
+  return JSON.parse(new TextDecoder().decode(body)) as T;
+}
+
+/** Row 25: keeps the exact response bytes for a raw snapshot (body, response URL and Content-Type only). */
+async function readCapturedBody(res: Response, url: string): Promise<Uint8Array> {
+  const body = new Uint8Array(await res.arrayBuffer());
+  captureRawBody(res.url || url, res.headers.get("content-type"), body);
+  return body;
 }
 
 /**
@@ -277,5 +287,6 @@ export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptio
  */
 export async function politeFetchText(url: string, options?: PoliteFetchOptions): Promise<string> {
   const res = await politeFetch(url, options);
-  return await res.text();
+  if (!rawCaptureActive()) return await res.text(); // snapshots off: unchanged path
+  return new TextDecoder().decode(await readCapturedBody(res, url));
 }
