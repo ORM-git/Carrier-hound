@@ -161,6 +161,32 @@ describe("extractEducationLanguageRequirements (offline, unwired)", () => {
       expect([both.ambiguous.filter((a) => a.reason === "language_as_modifier"), three.ambiguous]).toEqual([[], []]);
     });
 
+    it("distributes a hyphenated language compound over the whole chain", () => {
+      const bullet = "Experience with English and German-speaking clients required";
+      const r = extract(`Requirements\n- ${bullet}`);
+      expect(r.languages).toEqual([]);
+      expect(r.ambiguous).toEqual([{ domain: "language", reason: "language_as_modifier", mentions: ["English", "German"], sourceText: bullet, provenance: "requirements_section" }]);
+    });
+
+    it("keeps a lone '-speaking' compound out entirely, and leaves the 'German or English required' miss unchanged", () => {
+      notStated(extract("Requirements\n- Experience with Spanish-speaking clients"));
+      // Documented conservative miss: no proficiency or language word, so the bullet is not a language candidate.
+      notStated(extract("Requirements\n- German or English required"));
+    });
+
+    it("negative control: stating English, or dropping German, in the distributed compound case fails", () => {
+      const bullet = "Experience with English and German-speaking clients required";
+      const check = (r: EducationLanguageRequirements) => {
+        expect(r.languages).toEqual([]);
+        expect(r.ambiguous.flatMap((a) => a.mentions ?? [])).toEqual(["English", "German"]);
+      };
+      const real = extract(`Requirements\n- ${bullet}`);
+      check(real);
+      const evidence = { sourceText: bullet, provenance: "requirements_section" as const };
+      expect(() => check({ ...real, languages: [{ language: "English", proficiency: null, bucket: "required", evidence }] })).toThrow();
+      expect(() => check({ ...real, ambiguous: [{ domain: "language", reason: "language_as_modifier", mentions: ["English"], ...evidence }] })).toThrow();
+    });
+
     it("negative control: an output reporting a chained tax law / GAAP / labour law / communication phrase as a language fails", () => {
       const noLanguage = (r: EducationLanguageRequirements) => expect(r.languages).toEqual([]);
       for (const bullet of ["Basic understanding of English and German tax law required", "Working knowledge of English and German GAAP required", "German and French labour law communication required"]) {

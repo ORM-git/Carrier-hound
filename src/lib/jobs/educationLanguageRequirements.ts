@@ -18,7 +18,8 @@
  * - Language names joined by ","/"/"/"and"/"or"/a space form a chain, read from what follows its last member. It
  *   counts as languages only at the end of a clause, or before "speaker", "skills", a CEFR level, "and"/"or" or a
  *   cue. Before any other word the whole chain is a subject modifier ("German tax law", "English and German GAAP"):
- *   no member is a language, and they are kept in `ambiguous` as `language_as_modifier` (with `mentions`).
+ *   no member is a language, and they are kept in `ambiguous` as `language_as_modifier` (with `mentions`). A
+ *   hyphenated compound after a chain ("English and German-speaking") counts the same; a lone one is ignored.
  * - Negations ("no degree required") and candidate bullets with nothing recognisable go to `ambiguous` with
  *   their source text. Requirements that disagree are all kept and listed in `conflicts`, never merged.
  * - Empty lists with status "not_stated" mean the post does not say. They never mean "no requirement".
@@ -91,7 +92,7 @@ const EQUIVALENT = /\bor (?:an? )?equivalent\b/i;
 const LANGUAGE_NAMES = ["English", "Spanish", "French", "German", "Portuguese", "Italian", "Dutch", "Mandarin", "Chinese", "Cantonese", "Japanese", "Korean", "Hindi", "Arabic", "Russian", "Polish", "Turkish", "Swedish", "Norwegian", "Danish", "Finnish", "Hebrew", "Greek", "Vietnamese", "Thai", "Indonesian", "Malay", "Tagalog", "Bengali", "Urdu", "Tamil", "Telugu", "Marathi", "Gujarati", "Punjabi", "Kannada", "Malayalam", "Czech", "Hungarian", "Romanian", "Ukrainian", "Farsi", "Persian", "Swahili"];
 const LANGUAGE = new RegExp(`\\b(${LANGUAGE_NAMES.join("|")})\\b(?!-)`, "g"); // case-sensitive; "Spanish-speaking" is not a language requirement
 // Names joined by ",", "/", "and", "or" or a space ("English German or French") form one chain.
-const LANGUAGE_CHAIN = new RegExp(`\\b(?:${LANGUAGE_NAMES.join("|")})(?:(?:\\s*[,/]\\s*|\\s+)(?:(?:and|or)\\s+)?(?:${LANGUAGE_NAMES.join("|")}))*\\b(?!-)`, "g");
+const LANGUAGE_CHAIN = new RegExp(`\\b(?:${LANGUAGE_NAMES.join("|")})(?:(?:\\s*[,/]\\s*|\\s+)(?:(?:and|or)\\s+)?(?:${LANGUAGE_NAMES.join("|")}))*\\b`, "g");
 // What may follow a chain used as languages; any other word makes the whole chain a modifier ("English and German GAAP").
 const USED_AS_LANGUAGE = /^(?:\s*(?:[,.;:()/!]|$)|\s+(?:and|or|is|are|required|preferred|mandatory|essential|desired|a plus|nice|speaker|speakers|language|languages|skills|proficiency|fluency|communication|level|[ABC][12])\b)/;
 const PROFICIENCY = /\b(?:native(?:[- ]level)?|bilingual|fluent|fluency|proficient|proficiency|conversational|basic|intermediate|advanced|business[- ]level|professional working|working knowledge|[ABC][12])\b/gi;
@@ -148,8 +149,12 @@ export function extractEducationLanguageRequirements(description?: string | null
       // Every member of a chain takes the reading of what follows its last member.
       const used = new Set<string>(), modifiers = new Set<string>();
       for (const chain of all(LANGUAGE_CHAIN, sourceText)) {
-        const target = USED_AS_LANGUAGE.test(sourceText.slice(chain.index! + chain[0].length)) ? used : modifiers;
-        for (const member of all(LANGUAGE, chain[0])) target.add(member[1]);
+        const members = all(LANGUAGE, chain[0]).map((m) => m[1]);
+        const rest = sourceText.slice(chain.index! + chain[0].length);
+        // A lone "Spanish-speaking" stays ignored; "English and German-speaking" distributes the compound to every member.
+        if (rest.startsWith("-") && members.length === 1) continue;
+        const target = USED_AS_LANGUAGE.test(rest) ? used : modifiers;
+        for (const member of members) target.add(member);
       }
       const mentioned = used.size + modifiers.size > 0;
       const languages = Array.from(used);
