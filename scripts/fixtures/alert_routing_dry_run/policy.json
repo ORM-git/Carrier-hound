@@ -1,0 +1,51 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "alert-routing-policy-v1",
+  "severity_map": {
+    "critical": "page",
+    "warning": "ticket",
+    "info": "digest"
+  },
+  "severity_order": [
+    "digest",
+    "ticket",
+    "page"
+  ],
+  "targets": {
+    "digest": "weekly_report",
+    "ticket": "ops_channel",
+    "page": "owner_pager"
+  },
+  "cooldown_minutes": {
+    "digest": 1440,
+    "ticket": 240,
+    "page": 60
+  },
+  "escalation": {
+    "enabled": true,
+    "rules": [
+      {
+        "from": "ticket",
+        "to": "page",
+        "after_notifications": 2,
+        "target": "owner_email"
+      }
+    ]
+  },
+  "grouping": {
+    "enabled": true,
+    "by": [
+      "wave_id",
+      "shard_id",
+      "kind"
+    ]
+  },
+  "fingerprint_fields": [
+    "board_key",
+    "kind",
+    "reason"
+  ],
+  "missing_state": "all_new",
+  "notify_on_ongoing": true,
+  "notify_on_resolve": true
+}
