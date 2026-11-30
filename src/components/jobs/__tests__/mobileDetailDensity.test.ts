@@ -17,7 +17,7 @@ describe("mobile detail density", () => {
     expect(detail).toContain("!canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel)");
     // salary row always listed, "Not disclosed" when empty
     // defensive: a salary value only renders for unlocked viewers (server already strips it for locked ones)
-    expect(facts).toContain("isUnlocked ? job.salary");
+    expect(facts).toContain("canSeeSalary ? job.salary");
     expect(detail).toContain('data-testid="mobile-job-salary"');
   });
 
