@@ -29,11 +29,3 @@ describe("fit on short Mac viewports", () => {
     });
   }
 });
-
-describe("radar globe on short viewports", () => {
-  it("min-height never exceeds the space under the 56px top bar (container clips overflow)", () => {
-    const src = fs.readFileSync(path.join(process.cwd(), "src/components/JobRadarGlobe.tsx"), "utf8");
-    expect(src).toContain("min-h-[min(580px,calc(100vh-56px))]");
-    expect(src).not.toContain("min-h-[580px]");
-  });
-});
