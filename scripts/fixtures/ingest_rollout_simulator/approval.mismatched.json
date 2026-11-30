@@ -1,0 +1,13 @@
+{
+  "contract_version": "ingest-rollout-approval-v1",
+  "scope": "live_canary_rollout",
+  "rollout_fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "approved_by": "owner (fixture)",
+  "approved_at": "2026-12-01T00:00:00Z",
+  "expires_at": "2026-12-31T00:00:00Z",
+  "approval_ref": "fixture-only",
+  "jobs_seen": 47,
+  "registry_plan": "DRY_RUN_ONLY.plan.json",
+  "preflight_doc": "docs/proposed/scraper_activation_preflight.md",
+  "fixture_passed": true
+}

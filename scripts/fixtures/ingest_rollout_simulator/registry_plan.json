@@ -1,0 +1,264 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "registry-dry-run-v1",
+  "plan_fingerprint": "5016ee2afad0fa54c71fa8cf4dbb57afb85ea238cb68911db0e4f5875b99156c",
+  "applyable": false,
+  "approval": {
+    "state": "blocked",
+    "problems": [
+      "approval_manifest_missing"
+    ]
+  },
+  "waves": [
+    {
+      "wave_id": "rdw-001-fixture0001",
+      "cap": 200,
+      "count": 10,
+      "keys": [
+        "greenhouse:acmerobotics",
+        "greenhouse:boltlabs",
+        "greenhouse:cobalt",
+        "greenhouse:delta",
+        "ashby:echo",
+        "ashby:foxtrot",
+        "ashby:golf",
+        "ashby:moebel",
+        "lever:hotel",
+        "lever:india"
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "greenhouse:acmerobotics",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "greenhouse",
+        "token": "acmerobotics",
+        "board_url": "https://example/acmerobotics",
+        "company_name": "acme robotics",
+        "domain": "acmerobotics.example",
+        "source_row": 2,
+        "evidence_hash": "0764699b4ab345f8dd834650042e268ab8ff580d5a1b5efcd3415eda2adfadd3"
+      },
+      "provenance": {
+        "company_name": "Acme Robotics",
+        "source_row": 2
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "greenhouse:boltlabs",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "greenhouse",
+        "token": "boltlabs",
+        "board_url": "https://example/boltlabs",
+        "company_name": "bolt labs",
+        "domain": "boltlabs.example",
+        "source_row": 3,
+        "evidence_hash": "26d8d953e698bf7224c26583b3c2db1bea8f080842632995e571f9b9f2d37ca1"
+      },
+      "provenance": {
+        "company_name": "Bolt Labs",
+        "source_row": 3
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "greenhouse:cobalt",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "greenhouse",
+        "token": "cobalt",
+        "board_url": "https://example/cobalt",
+        "company_name": "cobalt",
+        "domain": "cobalt.example",
+        "source_row": 4,
+        "evidence_hash": "e5a4c9cc0921c2a5be710ddbae8373f1a44c68251fc3d1cff61b5eae889476d1"
+      },
+      "provenance": {
+        "company_name": "Cobalt",
+        "source_row": 4
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "greenhouse:delta",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "greenhouse",
+        "token": "delta",
+        "board_url": "https://example/delta",
+        "company_name": "delta",
+        "domain": "delta.example",
+        "source_row": 5,
+        "evidence_hash": "ca9dbfc3bb5302000540dda894e7bdc0501445712668a74139ffeca6ff8169d8"
+      },
+      "provenance": {
+        "company_name": "Delta",
+        "source_row": 5
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "ashby:echo",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "ashby",
+        "token": "echo",
+        "board_url": "https://example/echo",
+        "company_name": "echo",
+        "domain": "echo.example",
+        "source_row": 6,
+        "evidence_hash": "70dff73ccfefff6fc225fedf5e32cac1fae8fdb197aec0f65a4033d707a9da13"
+      },
+      "provenance": {
+        "company_name": "Echo",
+        "source_row": 6
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "ashby:foxtrot",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "ashby",
+        "token": "foxtrot",
+        "board_url": "https://example/foxtrot",
+        "company_name": "foxtrot",
+        "domain": "foxtrot.example",
+        "source_row": 7,
+        "evidence_hash": "a8986721960886f5703576813e0356555466fdeb977e8f52e50726e6788dc471"
+      },
+      "provenance": {
+        "company_name": "Foxtrot",
+        "source_row": 7
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "ashby:golf",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "ashby",
+        "token": "golf",
+        "board_url": "https://example/golf",
+        "company_name": "golf",
+        "domain": "golf.example",
+        "source_row": 8,
+        "evidence_hash": "cc0877f227e0051a5541efe0cc742a09b9ab2508ac6bb1a75c07aa2c9aeaad46"
+      },
+      "provenance": {
+        "company_name": "Golf",
+        "source_row": 8
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "ashby:moebel",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "ashby",
+        "token": "moebel",
+        "board_url": "https://example/moebel",
+        "company_name": "grösse möbel gmbh",
+        "domain": "moebel.example",
+        "source_row": 9,
+        "evidence_hash": "ffad567bc9e6431c228bc1c6b2ace0c0b1e5c0c5a38721ad787fe204ecdf5e0c"
+      },
+      "provenance": {
+        "company_name": "Größe Möbel GmbH",
+        "source_row": 9
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "lever:hotel",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "lever",
+        "token": "hotel",
+        "board_url": "https://example/hotel",
+        "company_name": "hotel",
+        "domain": "hotel.example",
+        "source_row": 10,
+        "evidence_hash": "dfad75352e782dc1f45a4130a228c43df4ed9bcccf8af3801fd9bc0395f7d8d9"
+      },
+      "provenance": {
+        "company_name": "Hotel",
+        "source_row": 10
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "lever:india",
+      "action": "add",
+      "reasons": [],
+      "normalized": {
+        "provider": "lever",
+        "token": "india",
+        "board_url": "https://example/india",
+        "company_name": "india",
+        "domain": "india.example",
+        "source_row": 11,
+        "evidence_hash": "2d0fb0a00082bcdc299142aa24fbfbf7cf82ae49990ce8ef040964f9d86ee1f6"
+      },
+      "provenance": {
+        "company_name": "India",
+        "source_row": 11
+      },
+      "evidence": []
+    },
+    {
+      "kind": "verified_board_proposal",
+      "wave": 1,
+      "key": "greenhouse:existingco",
+      "action": "skip",
+      "reasons": [],
+      "normalized": {
+        "provider": "greenhouse",
+        "token": "existingco",
+        "board_url": "https://example/existingco",
+        "company_name": "existing co",
+        "domain": "existingco.example",
+        "source_row": 12,
+        "evidence_hash": "67e226b356ff945922d081fbdfc680515705604190a9897c296f9af396aac90a"
+      },
+      "provenance": {
+        "company_name": "Existing Co",
+        "source_row": 12
+      },
+      "evidence": []
+    }
+  ]
+}
