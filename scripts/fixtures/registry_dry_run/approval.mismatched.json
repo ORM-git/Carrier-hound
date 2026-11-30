@@ -1,0 +1,15 @@
+{
+  "contract_version": "registry-dry-run-approval-v1",
+  "scope": "registry_write",
+  "plan_fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "approved_by": "owner (fixture)",
+  "approved_at": "2026-11-30T00:00:00Z",
+  "expires_at": "2026-12-31T00:00:00Z",
+  "approval_ref": "fixture-only",
+  "fixture_count": 16000,
+  "coverage_matrix_counts": {
+    "verified_supported_new": 900
+  },
+  "preflight_doc": "docs/proposed/scraper_activation_preflight.md",
+  "offline_tests_passed": true
+}
