@@ -68,7 +68,8 @@ function sanitizeSearchQuery(input: string): string {
  * Safe server search endpoint for jobs corpus.
  * Searches title, company, location, category, and description across live active jobs.
  * Enforces server-level Pro gating:
- * - Guests and Free users receive preview-safe data (masked company, masked applyUrl, masked salary).
+ * - Guests receive preview-safe data (masked company, masked applyUrl, masked salary).
+ * - Signed-in Free users additionally see salary (owner, 24 Nov); company/applyUrl/description/skills stay Pro-only.
  * - Pro subscribers receive full unlocked job attributes.
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
@@ -322,9 +323,9 @@ async function getHandler(req: Request) {
         directSource: Boolean(jobRow.verified),
         applyUrl: isInactive || !isPro ? "" : (jobRow.apply_url || ""),
         applyDestination: classifyApplyDestination(isInactive || !isPro ? "" : (jobRow.apply_url || "")),
-        salary: isInactive || !isPro ? "" : (displaySalary || originalSalary || ""),
-        salary_display: isInactive || !isPro ? null : displaySalary,
-        salary_original: isInactive || !isPro ? null : originalSalary,
+        salary: isInactive || (!isPro && !userId) ? "" : (displaySalary || originalSalary || ""),
+        salary_display: isInactive || (!isPro && !userId) ? null : displaySalary,
+        salary_original: isInactive || (!isPro && !userId) ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
@@ -930,9 +931,9 @@ async function getHandler(req: Request) {
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatDate(row.posted_at || row.created_at),
-        salary: "",
-        salary_display: null,
-        salary_original: null,
+        salary: userId ? (displaySalary || originalSalary || "") : "",
+        salary_display: userId ? displaySalary : null,
+        salary_original: userId ? originalSalary : null,
         category: row.category || "engineering",
         role_category: resolvedRoleCategory,
         company_category: null,
