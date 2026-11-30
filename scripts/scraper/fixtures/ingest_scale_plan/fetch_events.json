@@ -1,0 +1,8 @@
+[
+  {"board_key": "greenhouse:acmerobotics", "source": "greenhouse:acmerobotics", "fetch_started_at": "2026-11-30T11:00:00+00:00",
+   "page_status": 200, "complete_board": true, "rows_seen": 14, "rows_valid": 14, "schema_mapping_version": "greenhouse-map-v3"},
+  {"board_key": "ashby:societedemo", "source": "ashby:societedemo", "fetch_started_at": "2026-11-30T11:01:00+00:00",
+   "page_status": 200, "complete_board": false, "rows_seen": 1, "rows_valid": 1, "schema_mapping_version": "ashby-map-v2"},
+  {"board_key": "greenhouse:thoughtworks", "source": "greenhouse:thoughtworks", "fetch_started_at": "2026-11-30T11:02:00+00:00",
+   "page_status": 404}
+]
