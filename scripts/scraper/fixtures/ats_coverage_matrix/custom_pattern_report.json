@@ -1,0 +1,28 @@
+{
+  "contract_version": "verified-board-pipeline-v1",
+  "groups": [
+    {
+      "pattern": "<domain>/careers",
+      "count": 2,
+      "source_rows": [
+        4,
+        8
+      ]
+    },
+    {
+      "pattern": "ats:workable",
+      "count": 2,
+      "source_rows": [
+        6,
+        7
+      ]
+    },
+    {
+      "pattern": "<domain>/karriere",
+      "count": 1,
+      "source_rows": [
+        5
+      ]
+    }
+  ]
+}
