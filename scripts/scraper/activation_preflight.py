@@ -27,7 +27,8 @@ SOURCES = {name: re.compile(name, re.I) for name in ("linkedin", "indeed", "jobs
 SCAN_SCOPE = ("scripts/scraper", "scripts/adapters", "scripts/utils", "scripts/config", "scripts/ingest.ts", "scripts/cleanup.ts",
               "scripts/board-ingest.ts", "scripts/board-discovery.ts", "scripts/discovery.ts", "scripts/ats-dry-plan.ts",
               "src/lib/ingestion", "src/lib/jobs/sourcePolicy.ts", ".github/workflows", "SOURCES.md")
-SELF = ("scripts/scraper/activation_preflight.py",)  # this checker names every identifier by design
+SELF = ("scripts/scraper/activation_preflight.py",  # this checker and its reviewed deny-list name every identifier by design
+        "scripts/scraper/preflight_deny_lists.reviewed.json")
 SUFFIXES = {".py", ".ts", ".js", ".mjs", ".yml", ".yaml", ".txt", ".json", ".md", ".toml"}
 
 # One state per hit, strongest first. Absent is a per-source result only.
@@ -60,6 +61,104 @@ GATES: list[dict[str, Any]] = [
     {"kind": "line", "path": "scripts/scraper/enrichment.py", "marker": '"linkedin", "atlassian"', "state": "not_a_source",
      "reason": "LinkedIn as an employer name in a big-tech list"},
 ]
+
+
+# Deny-lists added by unmerged PRs (#890, #883). Their constant lines count as gated only while every entry in code
+# has a reviewed entry (reason + source ref) in REVIEWED_DENY_LISTS_PATH; otherwise they stay active_code_path.
+DENY_LISTS = (
+    {"list": "_SKIP_HOSTS", "path": "scripts/scraper/ats_discovery.py", "pr": 890},
+    {"list": "_THIRD_PARTY", "path": "scripts/scraper/seed_proposal.py", "pr": 883},
+)
+DENY_REVIEW_CONTRACT = "preflight-deny-list-review-v1"
+REVIEWED_DENY_LISTS_PATH = Path(__file__).resolve().parent / "preflight_deny_lists.reviewed.json"
+
+
+def extract_string_list(text: str, name: str) -> tuple[str, list[str] | None, int | None]:
+    """(status, entries, line) for a module-level `name = (...)` of string literals, read with ast (never imported).
+    status: found | list_absent | unparseable."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return "unparseable", None, None
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            v = node.value
+            if isinstance(v, (ast.Tuple, ast.List, ast.Set)) and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in v.elts):
+                return "found", [e.value for e in v.elts], node.lineno
+            return "unparseable", None, node.lineno
+    return "list_absent", None, None
+
+
+def _reviewed_entries(reviewed: Any, name: str) -> tuple[dict[str, dict], str | None]:
+    """{entry: record} for entries with a non-empty reason and source_ref, plus a problem string if the file is bad."""
+    if not isinstance(reviewed, dict) or reviewed.get("contract_version") != DENY_REVIEW_CONTRACT:
+        return {}, f"reviewed deny-list file must be {DENY_REVIEW_CONTRACT}"
+    lst = (reviewed.get("lists") or {}).get(name)
+    if not isinstance(lst, dict) or not isinstance(lst.get("entries"), list):
+        return {}, f"reviewed deny-list file has no entries for {name}"
+    out = {}
+    for e in lst["entries"]:
+        if isinstance(e, dict) and isinstance(e.get("entry"), str) and all(
+                isinstance(e.get(f), str) and e[f].strip() for f in ("reason", "source_ref")):
+            out[e["entry"]] = e
+    return out, None
+
+
+def review_deny_lists(root: Path = REPO, reviewed: Any = None) -> dict:
+    """Gate every DENY_LISTS entry against the reviewed file. Fails closed on any code entry without a review;
+    reviewed entries no longer in code are reported stale (warning) and never pass or fail anything else."""
+    if reviewed is None:
+        try:
+            reviewed = json.loads(REVIEWED_DENY_LISTS_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            reviewed = None
+    results = []
+    for d in DENY_LISTS:
+        res = {"list": d["list"], "path": d["path"], "pr": d["pr"], "status": None, "line": None, "code_entries": 0,
+               "reviewed_entries": 0, "ungated": [], "stale": [], "problems": []}
+        good, problem = _reviewed_entries(reviewed, d["list"])
+        res["reviewed_entries"] = len(good)
+        if problem:
+            res["problems"].append(problem)
+        p = root / d["path"]
+        if not p.is_file():
+            res["status"] = "source_absent"  # nothing in code to gate on this tree; reported, not a silent pass
+            results.append(res)
+            continue
+        status, entries, line = extract_string_list(p.read_text(encoding="utf-8"), d["list"])
+        res["line"] = line
+        if status != "found":
+            res["status"] = "failed" if status == "unparseable" else "list_absent"
+            if status == "unparseable":
+                res["problems"].append(f"{d['list']} is not a literal list of strings; cannot be reviewed")
+            res["stale"] = [{"entry": e, "list": d["list"], "path": d["path"], "source_ref": good[e]["source_ref"]} for e in sorted(good)]
+            results.append(res)
+            continue
+        res["code_entries"] = len(entries)
+        res["ungated"] = [{"entry": e, "list": d["list"], "path": d["path"], "line": line} for e in sorted(set(entries)) if e not in good]
+        res["stale"] = [{"entry": e, "list": d["list"], "path": d["path"], "source_ref": good[e]["source_ref"]}
+                        for e in sorted(set(good) - set(entries))]
+        res["status"] = "failed" if res["ungated"] or problem else "passed"
+        results.append(res)
+    failed = [r for r in results if r["status"] == "failed"]
+    return {"contract_version": DENY_REVIEW_CONTRACT, "status": "failed" if failed else "passed", "lists": results,
+            "warnings": [f"stale reviewed entry {s['entry']!r} ({s['list']}, {s['path']}) is not in code" for r in results for s in r["stale"]]
+            + [f"{r['list']} ({r['path']}): {r['status']}" for r in results if r["status"] in ("source_absent", "list_absent")]}
+
+
+def deny_list_gates(review: dict) -> list[dict]:
+    """A block gate per deny-list: 'disabled' when its review passed, otherwise an explicit active_code_path gate."""
+    gates = []
+    for r in review["lists"]:
+        if r["status"] == "passed":
+            gates.append({"kind": "block", "path": r["path"], "marker": r["list"],
+                          "reason": f"reviewed deny-list {r['list']} (#{r['pr']}): every entry has a reviewed reason"})
+        elif r["status"] == "failed":
+            names = ", ".join(u["entry"] for u in r["ungated"]) or "; ".join(r["problems"])
+            gates.append({"kind": "block", "path": r["path"], "marker": r["list"], "state": "active_code_path",
+                          "reason": f"deny-list review failed for {r['list']} ({r['path']}): ungated {names}"})
+    return gates
 
 
 def _is_test_path(rel: str) -> bool:
@@ -145,7 +244,11 @@ def _state(rel, suffix, n, col, line, doc_lines, py_comments, gates, blocks, run
     return "active_code_path", "code reference with no verified gate: needs review"
 
 
-def scan(root: Path = REPO, scope: tuple[str, ...] = SCAN_SCOPE, gates: list[dict] | None = None) -> dict:
+def scan(root: Path = REPO, scope: tuple[str, ...] = SCAN_SCOPE, gates: list[dict] | None = None,
+         reviewed: Any = None) -> dict:
+    review = review_deny_lists(root, reviewed)
+    if gates is None:
+        gates = GATES + deny_list_gates(review)
     files, missing = [], []
     for entry in scope:
         p = root / entry
@@ -170,8 +273,10 @@ def scan(root: Path = REPO, scope: tuple[str, ...] = SCAN_SCOPE, gates: list[dic
         counts = {s: sum(h["state"] == s for h in mine) for s in STATES}
         summary[source] = {"overall": next((s for s in STATES if counts[s]), ABSENT), "counts": counts,
                            "files": sorted({h["path"] for h in mine})}
+    active = sum(v["counts"]["active_code_path"] for v in summary.values())
     return {"contract_version": CONTRACT_VERSION, "kind": "row51_source_policy_execution_audit", "scope": list(scope),
             "scope_missing": missing, "files_scanned": len(files), "summary": summary, "hits": hits,
+            "deny_list_review": review, "audit_passed": active == 0 and review["status"] == "passed",
             "legal_conclusion": None, "requests_made": 0}
 
 
@@ -268,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         report = {k: v for k, v in report.items() if k != "hits"}
     json.dump(report, sys.stdout, indent=2)
     sys.stdout.write("\n")
-    return 0
+    return 0 if report["audit_passed"] else 1  # fail closed: an ungated mention or deny-list entry is exit 1
 
 
 if __name__ == "__main__":
