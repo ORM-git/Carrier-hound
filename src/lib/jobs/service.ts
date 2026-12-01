@@ -153,9 +153,17 @@ export interface GetJobsOptions {
   currency?: string;
 }
 
+/** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+  if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
+  return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
+}
+
 export interface GetJobsResult {
   jobs: LiveJob[];
   totalCount: number;
+  /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
+  totalCountScope?: "matched" | "unfiltered_estimate";
   nextCursor?: string | null;
   hasNextPage?: boolean;
   isDegraded?: boolean;
@@ -638,7 +646,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const json = await res.json();
         return {
           jobs: (json.jobs || []).map(normalizeLeanWireRow),
-          totalCount: json.totalCount ?? (json.jobs?.length || 0),
+          ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
           isDegraded: Boolean(json.degraded),
