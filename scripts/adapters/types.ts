@@ -1,110 +1,20 @@
-export type SourceType =
-  | 'greenhouse'
-  | 'lever'
-  | 'ashby'
-  | 'smartrecruiters'
-  | 'recruitee'
-  | 'workable'
-  | 'breezy'
-  | 'teamtailor'
-  | 'personio'
-  | 'bamboohr'
-  | 'join'
-  | 'rippling'
-  | 'adzuna'
-  | 'remotive'
-  | 'arbeitnow'
-  | 'remoteok'
-  | 'weworkremotely'
-  | 'custom_rss';
+import { NormalizedJob, SourceConfig } from '../types';
 
-export interface SourceConfig {
-  id: string;
-  name: string;
-  type: SourceType;
-  /** Company slug (for ATS endpoints) or custom URL (for RSS/APIs) */
-  target: string;
-  enabled: boolean;
-  rateLimitMs?: number;
-  /** Optional override for category / tags */
-  category?: string;
+/**
+ * Row 78: what an adapter can honestly say about how complete its last fetch was. An adapter fills
+ * this ONLY from evidence the provider itself returned (page results, a reported total). Absent report
+ * means "unknown", which the evidence layer treats as incomplete.
+ */
+export interface AdapterFetchReport {
+  pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number }[];
+  /** Total the provider reported for the whole board, or null when it reports none. */
+  reportedTotal: number | null;
+}
+export interface FetchContext {
+  report?: AdapterFetchReport;
 }
 
-export interface NormalizedJob {
-  source: string;
-  source_job_id: string;
-  title: string;
-  company: string;
-  company_slug?: string;
-  company_id?: string | null;
-  location: string;
-  country_code?: string | null;
-  remote: boolean;
-  remote_scope?: 'remote' | 'hybrid' | 'onsite' | 'any';
-  remote_eligibility?: 'worldwide' | 'country_restricted' | 'unknown';
-  job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other';
-  seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown';
-  description?: string | null;
-  skills?: string[];
-  apply_url: string;
-  source_url?: string | null;
-  source_type?: 'ats' | 'api' | 'feed' | 'direct';
-  salary_text?: string | null;
-  salary_min?: number | null;
-  salary_max?: number | null;
-  salary_period?: 'yearly' | 'monthly' | 'hourly';
-  /** True only when the source stated the period (native interval field or explicit wording); see ingestNormalization. */
-  salary_period_stated?: boolean;
-  currency?: string;
-  category?: string;
-  role_category?: 'SDE' | 'AI_ML' | 'CLOUD' | 'DATA' | 'OTHER';
-  company_category?: 'MNC_BIGTECH' | 'HIGH_PRODUCT_YC' | 'OTHER_STARTUPS' | 'INDIAN_IT_AND_OTHER';
-  top_keywords?: string[];
-  dedupe_hash?: string;
-  is_remote?: boolean;
-  source_priority?: 1 | 2;
-  country?: string;
-  posted_at?: string | null; // Source-supplied ISO string; null when missing/invalid
-  expires_at?: string | null; // ISO string
-  discovered_at?: string; // ISO string
-  last_seen_at?: string; // ISO string
-  is_active?: boolean;
-  verified?: boolean;
-  verified_at?: string | null;
-}
-
-export interface SourceStats {
-  sourceId: string;
-  sourceName: string;
-  type: SourceType;
-  fetched: number;
-  normalized: number;
-  inserted: number;
-  updated: number;
-  skipped: number;
-  failed: number;
-  warnings?: number;
-  duplicateSkipped?: number;
-  error?: string;
-}
-
-export interface IngestionRunSummary {
-  startedAt: string;
-  completedAt: string;
-  durationSeconds: number;
-  dryRun: boolean;
-  totalFetched: number;
-  totalInserted: number;
-  totalUpdated: number;
-  totalSkipped: number;
-  totalFailed: number;
-  totalWarnings?: number;
-  totalDuplicateSkipped?: number;
-  sources: SourceStats[];
-  cleanup: {
-    markedExpired: number;
-    permanentlyDeleted: number;
-  };
-  /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
-  logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };
+export interface SourceAdapter {
+  readonly type: string;
+  fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]>;
 }
