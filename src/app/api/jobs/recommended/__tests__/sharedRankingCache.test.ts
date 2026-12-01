@@ -1,0 +1,198 @@
+// Row 73 shared ranked-list cache wired into /api/jobs/recommended behind SHARED_RANKING_CACHE_ENABLED (default off).
+// Mocked Supabase and an in-memory Redis adapter only; never a network, credential or real cache.
+// The flag-off golden (fixtures/recommended-flag-off.golden.json) was produced by running the "golden" test below
+// against unmodified origin/main with GOLDEN_WRITE=<path>; the branch must reproduce it byte for byte.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const preds: Array<(r: any) => boolean> = [];
+    const orders: Array<{ col: string; asc: boolean }> = [];
+    let range: [number, number] | null = null;
+    let kind = "pool";
+    const run = () => {
+      if (table.startsWith("jobs")) state.jobQueries.push(kind);
+      let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
+      data.sort((a, b) => {
+        for (const o of orders) {
+          if (a[o.col] === b[o.col]) continue;
+          if (a[o.col] == null) return 1;
+          if (b[o.col] == null) return -1;
+          return (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1);
+        }
+        return 0;
+      });
+      if (range) data = data.slice(range[0], range[1] + 1);
+      return { data, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
+        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const users: Record<string, string> = { "tok-free": "u1", "tok-free-2": "u2" };
+  const client = {
+    auth: { getUser: async (t: string) => (users[t] ? { data: { user: { id: users[t], email: `${users[t]}@example.com`, user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
+    from,
+  };
+  return { createClient: () => client };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+// In-memory adapter standing in for the env-gated Upstash/no-op adapter; records every call.
+vi.mock("@/lib/cache/redis", () => ({
+  getRedis: () => ({
+    get: async (k: string) => (state.redisCalls.push(`get ${k}`), state.redis.get(k) ?? null),
+    set: async (k: string, v: string) => (state.redisCalls.push(`set ${k}`), state.redis.set(k, v), true),
+    del: async () => true, incr: async () => null, isEnabled: () => true,
+  }),
+}));
+
+const NOW = new Date("2026-12-01T09:00:00.000Z");
+const job = (id: string, title: string, country: string, daysAgo: number, o: Record<string, unknown> = {}) => ({
+  id, title, company: `Co ${id}`, company_id: `co_${id}`, category: "engineering", remote: false, remote_scope: "onsite", job_type: "full-time",
+  location: country === "IN" ? "Bengaluru, India" : "Austin, TX", country_code: country, country, salary_min: 100000, salary_max: 120000, currency: "USD",
+  salary_period: "year", salary_text: "$100k - $120k", source_type: "direct", source: "direct", status: "active", is_active: true,
+  posted_at: new Date(NOW.getTime() - daysAgo * 864e5).toISOString(), created_at: new Date(NOW.getTime() - daysAgo * 864e5).toISOString(), ...o,
+});
+const JOBS = [
+  job("a", "Frontend Developer", "IN", 1), job("b", "Senior Frontend Engineer", "IN", 2), job("c", "React Developer", "IN", 3),
+  job("d", "Frontend Developer", "US", 1), job("e", "Account Executive", "IN", 1, { category: "sales" }), job("f", "UI Developer", "IN", 9, { remote: true, remote_scope: "worldwide" }),
+];
+
+let GET: (r: Request) => Promise<Response>;
+const call = async (qs = "", token: string | null = "tok-free") => {
+  const res = await GET(new Request(`http://localhost/api/jobs/recommended?${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }));
+  return { status: res.status, body: await res.json() };
+};
+const FLAGS = ["SHARED_RANKING_CACHE_ENABLED", "RANKING_POOL_VERSION", "TIER_CONTINUATION_ENABLED"];
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+  });
+  GET = (await import("@/app/api/jobs/recommended/route")).GET;
+}, 30000);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  for (const f of FLAGS) delete process.env[f];
+  state.jobQueries = []; state.redis.clear(); state.redisCalls = [];
+  state.tables = {
+    jobs: JOBS, jobs_public: JOBS, subscriptions: [],
+    user_preferences: ["u1", "u2"].map((user_id) => ({ user_id, roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] })),
+  };
+});
+afterEach(() => vi.useRealTimers());
+afterAll(() => { for (const f of FLAGS) delete process.env[f]; });
+
+// Fixed requests whose flag-off bodies are pinned by the golden file.
+const GOLDEN_CASES: Array<[string, string, string | null]> = [
+  ["free page 1", "pageSize=3", "tok-free"], ["free page 2", "pageSize=3&page=2", "tok-free"], ["guest", "pageSize=10", null],
+  ["free filtered", "pageSize=10&country_code=IN&datePosted=7d", "tok-free"], ["free remote only", "pageSize=10&remoteOnly=true", "tok-free"],
+];
+
+describe("golden: flag-off output equals current main", () => {
+  it("every golden case is byte-identical to the main-generated golden", async () => {
+    const out: Record<string, unknown> = {};
+    for (const [name, qs, token] of GOLDEN_CASES) out[name] = (await call(qs, token)).body;
+    const text = JSON.stringify(out, null, 1);
+    if (process.env.GOLDEN_WRITE) { writeFileSync(process.env.GOLDEN_WRITE, text); return; }
+    expect(text).toBe(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
+    expect(state.redisCalls).toEqual([]);
+  });
+});
+
+describe("flag off and partial configuration never touch the cache", () => {
+  it.each([
+    ["unset", {}], ["unset with a pool version", { RANKING_POOL_VERSION: "wave-1" }], ["false", { SHARED_RANKING_CACHE_ENABLED: "false", RANKING_POOL_VERSION: "wave-1" }], ["TRUE (exact 'true' only)", { SHARED_RANKING_CACHE_ENABLED: "TRUE", RANKING_POOL_VERSION: "wave-1" }],
+    ["on without pool version", { SHARED_RANKING_CACHE_ENABLED: "true" }], ["on with tier continuation on", { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1", TIER_CONTINUATION_ENABLED: "true" }],
+  ])("%s: no cache call, one pool query per request", async (_, env) => {
+    Object.assign(process.env, env);
+    const first = await call("pageSize=3");
+    await call("pageSize=3");
+    expect(state.redisCalls).toEqual([]);
+    expect(state.jobQueries.filter((q) => q === "pool").length).toBeGreaterThanOrEqual(2);
+    expect(first.status).toBe(200);
+  });
+  it("guests are never cached, even with the flag on", async () => {
+    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" });
+    await call("pageSize=3", null);
+    expect(state.redisCalls).toEqual([]);
+  });
+});
+
+describe("flag on: #978 contract behavior", () => {
+  beforeEach(() => Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" }));
+
+  it("miss writes a #978 ranked-list value; a hit serves the same response without the pool query", async () => {
+    const miss = await call("pageSize=3");
+    const [setCall] = state.redisCalls.filter((c) => c.startsWith("set "));
+    expect(setCall).toMatch(/^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-1\.f:aud-free$/);
+    const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
+    expect(stored).toMatchObject({ contractVersion: "shared-cache-contract-v1", ttlSeconds: 300, scoredAt: NOW.toISOString(), revisions: { poolVersion: "wave-1", scoreRevision: "1.f", salaryAudience: "free" } });
+    expect(stored.jobIds).toHaveLength(miss.body.totalCount);
+    state.jobQueries = [];
+    const hit = await call("pageSize=3");
+    expect(state.jobQueries).toEqual(["by-id"]);
+    expect(hit.body).toEqual(miss.body);
+    const hit2 = await call("pageSize=3&page=2");
+    state.redis.clear();
+    expect(hit2.body).toEqual((await call("pageSize=3&page=2")).body);
+  });
+
+  it("filter order does not change the key; a changed filter, user or pool version does", async () => {
+    await call("pageSize=3&datePosted=7d&remoteOnly=false");
+    await call("remoteOnly=false&pageSize=3&datePosted=7d");
+    const keys = () => Array.from(new Set(state.redisCalls.map((c) => c.slice(4))));
+    expect(keys()).toHaveLength(1);
+    await call("pageSize=3&datePosted=30d");
+    await call("pageSize=3", "tok-free-2");
+    process.env.RANKING_POOL_VERSION = "wave-2";
+    await call("pageSize=3");
+    expect(keys()).toHaveLength(4);
+  });
+
+  it("an expired, foreign or mismatched stored value is a miss, never served", async () => {
+    await call("pageSize=3");
+    const key = Array.from(state.redis.keys())[0];
+    const good = JSON.parse(state.redis.get(key)!);
+    for (const bad of [{ ...good, scoredAt: "2026-12-01T08:50:00.000Z" }, { ...good, contractVersion: "shared-cache-contract-v0" }, { ...good, revisions: { ...good.revisions, poolVersion: "wave-0" } }, "not json"]) {
+      state.redis.set(key, typeof bad === "string" ? bad : JSON.stringify(bad));
+      state.jobQueries = [];
+      await call("pageSize=3");
+      expect(state.jobQueries).toContain("pool");
+    }
+  });
+});
+
+describe("negative control: no network primitive in the changed module (AST)", () => {
+  it("route.ts calls no fetch/XMLHttpRequest/WebSocket and imports no http client", async () => {
+    const ts = await import("typescript");
+    const file = join(__dirname, "..", "route.ts");
+    const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const hits: string[] = [];
+    const visit = (n: import("typescript").Node) => {
+      if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression) && ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"].includes(n.expression.text)) hits.push(n.expression.text);
+      if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && /^(node:)?(http|https|net|tls|dgram)$|^(axios|node-fetch|undici|ioredis|redis|@upstash\/.*)$/.test(n.moduleSpecifier.text)) hits.push(n.moduleSpecifier.text);
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    expect(hits).toEqual([]);
+  });
+});
