@@ -11,7 +11,14 @@ import { TeamtailorAdapter } from './teamtailor';
 import { PersonioAdapter } from './personio';
 import { BambooHRAdapter } from './bamboohr';
 import { JoinAdapter } from './join';
+<<<<<<< feat/wiring-rippling
 import { RipplingAdapter } from './rippling';
+=======
+import { GemAdapter } from './gem';
+import { KekaAdapter } from './keka';
+import { ZohoRecruitAdapter } from './zohorecruit';
+import { JazzHRAdapter } from './jazzhr';
+>>>>>>> main
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -30,7 +37,14 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   personio: new PersonioAdapter(),
   bamboohr: new BambooHRAdapter(),
   join: new JoinAdapter(),
+<<<<<<< feat/wiring-rippling
   rippling: new RipplingAdapter(),
+=======
+  gem: new GemAdapter(),
+  keka: new KekaAdapter(),
+  zoho_recruit: new ZohoRecruitAdapter(),
+  jazzhr: new JazzHRAdapter(),
+>>>>>>> main
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -54,7 +68,14 @@ export {
   PersonioAdapter,
   BambooHRAdapter,
   JoinAdapter,
+<<<<<<< feat/wiring-rippling
   RipplingAdapter,
+=======
+  GemAdapter,
+  KekaAdapter,
+  ZohoRecruitAdapter,
+  JazzHRAdapter,
+>>>>>>> main
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,
