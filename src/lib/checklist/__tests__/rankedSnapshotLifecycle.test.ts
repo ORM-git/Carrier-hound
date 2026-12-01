@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyBuildResult, buildDecision, CONTRACT_VERSION, decodeSnapshot, encodeSnapshot, freshnessState, ROW68_MATRIX, serveDecision,
-  UNDECIDED_POLICY, type RankedSnapshot, type SnapshotKeyParts, type StoreState,
+  UNDECIDED_POLICY, ROW71_SETTLED_POLICY_ID, type RankedSnapshot, type SnapshotKeyParts, type StoreState,
 } from "../rankedSnapshotLifecycle";
 
 const key: SnapshotKeyParts = { userId: "u1", profileVersion: "pv1", filterSignature: "f-remote", poolVersion: "wave-42", scoreRevision: "v9.p", salaryAudience: "pro" };
@@ -106,7 +106,33 @@ describe("policy slot", () => {
     for (const o of outs) expect(o.continuationPolicy).toEqual({ slot: "row71_tier_continuation", status: "undecided", decidedBy: null });
     expect(decodeSnapshot(raw).snapshot!.continuationPolicy.status).toBe("undecided");
     const filled = JSON.stringify({ ...snap, continuationPolicy: { slot: "row71_tier_continuation", status: "decided", decidedBy: "fixture" } });
-    expect(decodeSnapshot(filled)).toMatchObject({ state: "unknown", reason: expect.stringMatching(/must stay undecided/) });
+    expect(decodeSnapshot(filled)).toMatchObject({ state: "unknown", reason: expect.stringMatching(/must be undecided or decided by owner-2026-12-01-row49-row50/) });
+  });
+});
+
+describe("policy slot validator: owner-settled id (row 71, 1 Dec)", () => {
+  const slot = (status: string, decidedBy: unknown, s = "row71_tier_continuation") => JSON.stringify({ ...snap, continuationPolicy: { slot: s, status, decidedBy } });
+  it("accepts the owner-settled policy id owner-2026-12-01-row49-row50", () => {
+    expect(ROW71_SETTLED_POLICY_ID).toBe("owner-2026-12-01-row49-row50");
+    const d = decodeSnapshot(slot("decided", "owner-2026-12-01-row49-row50"));
+    expect(d.state).toBe("present");
+    expect(d.snapshot!.continuationPolicy).toEqual({ slot: "row71_tier_continuation", status: "decided", decidedBy: "owner-2026-12-01-row49-row50" });
+    expect(encodeSnapshot({ ...snap, continuationPolicy: { slot: "row71_tier_continuation", status: "decided", decidedBy: ROW71_SETTLED_POLICY_ID } })).toContain(ROW71_SETTLED_POLICY_ID);
+  });
+  it.each([
+    ["a different owner id", "decided", "owner-2026-12-02-row49-row50"], ["a prefix of the id", "decided", "owner-2026-12-01-row49"],
+    ["the id with whitespace", "decided", " owner-2026-12-01-row49-row50"], ["the id in another case", "decided", "OWNER-2026-12-01-ROW49-ROW50"],
+    ["an empty id", "decided", ""], ["a null id while decided", "decided", null], ["an undecided slot carrying the id", "undecided", "owner-2026-12-01-row49-row50"],
+    ["an unknown status", "pending", "owner-2026-12-01-row49-row50"], ["a non-string id", "decided", 49],
+  ])("rejects %s", (_, status, decidedBy) => {
+    expect(decodeSnapshot(slot(status as string, decidedBy))).toMatchObject({ state: "unknown", reason: expect.stringMatching(/continuationPolicy/) });
+  });
+  it("rejects the settled id under another slot name", () => {
+    expect(decodeSnapshot(slot("decided", "owner-2026-12-01-row49-row50", "row72_other")).state).toBe("unknown");
+  });
+  it("a snapshot carrying the settled id is servable; serving itself is unchanged", () => {
+    const decided = slot("decided", "owner-2026-12-01-row49-row50");
+    expect(serveDecision(decided, key, "2026-12-01T09:05:00Z", policy).serveAs).toBe("current");
   });
 });
 
@@ -129,5 +155,21 @@ describe("negative controls and matrix", () => {
     expect(ROW68_MATRIX.closeout).toBe("Partial");
     const gates = ROW68_MATRIX.ownerGates.join(" | ");
     for (const g of ["queue and worker", "storage", "route wiring", "activation", "live hit and latency", "row 71 continuation policy"]) expect(gates).toContain(g);
+  });
+});
+
+describe("negative control: no network primitive in the changed module (AST)", () => {
+  it("rankedSnapshotLifecycle.ts makes no network call and imports nothing", async () => {
+    const ts = await import("typescript");
+    const file = join(__dirname, "..", "rankedSnapshotLifecycle.ts");
+    const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const hits: string[] = [];
+    const visit = (n: import("typescript").Node) => {
+      if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression) && ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"].includes(n.expression.text)) hits.push(n.expression.text);
+      if (ts.isImportDeclaration(n)) hits.push(`import ${(n.moduleSpecifier as import("typescript").StringLiteral).text}`);
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    expect(hits).toEqual([]);
   });
 });

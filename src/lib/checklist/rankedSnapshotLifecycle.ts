@@ -21,8 +21,12 @@ export interface SnapshotKeyParts {
   salaryAudience: string;
 }
 
-/** Row 71 tier-continuation policy socket (owner decision, rows 49/50). Always undecided in this contract. */
-export interface ContinuationPolicySlot { slot: "row71_tier_continuation"; status: "undecided"; decidedBy: null }
+/** Owner-settled row 71 policy (1 Dec 14:14/14:41 IST, rows 49/50); the only id the slot may carry once decided. */
+export const ROW71_SETTLED_POLICY_ID = "owner-2026-12-01-row49-row50" as const;
+/** Row 71 tier-continuation policy socket: undecided, or decided with exactly the owner-settled id. */
+export type ContinuationPolicySlot =
+  | { slot: "row71_tier_continuation"; status: "undecided"; decidedBy: null }
+  | { slot: "row71_tier_continuation"; status: "decided"; decidedBy: typeof ROW71_SETTLED_POLICY_ID };
 export const UNDECIDED_POLICY: ContinuationPolicySlot = { slot: "row71_tier_continuation", status: "undecided", decidedBy: null };
 
 export interface RankedSnapshot {
@@ -59,7 +63,10 @@ function snapshotGaps(s: Partial<RankedSnapshot> | null | undefined): string[] {
     !(Number.isSafeInteger(s?.rowCount) && Array.isArray(jobs) && s!.rowCount === jobs.length) && "rowCount (partial snapshot)",
     !Number.isFinite(time(s?.builtAt)) && "builtAt",
     !(Number.isFinite(time(s?.sourceWindow?.from)) && Number.isFinite(time(s?.sourceWindow?.to)) && time(s!.sourceWindow!.from) <= time(s!.sourceWindow!.to)) && "sourceWindow",
-    !(s?.continuationPolicy?.slot === "row71_tier_continuation" && s.continuationPolicy.status === "undecided" && s.continuationPolicy.decidedBy === null) && "continuationPolicy (must stay undecided; rows 49/50)",
+    !(s?.continuationPolicy?.slot === "row71_tier_continuation" && (
+      (s.continuationPolicy.status === "undecided" && s.continuationPolicy.decidedBy === null)
+      || (s.continuationPolicy.status === "decided" && s.continuationPolicy.decidedBy === ROW71_SETTLED_POLICY_ID)
+    )) && `continuationPolicy (must be undecided or decided by ${ROW71_SETTLED_POLICY_ID}; rows 49/50)`,
     Array.isArray(jobs) && s?.key && jobs.some((j) => j?.scoreRevision !== s.key!.scoreRevision) && "jobs scored under a different revision than the key",
   ].filter(Boolean) as string[];
 }
