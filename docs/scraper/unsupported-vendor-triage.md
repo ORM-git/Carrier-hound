@@ -56,6 +56,7 @@ The entries use the same shape as `ats-routing-manifest-schema.md`, with these d
     - **Owner decision (2026-12-01): keep both rows for now.** Both stay in the draft manifest, and the closeout test keeps pinning the duplicate. Any handover of planner entries must pass only one of the two until the owner decides further.
   - Rows 2527 "Careers | dss⁺ Consulting", 6491 "Homepage", 6492 "Homepage (2)" and 7396 "Job list" carry page titles, not company names.
   - Renaming any of them here would fabricate a field. The resolutions below are recorded only; no manifest changes.
+- **Resolving targets:** `routing resolve` fills a target only for a board that `ats_detect` calls supported. `ats_detect` lists recruitee and personio as unsupported, so these 13 entries stay unresolved until the owner changes that.
 
 ### Page-title rows: name resolution from existing evidence (2026-12-01, no fetch)
 
@@ -80,7 +81,6 @@ The entries use the same shape as `ats-routing-manifest-schema.md`, with these d
 - They keep their export names verbatim and stay `unresolved` with `enabled:false`.
 - The owner's live run resolves each name from the organization name stated on its captured careers page or recruitee board.
 - Until then, no planner entry for these three is handed over.
-- **Resolving targets:** `routing resolve` fills a target only for a board that `ats_detect` calls supported. `ats_detect` lists recruitee and personio as unsupported, so these 13 entries stay unresolved until the owner changes that.
 
 ## Rebuild (offline)
 
