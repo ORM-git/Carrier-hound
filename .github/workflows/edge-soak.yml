@@ -34,3 +34,58 @@ jobs:
         with:
           name: edge-mutation
           path: flip-rehearsal.md
+
+  soak:
+    if: github.head_ref == 'test/edge-soak-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+      - run: npm ci
+      - name: Soak (20 seeded iterations) with flake log and perf drift
+        run: node scripts/edge-soak.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edge-soak
+          path: |
+            soak-report.md
+            soak-perf.json
+
+  # Report only: merges each open PR that touches the wired paths and merges cleanly onto main into this
+  # checkout (never pushed), then runs the wired suites. Nothing is written to any other PR.
+  verify-open-prs:
+    if: github.head_ref == 'test/edge-soak-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: [1001, 978, 957, 988, 983, 1015, 940, 938]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+      - name: Merge PR head into this checkout (local only)
+        id: merge
+        run: |
+          git config user.name ci-verify && git config user.email ci-verify@invalid
+          git fetch -q origin pull/${{ matrix.pr }}/head
+          echo "head=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          git merge --no-edit -q FETCH_HEAD
+      - run: npm ci
+      - name: Wired suites on the merged tree
+        run: npx vitest run src/app/api/jobs/recommended/__tests__ src/lib/checklist/__tests__
+      - name: Summary
+        if: always()
+        run: |
+          echo "| #${{ matrix.pr }} | head ${{ steps.merge.outputs.head }} | merge ${{ steps.merge.outcome }} | ${{ job.status }} |" >> "$GITHUB_STEP_SUMMARY"
