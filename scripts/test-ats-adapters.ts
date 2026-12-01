@@ -44,6 +44,8 @@ import { ZohoRecruitAdapter } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
+import { EightfoldAdapter } from './adapters/eightfold';
+import { OracleCloudAdapter } from './adapters/oracle';
 
 const isNegativeControl = process.argv.includes('--negative-control');
 
@@ -793,6 +795,56 @@ async function runTests() {
     assert(rep.pages.length === 2 && rep.reportedTotal === 4, 'rippling: report has both pages and provider totalItems (rows)', rep);
   } finally {
     globalThis.fetch = prevFetch14;
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // 16. Eightfold + Oracle Cloud draft adapters (flag OFF). Rows are trimmed copies of LIVE responses (2026-12-01):
+  //     nvidia.eightfold.ai /api/pcsx/search and jpmc.fa.oraclecloud.com recruitingCEJobRequisitions.
+  // ---------------------------------------------------------------------------
+  console.log('\n16. Testing Eightfold / Oracle draft adapters (offline)...');
+  const EF_ROWS = [{"id": 893397008492, "displayJobId": "JR2022775", "name": "Software Engineer - SONiC Verification", "locations": ["Israel, Raanana"], "standardizedLocations": ["Ra'anana, Center District, IL"], "postedTs": 1796083200, "solrScore": null, "stars": 0, "department": "Engineer, Sys SW", "creationTs": 1785801600, "isHot": 0, "workLocationOption": "onsite", "locationFlexibility": null, "atsJobId": "JR2022775", "positionUrl": "/careers/job/893397008492"}, {"id": 893399035108, "displayJobId": "JR2030716", "name": "Package Design Methodology Engineer", "locations": ["Taiwan, Hsinchu"], "standardizedLocations": ["Hsinchu, Hsinchu City, TW"], "postedTs": 1796083200, "solrScore": null, "stars": 0, "department": "Engineer, Phys Design", "creationTs": 1795564800, "isHot": 0, "workLocationOption": "onsite", "locationFlexibility": null, "atsJobId": "JR2030716", "positionUrl": "/careers/job/893399035108"}, {"id": 893399035091, "displayJobId": "JR2030784", "name": "Senior Packaging Technical Engineer - Hardware", "locations": ["India, Bengaluru"], "standardizedLocations": ["Bengaluru, KA, IN"], "postedTs": 1796083200, "solrScore": null, "stars": 0, "department": "Engineer, Sys Design", "creationTs": 1795651200, "isHot": 0, "workLocationOption": "onsite", "locationFlexibility": null, "atsJobId": "JR2030784", "positionUrl": "/careers/job/893399035091"}];
+  const OR_ROWS = [{"Id": "210630654", "Title": "Asset Management - Java Developer, Operations Technology - Associate/Vice President", "PostedDate": "2026-12-01", "PostingEndDate": null, "Language": "US", "PrimaryLocationCountry": "CN", "GeographyId": 300000020278183, "HotJobFlag": false, "WorkplaceTypeCode": null, "JobFamily": "Software Engineering", "JobFunction": "Technology", "WorkerType": null, "ContractType": null, "ManagerLevel": null, "JobSchedule": null, "JobShift": null, "JobType": null, "StudyLevel": null, "DomesticTravelRequired": null, "InternationalTravelRequired": null, "WorkDurationYears": null, "WorkDurationMonths": null, "WorkHours": null, "WorkDays": null, "LegalEmployer": null, "BusinessUnit": null, "Department": null, "Organization": null, "BusinessUnitId": 300000086610172, "LegalEmployerId": 300004412748477, "OrganizationId": 300000522236866, "MediaThumbURL": null, "ShortDescriptionStr": "Seeking a Developer with extensive experience and understanding of the asset man", "PrimaryLocation": "Shanghai, China", "Distance": 1796083200000.0, "TrendingFlag": false, "BeFirstToApplyFlag": false, "Relevancy": 9, "WorkplaceType": "", "ExternalQualificationsStr": null, "ExternalResponsibilitiesStr": null, "secondaryLocations": []}, {"Id": "210738307", "Title": "Cyber Engineering, Blockchain Software Engineer III", "PostedDate": "2026-12-01", "PostingEndDate": null, "Language": "US", "PrimaryLocationCountry": "SG", "GeographyId": 300000020333146, "HotJobFlag": false, "WorkplaceTypeCode": null, "JobFamily": "Software Engineering", "JobFunction": "Technology", "WorkerType": null, "ContractType": null, "ManagerLevel": null, "JobSchedule": null, "JobShift": null, "JobType": null, "StudyLevel": null, "DomesticTravelRequired": null, "InternationalTravelRequired": null, "WorkDurationYears": null, "WorkDurationMonths": null, "WorkHours": null, "WorkDays": null, "LegalEmployer": null, "BusinessUnit": null, "Department": null, "Organization": null, "BusinessUnitId": 300000086610244, "LegalEmployerId": 300000086599541, "OrganizationId": 300000164858808, "MediaThumbURL": null, "ShortDescriptionStr": "Design and deliver market-leading technology products in a secure and scalable w", "PrimaryLocation": "Singapore, Singapore", "Distance": 1796083200000.0, "TrendingFlag": false, "BeFirstToApplyFlag": false, "Relevancy": 9, "WorkplaceType": "", "ExternalQualificationsStr": null, "ExternalResponsibilitiesStr": null, "secondaryLocations": []}];
+  const prevFetch16 = globalThis.fetch;
+  const efStarts: string[] = [];
+  let oracleExpand = true;
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    const json = (b: any) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u.startsWith('https://nvidia.eightfold.ai/api/pcsx/search')) {
+      const start = Number(new URL(u).searchParams.get('start'));
+      efStarts.push(String(start));
+      return json({ status: 200, error: { message: '', body: '' }, data: { positions: EF_ROWS.slice(start, start + 2), count: EF_ROWS.length } });
+    }
+    if (u.startsWith('https://nope.eightfold.ai/')) return new Response('<html>login</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    if (u.startsWith('https://jpmc.fa.oraclecloud.com/hcmRestApi/')) {
+      return json({ items: [{ TotalJobsCount: OR_ROWS.length, requisitionList: oracleExpand ? OR_ROWS : [] }], hasMore: false });
+    }
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const efRep = { pages: [] as any[], reportedTotal: null as number | null };
+    const ef = await new EightfoldAdapter().fetchJobs({ id: 'nv', name: 'NVIDIA (Eightfold)', type: 'eightfold' as any, target: 'nvidia.eightfold.ai:nvidia.com', enabled: false }, { report: efRep });
+    assert(ef.length === 3 && efRep.pages.length === 2 && efRep.reportedTotal === 3, 'eightfold: pages until count reached, report has provider count', [ef.length, efRep]);
+    assert(ef[0].source_job_id === 'nvidia-893397008492' && ef[0].apply_url === 'https://nvidia.eightfold.ai/careers/job/893397008492', 'eightfold: id and apply_url built from host + positionUrl');
+    assert(ef[0].posted_at === '2026-12-01T00:00:00.000Z' && ef[0].remote === false, 'eightfold: postedTs seconds converted, onsite not remote', [ef[0].posted_at, ef[0].remote]);
+    assert(ef[0].description === null && ef[0].salary_min === null, 'eightfold: no description or pay invented');
+    let efBad = false; try { await new EightfoldAdapter().fetchJobs({ id: 'x', name: 'X', type: 'eightfold' as any, target: 'nope.eightfold.ai:nope.com', enabled: false }); } catch { efBad = true; }
+    assert(efBad, 'eightfold: HTML/non-JSON answer fails the run instead of returning an empty board');
+    let efTarget = false; try { await new EightfoldAdapter().fetchJobs({ id: 'x', name: 'X', type: 'eightfold' as any, target: 'nvidia', enabled: false }); } catch { efTarget = true; }
+    assert(efTarget, 'eightfold: target without host:domain rejected');
+
+    const orRep = { pages: [] as any[], reportedTotal: null as number | null };
+    const orj = await new OracleCloudAdapter().fetchJobs({ id: 'jp', name: 'JPMC (Oracle)', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false }, { report: orRep });
+    assert(orj.length === 2 && orRep.reportedTotal === 2, 'oracle: requisitions mapped, report has TotalJobsCount', [orj.length, orRep]);
+    assert(orj[0].apply_url === 'https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/job/210630654' && orj[0].country_code === 'CN', 'oracle: apply_url and ISO country from feed', [orj[0].apply_url, orj[0].country_code]);
+    assert(orj[0].posted_at === '2026-12-01T00:00:00.000Z' && orj[0].location === 'Shanghai, China', 'oracle: PostedDate and PrimaryLocation mapped');
+    oracleExpand = false;
+    let orEmpty = false; try { await new OracleCloudAdapter().fetchJobs({ id: 'jp', name: 'J', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false }); } catch { orEmpty = true; }
+    assert(orEmpty, 'oracle: empty requisitionList with TotalJobsCount > 0 fails the run (missing expand must not look like 0 jobs)');
+  } finally {
+    globalThis.fetch = prevFetch16;
   }
 
   // Restore fetch before running subprocess

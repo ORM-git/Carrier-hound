@@ -1,0 +1,123 @@
+import { SourceAdapter, FetchContext } from './types';
+import { NormalizedJob, SourceConfig } from '../types';
+import { politeFetchJson } from '../utils/polite-fetch';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
+import {
+  cleanText,
+  cleanAndTruncateDescription,
+  detectRemote,
+  detectCategory,
+  detectSeniority,
+  detectCountryCode,
+  detectRemoteEligibility,
+} from '../utils/sanitizer';
+
+// DRAFT, flag OFF. Oracle Cloud HCM (Recruiting Cloud) candidate-experience REST, confirmed live 2026-12-01 on jpmc.fa.oraclecloud.com:
+//   GET https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations
+//       &finder=findReqs;siteNumber={site},limit=100,offset={n}
+//   -> { items:[{ TotalJobsCount, requisitionList:[{Id,Title,PostedDate(YYYY-MM-DD),PrimaryLocation,PrimaryLocationCountry(ISO2),
+//        WorkplaceTypeCode,WorkplaceType,JobFamily,JobFunction,ContractType,JobSchedule,ShortDescriptionStr,secondaryLocations[]}] }], hasMore }
+// SourceConfig.target = "{host}:{siteNumber}", e.g. "jpmc.fa.oraclecloud.com:CX_1001" (siteNumber is tenant-specific; read it from the
+// candidate-experience URL /hcmUI/CandidateExperience/en/sites/{siteNumber}/).
+// GOTCHAS found live: (1) without the `expand=requisitionList...` parameter requisitionList comes back EMPTY with HTTP 200 (looks like "0 jobs");
+// (2) top-level hasMore is always false, so paging must use items[0].TotalJobsCount; (3) limit up to 100 works; (4) robots.txt on the host
+// returns a WAF "W4S-402" block page, so the robots check cannot be satisfied: treat Oracle tenants as owner-gated before enabling.
+// Apply URL: https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{Id} (returns 200).
+const LIMIT = 100;
+const MAX_PAGES = 100; // 10,000 jobs ceiling
+
+export interface OracleReq {
+  Id: string | number;
+  Title: string;
+  PostedDate?: string;
+  PrimaryLocation?: string;
+  PrimaryLocationCountry?: string;
+  WorkplaceTypeCode?: string | null;
+  WorkplaceType?: string | null;
+  JobFamily?: string | null;
+  JobFunction?: string | null;
+  ContractType?: string | null;
+  ShortDescriptionStr?: string | null;
+  secondaryLocations?: { Name?: string }[];
+}
+
+export class OracleCloudAdapter implements SourceAdapter {
+  readonly type = 'oracle';
+
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const [hostRaw, siteRaw] = source.target.split(':');
+    const host = (hostRaw || '').trim().toLowerCase();
+    const site = (siteRaw || '').trim();
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.oraclecloud\.com$/.test(host) || !/^[A-Za-z0-9_]+$/.test(site)) {
+      throw new Error('oracle: target must be "{host}.oraclecloud.com:{siteNumber}"');
+    }
+    const all: OracleReq[] = [];
+    let total: number | null = null;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const url =
+        `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true` +
+        `&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${site},limit=${LIMIT},offset=${page * LIMIT}`;
+      const data = await politeFetchJson<{ items?: { TotalJobsCount?: number; requisitionList?: OracleReq[] }[] }>(url);
+      const it = data?.items?.[0];
+      if (!it || !Array.isArray(it.requisitionList)) {
+        ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0 });
+        throw new Error(`oracle ${host}: unexpected response on page ${page}`);
+      }
+      ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: it.requisitionList.length });
+      if (typeof it.TotalJobsCount === 'number') total = it.TotalJobsCount;
+      all.push(...it.requisitionList);
+      if (it.requisitionList.length === 0 || (total !== null && all.length >= total)) break;
+    }
+    if (ctx?.report) ctx.report.reportedTotal = total;
+    // A zero-job answer with a reported total above zero would be an expand/site error: never read it as an empty board.
+    if (all.length === 0 && (total ?? 0) > 0) throw new Error(`oracle ${host}: total ${total} but no requisitions returned`);
+
+    const companyName = source.name.replace(/\s*\(Oracle\)$/i, '').trim();
+    const slug = `${host.split('.')[0]}-${site.toLowerCase()}`;
+    const nowIso = new Date().toISOString();
+    const seen = new Set<string>();
+    const out: NormalizedJob[] = [];
+    for (const r of all) {
+      if (!r || r.Id == null || !r.Title) continue;
+      const id = String(r.Id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const title = cleanText(r.Title);
+      const locs = [r.PrimaryLocation, ...(r.secondaryLocations || []).map((s) => s.Name)].filter((x): x is string => !!x);
+      const location = cleanText(Array.from(new Set(locs)).join('; ') || 'Unspecified');
+      const wt = (r.WorkplaceTypeCode || r.WorkplaceType || '').toUpperCase();
+      const remote = wt === 'REMOTE' || detectRemote(title, location);
+      const posted = r.PostedDate ? new Date(r.PostedDate) : null;
+      const applyUrl = `https://${host}/hcmUI/CandidateExperience/en/sites/${site}/job/${id}`;
+      out.push({
+        source: 'oracle',
+        source_type: 'ats',
+        source_job_id: `${slug}-${id}`,
+        title,
+        company: companyName,
+        company_slug: slug,
+        location,
+        country_code: r.PrimaryLocationCountry ? r.PrimaryLocationCountry.toUpperCase() : detectCountryCode(location),
+        remote,
+        remote_scope: remote ? 'remote' : wt === 'HYBRID' ? 'hybrid' : 'onsite',
+        remote_eligibility: detectRemoteEligibility(location, remote),
+        job_type: sourceEmploymentType(title, r.ContractType || undefined),
+        seniority: detectSeniority(title),
+        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // list gives a short snippet only
+        apply_url: applyUrl,
+        source_url: applyUrl,
+        salary_text: null,
+        salary_min: null,
+        salary_max: null,
+        category: source.category || detectCategory(title, [r.JobFamily || '', r.JobFunction || '']),
+        posted_at: posted && !isNaN(posted.getTime()) ? posted.toISOString() : null,
+        discovered_at: nowIso,
+        last_seen_at: nowIso,
+        verified: true,
+        verified_at: nowIso,
+        is_active: true,
+      });
+    }
+    return out;
+  }
+}

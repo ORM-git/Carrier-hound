@@ -16,6 +16,8 @@ import { KekaAdapter } from './keka';
 import { ZohoRecruitAdapter } from './zohorecruit';
 import { JazzHRAdapter } from './jazzhr';
 import { RipplingAdapter } from './rippling';
+import { EightfoldAdapter } from './eightfold';
+import { OracleCloudAdapter } from './oracle';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -39,6 +41,8 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   zoho_recruit: new ZohoRecruitAdapter(),
   jazzhr: new JazzHRAdapter(),
   rippling: new RipplingAdapter(),
+  eightfold: new EightfoldAdapter(),
+  oracle: new OracleCloudAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -67,6 +71,8 @@ export {
   ZohoRecruitAdapter,
   JazzHRAdapter,
   RipplingAdapter,
+  EightfoldAdapter,
+  OracleCloudAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,

@@ -15,6 +15,8 @@ export type SourceType =
   | 'zoho_recruit'
   | 'jazzhr'
   | 'rippling'
+  | 'eightfold'
+  | 'oracle'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'
