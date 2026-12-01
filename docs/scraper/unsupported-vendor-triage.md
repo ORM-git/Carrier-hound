@@ -48,7 +48,38 @@ The entries use the same shape as `ats-routing-manifest-schema.md`, with these d
 - `triage.validate` applies the same rules as `routing.validate` and also checks that tag. `routing.py` is unchanged.
 
 **Two limits, both outside this lane:**
-- **Planner validator:** it accepts recruitee and personio entries (`enabled:false`) only with #997, which is still open. `main` still bans recruitee.
+- **Planner validator:** this lane carries #997's widening of `scripts/test-ingest-board-scale.ts`, byte-identical (#997 is still open). With it, recruitee and personio entries are accepted only as `enabled:false`.
+  - `scripts/test-recruitee-personio-closeout.ts` proves the 13 rows' only planner error is the missing target.
+  - It also pins the allow-list to greenhouse, ashby, lever, recruitee and personio.
+- **Owner review before handover (export names, kept verbatim):**
+  - Rows 5551 (`full.io`) and 5552 (`fullcreative.com`) are both "Full Creative". The validator rejects the pair as a duplicate company; without 5552, the other 12 validate together.
+    - **Owner decision (2026-12-01): keep both rows for now.** Both stay in the draft manifest, and the closeout test keeps pinning the duplicate. Any handover of planner entries must pass only one of the two until the owner decides further.
+  - Rows 2527 "Careers | dss⁺ Consulting", 6491 "Homepage", 6492 "Homepage (2)" and 7396 "Job list" carry page titles, not company names.
+  - Renaming any of them here would fabricate a field. The resolutions below are recorded only; no manifest changes.
+
+### Page-title rows: name resolution from existing evidence (2026-12-01, no fetch)
+
+**Evidence on disk.** For these four rows, the only evidence is the owner export (sha256 `6bcad63a…`): `company_name`, `url` and `ats_classification` per row.
+- **No vendor board evidence:** no recruitee board was fetched or resolved for any row. `target` is null, and there is no `ats_discovery` output.
+- **No company-site evidence:** no page from these sites was captured.
+- **Nothing else matches:** the URLs and names appear in no other committed artifact, and in no other row of the export.
+
+| row | stated name | stated URL | evidence | result |
+|---|---|---|---|---|
+| 2527 | `Careers \| dss⁺ Consulting` | https://consultdss.com/about/careers | export row 2527: the stated title has a `Careers \|` page prefix before `dss⁺ Consulting`, and the URL's host (`consultdss.com`) is consistent with it | **resolved: `dss⁺ Consulting`**, read from the stated text by dropping the page prefix. The legal entity name is not evidenced. |
+| 6491 | `Homepage` | https://framestore.com/careers | export row 6491 only. The name states nothing, and the domain is the only signal. | **unresolved: owner** |
+| 6492 | `Homepage (2)` | https://skycell.ch/about-us/careers | export row 6492 only | **unresolved: owner** |
+| 7396 | `Job list` | https://qualifyze.com/careers | export row 7396 only | **unresolved: owner** |
+
+**For the owner:** the names for rows **6491** (framestore.com), **6492** (skycell.ch) and **7396** (qualifyze.com).
+- A name read off a domain would be a guess, so none is proposed.
+- Either supply the names, or have the owner's live fetch capture each careers page or recruitee board. The page's stated organization name then resolves the row.
+- Rows 5551 and 5552 ("Full Creative") stay as decided above.
+
+**Owner decision (2026-12-01): leave rows 6491, 6492 and 7396 for the live run.**
+- They keep their export names verbatim and stay `unresolved` with `enabled:false`.
+- The owner's live run resolves each name from the organization name stated on its captured careers page or recruitee board.
+- Until then, no planner entry for these three is handed over.
 - **Resolving targets:** `routing resolve` fills a target only for a board that `ats_detect` calls supported. `ats_detect` lists recruitee and personio as unsupported, so these 13 entries stay unresolved until the owner changes that.
 
 ## Rebuild (offline)

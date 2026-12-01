@@ -1,0 +1,393 @@
+{
+  "contract_version": "custom-pipeline-dryrun-v1",
+  "counts": {
+    "discovery": {
+      "candidates": 194,
+      "domains_with_candidates": 16,
+      "stated_url_is_candidate": 15
+    },
+    "extracted": 9,
+    "fetched": 15,
+    "known_limit_held": 1,
+    "ledger_by_outcome": {
+      "blocked_by_robots": 1,
+      "error": 1,
+      "not_found": 5,
+      "unreachable": 1
+    },
+    "ledger_records": 8,
+    "manifest_rows": 12,
+    "rows_extracted": 13,
+    "rows_honest": 12,
+    "sites_failed_honesty": 0,
+    "sites_in": 16,
+    "unreachable": 1,
+    "unsupported": 6
+  },
+  "executed": false,
+  "ledger": [
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "no declared strategy matched any fetched page",
+      "domain": "cedar.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://cedar.example/careers",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "not_found",
+      "retryable": false,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "no declared strategy matched any fetched page",
+      "domain": "grove.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://grove.example/careers",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "not_found",
+      "retryable": false,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "no declared strategy matched any fetched page",
+      "domain": "jobs.iris.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://jobs.iris.example/",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "not_found",
+      "retryable": false,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "no declared strategy matched any fetched page",
+      "domain": "larch.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://larch.example/careers",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "not_found",
+      "retryable": false,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "malformed markup, held back: unclosed <li>/<a>: next item's text joins the title",
+      "domain": "maple.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://maple.example/careers",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "error",
+      "retryable": true,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "no declared strategy matched any fetched page",
+      "domain": "nettle.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://nettle.example/careers",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "blocked_by_robots",
+      "retryable": false,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "no site profile: unknown sites are never scraped",
+      "domain": "oak.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://oak.example/",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "not_found",
+      "retryable": false,
+      "shard": 0
+    },
+    {
+      "at": null,
+      "attempt": 1,
+      "detail": "connect: synthetic DNS failure",
+      "domain": "pine.example",
+      "http_status": null,
+      "input_sha256": "synthetic",
+      "last_url": "https://pine.example/careers",
+      "ledger": "crawl-ledger-v1",
+      "outcome": "unreachable",
+      "retryable": true,
+      "shard": 0
+    }
+  ],
+  "live_fetch": false,
+  "manifest": [
+    {
+      "board": "alder",
+      "domain": "www.alder.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://www.alder.example/careers/101",
+        "canonical_domain": "alder.example",
+        "company": "Alder",
+        "company_slug": "alder",
+        "location": "Pune, India",
+        "posted_at": "2026-11-20",
+        "source": "custom",
+        "source_id": "custom:alder",
+        "source_job_id": "101",
+        "source_type": "custom_career_page",
+        "source_url": "https://www.alder.example/careers/101",
+        "title": "Backend Engineer"
+      },
+      "source_row": 2,
+      "stated_url": "https://www.alder.example/careers",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "alder",
+      "domain": "www.alder.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://www.alder.example/careers/102",
+        "canonical_domain": "alder.example",
+        "company": "Alder",
+        "company_slug": "alder",
+        "location": "Remote",
+        "source": "custom",
+        "source_id": "custom:alder",
+        "source_job_id": "102",
+        "source_type": "custom_career_page",
+        "source_url": "https://www.alder.example/careers/102",
+        "title": "Data Analyst"
+      },
+      "source_row": 2,
+      "stated_url": "https://www.alder.example/careers",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "birch",
+      "domain": "birch.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://birch.example/jobs/sales-lead",
+        "canonical_domain": "example",
+        "company": "Birch",
+        "company_slug": "birch",
+        "source": "custom",
+        "source_id": "custom:birch",
+        "source_job_id": "sales-lead",
+        "source_type": "custom_career_page",
+        "source_url": "https://birch.example/jobs/sales-lead",
+        "title": "Sales Lead"
+      },
+      "source_row": 3,
+      "stated_url": "https://birch.example/jobs",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "dune",
+      "domain": "careers.dune.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://careers.dune.example/open-roles/pe-1",
+        "canonical_domain": "dune.example",
+        "company": "Dune",
+        "company_slug": "dune",
+        "currency": "EUR",
+        "location": "Berlin, DE",
+        "posted_at": "2026-11-18",
+        "salary_max": 90000.0,
+        "salary_min": 70000.0,
+        "salary_period": "YEAR",
+        "source": "custom",
+        "source_id": "custom:dune",
+        "source_job_id": "PE-1",
+        "source_type": "custom_career_page",
+        "source_url": "https://careers.dune.example/open-roles/pe-1",
+        "title": "Platform Engineer"
+      },
+      "source_row": 5,
+      "stated_url": "https://careers.dune.example/open-roles",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "elm",
+      "domain": "elm.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://elm.example/careers/sa",
+        "canonical_domain": "example",
+        "company": "Elm",
+        "company_slug": "elm",
+        "location": "Remote",
+        "source": "custom",
+        "source_id": "custom:elm",
+        "source_job_id": "sa",
+        "source_type": "custom_career_page",
+        "source_url": "https://elm.example/careers/sa",
+        "title": "Support Agent"
+      },
+      "source_row": 6,
+      "stated_url": "https://elm.example/careers",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "elm",
+      "domain": "elm.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://elm.example/careers/om",
+        "canonical_domain": "example",
+        "company": "Elm",
+        "company_slug": "elm",
+        "source": "custom",
+        "source_id": "custom:elm",
+        "source_job_id": "om",
+        "source_type": "custom_career_page",
+        "source_url": "https://elm.example/careers/om",
+        "title": "Office Manager"
+      },
+      "source_row": 6,
+      "stated_url": "https://elm.example/careers",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "fir",
+      "domain": "fir.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://fir.example/jobs/qa",
+        "canonical_domain": "example",
+        "company": "Fir",
+        "company_slug": "fir",
+        "source": "custom",
+        "source_id": "custom:fir",
+        "source_job_id": "qa",
+        "source_type": "custom_career_page",
+        "source_url": "https://fir.example/jobs/qa",
+        "title": "QA Engineer"
+      },
+      "source_row": 7,
+      "stated_url": "https://fir.example/jobs",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "heath",
+      "domain": "heath.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://boards.jobboard.example/heath/ae-9",
+        "canonical_domain": "example",
+        "company": "Heath",
+        "company_slug": "heath",
+        "location": "London",
+        "source": "custom",
+        "source_id": "custom:heath",
+        "source_job_id": "ae-9",
+        "source_type": "custom_career_page",
+        "source_url": "https://boards.jobboard.example/heath/ae-9",
+        "title": "Account Executive"
+      },
+      "source_row": 9,
+      "stated_url": "https://heath.example/careers",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "juniper",
+      "domain": "juniper.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://juniper.example/job/hr-generalist/",
+        "canonical_domain": "example",
+        "company": "Juniper",
+        "company_slug": "juniper",
+        "location": "Mumbai",
+        "posted_at": "2026-11-25",
+        "source": "custom",
+        "source_id": "custom:juniper",
+        "source_job_id": "hr-generalist",
+        "source_type": "custom_career_page",
+        "source_url": "https://juniper.example/job/hr-generalist/",
+        "title": "HR Generalist"
+      },
+      "source_row": 11,
+      "stated_url": "https://juniper.example/jobs/",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "juniper",
+      "domain": "juniper.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://juniper.example/job/accountant/",
+        "canonical_domain": "example",
+        "company": "Juniper",
+        "company_slug": "juniper",
+        "source": "custom",
+        "source_id": "custom:juniper",
+        "source_job_id": "accountant",
+        "source_type": "custom_career_page",
+        "source_url": "https://juniper.example/job/accountant/",
+        "title": "Accountant"
+      },
+      "source_row": 11,
+      "stated_url": "https://juniper.example/jobs/",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "kale",
+      "domain": "kale.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://kale.example/job/driver/",
+        "canonical_domain": "example",
+        "company": "Kale",
+        "company_slug": "kale",
+        "description": "Drive the van.",
+        "location": "Chennai",
+        "source": "custom",
+        "source_id": "custom:kale",
+        "source_job_id": "driver",
+        "source_type": "custom_career_page",
+        "source_url": "https://kale.example/job/driver/",
+        "title": "Driver"
+      },
+      "source_row": 12,
+      "stated_url": "https://kale.example/careers/",
+      "status": "draft_unverified"
+    },
+    {
+      "board": "kale",
+      "domain": "kale.example",
+      "enabled": false,
+      "row": {
+        "apply_url": "https://kale.example/job/chef/",
+        "canonical_domain": "example",
+        "company": "Kale",
+        "company_slug": "kale",
+        "source": "custom",
+        "source_id": "custom:kale",
+        "source_job_id": "chef",
+        "source_type": "custom_career_page",
+        "source_url": "https://kale.example/job/chef/",
+        "title": "Chef"
+      },
+      "source_row": 12,
+      "stated_url": "https://kale.example/careers/",
+      "status": "draft_unverified"
+    }
+  ],
+  "synthetic": true
+}

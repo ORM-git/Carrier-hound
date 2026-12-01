@@ -8,7 +8,8 @@
  * - Asserts scheduled config (`scripts/config/companies-scheduled.json`) integrity:
  *     1. Validated board scale: >= 400 boards (actual: 438) scaled from 52 seed boards.
  *     2. No duplicates across IDs, ATS + target token, and company name + ATS.
- *     3. Allowed ATS providers only: Greenhouse, Ashby, Lever (strictly NO Workday).
+ *     3. Allowed ATS providers only: Greenhouse, Ashby, Lever, plus Recruitee and Personio as enabled:false entries
+ *        (strictly NO Workday; Breezy, Teamtailor, Zoho Recruit, Keka, Freshteam rejected with named reasons).
  *     4. Clean target tokens (valid slug format, no URL schemes, spaces, or query params).
  *     5. Deterministic shard balance across 6 partitions (disjoint, complete, equal size).
  * - Rigorous Negative Control:
@@ -36,8 +37,19 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever']);
-const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters', 'recruitee', 'workable']);
+// recruitee and personio are accepted deliberately (wave 2, after their adapters stopped fabricating defaults and the
+// Recruitee mapping moved to the documented schema), but only as enabled:false entries until the owner activates them.
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'recruitee', 'personio']);
+const GATED_ATS = new Set(['recruitee', 'personio']);
+const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters', 'workable']);
+// Not accepted yet, each with its reason.
+const PENDING_ATS: Record<string, string> = {
+  breezy: 'awaiting a real redacted feed sample (its /json feed is not in the vendor docs)',
+  teamtailor: 'awaiting a real redacted feed sample (its jobs.rss feed is not in the vendor docs)',
+  zoho_recruit: 'no connector yet (future work)',
+  keka: 'no connector yet (future work)',
+  freshteam: 'no connector yet (future work)',
+};
 
 export interface ValidationReport {
   valid: boolean;
@@ -86,7 +98,9 @@ export function validateBoardList(
 
     const ats = (b.type || '').toLowerCase().trim();
     if (!ALLOWED_ATS.has(ats)) {
-      errors.push(`Entry at index ${i} (${b.id}) has invalid ATS type: "${ats}" (allowed: ${Array.from(ALLOWED_ATS).join(', ')})`);
+      errors.push(PENDING_ATS[ats]
+        ? `Entry at index ${i} (${b.id}) ATS type "${ats}" is not accepted yet: ${PENDING_ATS[ats]}`
+        : `Entry at index ${i} (${b.id}) has invalid ATS type: "${ats}" (allowed: ${Array.from(ALLOWED_ATS).join(', ')})`);
     }
     if (BANNED_ATS.has(ats)) {
       errors.push(`Entry at index ${i} (${b.id}) uses explicitly banned/unsupported ATS: "${ats}"`);
@@ -119,7 +133,11 @@ export function validateBoardList(
       seenCompanyAts.add(compKey);
     }
 
-    if (b.enabled !== true) {
+    if (GATED_ATS.has(ats)) {
+      if (b.enabled !== false) {
+        errors.push(`Entry at index ${i} (${b.id}) ${ats} entries must stay enabled:false until the owner activates them`);
+      }
+    } else if (b.enabled !== true) {
       errors.push(`Entry at index ${i} (${b.id}) is not marked enabled`);
     }
   }
@@ -230,6 +248,25 @@ function runSuite() {
   }
 
   // STANDARD OFFLINE EXECUTION
+  // Vendor allowlist widening: recruitee and personio pass only as enabled:false; the rest stay out with named reasons.
+  const gated = validateBoardList([
+    { id: 'recruitee-gigastorage', name: 'GIGA Storage', type: 'recruitee', target: 'gigastorage', enabled: false },
+    { id: 'personio-4401', name: '44.01', type: 'personio', target: '4401', enabled: false },
+  ], { minBoards: 0, expectedTotalShards: 1 });
+  check('recruitee and personio entries validate as enabled:false', gated.valid, gated.errors.join('; '));
+  const activated = validateBoardList([
+    { id: 'recruitee-gigastorage', name: 'GIGA Storage', type: 'recruitee', target: 'gigastorage', enabled: true },
+  ], { minBoards: 0, expectedTotalShards: 1 });
+  check('a recruitee entry marked enabled:true is rejected', !activated.valid && activated.errors.some((e) => e.includes('must stay enabled:false')));
+  for (const ats of ['breezy', 'teamtailor', 'zoho_recruit', 'keka', 'freshteam']) {
+    const rep = validateBoardList([{ id: `${ats}-x`, name: `X ${ats}`, type: ats, target: 'x', enabled: false }], { minBoards: 0, expectedTotalShards: 1 });
+    check(`${ats} is still rejected with its named reason`, !rep.valid && rep.errors.some((e) => e.includes(`"${ats}" is not accepted yet: ${PENDING_ATS[ats]}`)), rep.errors.join('; '));
+  }
+  for (const ats of ['workday', 'smartrecruiters', 'workable']) {
+    const rep = validateBoardList([{ id: `${ats}-x`, name: `X ${ats}`, type: ats, target: 'x', enabled: true }], { minBoards: 0, expectedTotalShards: 1 });
+    check(`${ats} stays banned`, !rep.valid && rep.errors.some((e) => e.includes('explicitly banned')));
+  }
+
   const scheduledConfigPath = path.resolve(__dirname, 'config/companies-scheduled.json');
   check('companies-scheduled.json exists', fs.existsSync(scheduledConfigPath));
 
