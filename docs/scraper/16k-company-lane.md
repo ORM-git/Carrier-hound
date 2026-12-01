@@ -138,10 +138,11 @@ Not in this list: row 2527 is resolved from its stated text (`dss⁺ Consulting`
 | **breezy / teamtailor** (11 + 8 export rows) | adapters exist; rows excluded as `sample_blocked` | a real redacted board sample each (`ats-sample-request.md`) |
 | **Workable ban** (23 export rows) | `scripts/adapters/workable.ts` exists; main's `scripts/test-ingest-board-scale.ts` lists workable in `BANNED_ATS` | the owner's decision to lift or keep the ban |
 | **Wave 3 publish** (44 boards) | offline-ready and unpublished, per the owner's 1 Dec recap; nothing for it is committed in this lane | the owner's publish decision |
+| **The owner export CSV** (sha256 `6bcad63a…`) | not committed, and not available to this lane's sessions. Committed artifacts hold only row numbers and company names for the unsupported-vendor rows. | the owner supplies the file (or the stated URL and vendor tag per row), so draft manifest rows can be built for bamboohr and for each wiring vendor as its adapter lands |
 
 ### Manifest extension for newly wired vendors: every candidate row is pending
 
-No draft rows were built. Main is `19587961`. Each vendor's row count comes from `routing/unsupported/triage_summary.json`.
+No draft rows were built. Main is `19587961`. Re-checked later the same evening: the merge queue (#991, #999, #1005, #1007) and the wiring stack (#1012–#1019) are all still open, and none has merged. Each vendor's row count comes from `routing/unsupported/triage_summary.json`.
 
 | vendor | export rows | state | why no draft rows yet |
 |---|---|---|---|
