@@ -1,0 +1,13 @@
+{
+  "approvalEvidence": false,
+  "contractVersion": "python-fetch-evidence-offline-v1",
+  "expiryInput": false,
+  "fetches": 5,
+  "files": {
+    "job_fetch_evidence.jsonl": "9ac4da70e06fd91536d542259c4e42ed24d11fe8e447346150fa81d6dfa87628",
+    "job_seen_set_summaries.jsonl": "ac13d7fd3d3b520b8484d5f75b30553007e7fc7d1a4d119a84fcc7ea865941aa",
+    "seen_events.jsonl": "b488f7c493f2e92b487f56e4505d1ebbfa5996bdc6784db6d9950d339a9e658a"
+  },
+  "livePersistence": false,
+  "mode": "dry_run"
+}
