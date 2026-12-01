@@ -1,0 +1,12 @@
+{
+  "_source": "row35-ingest-hook/row80-consumer commit 065310447214bae618df94caffd1b26c2cb38383 tree 90c4e9c03a35d2bad2043d26fa3f6bcb014bf51f (unpublished; staged migrations 20261201d/f/h, NOT APPLIED). Stale if that tree changes.",
+  "job_fetch_evidence_payload": ["board", "completeness", "finishedAt", "mappedJobs", "pages", "pipeline", "reportedTotal", "schemaMappingVersion", "source", "startedAt", "version"],
+  "completeness": ["complete", "reason"],
+  "page": ["httpStatus", "index", "jobsReturned", "status"],
+  "page_status": ["error", "ok", "rate_limited", "timeout"],
+  "reasons_complete": ["all_pages_ok_total_matches", "single_response_source"],
+  "reasons_incomplete": ["capped", "empty_without_reported_total", "no_pages", "page_error", "page_gap", "page_rate_limited", "page_timeout", "total_mismatch", "total_unknown"],
+  "seen_event_payload": ["actor", "at", "evidenceFetchIds", "fetchId", "jobId", "kind", "note", "version"],
+  "seen_event_version": "lifecycle-events-v1",
+  "job_seen_set_summary_payload": ["duplicate", "failed", "fetchId", "inserted", "rejected", "requested", "skippedCap", "skippedNoEvidence", "unattributed"]
+}
