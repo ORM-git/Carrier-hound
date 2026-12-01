@@ -398,6 +398,8 @@ async function runTests() {
   assert(extractTokenFromUrl('https://jobs.smartrecruiters.com/visa/202')?.token === 'visa', 'SmartRecruiters extracted');
   assert(extractTokenFromUrl('https://hotjar.recruitee.com/o/303')?.token === 'hotjar', 'Recruitee extracted');
   assert(extractTokenFromUrl('https://acme.breezy.hr/p/404')?.token === 'acme', 'Breezy extracted');
+  assert(extractTokenFromUrl('https://jobs.gem.com/coupa-software-inc-ats-1/8a29-x')?.token === 'coupa-software-inc-ats-1', 'Gem extracted');
+  assert(extractTokenFromUrl('https://jobs.gem.com/') === null, 'Gem root URL yields no token');
   assert(extractTokenFromUrl('https://gitlab.bamboohr.com/careers/505')?.token === 'gitlab', 'BambooHR extracted');
   assert(extractTokenFromUrl('https://polestar.teamtailor.com/jobs')?.token === 'polestar', 'Teamtailor extracted');
   assert(extractTokenFromUrl('https://acme.jobs.personio.de/job/606')?.token === 'acme', 'Personio extracted');
