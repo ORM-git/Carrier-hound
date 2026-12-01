@@ -155,6 +155,8 @@ Prerequisite: #1001 is merged. Nothing to flip; it's a pure contract.
 
 ## 7. Whole-board ledger (proposal only; the hosted ledger stays owner-managed)
 
+_Freshness, 1 Dec (Agent B, after main 48016cc2): rows 71 and 73 moved to "wiring merged, flags off". #1001 and #978 are still open, but their content is on main (#1003, #1000), so merging either is now a no-op or a conflict check._
+
 **How this table was built:**
 - Rows, titles and "Recorded 30 Nov" come verbatim from #940's copy of the owner's checklist (30 Nov 18:04 IST).
 - "PRs" lists every PR whose title cites the row, as of 1 Dec.
@@ -163,7 +165,7 @@ Prerequisite: #1001 is merged. Nothing to flip; it's a pure contract.
 **Summary (86 rows):**
 - 23 built (recorded)
 - 8 offline half merged, with live verification pending
-- 2 wiring in review, flags off (71, 73)
+- 2 wiring merged, flags off (71, 73)
 - 13 evidence bundles in review
 - 6 blocked with named gates (02, 59, 63, 64, 66, 83)
 - 6 owner decisions pending in this pack (48, 61, 62, 65, 67, 68)
@@ -246,9 +248,9 @@ Prerequisite: #1001 is merged. Nothing to flip; it's a pure contract.
 | 68 | Precomputed candidate ranked snapshots | Missing | Owner decision pending (this pack) | #986 merged, #974 merged | offline contract merged (#986); storage/queue choice (section 5) |
 | 69 | Stable pagination | Partial | Other lane | #892 draft | search-route owners (stable pagination) |
 | 70 | Cursor order correctness | Risk | Offline half merged; live verification pending | #967 merged, #934 draft | #967 merged; live measurement |
-| 71 | Expired snapshot drop/backfill and tier continuation | Missing | Wiring in review, flag OFF | #1001 draft, #995 draft, #990 merged, #974 merged | #990 merged; #995 flag TIER_CONTINUATION_ENABLED; #1001 validator |
+| 71 | Expired snapshot drop/backfill and tier continuation | Missing | Wiring merged, flag OFF | #995 merged, #990 merged, #974 merged, #1001 open (content on main via #1003), #1006/#1009 draft (proofs) | owner flip of TIER_CONTINUATION_ENABLED per section 6; live verification |
 | 72 | Lean cards and detail on demand | Built | Built (recorded) | #893 merged | - |
-| 73 | Shared cache infrastructure | Partial | Wiring in review, flag OFF | #1000 draft, #978 draft | #978 contract + #1000 flag SHARED_RANKING_CACHE_ENABLED; storage choice is the owner's |
+| 73 | Shared cache infrastructure | Partial | Wiring merged, flag OFF | #1000 merged, #978 open (content on main via #1000), #1006/#1009 draft (proofs) | storage choice and Upstash credentials (owner); then section 6 flip, tiers off |
 | 74 | Request orchestration and CPU budgets | Partial | Other lane | #935 draft | backend lane (CPU budgets) |
 | 75 | Score drift | Missing | Offline half merged; live verification pending | #934 draft, #923 merged | #923 merged; live drift job needs owner |
 | 76 | Public ATS adapters and tenant registry | Built | Built (recorded) | #939 draft | - |
