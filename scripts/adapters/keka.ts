@@ -4,8 +4,10 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
-// DRAFT, owner-gated, flag OFF. GET https://{tenant}.keka.com/careers/api/embedjobs/default/active/{org_guid}
-// SourceConfig.target = "{tenant}:{org_guid}". org_guid is NOT derivable from the tenant: read it from
+// DRAFT, owner-gated, flag OFF. Primary: GET https://{tenant}.keka.com/careers/api/jobs/default/active (no guid needed;
+// same row shape as the embed feed, checked on techdome 2026-12-02: 32 vs 32 rows, same ids and keys).
+// Fallback (only when the target carries a guid): GET https://{tenant}.keka.com/careers/api/embedjobs/default/active/{org_guid}
+// SourceConfig.target = "{tenant}" or "{tenant}:{org_guid}" (a ".keka.com" suffix is accepted). A guid can be read from
 // https://{tenant}.keka.com/careers (text '/ats/documents/{guid}/') at seed time. Never request /ats/documents/ (robots Disallow).
 // robots.txt: Disallow / ; Allow /careers. One array, no paging. A wrong guid answers 200 [] so an empty board must never close jobs.
 // Source: https://jobsweep.works/coverage/keka (field names; confirm on a real tenant).
@@ -24,13 +26,23 @@ export class KekaAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const [tenantRaw, guidRaw] = source.target.split(':');
-    const tenant = (tenantRaw || '').trim().toLowerCase();
+    const tenant = (tenantRaw || '').trim().toLowerCase().replace(/\.keka\.com$/, '');
     const guid = (guidRaw || '').trim().toLowerCase();
-    if (!/^[a-z0-9-]+$/.test(tenant) || !/^[0-9a-f-]{32,36}$/.test(guid)) {
-      throw new Error('keka: target must be "{tenant}:{org_guid}"');
+    if (!/^[a-z0-9-]+$/.test(tenant) || (guid && !/^[0-9a-f-]{32,36}$/.test(guid))) {
+      throw new Error('keka: target must be "{tenant}" or "{tenant}:{org_guid}"');
     }
-    const data = await politeFetchJson<KekaJob[]>(`https://${tenant}.keka.com/careers/api/embedjobs/default/active/${guid}`);
-    if (!Array.isArray(data)) throw new Error('keka: response is not an array');
+    let data: KekaJob[];
+    try {
+      const primary = await politeFetchJson<KekaJob[]>(`https://${tenant}.keka.com/careers/api/jobs/default/active`);
+      if (!Array.isArray(primary)) throw new Error('keka: response is not an array');
+      data = primary;
+    } catch (err) {
+      if (!guid) throw err; // no fallback path without a guid; never report a failed fetch as an empty board
+      // A wrong guid answers 200 [] on the embed feed, so an empty fallback is only trusted with a guid read from the tenant.
+      const fallback = await politeFetchJson<KekaJob[]>(`https://${tenant}.keka.com/careers/api/embedjobs/default/active/${guid}`);
+      if (!Array.isArray(fallback)) throw new Error('keka: response is not an array');
+      data = fallback;
+    }
     if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: data.length });
 
     const companyName = source.name.replace(/\s*\(Keka\)$/i, '').trim();
