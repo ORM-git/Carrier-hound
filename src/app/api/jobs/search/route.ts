@@ -14,7 +14,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { getCountryFilterClause } from "@/lib/countries";
-import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
+import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
 import {
@@ -412,6 +412,8 @@ async function getHandler(req: Request) {
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
     const sortByParam = searchParams.get("sortBy") || "match";
+    // Only the match sort leads with verified, so only its cursor carries that key.
+    const cursorKeyOpts = (r: { verified?: boolean | null }) => (sortByParam === "match" ? { verified: r.verified ?? null } : undefined);
 
     let ftsDisabled = false;
     const buildSearchQuery = (
@@ -608,14 +610,10 @@ async function getHandler(req: Request) {
     if (isMultiWord) {
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
-      // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows)
-      if (winCursor.posted_at) {
-        query = query.or(
-          `posted_at.lt.${winCursor.posted_at},and(posted_at.eq.${winCursor.posted_at},id.lt.${winCursor.id}),posted_at.is.null`
-        );
-      } else {
-        query = query.is("posted_at", null).lt("id", winCursor.id);
-      }
+      // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
+      // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
+      const kc = { ...winCursor, id: String(winCursor.id) };
+      query = query.or(keysetAfterFilter(sortByParam === "match" ? kc : { ...kc, verified: undefined }));
       if (sortByParam === "match") {
         query = query.order("verified", { ascending: false });
       }
@@ -721,6 +719,7 @@ async function getHandler(req: Request) {
           curCursor = {
             posted_at: lastRawItem.posted_at || null,
             id: lastRawItem.id,
+            verified: lastRawItem.verified ?? null,
           };
           curFrom += candidateRows.length;
         }
@@ -735,13 +734,13 @@ async function getHandler(req: Request) {
         hasNextPage = true;
         rows = accumulatedEligible.slice(0, pageSize);
         const lastEligible = rows[rows.length - 1];
-        nextCursor = lastEligible ? encodeCursor(lastEligible.posted_at, lastEligible.id) : null;
+        nextCursor = lastEligible ? encodeCursor(lastEligible.posted_at, lastEligible.id, cursorKeyOpts(lastEligible)) : null;
       } else {
         rows = accumulatedEligible;
         // Compute hasNextPage from raw fetched rows, not post-filter rows
         hasNextPage = rawHasMore;
         if (hasNextPage && curCursor) {
-          nextCursor = encodeCursor(curCursor.posted_at, curCursor.id);
+          nextCursor = encodeCursor(curCursor.posted_at, curCursor.id, cursorKeyOpts(curCursor));
         }
       }
 
@@ -847,7 +846,7 @@ async function getHandler(req: Request) {
           rows = rows.slice(0, pageSize);
           const lastItem = rows[rows.length - 1] as any;
           if (lastItem) {
-            nextCursor = encodeCursor(lastItem.posted_at, lastItem.id);
+            nextCursor = encodeCursor(lastItem.posted_at, lastItem.id, cursorKeyOpts(lastItem));
           }
         } else if (page > 1 && !cursorParam) {
           hasNextPage = (count ? from + rows.length < count : false);
