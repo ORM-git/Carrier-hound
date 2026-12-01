@@ -1,0 +1,51 @@
+{
+  "note": "Hand-computed expected values for the fixtures in this folder at now=2026-12-01T06:00:00Z, lookbackDays=7. Written by hand from the counting rules, not copied from module output.",
+  "duplicateRepost": {
+    "greenhouse:g01": {
+      "why": "in window: j01,j02,j03,j04,j05 (5). j02 repeats source_job_id 101 -> 1 duplicate. j04 repost_of j06 (a supplied row) -> 1 repost. j05 repost_of j99 (not supplied) -> repostUnverifiable. j06 outside window, j07 no first_seen_at, j08 after clock.",
+      "rowsInWindow": 5, "duplicates": 1, "reposts": 1, "repostUnverifiable": 1, "unverifiableRows": 1, "invalidRows": 1, "outsideWindow": 1,
+      "duplicateRate": 0.2, "repostRate": 0.2
+    },
+    "greenhouse:g02": {"rowsInWindow": 4, "duplicates": 0, "reposts": 0, "duplicateRate": 0.0, "repostRate": 0.0},
+    "smartrecruiters:s1": {"why": "its only row is 30 days old -> no rows in window -> rates null (unverifiable)", "rowsInWindow": 0, "duplicateRate": null, "repostRate": null},
+    "source:greenhouse": {"why": "g01 + g02: 9 rows, 1 duplicate, 1 repost -> 1/9", "rowsInWindow": 9, "duplicateRate": 0.1111, "repostRate": 0.1111}
+  },
+  "freshness": {
+    "greenhouse": {
+      "why": "g01..g10 lags 1,2,3,4,5,6,8,10,30,80h (all healthy or stale in #981). n=10: p50 = 5th = 5, p90 = 9th = 30, p99 = 10th = 80. g11 never_complete -> gated out.",
+      "measuredBoards": 10, "p50": 5.0, "p90": 30.0, "p99": 80.0, "gatedOut": ["greenhouse:g11=never_complete"]
+    },
+    "smartrecruiters": {"why": "lags 0.5, 2h. n=2: p50 = 1st = 0.5, p90 = 2nd = 2, p99 = 2nd = 2", "measuredBoards": 2, "p50": 0.5, "p90": 2.0, "p99": 2.0},
+    "ashby": {"why": "a1 is single_response_unverifiable in #981 -> no measured board -> null", "measuredBoards": 0, "p50": null, "p90": null, "p99": null},
+    "workable": {"why": "w1 is unknown in #981 -> no measured board -> null", "measuredBoards": 0, "p50": null, "p90": null, "p99": null}
+  },
+  "coverage": {
+    "USxengineering": {"jobs": 40, "zero": false, "unverifiable": false},
+    "USxdesign": {"jobs": 3, "zero": false, "unverifiable": false},
+    "INxengineering": {"jobs": 0, "zero": true, "unverifiable": false},
+    "INxdesign": {"jobs": null, "zero": false, "unverifiable": true},
+    "DExsales": {"jobs": 5, "zero": false, "unverifiable": false}
+  },
+  "evaluations": {
+    "why": "duplicate above warn 0.05 crit 0.15; repost above warn 0.1 crit 0.25; freshness p90 above warn 24 crit 72; coverage below warn 5 crit 1 (value < limit). DExsales = 5 is exactly the warn limit and does not cross.",
+    "duplicate_rate|board|greenhouse:g01": ["crit", true],
+    "duplicate_rate|board|greenhouse:g02": [null, false],
+    "duplicate_rate|board|smartrecruiters:s1": [null, null],
+    "duplicate_rate|source|greenhouse": ["warn", true],
+    "duplicate_rate|source|smartrecruiters": [null, null],
+    "repost_rate|board|greenhouse:g01": ["warn", true],
+    "repost_rate|board|greenhouse:g02": [null, false],
+    "repost_rate|board|smartrecruiters:s1": [null, null],
+    "repost_rate|source|greenhouse": ["warn", true],
+    "repost_rate|source|smartrecruiters": [null, null],
+    "freshness_lag_p90_hours|source|greenhouse": ["warn", true],
+    "freshness_lag_p90_hours|source|smartrecruiters": [null, false],
+    "freshness_lag_p90_hours|source|ashby": [null, null],
+    "freshness_lag_p90_hours|source|workable": [null, null],
+    "coverage_cell_jobs|cell|USxengineering": [null, false],
+    "coverage_cell_jobs|cell|USxdesign": ["warn", true],
+    "coverage_cell_jobs|cell|INxengineering": ["crit", true],
+    "coverage_cell_jobs|cell|INxdesign": [null, null],
+    "coverage_cell_jobs|cell|DExsales": [null, false]
+  }
+}
