@@ -32,7 +32,8 @@ ROWS = [row(2, "Acme", "https://acme.example/jobs", "ats_found:recruitee(unsuppo
         row(9, "Oscorp", "https://oscorp.example", "ats_found:freshteam(unsupported)"),
         row(10, "Cyberdyne", "https://cyberdyne.example", "ats_found:gem(unsupported)"),
         row(11, "Tyrell", "https://tyrell.example", "ats_found:ashby"),                     # supported: not this lane
-        row(12, "Plain", "https://plain.example", "custom_no_ats_detected")]
+        row(12, "Plain", "https://plain.example", "custom_no_ats_detected"),
+        row(13, "Soylent", "https://soylent.example/careers", "ats_found:bamboohr(unsupported)")]
 ROUTED = {routing._key("Hooli", "personio"): "scripts/config/companies-scheduled.json#personio-hooli"}
 SRC = {int(r["row_number"]): r for r in ROWS}
 
@@ -48,12 +49,13 @@ def test_unsupported_rows_partition_exactly():
     s = res["summary"]
     placed = sorted([e["source_row"] for m in res["manifests"].values() for e in m["entries"]]
                     + [a["source_row"] for a in s["already_routed"]] + [x["source_row"] for x in s["excluded_rows"]])
-    assert placed == [2, 3, 4, 5, 6, 7, 8, 9, 10]                   # every unsupported row once; 11 and 12 not touched
-    assert s["unsupported_rows"] == 9 == sum(s["partition"].values()) == sum(v["count"] for v in s["by_vendor"].values())
-    assert s["partition"] == {"manifest_routed": 2, "already_routed": 1, "excluded": 6}
+    assert placed == [2, 3, 4, 5, 6, 7, 8, 9, 10, 13]               # every unsupported row once; 11 and 12 not touched
+    assert s["unsupported_rows"] == 10 == sum(s["partition"].values()) == sum(v["count"] for v in s["by_vendor"].values())
+    assert s["partition"] == {"manifest_routed": 3, "already_routed": 1, "excluded": 6}
     assert {v: d["blocker"] for v, d in s["by_vendor"].items() if d["disposition"] == "excluded"} == {
-        "breezy": "sample_blocked", "teamtailor": "sample_blocked", "keka": "go_ahead_gated",
-        "zoho_recruit": "go_ahead_gated", "freshteam": "go_ahead_gated", "gem": "no_connector"}
+        "breezy": "sample_blocked", "teamtailor": "sample_blocked", "keka": "pending_adapter",
+        "zoho_recruit": "pending_adapter", "freshteam": "go_ahead_gated", "gem": "pending_adapter"}
+    assert s["by_vendor"]["bamboohr"]["why"] == triage.VENDOR_NOTES["bamboohr"]
 
 
 def test_routed_entries_are_unresolved_enabled_false_and_valid():
@@ -77,6 +79,26 @@ def test_mutation_triage_manifest_fails(mutate, why):
     assert triage.validate(m, SRC), why
 
 
+@pytest.mark.parametrize("mutate,why", [
+    (lambda e: e.update(enabled=True), "enabled:true"),
+    (lambda e: e.update(stated_url="https://soylent.example/jobs"), "fabricated URL"),
+    (lambda e: e.update(target="soylent"), "guessed board token"),
+    (lambda e: e.update(salary_currency="USD"), "fabricated extra field"),
+    (lambda e: e.update(vendor="recruitee"), "vendor swapped"),
+])
+def test_mutation_bamboohr_manifest_fails(mutate, why):
+    m = copy.deepcopy(built()["manifests"]["bamboohr"])
+    assert triage.validate(m, SRC) == [] and m["count"] == 1
+    mutate(m["entries"][0])
+    assert triage.validate(m, SRC), why
+
+
+def test_bamboohr_routing_does_not_touch_recruitee_or_personio():
+    without = triage.build([r for r in ROWS if "bamboohr" not in r["ats_classification"]], ROUTED, "sha")["manifests"]
+    with_b = built()["manifests"]
+    assert {v: with_b[v] for v in ("recruitee", "personio")} == {v: without[v] for v in ("recruitee", "personio")}
+
+
 def test_committed_triage_accounts_for_all_307_and_matches_routing_summary():
     s = json.loads((UNSUP / "triage_summary.json").read_text(encoding="utf-8"))
     upstream = json.loads((HERE / "routing" / "routing_summary.json").read_text(encoding="utf-8"))["out_of_scope"]["unsupported"]
@@ -92,9 +114,15 @@ def test_committed_triage_accounts_for_all_307_and_matches_routing_summary():
     assert len(rows) == len(set(rows)) == 307
     for x in s["excluded_rows"]:
         assert x["blocker"] == triage.blocker(x["vendor"])[0] == s["by_vendor"][x["vendor"]]["blocker"]
-    named = {v: s["by_vendor"][v]["blocker"] for v in ("breezy", "teamtailor", "zoho_recruit", "keka", "freshteam")}
-    assert named == {"breezy": "sample_blocked", "teamtailor": "sample_blocked", "zoho_recruit": "go_ahead_gated",
-                     "keka": "go_ahead_gated", "freshteam": "go_ahead_gated"}
+    named = {v: s["by_vendor"][v]["blocker"] for v in ("breezy", "teamtailor", "zoho_recruit", "keka", "freshteam", "gem",
+                                                         "jazzhr", "rippling", "oracle", "eightfold", "workable")}
+    assert named == {"breezy": "sample_blocked", "teamtailor": "sample_blocked", "zoho_recruit": "pending_adapter",
+                     "keka": "pending_adapter", "freshteam": "go_ahead_gated", "gem": "pending_adapter",
+                     "jazzhr": "pending_adapter", "rippling": "pending_adapter", "oracle": "pending_adapter",
+                     "eightfold": "pending_adapter", "workable": "validator_banned"}
+    b = json.loads((UNSUP / "bamboohr.json").read_text(encoding="utf-8"))
+    assert b["count"] == 34 == s["by_vendor"]["bamboohr"]["count"] and b["input_sha256"] == s["input_sha256"]
+    assert all(e["enabled"] is False and e["target"] is None and e["planner_entry"] is None for e in b["entries"])
 
 
 # ---- part 2: shards ----------------------------------------------------------------------------------------------------

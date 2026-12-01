@@ -94,7 +94,7 @@ The live run re-checks robots, so most of the 436 robots-blocked domains will li
 **Out of scope, counted only:**
 - Workday: **132** (the backend lane owns Workday).
 - Unsupported: **307** (keka 70, zoho_recruit 36, bamboohr 34, gem 23, rippling 23, workable 23, jazzhr 13, oracle 13, breezy 11, successfactors 8, teamtailor 8, greenhouse-tagged-unsupported 7, personio 7, icims 6, recruitee 6, eightfold 5, careers_page 3, freshteam 3, pinpoint 3, homerun 2, taleo 2, jobvite 1).
-  - **Triaged:** recruitee 6 and personio 7 are now in DRAFT manifests. The other 294 rows are excluded with named blockers. See `unsupported-vendor-triage.md`; samples to unblock breezy and teamtailor are in `ats-sample-request.md`.
+  - **Triaged:** recruitee 6, personio 7 and bamboohr 34 are now in DRAFT manifests. The other 260 rows are excluded with named blockers. See `unsupported-vendor-triage.md`; samples to unblock breezy and teamtailor are in `ats-sample-request.md`.
 - The 12,923 kept domains are split into 259 DRAFT crawl shards, with a checkpoint/failure ledger: `crawl-shard-plan.md`.
 
 ### What the owner runs to execute a manifest (when he chooses; nothing here does it)
@@ -138,33 +138,30 @@ Not in this list: row 2527 is resolved from its stated text (`dss⁺ Consulting`
 | **breezy / teamtailor** (11 + 8 export rows) | adapters exist; rows excluded as `sample_blocked` | a real redacted board sample each (`ats-sample-request.md`) |
 | **Workable ban** (23 export rows) | `scripts/adapters/workable.ts` exists; main's `scripts/test-ingest-board-scale.ts` lists workable in `BANNED_ATS` | the owner's decision to lift or keep the ban |
 | **Wave 3 publish** (44 boards) | offline-ready and unpublished, per the owner's 1 Dec recap; nothing for it is committed in this lane | the owner's publish decision |
-| **The owner export CSV** (sha256 `6bcad63a…`) | not committed, and not available to this lane's sessions. Committed artifacts hold only row numbers and company names for the unsupported-vendor rows. | the owner supplies the file (or the stated URL and vendor tag per row), so draft manifest rows can be built for bamboohr and for each wiring vendor as its adapter lands |
+| ~~The owner export CSV~~ | **supplied 2026-12-01** (sha256 `6bcad63a…a332f615` verified). It is read in place and never committed. | done; the bamboohr rows below were built from it |
 
-### Manifest extension for newly wired vendors: every candidate row is pending
+### Manifest extension for newly wired vendors
 
-No draft rows were built. Main is `19587961`. Re-checked later the same evening:
-- **#991** (custom connector) has merged, and main is now `b580f5db`. It is not a vendor adapter, so nothing changes in the table below.
-- **#999, #1005 and #1007** are still in the merge queue.
-- **The wiring stack (#1012–#1019)** is all still open. Each vendor's row count comes from `routing/unsupported/triage_summary.json`.
+**bamboohr: 34 DRAFT rows built** in `routing/unsupported/bamboohr.json`.
+- Built from the owner export, which was supplied and its sha256 verified. Each row's company name, stated URL and vendor tag are copied verbatim.
+- Every entry is `unresolved`, with `target: null`, `planner_entry: null` and `enabled: false`. recruitee.json and personio.json are byte-identical after the rebuild.
+- `triage validate --sheet-csv <export>` passes for all three manifests.
+- **Still owner/other-lane gated:** the adapter's fixes are in open #1016, and main's planner validator allows only greenhouse/ashby/lever. ats_detect lists bamboohr as unsupported, so no target resolves.
 
-| vendor | export rows | state | why no draft rows yet |
+**The other wiring vendors: pending-adapter.** The merge queue (#999, #1005, #1007) and the wiring stack (#1012–#1019) were still open when last checked. #991 has merged, and main is `b580f5db`.
+
+| vendor | export rows | state | builds when |
 |---|---|---|---|
-| keka | 70 | **pending-adapter** | adapter only in open draft #1012. The owner's go-ahead (20:36, flags OFF) removes the gate, not the missing adapter. |
-| zoho_recruit | 36 | **pending-adapter** | same: #1012 is open |
-| gem | 23 | **pending-adapter** | #1012 (adapter) and #1013 (token extraction) are open |
-| jazzhr | 13 | **pending-adapter** | #1014 is open |
-| rippling | 23 | **pending-adapter** | #1017 is open |
-| bamboohr | 34 | **adapter on main, rows not buildable here** | three reasons, below |
+| keka | 70 | **pending-adapter** | #1012 merges (the 20:36 go-ahead removed the gate, not the missing adapter) |
+| zoho_recruit | 36 | **pending-adapter** | #1012 merges |
+| gem | 23 | **pending-adapter** | #1012 and #1013 merge |
+| jazzhr | 13 | **pending-adapter** | #1014 merges |
+| rippling | 23 | **pending-adapter** | #1017 merges |
+| oracle / eightfold | 13 / 5 | **pending-adapter** | #1019 merges |
 
-**Why the bamboohr rows can't be built here:**
-- `scripts/adapters/bamboohr.ts` is on main, but its three fixes are still in open #1016.
-- Main's planner validator allows only greenhouse, ashby and lever, so a bamboohr entry cannot validate.
-- A manifest entry needs each row's stated URL and vendor tag. Only the owner export has those (sha256 `6bcad63a…`). It is not committed, and it is not available to this session. `triage_summary.json` holds only row numbers and company names.
+`triage.py`'s `BLOCKERS` now carries these `pending_adapter` labels. When a vendor's adapter merges, it moves to `ROUTED_VENDORS`, and the build reruns from the export.
 
-**Not touched:**
-- `triage.py`'s `BLOCKERS` still names keka/zoho_recruit as `go_ahead_gated` and gem/jazzhr/rippling as `no_connector`. Those labels predate the go-ahead and the wiring PRs.
-- Relabelling them means rebuilding `triage_summary.json` from the export, so it waits for the same export.
-- freshteam (3 rows) stays `go_ahead_gated`, because the 20:36 go-ahead did not name it.
+freshteam (3 rows) stays `go_ahead_gated`, because the 20:36 go-ahead did not name it.
 
 ## What the live run will measure (owner-run; plan in `custom-connector-live-run-plan.md`)
 
