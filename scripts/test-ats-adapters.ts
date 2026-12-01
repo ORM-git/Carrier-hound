@@ -539,18 +539,22 @@ async function runTests() {
   //     replace with one real feed sample per vendor before wiring)
   // ---------------------------------------------------------------------------
   console.log('\n12. Testing gem / keka / zoho_recruit draft adapters (offline)...');
+  // Row 1: trimmed copy of a LIVE response (api.gem.com, board coupa-software-inc-ats-1, 2026-12-01). Row 2 is synthetic.
   const GEM_FIXTURE = [
-    { id: 'g-1', title: 'Senior Backend Engineer', absolute_url: 'https://jobs.gem.com/acme/g-1', location: { name: 'Pune City, India' },
-      location_type: 'remote', employment_type: 'full_time', departments: [{ name: 'Engineering' }], first_published_at: '2026-11-01T10:00:00.000Z', content: '<p>Build things</p>' },
+    {"absolute_url": "https://jobs.gem.com/coupa-software-inc-ats-1/8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "content": "<div>Coupa makes margins multiply through its community-gene", "content_plain": "Coupa makes margins multiply through its community-generated", "created_at": "2024-11-19T07:53:57.000Z", "departments": [{"child_ids": [], "id": "992a0f0542384f1ee5ef51b7cf4ae6c4", "name": "Services", "parent_id": null}], "employment_type": "full_time", "first_published_at": "2025-07-24T22:41:13.194Z", "id": "8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "internal_job_id": "8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "location": {"name": "Pune City, India"}, "location_type": "remote", "offices": [{"child_ids": [], "child_office_external_ids": [], "id": "04a0cf2591896de88eb1a42f391ec41c", "location": {"name": "Pune City, India"}, "name": "Pune, India", "parent_id": null, "parent_office_external_id": null}], "requisition_id": "8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "title": "Sr. Associate Sourcing Consultant", "updated_at": "2025-07-24T22:41:13.194Z"},
     { id: 'g-2', title: 'No URL job' },
   ];
   const KEKA_GUID = '11111111-2222-3333-4444-555555555555';
+  // Row 1 is a trimmed copy of a LIVE response (techdome.keka.com, 2026-12-01). Row 2 is synthetic (AED salary, '.' city) per public notes.
   const KEKA_FIXTURE = [
+    {"id": 172234, "title": "Credit & Financial Analyst – CMA Data, Project Reports (DPR) & MSME Loans", "description": "<div><strong style=\"background-color: transparent; color: rg", "departmentIdentifier": "6b67f8ee-255a-4f64-935c-51478c7f39d1", "departmentName": "Finance", "excerpt": "Location: Indore / HyderabadExperience: 0–3 years (CA / CMA ", "jobLocations": [{"id": 24219, "name": "Hyderabad", "city": "Hyderabad", "state": "TG", "countryCode": "IN", "countryName": "India"}, {"id": 4374, "name": "Indore", "city": "Indore", "state": "MP", "countryCode": "IN", "countryName": "India"}], "jobType": 2, "experience": "0-3", "salaryRange": {"currency": "INR", "salaryPeriod": 0, "cultureInfo": "en-IN"}, "salaryRangeFormat": "", "publishedOn": "2026-11-30T13:29:14.017Z", "publishedSinceDays": 1, "skillNames": []},
     { id: 11, title: 'SRE', departmentName: 'Eng', publishedOn: '2026-11-02T08:00:00Z', description: '<p>Run it</p>', salaryRangeFormat: 'AED 4,999.00 - 5,000.00',
       jobLocations: [{ city: 'Dubai', countryName: 'UAE' }, { city: '.', name: 'Remote' }, { city: 'Dubai', countryName: 'UAE' }] },
   ];
+  // Rows 1-2: trimmed copies of a LIVE response (vinfast.zohorecruit.com, 2026-12-01); row 3 is synthetic (unpublished).
   const ZOHO_ROWS = [
-    { id: '99', Posting_Title: 'Sales Rep', City: 'Pune', Country: 'India', Date_Opened: '2026-10-10', Remote_Job: false, Publish: true, Job_Description: '<p>Sell</p>' },
+    {"Remote_Job": false, "Posting_Title": "Director of Global Customer Experience (Talent Pool)", "Is_Locked": false, "City": "Hanoi", "Industry": "Automotive", "Job_Description": "With respect to all your personal data shared to VinFast in the application and ", "Work_Experience": null, "Job_Type": "Full time", "Job_Opening_Name": "Director of Global Customer Experience (Talent Pool)", "State": "Ha Noi", "Country": "Vietnam", "id": "789504000037419717", "Publish": true, "Date_Opened": "2026-11-27", "Keep_on_Career_Site": false},
+    {"Remote_Job": false, "Posting_Title": "Battery Leasing Service Specialist", "Is_Locked": false, "City": "Hanoi", "Industry": "Automotive", "Job_Description": "With respect to all your personal data shared to VinFast in the application and ", "Work_Experience": null, "Job_Type": "Full time", "Job_Opening_Name": "Battery Leasing Service Specialist", "State": "Ha Noi", "Country": "Vietnam", "id": "789504000024244754", "Publish": true, "Date_Opened": "2026-11-25", "Keep_on_Career_Site": false},
     { id: '100', Posting_Title: 'Hidden', Publish: false },
   ];
   const ZOHO_HTML = `<html><input type="hidden" id="jobs" value="${JSON.stringify(ZOHO_ROWS).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></html>`;
@@ -572,15 +576,17 @@ async function runTests() {
     const cfg = (type: any, target: string, name: string): SourceConfig => ({ id: target, name, type, target, enabled: false });
     const gem = await new GemAdapter().fetchJobs(cfg('gem', 'acme', 'Acme (Gem)'));
     assert(gem.length === 1, 'gem: drops posts without absolute_url', gem.length);
-    assert(gem[0].source === 'gem' && gem[0].source_job_id === 'acme-g-1' && gem[0].company === 'Acme', 'gem: id/source/company mapped', gem[0]);
-    assert(gem[0].remote === true && gem[0].apply_url === 'https://jobs.gem.com/acme/g-1', 'gem: remote from location_type, apply_url from feed');
+    assert(gem[0].source === 'gem' && gem[0].source_job_id === 'acme-8a292102-f0b7-4e88-8fa5-a2fdfb027eca' && gem[0].company === 'Acme', 'gem: id/source/company mapped', gem[0]);
+    assert(gem[0].remote === true && gem[0].apply_url === 'https://jobs.gem.com/coupa-software-inc-ats-1/8a292102-f0b7-4e88-8fa5-a2fdfb027eca', 'gem: remote from location_type, apply_url from feed');
+    assert(gem[0].location === 'Pune City, India' && gem[0].posted_at === '2025-07-24T22:41:13.194Z', 'gem: location and first_published_at from live shape', [gem[0].location, gem[0].posted_at]);
     assert(gem[0].salary_min === null && gem[0].salary_max === null && gem[0].salary_text === null, 'gem: no salary fabricated');
 
     const keka = await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'Acme (Keka)'));
-    assert(keka.length === 1 && keka[0].source_job_id === 'acme-11', 'keka: one job mapped', keka);
-    assert(keka[0].location === 'Dubai, UAE; Remote', 'keka: locations deduped, "." city falls back to place name', keka[0].location);
-    assert(keka[0].apply_url === 'https://acme.keka.com/careers/jobdetails/11', 'keka: job URL constructed under /careers');
-    assert(keka[0].salary_text === 'AED 4,999.00 - 5,000.00' && keka[0].salary_min === null, 'keka: salary text only, no parsed numbers');
+    assert(keka.length === 2 && keka[0].source_job_id === 'acme-172234' && keka[1].source_job_id === 'acme-11', 'keka: live row (numeric id) and synthetic row mapped', keka);
+    assert(keka[0].location === 'Hyderabad, India; Indore, India' && keka[0].posted_at === '2026-11-30T13:29:14.017Z', 'keka: live multi-location row', [keka[0].location, keka[0].posted_at]);
+    assert(keka[1].location === 'Dubai, UAE; Remote', 'keka: locations deduped, "." city falls back to place name', keka[1].location);
+    assert(keka[1].apply_url === 'https://acme.keka.com/careers/jobdetails/11' && keka[0].salary_text === null, 'keka: job URL under /careers; empty salaryRangeFormat gives null');
+    assert(keka[1].salary_text === 'AED 4,999.00 - 5,000.00' && keka[1].salary_min === null, 'keka: salary text only, no parsed numbers');
     let kekaBad = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'A')); } catch { kekaBad = true; }
     assert(kekaBad, 'keka: target without org_guid is rejected');
     kekaMode = 'dup';
@@ -588,8 +594,8 @@ async function runTests() {
     assert(kekaDup, 'keka: duplicate job id fails the run');
 
     const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
-    assert(zoho.length === 1 && zoho[0].source_job_id === 'acme-99', 'zoho_recruit: unpublished rows skipped', zoho);
-    assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/99/sales-rep' && zoho[0].location === 'Pune, India', 'zoho_recruit: URL and location built');
+    assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
+    assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
     zohoMode = 'missing';
     let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
     assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
