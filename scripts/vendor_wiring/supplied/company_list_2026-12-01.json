@@ -1,0 +1,258 @@
+{
+  "contractVersion": "vendor-wiring-company-list-v1",
+  "source": "Owner-supplied in chat: master company sheet, tab Companies, parsed 2026-12-01. careersUrl is the sheet's Scraping Website value verbatim; boardHost was read from that URL only. No live fetch.",
+  "counts": {
+    "breezy": 15,
+    "personio": 8,
+    "recruitee": 5,
+    "teamtailor": 7,
+    "total": 35
+  },
+  "companies": [
+    {
+      "vendor": "breezy",
+      "company": "Codebase",
+      "careersUrl": "https://codebase.breezy.hr",
+      "boardHost": "codebase.breezy.hr",
+      "sheetRow": 3060
+    },
+    {
+      "vendor": "breezy",
+      "company": "Cognition IP",
+      "careersUrl": "https://cognition-ip.breezy.hr",
+      "boardHost": "cognition-ip.breezy.hr",
+      "sheetRow": 3121
+    },
+    {
+      "vendor": "breezy",
+      "company": "Deako",
+      "careersUrl": "https://deako.breezy.hr",
+      "boardHost": "deako.breezy.hr",
+      "sheetRow": 3799
+    },
+    {
+      "vendor": "breezy",
+      "company": "Electra Vehicles, Inc.",
+      "careersUrl": "https://electra-vehicles-inc.breezy.hr",
+      "boardHost": "electra-vehicles-inc.breezy.hr",
+      "sheetRow": 4482
+    },
+    {
+      "vendor": "breezy",
+      "company": "Eureka Robotics",
+      "careersUrl": "https://eurekarobotics.breezy.hr",
+      "boardHost": "eurekarobotics.breezy.hr",
+      "sheetRow": 4812
+    },
+    {
+      "vendor": "breezy",
+      "company": "Float Health",
+      "careersUrl": "https://nursing-float-health.breezy.hr",
+      "boardHost": "nursing-float-health.breezy.hr",
+      "sheetRow": 5301
+    },
+    {
+      "vendor": "breezy",
+      "company": "Growthub",
+      "careersUrl": "https://growthub-agency.breezy.hr",
+      "boardHost": "growthub-agency.breezy.hr",
+      "sheetRow": 6082
+    },
+    {
+      "vendor": "breezy",
+      "company": "HiOperator",
+      "careersUrl": "https://hioperator.breezy.hr",
+      "boardHost": "hioperator.breezy.hr",
+      "sheetRow": 6425
+    },
+    {
+      "vendor": "breezy",
+      "company": "KaiPod Learning",
+      "careersUrl": "https://kaipod-learning.breezy.hr",
+      "boardHost": "kaipod-learning.breezy.hr",
+      "sheetRow": 7488
+    },
+    {
+      "vendor": "breezy",
+      "company": "Manara",
+      "careersUrl": "https://manara.breezy.hr",
+      "boardHost": "manara.breezy.hr",
+      "sheetRow": 8492
+    },
+    {
+      "vendor": "breezy",
+      "company": "Mono",
+      "careersUrl": "https://mono9eu.breezy.hr",
+      "boardHost": "mono9eu.breezy.hr",
+      "sheetRow": 9156
+    },
+    {
+      "vendor": "breezy",
+      "company": "New Incentives",
+      "careersUrl": "https://new-incentives.breezy.hr",
+      "boardHost": "new-incentives.breezy.hr",
+      "sheetRow": 9575
+    },
+    {
+      "vendor": "breezy",
+      "company": "SINAI",
+      "careersUrl": "https://sinai.breezy.hr",
+      "boardHost": "sinai.breezy.hr",
+      "sheetRow": 12939
+    },
+    {
+      "vendor": "breezy",
+      "company": "Solugen",
+      "careersUrl": "https://solugen.breezy.hr",
+      "boardHost": "solugen.breezy.hr",
+      "sheetRow": 13198
+    },
+    {
+      "vendor": "breezy",
+      "company": "VotingWorks",
+      "careersUrl": "https://votingworks.breezy.hr",
+      "boardHost": "votingworks.breezy.hr",
+      "sheetRow": 15529
+    },
+    {
+      "vendor": "personio",
+      "company": "44.01",
+      "careersUrl": "https://4401.jobs.personio.de",
+      "boardHost": "4401.jobs.personio.de",
+      "sheetRow": 55
+    },
+    {
+      "vendor": "personio",
+      "company": "Bees & Bears",
+      "careersUrl": "https://bees-bears-gmbh.jobs.personio.com",
+      "boardHost": "bees-bears-gmbh.jobs.personio.com",
+      "sheetRow": 1705
+    },
+    {
+      "vendor": "personio",
+      "company": "feld.energy",
+      "careersUrl": "https://feld-energy.jobs.personio.com",
+      "boardHost": "feld-energy.jobs.personio.com",
+      "sheetRow": 5051
+    },
+    {
+      "vendor": "personio",
+      "company": "FINEXITY",
+      "careersUrl": "https://finexity-ag.jobs.personio.de",
+      "boardHost": "finexity-ag.jobs.personio.de",
+      "sheetRow": 5137
+    },
+    {
+      "vendor": "personio",
+      "company": "HYGH",
+      "careersUrl": "https://hygh.jobs.personio.de",
+      "boardHost": "hygh.jobs.personio.de",
+      "sheetRow": 6630
+    },
+    {
+      "vendor": "personio",
+      "company": "realworld one",
+      "careersUrl": "https://realworld-one.jobs.personio.de",
+      "boardHost": "realworld-one.jobs.personio.de",
+      "sheetRow": 11705
+    },
+    {
+      "vendor": "personio",
+      "company": "Reneo",
+      "careersUrl": "https://condo-group.jobs.personio.de/?language=de",
+      "boardHost": "condo-group.jobs.personio.de",
+      "sheetRow": 11886
+    },
+    {
+      "vendor": "personio",
+      "company": "Turn2x",
+      "careersUrl": "https://turn2x.jobs.personio.com",
+      "boardHost": "turn2x.jobs.personio.com",
+      "sheetRow": 14831
+    },
+    {
+      "vendor": "recruitee",
+      "company": "GIGA Storage",
+      "careersUrl": "https://gigastorage.recruitee.com",
+      "boardHost": "gigastorage.recruitee.com",
+      "sheetRow": 5782
+    },
+    {
+      "vendor": "recruitee",
+      "company": "LeydenJar Technologies",
+      "careersUrl": "https://leydenjar.recruitee.com",
+      "boardHost": "leydenjar.recruitee.com",
+      "sheetRow": 8075
+    },
+    {
+      "vendor": "recruitee",
+      "company": "MedMe Health",
+      "careersUrl": "https://medmehealth.recruitee.com",
+      "boardHost": "medmehealth.recruitee.com",
+      "sheetRow": 8711
+    },
+    {
+      "vendor": "recruitee",
+      "company": "Momo Medical",
+      "careersUrl": "https://momomedical.recruitee.com",
+      "boardHost": "momomedical.recruitee.com",
+      "sheetRow": 9131
+    },
+    {
+      "vendor": "recruitee",
+      "company": "New Law Business Model (NLBM)",
+      "careersUrl": "https://newlawbusinessmodel.recruitee.com",
+      "boardHost": "newlawbusinessmodel.recruitee.com",
+      "sheetRow": 9577
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "Blackbird Coffee",
+      "careersUrl": "https://blackbirdcoffeeaps.teamtailor.com",
+      "boardHost": "blackbirdcoffeeaps.teamtailor.com",
+      "sheetRow": 1938
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "Coding Giants",
+      "careersUrl": "https://gigancicodinggiants-1732891096.teamtailor.com/jobs",
+      "boardHost": "gigancicodinggiants-1732891096.teamtailor.com",
+      "sheetRow": 3091
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "Incision",
+      "careersUrl": "https://incision.teamtailor.com",
+      "boardHost": "incision.teamtailor.com",
+      "sheetRow": 6852
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "Opply",
+      "careersUrl": "https://opply-1682428990.teamtailor.com",
+      "boardHost": "opply-1682428990.teamtailor.com",
+      "sheetRow": 10230
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "PeakPath",
+      "careersUrl": "https://peakpath.teamtailor.com",
+      "boardHost": "peakpath.teamtailor.com",
+      "sheetRow": 10685
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "Snappy Shopper",
+      "careersUrl": "https://snappyshopper.teamtailor.com",
+      "boardHost": "snappyshopper.teamtailor.com",
+      "sheetRow": 13123
+    },
+    {
+      "vendor": "teamtailor",
+      "company": "Spiko",
+      "careersUrl": "https://spiko.teamtailor.com",
+      "boardHost": "spiko.teamtailor.com",
+      "sheetRow": 13364
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "_note": "SYNTHETIC fixture. Field names follow Recruitee's documented Careers Site API schema (https://docs.recruitee.com/reference/offers, GET https://{company}.recruitee.com/api/offers/). Values are made up.",
+  "offers": [
+    {
+      "id": 1001, "guid": "g-1001", "slug": "backend-engineer", "title": "Backend Engineer", "company_name": "Acme",
+      "department": "Engineering", "status": "published",
+      "careers_url": "https://acme.recruitee.com/o/backend-engineer",
+      "careers_apply_url": "https://acme.recruitee.com/o/backend-engineer/c/new",
+      "created_at": "2026-11-18 08:00:00 UTC", "published_at": "2026-11-20 09:00:00 UTC", "updated_at": "2026-11-21 10:00:00 UTC", "close_at": null,
+      "description": "<p>Build our APIs.</p>", "requirements": "<p>Go or Elixir.</p>",
+      "remote": false, "on_site": true, "hybrid": false,
+      "locations": [{"id": 1, "name": "Amsterdam", "city": "Amsterdam", "country": "Netherlands", "country_code": "NL", "state": null, "state_code": null}],
+      "employment_type_code": "fulltime_permanent", "category_code": "it", "experience_code": "experienced", "education_code": "bachelor_degree",
+      "salary": {"min": 60000, "max": 80000, "period": "year", "currency": "EUR"},
+      "tags": ["backend"]
+    },
+    {
+      "id": 1002, "guid": "g-1002", "slug": "support-agent", "title": "Support Agent", "company_name": "Acme",
+      "careers_url": "https://acme.recruitee.com/o/support-agent",
+      "published_at": "2026-11-25 12:00:00 UTC",
+      "description": "<p>Help customers.</p>",
+      "remote": true, "on_site": false, "hybrid": false,
+      "locations": [],
+      "salary": null
+    },
+    {
+      "id": 1003, "guid": "g-1003", "slug": "account-manager", "title": "Account Manager", "company_name": "Acme",
+      "careers_url": "https://acme.recruitee.com/o/account-manager",
+      "remote": false,
+      "locations": [{"id": 2, "name": "Berlin", "city": "Berlin", "country": "Germany", "country_code": "DE"},
+                    {"id": 3, "name": "Munich", "city": "Munich", "country": "Germany", "country_code": "DE"}]
+    }
+  ]
+}

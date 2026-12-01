@@ -1,0 +1,42 @@
+{
+  "note": "Hand-derived from the fixtures in this folder (board entry name 'Acme', target 'acme').",
+  "glueRows": {
+    "recruitee": [
+      {"source": "recruitee", "source_type": "ats", "source_job_id": "acme-1001", "company": "Acme", "company_slug": "acme",
+       "title": "Backend Engineer", "apply_url": "https://acme.recruitee.com/o/backend-engineer", "source_url": "https://acme.recruitee.com/o/backend-engineer",
+       "description": "Build our APIs.", "posted_at": "2026-11-20T09:00:00.000Z", "remote": false, "location": "Amsterdam", "country_code": "NL",
+       "salary_min": 60000, "salary_max": 80000, "currency": "EUR", "salary_period": "yearly", "salary_period_stated": true},
+      {"source": "recruitee", "source_type": "ats", "source_job_id": "acme-1002", "company": "Acme", "company_slug": "acme",
+       "title": "Support Agent", "apply_url": "https://acme.recruitee.com/o/support-agent", "source_url": "https://acme.recruitee.com/o/support-agent",
+       "description": "Help customers.", "posted_at": "2026-11-25T12:00:00.000Z", "remote": true},
+      {"source": "recruitee", "source_type": "ats", "source_job_id": "acme-1003", "company": "Acme", "company_slug": "acme",
+       "title": "Account Manager", "apply_url": "https://acme.recruitee.com/o/account-manager", "source_url": "https://acme.recruitee.com/o/account-manager",
+       "remote": false, "location": "Berlin; Munich", "country_code": "DE"}
+    ],
+    "personio": [
+      {"source": "personio", "source_type": "ats", "source_job_id": "acme-2001", "company": "Acme", "company_slug": "acme",
+       "title": "Platform Engineer", "apply_url": "https://acme.jobs.personio.de/job/2001", "source_url": "https://acme.jobs.personio.de/job/2001",
+       "location": "Berlin", "description": "Run our platform.\n\n Kubernetes experience.", "posted_at": "2026-11-19T08:30:00.000Z"},
+      {"source": "personio", "source_type": "ats", "source_job_id": "acme-2002", "company": "Acme", "company_slug": "acme",
+       "title": "Working Student Marketing", "apply_url": "https://acme.jobs.personio.de/job/2002", "source_url": "https://acme.jobs.personio.de/job/2002",
+       "description": "Support the team.", "posted_at": "2026-11-27T10:00:00.000Z"}
+    ]
+  },
+  "adapterFindings": {
+    "why": "what the EXISTING adapters emit on the same fixtures, per row",
+    "recruitee": {
+      "acme-1001": {"contradicts": ["location=\"Unspecified\"", "currency=\"USD\""], "droppedStated": ["country_code=\"NL\"", "salary_min=60000", "salary_max=80000", "salary_period_stated=true"]},
+      "acme-1002": {"fabricated": ["location=\"Unspecified\"", "currency=\"USD\"", "salary_period=\"yearly\""]},
+      "acme-1003": {"contradicts": ["location=\"Unspecified\""], "fabricated": ["currency=\"USD\"", "salary_period=\"yearly\""], "droppedStated": ["country_code=\"DE\""]}
+    },
+    "personio": {
+      "acme-2001": {"fabricated": ["currency=\"USD\"", "salary_period=\"yearly\""]},
+      "acme-2002": {"fabricated": ["location=\"Unspecified\"", "currency=\"USD\"", "salary_period=\"yearly\""]}
+    },
+    "everyRowHasUsdAndYearly": true
+  },
+  "verdicts": {"recruitee": "covers_with_glue", "personio": "covers_with_glue", "breezy": "gap", "teamtailor": "gap"},
+  "ownerKeyNeeded": {"recruitee": false, "personio": false, "breezy": "unknown", "teamtailor": "unknown"},
+  "wave2": {"candidates": 13, "byVendor": {"personio": 8, "recruitee": 5}, "excluded": 22, "excludedByVendor": {"breezy": 15, "teamtailor": 7},
+            "typeNotAllowed": 13, "bannedType": 5, "notEnabled": 13, "structural": 0, "personioCom": ["bees-bears-gmbh", "feld-energy", "turn2x"]}
+}
