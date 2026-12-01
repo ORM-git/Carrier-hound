@@ -74,7 +74,7 @@ export class ZohoRecruitAdapter implements SourceAdapter {
         salary_max: null,
         currency: null as any,
         salary_period: null as any,
-        category: source.category || detectCategory(title, [j.Industry || '']),
+        category: source.category || detectCategory(title, []), // Industry (e.g. Automotive) is not a department; not used
         posted_at: normalizeDate(j.Date_Opened),
         discovered_at: nowIso,
         last_seen_at: nowIso,
