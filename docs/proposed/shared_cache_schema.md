@@ -51,9 +51,65 @@ by the caller. Changed inputs don't need a check here, because they produce a ne
 | `job_expiry` | `cc:v1:ranking:*` | would_invalidate | ranking entries don't index the jobs they contain; refill is the row 71 drop/backfill |
 | `profile_change` | `cc:v1:*:u-{userId}:p-*` | would_invalidate | that user only; shared entries are untouched |
 | `mapping_version_bump` | `cc:v1:*` | superseded_by_new_key | versions are part of every key |
+| `ingestion_wave` | `cc:v1:ranking:*` | superseded_by_new_key | pool version is a ranked-list key part |
+| `score_revision_bump` | `cc:v1:ranking:*` | superseded_by_new_key | score revision is a ranked-list key part |
 | anything else or malformed | — | unknown | nothing planned |
 
 The planner returns patterns and reasons only. It never deletes, writes or connects.
+
+## Ranked-list entries (personalized feed ranking)
+
+This is the contract any future storage choice must satisfy for cached personalized rankings.
+
+**Key schema.** `computedAt` is deliberately not a key part, so a reader can build the key before reading:
+
+```
+cc:v1:ranking:u-{userId}:p-{filterSignature}:pv-{profileVersion}:pool-{poolVersion}:sr-{scoreRevision}:aud-{salaryAudience}
+```
+
+```ts
+RankedListKeyInput = { userId, profileVersion, filters: Record<string, FilterValue>, poolVersion, scoreRevision, salaryAudience }
+filterSignature(filters)    // canonical and order-independent
+buildRankedListKey(input)   // same inputs -> same key; any changed part -> a different key
+```
+
+- **Filter signature:** keys are sorted. `null`, `undefined`, `""` and `[]` mean "no filter" and are dropped. Arrays are
+  sets: deduped and sorted, with `1` and `"1"` kept distinct. The signature is the exact URI-encoded JSON, not a hash,
+  so two different filter sets can never share a key.
+- **Salary audience:** caller-supplied and opaque. This contract invents no audience values.
+- **Personalization:** ranked lists always carry their user (`u-{userId}`), and the existing `profile_change` pattern
+  `cc:v1:*:u-{userId}:p-*` covers them.
+- **Key parts:** no part may contain `:`, `*`, `?`, `[`, `]` or whitespace.
+
+**Value schema**
+
+```ts
+RankedListValue = { contractVersion, jobIds: string[] /* ranked order, unique */, scoredAt /* caller-supplied */, ttlSeconds,
+                    revisions: { profileVersion, filterSignature, poolVersion, scoreRevision, salaryAudience } }
+encodeRankedListValue(v) -> string           // throws on invalid
+decodeRankedListValue(raw) -> { state }      // present; unknown when missing or invalid; stale for another contractVersion
+valueMatchesKey(input, v)                    // conflicting when the value's revisions differ from the key parts
+```
+
+**Staleness and invalidation causes** (`applyInvalidationCause`)
+
+| Cause | Effect |
+|---|---|
+| Profile change | `pv-` part changes: new key; the old entry is unreachable and ages out by TTL |
+| Ingestion wave | `pool-` part changes: new key; the old entry is unreachable |
+| Score revision bump | `sr-` part changes: new key; the old entry is unreachable |
+| TTL expiry | Same key; the entry goes stale at `scoredAt + ttlSeconds`, using a caller-supplied `now` |
+
+**Sample (real)**
+
+```
+cc:v1:ranking:u-u1:p-%5B%5B%22countries%22%2C%5B%22IN%22%2C%22US%22%5D%5D%2C%5B%22remote%22%2Ctrue%5D%5D:pv-pv1:pool-wave-42:sr-v9.p:aud-pro
+{"contractVersion":"shared-cache-contract-v1","jobIds":["j3","j1","j2"],"scoredAt":"2026-12-01T09:00:00Z","ttlSeconds":600,"revisions":{"profileVersion":"pv1","filterSignature":"%5B%5B%22countries%22...","poolVersion":"wave-42","scoreRevision":"v9.p","salaryAudience":"pro"}}
+{"cause":"profile_change","keyChanged":true,"effect":"new_key","entry":"unreachable","newKey":"...:pv-pv2:pool-wave-42:sr-v9.p:aud-pro"}
+{"cause":"ingestion_wave","keyChanged":true,"effect":"new_key","entry":"unreachable","newKey":"...:pv-pv1:pool-wave-43:sr-v9.p:aud-pro"}
+{"cause":"score_revision_bump","keyChanged":true,"effect":"new_key","entry":"unreachable","newKey":"...:pv-pv1:pool-wave-42:sr-v10.p:aud-pro"}
+{"cause":"ttl_expiry","keyChanged":false,"effect":"expiry","entry":"stale"}
+```
 
 ## Negative caching
 
@@ -98,4 +154,7 @@ For the row 68 snapshot contract and the row 71 drop/backfill notes, see `docs/p
 
 | Closeout | Proven offline | Activation needs | Unproven live |
 |---|---|---|---|
-| Partial | Deterministic key model; cross-user share rejected by type and at runtime; TTL staleness from supplied timestamps; DRY_RUN invalidation plan; miss caching unknown without a rule | Owner storage choice, credential provisioning in the vault, route wiring by the route owners | Any live hit or miss, latency improvement, production capacity and eviction, invalidation delivery on real writes |
+| Partial | Deterministic key model; cross-user share rejected by type and at runtime; TTL staleness from supplied timestamps; DRY_RUN invalidation plan; miss caching unknown without a rule; ranked-list key over profile version, canonical filter signature, pool version, score revision and salary audience; value schema round-trip with `scoredAt` and revisions; profile change, ingestion wave, score revision bump and TTL each mapped to a defined effect | Owner storage choice, credential provisioning in the vault, route wiring by the route owners, activation by the owner, observability (hit/miss/error dashboards) | Any live hit or miss, live hit-rate, latency improvement, production capacity and eviction, invalidation delivery on real writes |
+
+**Owner gates, all still open:** storage choice, credentials, activation, observability and live hit-rate. Fixtures prove
+semantics only.

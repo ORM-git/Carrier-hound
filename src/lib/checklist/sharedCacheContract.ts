@@ -37,9 +37,10 @@ export class CacheKeyError extends Error {
 
 const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const time = (v: unknown) => (str(v) ? Date.parse(v) : NaN);
-// ':' separates key parts and '*' is the planner's wildcard, so neither may appear inside a part.
+// ':' separates key parts and '*', '?', '[', ']' are Redis glob characters, so none may appear inside a part.
+const UNSAFE = /[:*?[\]\s]/;
 const part = (name: string, v: unknown) => {
-  if (!str(v) || /[:*\s]/.test(v)) throw new CacheKeyError("INVALID_KEY_PART", `${name} must be non-empty without ':', '*' or whitespace`);
+  if (!str(v) || UNSAFE.test(v)) throw new CacheKeyError("INVALID_KEY_PART", `${name} must be non-empty without ':', '*', '?', '[', ']' or whitespace`);
   return v;
 };
 
@@ -76,14 +77,16 @@ export type WriteEvent =
   | { type: "job_update"; jobId: string }
   | { type: "job_expiry"; jobId: string }
   | { type: "profile_change"; userId: string }
-  | { type: "mapping_version_bump"; mappingVersion: string };
+  | { type: "mapping_version_bump"; mappingVersion: string }
+  | { type: "ingestion_wave"; poolVersion: string }
+  | { type: "score_revision_bump"; scoreRevision: string };
 
 export type PlanAction = "would_invalidate" | "superseded_by_new_key" | "unknown";
 
 export function planInvalidation(events: WriteEvent[]) {
   const steps = (Array.isArray(events) ? events : []).flatMap((e, i) => {
     const s = (pattern: string | null, action: PlanAction, reason: string) => ({ event: i, type: (e as { type?: string })?.type ?? null, pattern, action, reason });
-    const id = (v: unknown) => (str(v) && !/[:*\s]/.test(v) ? v : null);
+    const id = (v: unknown) => (str(v) && !UNSAFE.test(v) ? v : null);
     switch (e?.type) {
       case "job_update":
         if (!id(e.jobId)) return [s(null, "unknown", "job_update without a valid jobId")];
@@ -103,6 +106,12 @@ export function planInvalidation(events: WriteEvent[]) {
       case "mapping_version_bump":
         if (!id(e.mappingVersion)) return [s(null, "unknown", "mapping_version_bump without a version")];
         return [s(`${KEY_PREFIX}:*`, "superseded_by_new_key", `versions are part of every key, so ${e.mappingVersion} reads miss old keys; old entries age out by TTL`)];
+      case "ingestion_wave":
+        if (!id(e.poolVersion)) return [s(null, "unknown", "ingestion_wave without a valid poolVersion")];
+        return [s(`${KEY_PREFIX}:ranking:*`, "superseded_by_new_key", `pool version is a ranked-list key part, so reads after wave ${e.poolVersion} miss old keys; old entries age out by TTL`)];
+      case "score_revision_bump":
+        if (!id(e.scoreRevision)) return [s(null, "unknown", "score_revision_bump without a valid scoreRevision")];
+        return [s(`${KEY_PREFIX}:ranking:*`, "superseded_by_new_key", `score revision is a ranked-list key part, so reads at ${e.scoreRevision} miss old keys; old entries age out by TTL`)];
       default:
         return [s(null, "unknown", "unrecognised write event; nothing planned")];
     }
@@ -122,13 +131,124 @@ export function missCachePolicy(policy: { source: string; cacheMisses: boolean; 
   return out("present", `${policy.source}: misses cached for ${policy.missTtlSeconds}s under the same key scope`, true, policy.missTtlSeconds!);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Ranked-list entries (personalized feed ranking): key schema, value schema and invalidation causes.
+// Unlike buildCacheKey, computedAt is NOT a key part: a reader must be able to build the key before reading.
+// scoredAt lives in the value.
+
+export type FilterValue = string | number | boolean | null | undefined | Array<string | number>;
+export interface RankedListKeyInput {
+  /** Owner. Ranked lists are always personalized, so they always carry their user. */
+  userId: string;
+  /** e.g. candidateProfileVersion(). */
+  profileVersion: string;
+  filters: Record<string, FilterValue>;
+  /** The ingestion wave / job pool the list was ranked from. */
+  poolVersion: string;
+  /** Score revision, e.g. MATCH_SCORE_VERSION plus the paid/free input tier. */
+  scoreRevision: string;
+  /** Who may see salary in this list; caller-supplied and opaque here (no audience values are invented). */
+  salaryAudience: string;
+}
+
+/**
+ * Canonical, order-independent and collision-free: keys sorted; null, undefined, "" and [] mean "no filter" and are
+ * dropped; arrays are sets (deduped, sorted by typed JSON so 1 and "1" stay distinct). The result is the exact JSON,
+ * URI-encoded, not a hash: two different filter sets can never share a key.
+ */
+export function filterSignature(filters: Record<string, FilterValue>): string {
+  const entries: Array<[string, unknown]> = [];
+  for (const k of Object.keys(filters ?? {}).sort()) {
+    const v = filters[k];
+    if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) continue;
+    const scalars = Array.isArray(v) ? v : [v];
+    if (scalars.some((x) => typeof x === "number" && !Number.isFinite(x))) throw new CacheKeyError("INVALID_KEY_PART", `filter ${k} has a non-finite number`);
+    entries.push([k, Array.isArray(v) ? Array.from(new Set(v.map((x) => JSON.stringify(x)))).sort().map((x) => JSON.parse(x)) : v]);
+  }
+  return encodeURIComponent(JSON.stringify(entries)).replace(/\*/g, "%2A");
+}
+
+/** cc:v1:ranking:u-{userId}:p-{filterSignature}:pv-{profileVersion}:pool-{poolVersion}:sr-{scoreRevision}:aud-{salaryAudience} */
+export function buildRankedListKey(i: RankedListKeyInput): string {
+  return [KEY_PREFIX, "ranking", `u-${part("userId", i?.userId)}`, `p-${filterSignature(i.filters)}`, `pv-${part("profileVersion", i.profileVersion)}`,
+    `pool-${part("poolVersion", i.poolVersion)}`, `sr-${part("scoreRevision", i.scoreRevision)}`, `aud-${part("salaryAudience", i.salaryAudience)}`].join(":");
+}
+
+export interface RankedListValue {
+  contractVersion: string;
+  /** Ranked order, best-first as the ranker returned it. */
+  jobIds: string[];
+  /** Caller-supplied instant the list was scored at. */
+  scoredAt: string;
+  ttlSeconds: number;
+  /** The revisions the list was computed with; must equal the key's parts. */
+  revisions: { profileVersion: string; filterSignature: string; poolVersion: string; scoreRevision: string; salaryAudience: string };
+}
+
+const valueGaps = (v: Partial<RankedListValue> | null | undefined) => [
+  !(Array.isArray(v?.jobIds) && v!.jobIds.every(str)) && "jobIds",
+  Array.isArray(v?.jobIds) && new Set(v!.jobIds).size !== v!.jobIds.length && "jobIds (duplicates)",
+  !Number.isFinite(time(v?.scoredAt)) && "scoredAt",
+  !(Number.isSafeInteger(v?.ttlSeconds) && v!.ttlSeconds! > 0) && "ttlSeconds",
+  !(v?.revisions && ["profileVersion", "filterSignature", "poolVersion", "scoreRevision", "salaryAudience"].every((k) => str((v.revisions as Record<string, unknown>)[k]))) && "revisions",
+].filter(Boolean) as string[];
+
+export function encodeRankedListValue(v: RankedListValue): string {
+  const gaps = valueGaps(v);
+  if (gaps.length) throw new CacheKeyError("INVALID_KEY_PART", `ranked-list value missing or invalid: ${gaps.join(", ")}`);
+  return JSON.stringify(v);
+}
+
+/** Never throws: unreadable or foreign values are unknown or stale, never served as present. */
+export function decodeRankedListValue(raw: string | null | undefined) {
+  const out = (state: EvidenceState, reason: string, value?: RankedListValue) => ({ contractVersion: CONTRACT_VERSION, row: "73", claim: CLAIM, state, reason, ...(value ? { value } : {}) });
+  if (!str(raw)) return out("unknown", "no stored value");
+  let v: RankedListValue;
+  try { v = JSON.parse(raw); } catch { return out("unknown", "stored value is not JSON"); }
+  const gaps = valueGaps(v);
+  if (gaps.length) return out("unknown", `stored value missing or invalid: ${gaps.join(", ")}`);
+  if (v.contractVersion !== CONTRACT_VERSION) return out("stale", `written by contract ${String(v.contractVersion)}`, v);
+  return out("present", "valid ranked-list value", v);
+}
+
+/** A value may only be served under the key built from the same revisions. */
+export function valueMatchesKey(i: RankedListKeyInput, v: RankedListValue) {
+  const expected = { profileVersion: i.profileVersion, filterSignature: filterSignature(i.filters), poolVersion: i.poolVersion, scoreRevision: i.scoreRevision, salaryAudience: i.salaryAudience };
+  const diff = (Object.keys(expected) as Array<keyof typeof expected>).filter((k) => v.revisions?.[k] !== expected[k]);
+  return { contractVersion: CONTRACT_VERSION, row: "73", claim: CLAIM, state: (diff.length ? "conflicting" : "present") as EvidenceState,
+    reason: diff.length ? `value revisions differ from key on ${diff.join(", ")}` : "value revisions equal key parts", diff };
+}
+
+export type InvalidationCause =
+  | { type: "profile_change"; profileVersion: string }
+  | { type: "ingestion_wave"; poolVersion: string }
+  | { type: "score_revision_bump"; scoreRevision: string }
+  | { type: "ttl_expiry"; now: string };
+
+/** Each cause maps to exactly one defined effect: a new key (old entry unreachable, ages out) or TTL expiry of the same key. */
+export function applyInvalidationCause(i: RankedListKeyInput, v: RankedListValue, cause: InvalidationCause) {
+  const oldKey = buildRankedListKey(i);
+  const next: RankedListKeyInput =
+    cause.type === "profile_change" ? { ...i, profileVersion: cause.profileVersion }
+    : cause.type === "ingestion_wave" ? { ...i, poolVersion: cause.poolVersion }
+    : cause.type === "score_revision_bump" ? { ...i, scoreRevision: cause.scoreRevision }
+    : i;
+  const newKey = buildRankedListKey(next);
+  const effect = cause.type === "ttl_expiry"
+    ? { effect: "expiry" as const, entry: entryFreshness({ computedAt: v.scoredAt, ttlSeconds: v.ttlSeconds }, cause.now).state }
+    : { effect: "new_key" as const, entry: "unreachable" as const };
+  return { contractVersion: CONTRACT_VERSION, row: "73", claim: CLAIM, cause: cause.type, oldKey, newKey, keyChanged: oldKey !== newKey, ...effect };
+}
+
 /** Row 73 verification matrix entry. Never closed by this bundle. */
 export const ROW73_MATRIX = {
   row: "73",
   closeout: "Partial",
   provenOffline: ["deterministic key model tied to inputs hash, versions and computedAt", "cross-user share of personalized entries rejected by type and at runtime",
-    "TTL staleness from supplied timestamps", "DRY_RUN_ONLY invalidation plan per write event", "miss caching unknown without a source rule"],
-  activationNeeds: ["owner storage choice (docs/proposed/shared_cache_schema.md)", "credential provisioning in the vault", "route wiring by the route owners"],
-  unprovenLive: ["any live cache hit or miss", "latency improvement", "production capacity and eviction behaviour", "invalidation delivery on real writes"],
+    "TTL staleness from supplied timestamps", "DRY_RUN_ONLY invalidation plan per write event", "miss caching unknown without a source rule",
+    "ranked-list key over profile version, canonical filter signature, pool version, score revision and salary audience",
+    "ranked-list value schema round-trip with scoredAt and revisions", "profile change, ingestion wave, score revision bump and TTL expiry each map to a defined effect"],
+  activationNeeds: ["owner storage choice (docs/proposed/shared_cache_schema.md)", "credential provisioning in the vault", "route wiring by the route owners", "activation by the owner", "observability (hit/miss/error dashboards)"],
+  unprovenLive: ["any live cache hit or miss", "live hit-rate", "latency improvement", "production capacity and eviction behaviour", "invalidation delivery on real writes"],
   claim: CLAIM,
 } as const;
