@@ -1,0 +1,14 @@
+{
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "robots": {
+    "status": 200,
+    "file": "robots.txt"
+  },
+  "pages": {
+    "https://jobs.globex.example/careers": "pages/careers.html",
+    "https://jobs.globex.example/sitemap.xml": "pages/sitemap.xml",
+    "https://jobs.globex.example/careers/positions/eng-1": "pages/eng-1.html",
+    "https://jobs.globex.example/careers/positions/internal/ops-9": "pages/ops-9.html",
+    "https://jobs.globex.example/careers/positions/internal/public-qa-3": "pages/public-qa-3.html"
+  }
+}
