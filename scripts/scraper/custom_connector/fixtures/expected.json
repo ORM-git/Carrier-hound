@@ -1,0 +1,44 @@
+{
+  "note": "Hand-derived from the fixture pages in this folder.",
+  "acme": {
+    "status": "extracted", "strategyUsed": "jsonld", "strategyMatches": {"jsonld": 2, "html": 3},
+    "why": "both JSON-LD (2 JobPostings; the Organization node and the broken block are skipped) and the HTML list (3 items) match; JSON-LD has priority",
+    "jobs": [
+      {"title": "Backend Engineer", "apply_url": "https://careers.acme.example/jobs/101", "source_job_id": "101", "location": "Pune, MH, IN",
+       "posted_at": "2026-11-28", "description": "Build services in Go.", "currency": "INR", "salary_min": 1200000.0, "salary_max": 1800000.0, "salary_period": "YEAR"},
+      {"title": "Product Designer", "apply_url": "https://careers.acme.example/jobs/102", "source_job_id": "102"}
+    ],
+    "absentKeysOnSecondJob": ["location", "salary_min", "salary_max", "currency", "salary_period", "posted_at", "description"],
+    "fetch": ["https://careers.acme.example/jobs"], "conditional": {"If-None-Match": "\"etag-acme-1\""}, "interval": 5.0
+  },
+  "acme_html_only": {"titles": ["Backend Engineer", "Data Analyst", "Product Designer"]},
+  "globex": {
+    "status": "extracted", "strategyUsed": "sitemap",
+    "jobs": [
+      {"title": "Site Reliability Engineer", "apply_url": "https://jobs.globex.example/careers/positions/eng-1", "source_job_id": "eng-1",
+       "location": "Berlin, DE", "description": "Keep things up.", "posted_at": "2026-11-30"},
+      {"title": "QA Engineer", "apply_url": "https://jobs.globex.example/careers/positions/internal/public-qa-3", "source_job_id": "public-qa-3",
+       "description": "Test things."}
+    ],
+    "blocked": {
+      "https://jobs.globex.example/careers/positions/internal/ops-9": "robots: Disallow: /careers/positions/internal/ (group *)",
+      "https://other.example/careers/positions/x": "off_origin: not on the profile origin"
+    },
+    "allowedByLongerRule": "https://jobs.globex.example/careers/positions/internal/public-qa-3",
+    "sitemapUrlsNotFetched": ["https://jobs.globex.example/careers/positions/sales-2"],
+    "neverRead": "Internal Ops (must never be read)",
+    "interval": 5.0,
+    "why_interval": "robots Crawl-delay 2 is below the 5 s default, so the default holds"
+  },
+  "initech": {
+    "status": "extracted", "strategyUsed": "html",
+    "titles": ["Support Specialist", "QA Lead", "Office Manager"], "dropped": 1,
+    "why_dropped": "the second page's last item has no title or link",
+    "noLocation": "Office Manager",
+    "fetch": ["https://www.initech.example/careers", "https://www.initech.example/careers?page=2"],
+    "interval": 12.0, "robotsGroup": "CareerMonkeBot",
+    "why_interval": "max(default 5, CareerMonkeBot group crawl-delay 12, profile 8) = 12; the '*' group's Disallow: / does not apply to us"
+  },
+  "unknown": {"status": "unsupported", "reason": "no site profile: unknown sites are never scraped"},
+  "nomatch": {"status": "unsupported", "reason": "no declared strategy matched any fetched page"}
+}
