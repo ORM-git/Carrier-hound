@@ -592,11 +592,20 @@ async function runTests() {
   const prevFetch = globalThis.fetch;
   let zohoMode: 'ok' | 'missing' = 'ok';
   let kekaMode: 'ok' | 'dup' = 'ok';
+  let kekaPrimary: 'ok' | 'down' | 'html' = 'ok';
+  const kekaCalls: string[] = [];
   globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
     if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
     if (u.startsWith('https://api.gem.com/job_board/v0/acme/job_posts/')) return new Response(JSON.stringify(GEM_FIXTURE), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('.keka.com/careers/api/jobs/default/active')) {
+      kekaCalls.push('primary');
+      if (kekaPrimary === 'down') return new Response('nope', { status: 500 });
+      if (kekaPrimary === 'html') return new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+      return new Response(JSON.stringify(kekaMode === 'dup' ? [...KEKA_FIXTURE, ...KEKA_FIXTURE] : KEKA_FIXTURE), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     if (u.includes('.keka.com/careers/api/embedjobs/default/active/')) {
+      kekaCalls.push('embed');
       const body = kekaMode === 'dup' ? [...KEKA_FIXTURE, ...KEKA_FIXTURE] : KEKA_FIXTURE;
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -618,9 +627,24 @@ async function runTests() {
     assert(keka[1].location === 'Dubai, UAE; Remote', 'keka: locations deduped, "." city falls back to place name', keka[1].location);
     assert(keka[1].apply_url === 'https://acme.keka.com/careers/jobdetails/11' && keka[0].salary_text === null, 'keka: job URL under /careers; empty salaryRangeFormat gives null');
     assert(keka[1].salary_text === 'AED 4,999.00 - 5,000.00' && keka[1].salary_min === null, 'keka: salary text only, no parsed numbers');
-    let kekaBad = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'A')); } catch { kekaBad = true; }
-    assert(kekaBad, 'keka: target without org_guid is rejected');
-    kekaMode = 'dup';
+    const kekaNoGuid = await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'Acme (Keka)'));
+    assert(kekaNoGuid.length === 2 && kekaCalls.length > 0 && kekaCalls.every((c) => c === 'primary'), 'keka: tenant-only target uses the guid-free primary feed only', kekaCalls);
+    assert(kekaNoGuid.length === 2 && kekaNoGuid[0].source_job_id === 'acme-172234', 'keka: primary feed rows map the same as the embed feed');
+    kekaCalls.length = 0;
+    const kekaHostForm = await new KekaAdapter().fetchJobs(cfg('keka', 'acme.keka.com', 'Acme (Keka)'));
+    assert(kekaHostForm.length === 2 && kekaCalls.length === 1 && kekaCalls[0] === 'primary', 'keka: ".keka.com" suffix accepted, one primary request only');
+    kekaCalls.length = 0; kekaPrimary = 'down';
+    const kekaFb = await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'Acme (Keka)'));
+    assert(kekaFb.length === 2 && kekaCalls.includes('embed'), 'keka: primary failure with a guid falls back to the embed feed', kekaCalls);
+    let kekaNoFb = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'A')); } catch { kekaNoFb = true; }
+    assert(kekaNoFb, 'keka: primary failure without a guid throws instead of returning an empty board');
+    kekaPrimary = 'html';
+    let kekaHtml = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'A')); } catch { kekaHtml = true; }
+    assert(kekaHtml, 'keka: non-JSON primary response throws');
+    kekaPrimary = 'ok';
+    let kekaBad = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'ac me', 'A')); } catch { kekaBad = true; }
+    assert(kekaBad, 'keka: invalid tenant is rejected');
+    kekaMode = 'dup'; kekaPrimary = 'ok';
     let kekaDup = false; try { await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'A')); } catch { kekaDup = true; }
     assert(kekaDup, 'keka: duplicate job id fails the run');
 
