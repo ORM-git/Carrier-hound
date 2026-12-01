@@ -10,6 +10,11 @@
 export interface KeysetCursorPayload {
   posted_at: string | null;
   id: string;
+  /**
+   * Leading sort key for the "match" ordering (verified desc, posted_at desc, id desc). `undefined` means a legacy
+   * 2-part cursor (no verified key); `null` is a row whose verified is NULL.
+   */
+  verified?: boolean | null;
 }
 
 export interface KeysetPageResult<T> {
@@ -30,12 +35,13 @@ export const POSTED_AT_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9}
  * Keeps exact PostgREST posted_at string format to preserve microsecond database precision.
  * Never re-serializes via new Date().toISOString().
  */
-export function encodeCursor(postedAt: string | null | undefined, id: string): string {
+export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified: boolean | null | undefined }): string {
   let exactPostedAt: string | null = null;
   if (typeof postedAt === "string" && POSTED_AT_REGEX.test(postedAt.trim())) {
     exactPostedAt = postedAt.trim();
   }
-  const payload = JSON.stringify([exactPostedAt, id]);
+  // Only the match ordering carries the leading verified key; other sorts keep the 2-part cursor.
+  const payload = JSON.stringify(opts ? [exactPostedAt, id, opts.verified === true ? true : opts.verified === false ? false : null] : [exactPostedAt, id]);
 
   if (typeof Buffer !== "undefined") {
     return Buffer.from(payload, "utf-8")
@@ -99,6 +105,12 @@ export function decodeCursor(cursorStr?: string | null): KeysetCursorPayload | n
       posted_at = postedAtRaw;
     }
 
+    if (parsed.length >= 3) {
+      const v = parsed[2];
+      if (v !== true && v !== false && v !== null) return null;
+      return { posted_at, id: idRaw, verified: v };
+    }
+
     return {
       posted_at,
       id: idRaw,
@@ -106,4 +118,19 @@ export function decodeCursor(cursorStr?: string | null): KeysetCursorPayload | n
   } catch {
     return null;
   }
+}
+
+/**
+ * PostgREST `or=` expression selecting rows strictly AFTER the cursor row.
+ * Order (matches the route): [verified desc, NULL verified first] then posted_at desc NULLS LAST, then id desc.
+ * With `verified` undefined (legacy cursor, or a sort without the verified key) only (posted_at, id) is compared.
+ */
+export function keysetAfterFilter(c: KeysetCursorPayload): string {
+  const within = c.posted_at
+    ? `posted_at.lt.${c.posted_at},and(posted_at.eq.${c.posted_at},id.lt.${c.id}),posted_at.is.null`
+    : `and(posted_at.is.null,id.lt.${c.id})`;
+  if (c.verified === undefined) return within;
+  if (c.verified === null) return `verified.eq.true,verified.eq.false,and(verified.is.null,or(${within}))`;
+  if (c.verified === true) return `verified.eq.false,and(verified.eq.true,or(${within}))`;
+  return `and(verified.eq.false,or(${within}))`;
 }
