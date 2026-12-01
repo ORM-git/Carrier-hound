@@ -10,6 +10,8 @@ export type SourceType =
   | 'personio'
   | 'bamboohr'
   | 'join'
+  | 'eightfold'
+  | 'oracle'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'
