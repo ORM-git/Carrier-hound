@@ -9,7 +9,7 @@
  * evidence) can produce a complete verdict from this layer; real page attempts need the
  * adapter interface follow-up. Unknown is never reported as complete.
  */
-import { buildFetchEvidence, type FetchEvidence } from "./fetchEvidence";
+import { buildFetchEvidence, type FetchEvidence, type PageAttempt } from "./fetchEvidence";
 
 /** Mapping version for the TS ingestion pipeline. Bump when the job mapping changes. */
 export const TS_INGEST_MAPPING_VERSION = "ts-ingest-map-v1";
@@ -26,10 +26,18 @@ export interface SourceRunEvidenceInput {
   outcome: SourceRunOutcome;
   /** Declare only with proof the source returns the whole board in one response. Default false. */
   singleResponseSource?: boolean;
+  /** Adapter-reported page evidence (row 78). When present it replaces the aggregate single-page model. */
+  report?: { pages: PageAttempt[]; reportedTotal: number | null };
+  /** A per-source or per-run cap stopped ingestion early. */
+  capped?: boolean;
 }
 
 export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvidence {
-  const pages = input.outcome.ok
+  // Adapter evidence only counts for a successful run; a failed run is always one error page.
+  const report = input.outcome.ok ? input.report : undefined;
+  const pages = report
+    ? report.pages
+    : input.outcome.ok
     ? [{ index: 0, status: "ok" as const, httpStatus: null, jobsReturned: input.outcome.fetched }]
     : [{ index: 0, status: "error" as const, httpStatus: null, jobsReturned: 0 }];
   return buildFetchEvidence({
@@ -40,7 +48,8 @@ export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvid
     startedAt: input.startedAt,
     finishedAt: input.finishedAt,
     pages,
-    reportedTotal: null,
+    reportedTotal: report ? report.reportedTotal : null,
+    capped: input.capped ?? false,
     mappedJobs: input.outcome.ok ? input.outcome.mapped : 0,
     singleResponseSource: input.singleResponseSource ?? false,
   });
