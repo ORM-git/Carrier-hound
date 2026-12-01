@@ -8,7 +8,12 @@ import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayS
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import { scoreInputRevision } from "@/lib/matcher/scoring";
+import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
+import { getRedis } from "@/lib/cache/redis";
+import {
+  buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
+  CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
+} from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalary } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
@@ -31,6 +36,8 @@ const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+/** Row 73 ranked-list TTL; matches the existing 5-minute in-process pool cache in jobs/service.ts. */
+const RANKED_LIST_TTL_SECONDS = 300;
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -140,6 +147,7 @@ export async function GET(req: Request) {
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
     let isSignedIn = false;
+    let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
 
@@ -150,6 +158,7 @@ export async function GET(req: Request) {
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
         if (user) {
           isSignedIn = true;
+          signedInUserId = user.id;
           const entitlement = await getServerEntitlement(user.id);
           isPro = Boolean(entitlement.isPro);
           displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv);
@@ -481,8 +490,48 @@ export async function GET(req: Request) {
     let paginatedJobs: any[] = [];
     let totalCount = 0;
 
+    // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
+    // a signed-in user and RANKING_POOL_VERSION (absent by default = no cache). Bypassed with tier continuation on:
+    // the #978 value carries no tier provenance. Without Upstash credentials getRedis() is the no-op adapter.
+    let cacheKeyInput: RankedListKeyInput | null = null;
+    let cachedIds: string[] | null = null;
+    const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
+    if (getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
+      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true") {
+      const filters: Record<string, string | string[]> = {};
+      for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
+        if (k === "page" || k === "pageSize") continue;
+        const all = searchParams.getAll(k);
+        filters[k] = all.length > 1 ? all : all[0];
+      }
+      try {
+        cacheKeyInput = {
+          userId: signedInUserId, profileVersion: fnv1aHex(JSON.stringify(answers)), filters, poolVersion: rankingPoolVersion,
+          scoreRevision: `${MATCH_SCORE_VERSION}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
+        };
+        const decoded = decodeRankedListValue(await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }).get(buildRankedListKey(cacheKeyInput)));
+        if (decoded.state === "present" && valueMatchesKey(cacheKeyInput, decoded.value!).state === "present"
+          && entryFreshness({ computedAt: decoded.value!.scoredAt, ttlSeconds: decoded.value!.ttlSeconds }, new Date().toISOString()).state === "present") {
+          cachedIds = decoded.value!.jobIds;
+        }
+      } catch (cacheErr: any) {
+        // An unusable key part (e.g. a pool version with ':') means no cache for this request, never an error.
+        log.warn("Ranked-list cache skipped", { error: cacheErr?.message || cacheErr });
+        cacheKeyInput = null;
+      }
+    }
+    // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
+    const fetchCachedPage = async (ids: string[]) => {
+      if (ids.length === 0) return { data: [] as any[], error: null };
+      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      if (hasServiceKey) q = q.eq("is_active", true);
+      const { data, error: pageError } = await q.in("id", ids);
+      const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
+      return { data: ids.filter((id) => byId.has(id)).map((id) => byId.get(id)), error: pageError };
+    };
+
     timing.begin("db");
-    const { data: rawJobs, error } = await buildPoolQuery(answers);
+    const { data: rawJobs, error } = cachedIds ? await fetchCachedPage(cachedIds.slice(from, to + 1)) : await buildPoolQuery(answers);
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {
@@ -511,7 +560,7 @@ export async function GET(req: Request) {
 
       return capJobsPerCompany(qualifyingJobs, 3, 30);
     };
-    let cappedJobs = rankPool(rawJobs || [], answers);
+    let cappedJobs = cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
     // requirements pass unchanged). Default off. Widened tiers rank with relaxed inputs; displayed scores below
@@ -567,8 +616,22 @@ export async function GET(req: Request) {
       }
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
-    totalCount = cappedJobs.length; // Honestly reports the bounded pool total after exclusions
-    paginatedJobs = cappedJobs.slice(from, to + 1);
+    totalCount = cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
+    paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+
+    // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
+    if (cacheKeyInput && !cachedIds) {
+      try {
+        const value = encodeRankedListValue({
+          contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,
+          revisions: { profileVersion: cacheKeyInput.profileVersion, filterSignature: filterSignature(cacheKeyInput.filters), poolVersion: cacheKeyInput.poolVersion, scoreRevision: cacheKeyInput.scoreRevision, salaryAudience: cacheKeyInput.salaryAudience },
+        });
+        await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) })
+          .set(buildRankedListKey(cacheKeyInput), value, { exSeconds: RANKED_LIST_TTL_SECONDS });
+      } catch (cacheErr: any) {
+        log.warn("Ranked-list cache write skipped", { error: cacheErr?.message || cacheErr });
+      }
+    }
 
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
     if (isPro && hasServiceKey && paginatedJobs.length > 0) {
