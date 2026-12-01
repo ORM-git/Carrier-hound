@@ -1,4 +1,5 @@
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -6,7 +7,6 @@ import {
   cleanText,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -18,11 +18,21 @@ interface BambooHRJob {
   jobOpeningId?: string | number;
   jobOpeningName?: string;
   title?: string;
+  // Real /careers/list rows (verified from public write-ups, see scripts test section 13): `location` is the display pair
+  // {city,state}; `atsLocation` is the structured record {country,state,province,city}. Usually one of the two is populated.
   location?: {
-    city?: string;
-    state?: string;
-    country?: string;
-  };
+    city?: string | null;
+    state?: string | null;
+    country?: string | null;
+  } | null;
+  atsLocation?: {
+    city?: string | null;
+    state?: string | null;
+    province?: string | null;
+    country?: string | null;
+  } | null;
+  departmentLabel?: string | null;
+  employmentStatusLabel?: string | null;
   locationType?: string;
   isRemote?: boolean;
   department?: string;
@@ -31,6 +41,7 @@ interface BambooHRJob {
 }
 
 interface BambooHRResponse {
+  meta?: { totalCount?: number };
   result?: BambooHRJob[];
   jobs?: BambooHRJob[];
 }
@@ -38,7 +49,7 @@ interface BambooHRResponse {
 export class BambooHRAdapter implements SourceAdapter {
   readonly type = 'bamboohr';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://${slug}.bamboohr.com/careers/list`;
     const data = await politeFetchJson<BambooHRResponse | BambooHRJob[]>(url);
@@ -53,6 +64,12 @@ export class BambooHRAdapter implements SourceAdapter {
       ? data.jobs
       : [];
 
+    if (ctx?.report) {
+      const total = !Array.isArray(data) && typeof data.meta?.totalCount === 'number' ? data.meta.totalCount : null;
+      ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: rawList.length });
+      ctx.report.reportedTotal = total; // provider-reported (meta.totalCount); null when absent
+    }
+
     const companyName = source.name.replace(/\s*\(BambooHR\)$/i, '').trim();
     const nowIso = new Date().toISOString();
 
@@ -62,6 +79,9 @@ export class BambooHRAdapter implements SourceAdapter {
         const jobId = String(j.id || j.jobOpeningId);
         const title = cleanText(j.jobOpeningName || j.title || '');
         const locParts = [j.location?.city, j.location?.state, j.location?.country].filter(Boolean);
+        if (locParts.length === 0) {
+          locParts.push(...[j.atsLocation?.city, j.atsLocation?.state || j.atsLocation?.province, j.atsLocation?.country].filter(Boolean));
+        }
         const location = cleanText(locParts.join(', ') || 'Unspecified');
         const remote = Boolean(j.isRemote) || j.locationType === 'remote' || detectRemote(title, location);
         const countryCode = detectCountryCode(location);
@@ -79,12 +99,12 @@ export class BambooHRAdapter implements SourceAdapter {
           remote,
           remote_scope: remote ? 'remote' : 'onsite',
           remote_eligibility: detectRemoteEligibility(location, remote),
-          job_type: detectJobType(title),
+          job_type: sourceEmploymentType(title, j.employmentStatusLabel),
           seniority: detectSeniority(title),
           description: cleanAndTruncateDescription(j.description, 1500),
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
-          category: detectCategory(title),
+          category: source.category || detectCategory(title, [j.departmentLabel || '']),
           posted_at: normalizeDate(j.createdDate),
           discovered_at: nowIso,
           last_seen_at: nowIso,
