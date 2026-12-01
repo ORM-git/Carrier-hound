@@ -1,0 +1,24 @@
+[
+  {
+    "_note": "SYNTHETIC fixture for scripts/test-adapter-honesty.ts; adapter-interface shape (the /json feed is not in Breezy's docs).",
+    "id": "b9",
+    "name": "Support Lead",
+    "url": "https://acme.breezy.hr/p/b9-support-lead",
+    "type": {
+      "id": "fullTime",
+      "name": "Full-Time"
+    },
+    "location": {
+      "city": "Toronto",
+      "country": {
+        "name": "Canada",
+        "code": "CA"
+      },
+      "is_remote": false
+    },
+    "department": "Support",
+    "published_at": "2026-11-22T00:00:00Z",
+    "updated_at": "2026-11-25T00:00:00Z",
+    "description": "<p>Lead support.</p>"
+  }
+]

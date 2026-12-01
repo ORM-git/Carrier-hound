@@ -1,0 +1,45 @@
+{
+  "note": "Hand-derived expected rows (board name 'Acme', target 'acme'). Bookkeeping keys discovered_at/last_seen_at/verified/verified_at/is_active are checked separately. A key not listed is absent.",
+  "bookkeepingKeys": ["discovered_at", "last_seen_at", "verified", "verified_at", "is_active"],
+  "neverDefaulted": ["currency", "salary_period", "salary_min", "salary_max", "salary_text", "location", "seniority", "job_type", "remote", "remote_scope", "remote_eligibility", "country_code", "category"],
+  "minimal": {
+    "recruitee": [{"source": "recruitee", "source_type": "ats", "source_job_id": "acme-7000", "title": "Recruiter", "company": "Acme", "company_slug": "acme",
+                   "apply_url": "https://acme.recruitee.com/o/recruiter", "source_url": "https://acme.recruitee.com/o/recruiter"}],
+    "personio": [{"source": "personio", "source_type": "ats", "source_job_id": "acme-8000", "title": "Office Assistant", "company": "Acme", "company_slug": "acme",
+                  "apply_url": "https://acme.jobs.personio.de/job/8000", "source_url": "https://acme.jobs.personio.de/job/8000"}],
+    "breezy": [{"source": "breezy", "source_type": "ats", "source_job_id": "acme-b8", "title": "Recruiter", "company": "Acme", "company_slug": "acme",
+                "apply_url": "https://acme.breezy.hr/p/b8-recruiter", "source_url": "https://acme.breezy.hr/p/b8-recruiter"}],
+    "teamtailor": [{"source": "teamtailor", "source_type": "ats", "source_job_id": "acme-302-office-coordinator", "title": "Office Coordinator", "company": "Acme", "company_slug": "acme",
+                    "apply_url": "https://acme.teamtailor.com/jobs/302-office-coordinator", "source_url": "https://acme.teamtailor.com/jobs/302-office-coordinator"}]
+  },
+  "full": {
+    "recruitee": [{"source": "recruitee", "source_type": "ats", "source_job_id": "acme-7001", "title": "Platform Engineer", "company": "Acme", "company_slug": "acme",
+                   "apply_url": "https://acme.recruitee.com/o/platform-engineer", "source_url": "https://acme.recruitee.com/o/platform-engineer",
+                   "location": "Amsterdam", "country_code": "NL", "remote": false, "remote_scope": "onsite", "job_type": "full-time",
+                   "salary_min": 60000, "salary_max": 80000, "currency": "EUR", "salary_period": "yearly", "salary_period_stated": true,
+                   "description": "Build it.", "posted_at": "2026-11-20T09:00:00.000Z"}],
+    "personio": [{"source": "personio", "source_type": "ats", "source_job_id": "acme-8001", "title": "Marketing Intern", "company": "Acme", "company_slug": "acme",
+                  "apply_url": "https://acme.jobs.personio.de/job/8001", "source_url": "https://acme.jobs.personio.de/job/8001",
+                  "location": "Berlin", "job_type": "internship", "seniority": "entry", "description": "Help.", "posted_at": "2026-11-19T08:30:00.000Z"},
+                 {"source": "personio", "source_type": "ats", "source_job_id": "acme-8002", "title": "Data Engineer", "company": "Acme", "company_slug": "acme",
+                  "apply_url": "https://acme.jobs.personio.de/job/8002", "source_url": "https://acme.jobs.personio.de/job/8002",
+                  "location": "Munich", "job_type": "part-time", "posted_at": "2026-11-20T08:30:00.000Z"}],
+    "breezy": [{"source": "breezy", "source_type": "ats", "source_job_id": "acme-b9", "title": "Support Lead", "company": "Acme", "company_slug": "acme",
+                "apply_url": "https://acme.breezy.hr/p/b9-support-lead", "source_url": "https://acme.breezy.hr/p/b9-support-lead",
+                "location": "Toronto, Canada", "country_code": "CA", "remote": false, "remote_scope": "onsite", "job_type": "full-time",
+                "description": "Lead support.", "posted_at": "2026-11-22T00:00:00.000Z"}],
+    "teamtailor": [{"source": "teamtailor", "source_type": "ats", "source_job_id": "acme-301-sales-rep", "title": "Sales Rep", "company": "Acme", "company_slug": "acme",
+                    "apply_url": "https://acme.teamtailor.com/jobs/301-sales-rep", "source_url": "https://acme.teamtailor.com/jobs/301-sales-rep",
+                    "location": "Stockholm, Sweden", "country_code": "SE", "remote": true, "remote_scope": "remote",
+                    "description": "Book meetings.", "posted_at": "2026-11-23T09:00:00.000Z"}]
+  },
+  "why": {
+    "recruitee_full": "experience_code 'experienced' is not mapped (value list not in the docs read); department has no NormalizedJob key",
+    "personio_full": "8001: intern -> internship, student -> entry; 8002: permanent + part-time -> part-time, 'experienced' has no single seniority enum -> absent",
+    "breezy_full": "posted_at from published_at only (updated_at is not a posting date); Full-Time -> full-time via the shared mapper",
+    "breezy_minimal": "b0 has no url: no row (the old adapter built https://acme.breezy.hr/p/b0)",
+    "teamtailor_full": "country_code SE translated from the stated tt:country 'Sweden'; remote only because tt:status is remote"
+  },
+  "recruiteeUndocumented": {"absentKeys": ["location", "country_code"], "row": {"source_job_id": "acme-7002", "title": "Account Manager"}},
+  "politeFetchCalls": {"breezy": 1, "personio": 2, "teamtailor": 1, "recruitee": 1}
+}

@@ -103,9 +103,8 @@ const RECRUITEE_FIXTURE = {
     {
       id: 501,
       title: 'Product Designer',
-      city: 'London',
-      country: 'United Kingdom',
-      country_code: 'GB',
+      // Documented schema (https://docs.recruitee.com/reference/offers): location data lives in locations[].
+      locations: [{ name: 'London', city: 'London', country: 'United Kingdom', country_code: 'GB' }],
       remote: true,
       published_at: '2026-01-15T10:00:00Z',
       department: 'Design',

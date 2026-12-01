@@ -1,0 +1,33 @@
+{
+  "_note": "SYNTHETIC fixture for scripts/test-adapter-honesty.ts; documented field names (https://docs.recruitee.com/reference/offers).",
+  "offers": [
+    {
+      "id": 7001,
+      "title": "Platform Engineer",
+      "careers_url": "https://acme.recruitee.com/o/platform-engineer",
+      "description": "<p>Build it.</p>",
+      "published_at": "2026-11-20 09:00:00 UTC",
+      "department": "Engineering",
+      "remote": false,
+      "on_site": true,
+      "hybrid": false,
+      "locations": [
+        {
+          "id": 1,
+          "name": "Amsterdam",
+          "city": "Amsterdam",
+          "country": "Netherlands",
+          "country_code": "NL"
+        }
+      ],
+      "salary": {
+        "min": 60000,
+        "max": 80000,
+        "period": "year",
+        "currency": "EUR"
+      },
+      "employment_type_code": "fulltime_permanent",
+      "experience_code": "experienced"
+    }
+  ]
+}

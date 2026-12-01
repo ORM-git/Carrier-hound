@@ -1,0 +1,10 @@
+{
+  "_note": "SYNTHETIC fixture for scripts/test-adapter-honesty.ts; documented field names (https://docs.recruitee.com/reference/offers), nothing optional stated.",
+  "offers": [
+    {
+      "id": 7000,
+      "title": "Recruiter",
+      "careers_url": "https://acme.recruitee.com/o/recruiter"
+    }
+  ]
+}

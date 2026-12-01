@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC fixture for scripts/test-adapter-honesty.ts; adapter-interface shape (jobs.rss is not in Teamtailor's reachable docs). -->
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations"><channel><title>Acme</title>
+<item><title>Sales Rep</title><link>https://acme.teamtailor.com/jobs/301-sales-rep</link>
+<guid>https://acme.teamtailor.com/jobs/301-sales-rep</guid><pubDate>Mon, 23 Nov 2026 09:00:00 +0000</pubDate>
+<tt:city>Stockholm</tt:city><tt:country>Sweden</tt:country><tt:status>remote</tt:status>
+<description><![CDATA[<p>Book meetings.</p>]]></description></item>
+</channel></rss>
