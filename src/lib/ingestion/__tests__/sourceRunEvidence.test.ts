@@ -38,7 +38,7 @@ describe("row 78 source-run evidence wiring helper", () => {
     expect(src).toContain("@/lib/ingestion/persistFetchEvidence");
     const calls = src.match(/await recordSourceEvidence\(supabase, \{/g) || [];
     expect(calls.length).toBe(2); // success path and catch path
-    const guards = src.match(/if \(supabase && !isDryRun\) \{\n        await recordSourceEvidence/g) || [];
+    const guards = src.match(/if \(supabase && !isDryRun\) \{\n        (?:seenEvidence = )?await recordSourceEvidence/g) || [];
     expect(guards.length).toBe(2);
     // QA: the whole block is try/catch'd, the rpc await is timeboxed, and a missing
     // function disables evidence for the rest of the run instead of warning per source.
