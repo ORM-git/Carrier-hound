@@ -11,6 +11,8 @@ import { TeamtailorAdapter } from './teamtailor';
 import { PersonioAdapter } from './personio';
 import { BambooHRAdapter } from './bamboohr';
 import { JoinAdapter } from './join';
+import { EightfoldAdapter } from './eightfold';
+import { OracleCloudAdapter } from './oracle';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -29,6 +31,8 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   personio: new PersonioAdapter(),
   bamboohr: new BambooHRAdapter(),
   join: new JoinAdapter(),
+  eightfold: new EightfoldAdapter(),
+  oracle: new OracleCloudAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -52,6 +56,8 @@ export {
   PersonioAdapter,
   BambooHRAdapter,
   JoinAdapter,
+  EightfoldAdapter,
+  OracleCloudAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,
