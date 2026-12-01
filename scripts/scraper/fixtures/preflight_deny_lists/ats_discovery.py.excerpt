@@ -1,0 +1,10 @@
+"""Excerpt of scripts/scraper/ats_discovery.py at #890 head 322512f4 (lines 41-44 and 437), for offline gate tests."""
+
+_SKIP_HOSTS = ("linkedin.com", "indeed.com", "glassdoor.com", "naukri.com", "wellfound.com", "angel.co", "ycombinator.com",
+               "twitter.com", "x.com", "facebook.com", "instagram.com", "youtube.com", "github.com", "medium.com",
+               "notion.site", "docs.google.com", "sites.google.com", "forms.gle", "crunchbase.com", "t.me", "wa.me",
+               "whatsapp.com")
+
+
+def _skip(host: str) -> bool:
+    return any(host == h or host.endswith("." + h) for h in _SKIP_HOSTS)
