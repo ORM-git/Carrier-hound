@@ -1,0 +1,32 @@
+{
+  "note": "Hand-derived from the fixtures. sampling.json lists only hand-made repo test fixtures (none carry any of the four field keys), so every sampled provider is absent_in_payload and no provider fact is established. Workable and Recruitee have no export -> unknown_unsampled.",
+  "sampling": {
+    "ashby":           {"applicantCount": "absent_in_payload", "hiddenExpiredFlag": "absent_in_payload", "deletionReason": "absent_in_payload", "recruiterEasyApply": "absent_in_payload"},
+    "greenhouse":      {"applicantCount": "absent_in_payload", "hiddenExpiredFlag": "absent_in_payload", "deletionReason": "absent_in_payload", "recruiterEasyApply": "absent_in_payload"},
+    "lever":           {"applicantCount": "absent_in_payload", "hiddenExpiredFlag": "absent_in_payload", "deletionReason": "absent_in_payload", "recruiterEasyApply": "absent_in_payload"},
+    "smartrecruiters": {"applicantCount": "absent_in_payload", "hiddenExpiredFlag": "absent_in_payload", "deletionReason": "absent_in_payload", "recruiterEasyApply": "absent_in_payload"},
+    "workable":        {"applicantCount": "unknown_unsampled", "hiddenExpiredFlag": "unknown_unsampled", "deletionReason": "unknown_unsampled", "recruiterEasyApply": "unknown_unsampled"},
+    "recruitee":       {"applicantCount": "unknown_unsampled", "hiddenExpiredFlag": "unknown_unsampled", "deletionReason": "unknown_unsampled", "recruiterEasyApply": "unknown_unsampled"}
+  },
+  "sampling_with_synthetic": {
+    "why": "the synthetic export's content[0] has applicantCount 12 and is_active true; content[1] has recruiterName. closedReason is present only as null -> deletionReason stays absent.",
+    "smartrecruiters": {"applicantCount": "native_supplied", "hiddenExpiredFlag": "native_supplied", "deletionReason": "absent_in_payload", "recruiterEasyApply": "native_supplied"},
+    "paths": {"applicantCount": ["content[0].applicantCount"], "hiddenExpiredFlag": ["content[0].is_active"], "recruiterEasyApply": ["content[1].recruiterName"]},
+    "nullOnly": {"deletionReason": ["content[0].closedReason"]}
+  },
+  "guard": {
+    "accepted": ["c1", "c7"],
+    "rejected": {
+      "c2": "no payload path given",
+      "c3": "claimed value does not equal the payload value",
+      "c4": "payload path ends at 'name', not a deletionReason key",
+      "c5": "provider workable is unsampled: no payload to trace",
+      "c6": "payload path content[5].recruiterName not found in scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json"
+    }
+  },
+  "completeness": {
+    "greenhouse": "provider_proven_total", "smartrecruiters": "provider_proven_total",
+    "ashby": "single_response_source", "lever": "single_response_source",
+    "workable": "unknown_unsampled", "recruitee": "unknown_unsampled"
+  }
+}

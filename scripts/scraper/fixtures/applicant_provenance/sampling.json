@@ -1,0 +1,64 @@
+{
+  "contractVersion": "applicant-provenance-sampling-v1",
+  "note": "No raw provider export has been supplied yet. Every listed export is an existing hand-made repo test fixture (origin repo_test_fixture), so no provider fact is established.",
+  "providers": {
+    "greenhouse": {
+      "status": "sampled",
+      "exports": [
+        {
+          "path": "scripts/fixtures/greenhouse-response.json",
+          "origin": "repo_test_fixture",
+          "items": "jobs",
+          "board": "stripe"
+        },
+        {
+          "path": "scripts/fixtures/python-greenhouse-canary.json",
+          "origin": "repo_test_fixture",
+          "items": "jobs",
+          "board": "stripe"
+        }
+      ]
+    },
+    "lever": {
+      "status": "sampled",
+      "exports": [
+        {
+          "path": "scripts/fixtures/lever-response.json",
+          "origin": "repo_test_fixture",
+          "items": "$",
+          "board": "spotify"
+        }
+      ]
+    },
+    "ashby": {
+      "status": "sampled",
+      "exports": [
+        {
+          "path": "scripts/fixtures/ashby-response.json",
+          "origin": "repo_test_fixture",
+          "items": "jobs",
+          "board": "openai"
+        }
+      ]
+    },
+    "smartrecruiters": {
+      "status": "sampled",
+      "exports": [
+        {
+          "path": "scripts/scraper/fixtures/fetch_evidence/sr_complete_multipage.json",
+          "origin": "repo_test_fixture",
+          "items": "pages[*].body.content",
+          "board": "acme"
+        }
+      ]
+    },
+    "workable": {
+      "status": "unsampled",
+      "exports": []
+    },
+    "recruitee": {
+      "status": "unsampled",
+      "exports": []
+    }
+  }
+}
