@@ -15,10 +15,11 @@
     {
       "shard_id": "greenhouse-002-bbbbbbbbbb",
       "provider": "greenhouse",
-      "size": 3,
+      "size": 4,
       "board_keys": [
         "greenhouse:old2",
         "greenhouse:never",
+        "greenhouse:inconsistent",
         "greenhouse:norow"
       ]
     },
@@ -27,8 +28,8 @@
       "provider": "greenhouse",
       "size": 2,
       "board_keys": [
-        "greenhouse:dup",
-        "greenhouse:future"
+        "greenhouse:future",
+        "greenhouse:norow2"
       ]
     },
     {
