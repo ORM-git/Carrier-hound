@@ -1,0 +1,62 @@
+{
+  "contract_version": "ingest-scale-plan-v1",
+  "note": "SYNTHETIC #937-shaped shard plan (only shards[] is read).",
+  "shards": [
+    {
+      "shard_id": "greenhouse-001-aaaaaaaaaa",
+      "provider": "greenhouse",
+      "size": 3,
+      "board_keys": [
+        "greenhouse:fresh",
+        "greenhouse:edge",
+        "greenhouse:old"
+      ]
+    },
+    {
+      "shard_id": "greenhouse-002-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "size": 4,
+      "board_keys": [
+        "greenhouse:old2",
+        "greenhouse:never",
+        "greenhouse:inconsistent",
+        "greenhouse:norow"
+      ]
+    },
+    {
+      "shard_id": "greenhouse-003-cccccccccc",
+      "provider": "greenhouse",
+      "size": 2,
+      "board_keys": [
+        "greenhouse:future",
+        "greenhouse:norow2"
+      ]
+    },
+    {
+      "shard_id": "ashby-001-dddddddddd",
+      "provider": "ashby",
+      "size": 2,
+      "board_keys": [
+        "ashby:alpha",
+        "ashby:beta"
+      ]
+    },
+    {
+      "shard_id": "workable-001-eeeeeeeeee",
+      "provider": "workable",
+      "size": 2,
+      "board_keys": [
+        "workable:acme",
+        "workable:norow"
+      ]
+    },
+    {
+      "shard_id": "smartrecruiters-001-ffffffffff",
+      "provider": "smartrecruiters",
+      "size": 1,
+      "board_keys": [
+        "smartrecruiters:acme"
+      ]
+    }
+  ]
+}
