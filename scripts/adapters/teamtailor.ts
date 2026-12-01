@@ -23,11 +23,17 @@ export class TeamtailorAdapter implements SourceAdapter {
   readonly type = 'teamtailor';
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
-    const slug = source.target.trim().toLowerCase();
+    // Target is a slug ("acme"), a regional slug ("acme.na") or the full host ("acme.na.teamtailor.com"); keep the region.
+    const slug = source.target.trim().toLowerCase().replace(/\.teamtailor\.com$/, '');
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9-]+)?$/.test(slug)) throw new Error('teamtailor: bad target');
     const url = `https://${slug}.teamtailor.com/jobs.rss`;
     const xml = await politeFetchText(url);
 
-    if (!xml || !xml.includes('<item')) {
+    // A real empty board is a valid RSS channel with no items; anything that is not RSS must not look like "0 jobs".
+    if (!xml || !/<rss[\s>]/i.test(xml) || !/<channel[\s>]/i.test(xml)) {
+      throw new Error('teamtailor: response is not an RSS feed');
+    }
+    if (!xml.includes('<item')) {
       return [];
     }
 
