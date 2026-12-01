@@ -1,0 +1,55 @@
+{
+  "note": "SYNTHETIC. Hand-derived rows the #997 adapters must emit on #994's vendor-wiring fixtures (copied byte-for-byte from scripts/vendor_wiring/fixtures/ on #994 head 0b784484). Board name 'Acme', target 'acme'. Bookkeeping keys are stripped before comparison; a key not listed is absent.",
+  "bookkeepingKeys": ["discovered_at", "last_seen_at", "verified", "verified_at", "is_active"],
+  "fixtures": {
+    "recruitee": "recruitee_offers.json",
+    "personio": "personio_feed.xml",
+    "breezy": "breezy_adapter_interface.json",
+    "teamtailor": "teamtailor_adapter_interface.rss"
+  },
+  "rows": {
+    "recruitee": [
+      {"source": "recruitee", "source_type": "ats", "source_job_id": "acme-1001", "title": "Backend Engineer", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.recruitee.com/o/backend-engineer", "source_url": "https://acme.recruitee.com/o/backend-engineer",
+       "location": "Amsterdam", "country_code": "NL", "remote": false, "remote_scope": "onsite", "job_type": "full-time",
+       "salary_min": 60000, "salary_max": 80000, "currency": "EUR", "salary_period": "yearly", "salary_period_stated": true,
+       "description": "Build our APIs.", "posted_at": "2026-11-20T09:00:00.000Z"},
+      {"source": "recruitee", "source_type": "ats", "source_job_id": "acme-1002", "title": "Support Agent", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.recruitee.com/o/support-agent", "source_url": "https://acme.recruitee.com/o/support-agent",
+       "remote": true, "remote_scope": "remote", "description": "Help customers.", "posted_at": "2026-11-25T12:00:00.000Z"},
+      {"source": "recruitee", "source_type": "ats", "source_job_id": "acme-1003", "title": "Account Manager", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.recruitee.com/o/account-manager", "source_url": "https://acme.recruitee.com/o/account-manager",
+       "location": "Berlin; Munich", "country_code": "DE", "remote": false}
+    ],
+    "personio": [
+      {"source": "personio", "source_type": "ats", "source_job_id": "acme-2001", "title": "Platform Engineer", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.jobs.personio.de/job/2001", "source_url": "https://acme.jobs.personio.de/job/2001",
+       "location": "Berlin", "job_type": "full-time", "description": "Run our platform.\n\n Kubernetes experience.", "posted_at": "2026-11-19T08:30:00.000Z"},
+      {"source": "personio", "source_type": "ats", "source_job_id": "acme-2002", "title": "Working Student Marketing", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.jobs.personio.de/job/2002", "source_url": "https://acme.jobs.personio.de/job/2002",
+       "job_type": "internship", "seniority": "entry", "description": "Support the team.", "posted_at": "2026-11-27T10:00:00.000Z"}
+    ],
+    "breezy": [
+      {"source": "breezy", "source_type": "ats", "source_job_id": "acme-b1", "title": "Customer Success Lead", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.breezy.hr/p/b1-customer-success-lead", "source_url": "https://acme.breezy.hr/p/b1-customer-success-lead",
+       "location": "Austin, TX, United States", "country_code": "US", "remote": false, "remote_scope": "onsite", "job_type": "full-time",
+       "description": "Lead the team.", "posted_at": "2026-11-22T00:00:00.000Z"}
+    ],
+    "teamtailor": [
+      {"source": "teamtailor", "source_type": "ats", "source_job_id": "acme-301-sales-development-rep", "title": "Sales Development Rep", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.teamtailor.com/jobs/301-sales-development-rep", "source_url": "https://acme.teamtailor.com/jobs/301-sales-development-rep",
+       "location": "Stockholm, Sweden", "country_code": "SE", "description": "Book meetings.", "posted_at": "2026-11-23T09:00:00.000Z"},
+      {"source": "teamtailor", "source_type": "ats", "source_job_id": "acme-302-office-coordinator", "title": "Office Coordinator", "company": "Acme", "company_slug": "acme",
+       "apply_url": "https://acme.teamtailor.com/jobs/302-office-coordinator", "source_url": "https://acme.teamtailor.com/jobs/302-office-coordinator"}
+    ]
+  },
+  "why": {
+    "recruitee": "1001: documented locations[]/salary{} now read (base adapter: location Unspecified, currency USD, salary dropped, seniority unknown, category engineering). 1002: remote, no locations, salary null -> no location/currency/period. 1003: two DE locations joined, single stated code DE; title 'Account Manager' no longer becomes seniority 'lead'.",
+    "personio": "2001: permanent + full-time -> full-time; seniority 'experienced' has no single enum value -> absent; base filled country_code DE from the city text. 2002: no office -> no location; intern -> internship; student -> entry (stated).",
+    "breezy": "#994 served this fixture unwrapped from .jobs (the feed is a bare array). b2 has no url -> no row (base built https://acme.breezy.hr/p/b2). b1 seniority from title 'Lead' is gone.",
+    "teamtailor": "301: no tt:status -> remote absent (base: remote false/onsite); job_type absent (base: 'job'). 302: nothing stated beyond title/link."
+  },
+  "salaryKeys": ["salary_min", "salary_max"],
+  "fabricationKeys": ["currency", "salary_period", "location", "seniority"],
+  "statedSeniority": {"personio": ["acme-2002"]}
+}

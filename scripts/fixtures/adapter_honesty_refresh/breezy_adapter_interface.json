@@ -1,0 +1,10 @@
+{
+  "_note": "SYNTHETIC adapter-interface fixture, NOT doc-derived: Breezy's https://{company}.breezy.hr/json feed is not described in Breezy's official developer docs (https://developer.breezy.hr/reference/overview documents only an API rooted at https://api.breezy.hr/v3). Shape follows the existing adapter's BreezyJob interface only, to show what the adapter emits.",
+  "jobs": [
+    {"id": "b1", "name": "Customer Success Lead", "url": "https://acme.breezy.hr/p/b1-customer-success-lead",
+     "type": {"id": "fullTime", "name": "Full-Time"},
+     "location": {"name": "Austin, TX, US", "city": "Austin", "state": "TX", "country": {"name": "United States", "code": "US"}, "is_remote": false},
+     "department": "Customer Success", "published_at": "2026-11-22T00:00:00Z", "description": "<p>Lead the team.</p>"},
+    {"id": "b2", "name": "Recruiter"}
+  ]
+}

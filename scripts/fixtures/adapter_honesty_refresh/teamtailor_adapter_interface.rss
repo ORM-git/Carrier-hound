@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC adapter-interface fixture, NOT doc-derived: Teamtailor's https://{company}.teamtailor.com/jobs.rss feed is not described in any
+     Teamtailor documentation page reachable for this PR (docs.teamtailor.com renders only via JavaScript). Shape follows the existing adapter's
+     parser only, to show what the adapter emits. -->
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations">
+  <channel>
+    <title>Acme jobs</title>
+    <item>
+      <title>Sales Development Rep</title>
+      <link>https://acme.teamtailor.com/jobs/301-sales-development-rep</link>
+      <guid>https://acme.teamtailor.com/jobs/301-sales-development-rep</guid>
+      <pubDate>Mon, 23 Nov 2026 09:00:00 +0000</pubDate>
+      <tt:city>Stockholm</tt:city>
+      <tt:country>Sweden</tt:country>
+      <description><![CDATA[<p>Book meetings.</p>]]></description>
+    </item>
+    <item>
+      <title>Office Coordinator</title>
+      <link>https://acme.teamtailor.com/jobs/302-office-coordinator</link>
+    </item>
+  </channel>
+</rss>
