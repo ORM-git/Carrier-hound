@@ -321,9 +321,9 @@ export default function JobFunctionBottomSheet({
           ) : (
             <>
               {/* DESKTOP VIEW: Left category navigation list + Right grouped role chips */}
-              <div className="hidden lg:flex w-full h-full overflow-hidden">
+              <div className="hidden lg:flex w-full self-stretch min-h-0 overflow-hidden">
                 {/* Left pane: Category navigation */}
-                <div className="w-1/3 min-w-[240px] max-w-[280px] border-r border-zinc-200 dark:border-zinc-800 overflow-y-auto bg-zinc-50/50 dark:bg-zinc-900/40 py-2">
+                <div className="w-1/3 min-w-[240px] max-w-[280px] min-h-0 border-r border-zinc-200 dark:border-zinc-800 overflow-y-auto bg-zinc-50/50 dark:bg-zinc-900/40 py-2">
                   <div className="space-y-0.5 px-2">
                     {ONBOARDING_CATEGORIES.map((cat) => {
                       const isSelected = cat.id === selectedCatId;
@@ -362,7 +362,7 @@ export default function JobFunctionBottomSheet({
                 </div>
 
                 {/* Right pane: Grouped role chips for active category */}
-                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-white dark:bg-zinc-900">
+                <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5 bg-white dark:bg-zinc-900">
                   <div className="border-b border-zinc-100 dark:border-zinc-800 pb-2">
                     <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
                       {currentCategory.name}
