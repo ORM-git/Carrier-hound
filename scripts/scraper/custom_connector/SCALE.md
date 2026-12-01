@@ -20,7 +20,7 @@ The planner contracts of #890 (`plan_fetches`, `PLAN_CATEGORIES`, per-host spaci
 
 ## Per-host politeness (what the plan guarantees)
 
-- **Robots per RFC 9309:** our token's group if present, else `*`. A 4xx robots response means no restrictions; 5xx or
+- **Robots per RFC 9309:** our token's group if present, else `*`. A 4xx robots response other than 429 means no restrictions; 429, 5xx or
   unreachable means disallow all. Disallowed paths get no fetch entry.
 - **Interval:** max(5 s default, robots `Crawl-delay`, profile override). The profile can only make it longer.
   - #890's planner defers an origin whose crawl-delay is above its spacing.
