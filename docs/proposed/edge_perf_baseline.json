@@ -1,0 +1,71 @@
+{
+ "environment": "GitHub Actions Linux ubuntu26 node v22.23.4",
+ "iterations": 20,
+ "perf": {
+  "src/app/api/jobs/recommended/__tests__/edgeCases.test.ts": {
+   "medianMs": 2161.561279296875,
+   "maxMs": 2647.8349609375,
+   "runs": 20
+  },
+  "src/app/api/jobs/recommended/__tests__/flagMatrix.test.ts": {
+   "medianMs": 689.142822265625,
+   "maxMs": 1076.67578125,
+   "runs": 20
+  },
+  "src/app/api/jobs/recommended/__tests__/flipRehearsal.test.ts": {
+   "medianMs": 19.146240234375,
+   "maxMs": 24.66455078125,
+   "runs": 20
+  },
+  "src/app/api/jobs/recommended/__tests__/flipReplay.test.ts": {
+   "medianMs": 826.152099609375,
+   "maxMs": 1247.276123046875,
+   "runs": 20
+  },
+  "src/app/api/jobs/recommended/__tests__/sharedRankingCache.test.ts": {
+   "medianMs": 993.23388671875,
+   "maxMs": 1453.745361328125,
+   "runs": 20
+  },
+  "src/app/api/jobs/recommended/__tests__/tierContinuation.test.ts": {
+   "medianMs": 228.59130859375,
+   "maxMs": 339.524169921875,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/rankedSnapshotLifecycle.test.ts": {
+   "medianMs": 650.34716796875,
+   "maxMs": 1203.52685546875,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/retrievalEvidence.test.ts": {
+   "medianMs": 23.70068359375,
+   "maxMs": 52.67724609375,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/scoreConsistency.test.ts": {
+   "medianMs": 10.33984375,
+   "maxMs": 20.386474609375,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/searchRankingEvidence.test.ts": {
+   "medianMs": 41.2236328125,
+   "maxMs": 82.323974609375,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/sharedCacheContract.test.ts": {
+   "medianMs": 27.215576171875,
+   "maxMs": 42.542236328125,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/sharedCacheRankedList.test.ts": {
+   "medianMs": 16.42333984375,
+   "maxMs": 29.216796875,
+   "runs": 20
+  },
+  "src/lib/checklist/__tests__/tierContinuation.test.ts": {
+   "medianMs": 13.44287109375,
+   "maxMs": 29.60009765625,
+   "runs": 20
+  }
+ }
+}
