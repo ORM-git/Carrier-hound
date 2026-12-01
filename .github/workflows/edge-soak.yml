@@ -87,4 +87,5 @@ jobs:
         run: npx vitest run src/app/api/jobs/recommended/__tests__ src/lib/checklist/__tests__
       - name: Summary
         if: always()
-        run: echo "| #${{ matrix.pr }} | head ${{ steps.merge.outputs.head }} | merge ${{ steps.merge.outcome }} | ${{ job.status }} |" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "| #${{ matrix.pr }} | head ${{ steps.merge.outputs.head }} | merge ${{ steps.merge.outcome }} | ${{ job.status }} |" >> "$GITHUB_STEP_SUMMARY"
