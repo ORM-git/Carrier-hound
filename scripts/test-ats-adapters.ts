@@ -38,6 +38,9 @@ import {
 } from './utils/polite-fetch';
 import { isAuthorizedAtsUrl } from './board-ingest';
 import { SourceConfig } from './types';
+import { GemAdapter } from './adapters/gem';
+import { KekaAdapter } from './adapters/keka';
+import { ZohoRecruitAdapter } from './adapters/zohorecruit';
 
 const isNegativeControl = process.argv.includes('--negative-control');
 
@@ -529,6 +532,70 @@ async function runTests() {
       fs.unlinkSync(testTmpPath);
     }
   } catch {}
+
+
+  // ---------------------------------------------------------------------------
+  // 12. Draft adapters: gem, keka, zoho_recruit (flag OFF, owner-gated; fixtures are SYNTHETIC from public docs,
+  //     replace with one real feed sample per vendor before wiring)
+  // ---------------------------------------------------------------------------
+  console.log('\n12. Testing gem / keka / zoho_recruit draft adapters (offline)...');
+  const GEM_FIXTURE = [
+    { id: 'g-1', title: 'Senior Backend Engineer', absolute_url: 'https://jobs.gem.com/acme/g-1', location: { name: 'Pune City, India' },
+      location_type: 'remote', employment_type: 'full_time', departments: [{ name: 'Engineering' }], first_published_at: '2026-11-01T10:00:00.000Z', content: '<p>Build things</p>' },
+    { id: 'g-2', title: 'No URL job' },
+  ];
+  const KEKA_GUID = '11111111-2222-3333-4444-555555555555';
+  const KEKA_FIXTURE = [
+    { id: 11, title: 'SRE', departmentName: 'Eng', publishedOn: '2026-11-02T08:00:00Z', description: '<p>Run it</p>', salaryRangeFormat: 'AED 4,999.00 - 5,000.00',
+      jobLocations: [{ city: 'Dubai', countryName: 'UAE' }, { city: '.', name: 'Remote' }, { city: 'Dubai', countryName: 'UAE' }] },
+  ];
+  const ZOHO_ROWS = [
+    { id: '99', Posting_Title: 'Sales Rep', City: 'Pune', Country: 'India', Date_Opened: '2026-10-10', Remote_Job: false, Publish: true, Job_Description: '<p>Sell</p>' },
+    { id: '100', Posting_Title: 'Hidden', Publish: false },
+  ];
+  const ZOHO_HTML = `<html><input type="hidden" id="jobs" value="${JSON.stringify(ZOHO_ROWS).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></html>`;
+  const prevFetch = globalThis.fetch;
+  let zohoMode: 'ok' | 'missing' = 'ok';
+  let kekaMode: 'ok' | 'dup' = 'ok';
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u.startsWith('https://api.gem.com/job_board/v0/acme/job_posts/')) return new Response(JSON.stringify(GEM_FIXTURE), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('.keka.com/careers/api/embedjobs/default/active/')) {
+      const body = kekaMode === 'dup' ? [...KEKA_FIXTURE, ...KEKA_FIXTURE] : KEKA_FIXTURE;
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('.zohorecruit.com/jobs/Careers')) return new Response(zohoMode === 'ok' ? ZOHO_HTML : '<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const cfg = (type: any, target: string, name: string): SourceConfig => ({ id: target, name, type, target, enabled: false });
+    const gem = await new GemAdapter().fetchJobs(cfg('gem', 'acme', 'Acme (Gem)'));
+    assert(gem.length === 1, 'gem: drops posts without absolute_url', gem.length);
+    assert(gem[0].source === 'gem' && gem[0].source_job_id === 'acme-g-1' && gem[0].company === 'Acme', 'gem: id/source/company mapped', gem[0]);
+    assert(gem[0].remote === true && gem[0].apply_url === 'https://jobs.gem.com/acme/g-1', 'gem: remote from location_type, apply_url from feed');
+    assert(gem[0].salary_min === null && gem[0].salary_max === null && gem[0].salary_text === null, 'gem: no salary fabricated');
+
+    const keka = await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'Acme (Keka)'));
+    assert(keka.length === 1 && keka[0].source_job_id === 'acme-11', 'keka: one job mapped', keka);
+    assert(keka[0].location === 'Dubai, UAE; Remote', 'keka: locations deduped, "." city falls back to place name', keka[0].location);
+    assert(keka[0].apply_url === 'https://acme.keka.com/careers/jobdetails/11', 'keka: job URL constructed under /careers');
+    assert(keka[0].salary_text === 'AED 4,999.00 - 5,000.00' && keka[0].salary_min === null, 'keka: salary text only, no parsed numbers');
+    let kekaBad = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'A')); } catch { kekaBad = true; }
+    assert(kekaBad, 'keka: target without org_guid is rejected');
+    kekaMode = 'dup';
+    let kekaDup = false; try { await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'A')); } catch { kekaDup = true; }
+    assert(kekaDup, 'keka: duplicate job id fails the run');
+
+    const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
+    assert(zoho.length === 1 && zoho[0].source_job_id === 'acme-99', 'zoho_recruit: unpublished rows skipped', zoho);
+    assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/99/sales-rep' && zoho[0].location === 'Pune, India', 'zoho_recruit: URL and location built');
+    zohoMode = 'missing';
+    let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
+    assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 
   // Restore fetch before running subprocess
   globalThis.fetch = originalFetch;
