@@ -106,3 +106,25 @@ without conflicting with this lane. Re-check before the next session only if a q
 - #734 needs an owner decision (section 2).
 - #1001 and #978 are still open with content already on main; the publisher can close or merge them as no-ops.
 - #983 fails against main until #1015 or an equivalent fix lands.
+
+## 5. Refresh against main `372bea9f` (1 Dec late evening; #991, #999 and #1012 landed since section 3)
+
+I recomputed the section 1 table with `git merge-tree --write-tree` (a real three-way merge, read-only: no worktree change, no commit, no push).
+All heads were re-fetched first.
+
+| Group | PRs (head) | Conflicted files | route.ts hunks / wiring lines | vs section 1 |
+|---|---|---|---|---|
+| Semantic on #995/#1000 wiring | #734 (65b3a93e) | 3 | 2 / 33 | unchanged |
+| | #798 (bd9a3aa3), #810 (795d9a72), #813 (8c3609b5) | 2, 8, 8 | 4 / 7 each | unchanged |
+| | #799 (04762a46) | 2 | 3 / 3 | unchanged |
+| Textual on wiring, semantic on scores | #715 (f40773e7), #698 (eccce671) | 47, 30 | 3 / 2, 2 / 2 | unchanged |
+| Semantic, off the wiring (superseded score rule) | #850 (f9ebd6a9), #847 (2e452e79), #846 (182822d5) | 8, 5, 9 | 1 / 0 each | unchanged |
+| Textual, off the wiring | #729 (e746dc5a), #770 (a0ff1152), #748 (45c7090a) | 9, 17, 1 | 3 / 0, 2 / 0, 1 / 0 | unchanged |
+| route.ts clean, conflicts elsewhere | #816 (fdaa6025), #806 (910eac6f), #805 (f386cbf9), #796 (8fe8120b) | 13, 15, 12, 2 | 0 / 0 | unchanged |
+| Merge cleanly | #1001, #978, #957, #983 | 0 | – | unchanged |
+
+**Summary:**
+- **Resolved by merging:** none of the 17; all are still open at the same heads.
+- **New conflicts from merged work:** none. #991, #999 and #1012 are scraper-only and changed no conflict set.
+- **Flag-contract impact** (#995/#1000/#1001): the same as section 1.
+- **New PRs on the wired paths:** only #1024 (this lane's runbook: docs, scripts and one test, no route change).
