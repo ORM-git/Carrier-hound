@@ -11,6 +11,7 @@ import { TeamtailorAdapter } from './teamtailor';
 import { PersonioAdapter } from './personio';
 import { BambooHRAdapter } from './bamboohr';
 import { JoinAdapter } from './join';
+import { PinpointAdapter } from './pinpoint';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -29,6 +30,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   personio: new PersonioAdapter(),
   bamboohr: new BambooHRAdapter(),
   join: new JoinAdapter(),
+  pinpoint: new PinpointAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -52,6 +54,7 @@ export {
   PersonioAdapter,
   BambooHRAdapter,
   JoinAdapter,
+  PinpointAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,
