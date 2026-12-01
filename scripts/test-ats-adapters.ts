@@ -368,6 +368,33 @@ async function runTests() {
   assert(ttJobs[0].title === 'Engineering Manager', 'Teamtailor title parsed from RSS item');
   assert(ttJobs[0].remote === true, 'Teamtailor tt:status remote mapped to remote');
   assert(ttJobs[0].apply_url === 'https://acme.teamtailor.com/jobs/999-engineering-manager', 'Teamtailor link preserved');
+  for (const tgt of ['acme.na', 'acme.na.teamtailor.com', 'ACME.teamtailor.com']) {
+    const rj = await teamtailor.fetchJobs({ ...teamtailorSource, target: tgt });
+    assert(rj.length === ttJobs.length, `Teamtailor accepts target form "${tgt}"`);
+  }
+  let ttBad = false;
+  try { await teamtailor.fetchJobs({ ...teamtailorSource, target: 'evil.com/x' }); } catch { ttBad = true; }
+  assert(ttBad, 'Teamtailor rejects a target that is not a slug or teamtailor host');
+  {
+    const prevTt = globalThis.fetch;
+    let ttBody = '';
+    globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+      if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+      return new Response(ttBody, { status: 200, headers: { 'Content-Type': 'application/rss+xml' } });
+    };
+    try {
+      ttBody = '<?xml version="1.0"?><rss version="2.0"><channel><title>Bamboo </title><link>https://bamboo.teamtailor.com/jobs</link></channel></rss>';
+      const emptyJobs = await teamtailor.fetchJobs({ ...teamtailorSource, target: 'bamboo' });
+      assert(Array.isArray(emptyJobs) && emptyJobs.length === 0, 'Teamtailor: valid RSS with no items is a real empty board');
+      ttBody = '<html><body>Not found</body></html>';
+      let htmlFail = false;
+      try { await teamtailor.fetchJobs({ ...teamtailorSource, target: 'bamboo' }); } catch { htmlFail = true; }
+      assert(htmlFail, 'Teamtailor: HTML body throws instead of returning 0 jobs');
+    } finally {
+      globalThis.fetch = prevTt;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // 6. Personio Adapter Test
