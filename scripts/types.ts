@@ -14,6 +14,7 @@ export type SourceType =
   | 'keka'
   | 'zoho_recruit'
   | 'jazzhr'
+  | 'rippling'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'

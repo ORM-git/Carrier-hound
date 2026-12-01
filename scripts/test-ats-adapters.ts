@@ -43,6 +43,7 @@ import { KekaAdapter } from './adapters/keka';
 import { ZohoRecruitAdapter } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
+import { RipplingAdapter } from './adapters/rippling';
 
 const isNegativeControl = process.argv.includes('--negative-control');
 
@@ -745,6 +746,53 @@ async function runTests() {
     assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);
   } finally {
     globalThis.fetch = prevFetch13;
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // 14. Rippling draft adapter (flag OFF). Rows 1-3 of PAGE0 are copied from a live response
+  //     (ats.rippling.com/api/v2/board/rippling/jobs, 2026-12-01); REMOTE/HYBRID rows are SYNTHETIC.
+  // ---------------------------------------------------------------------------
+  console.log('\n14. Testing Rippling adapter: per-location rows merged by id, pagination, report (offline)...');
+  const RP_LOC = (name: string, cc: string, wt: string) => ({ name, country: 'United States', countryCode: cc, state: 'x', stateCode: 'x', city: name, workplaceType: wt });
+  const RP_PAGE0 = {
+    items: [
+      { id: '84d388b6-7656-434c-8862-0312eb6b97ac', name: 'Business Operations Manager', url: 'https://ats.rippling.com/rippling/jobs/84d388b6-7656-434c-8862-0312eb6b97ac', department: { name: 'Bizops', displayName: 'Bizops' }, locations: [RP_LOC('New York, NY', 'US', 'ON_SITE')], language: 'en-US' },
+      { id: '84d388b6-7656-434c-8862-0312eb6b97ac', name: 'Business Operations Manager', url: 'https://ats.rippling.com/rippling/jobs/84d388b6-7656-434c-8862-0312eb6b97ac', department: { name: 'Bizops', displayName: 'Bizops' }, locations: [RP_LOC('San Francisco, CA', 'US', 'ON_SITE')], language: 'en-US' },
+      { id: '748c244b-11a7-4e62-b1fe-53f24f87713b', name: 'Principal Technical Program Manager', url: 'https://ats.rippling.com/rippling/jobs/748c244b-11a7-4e62-b1fe-53f24f87713b', department: { name: 'Bizops', displayName: 'Bizops' }, locations: [RP_LOC('San Francisco, CA', 'US', 'ON_SITE')], language: 'en-US' },
+    ],
+    page: 0, pageSize: 100, totalItems: 4, totalPages: 2,
+  };
+  const RP_PAGE1 = {
+    items: [{ id: 'syn-remote-1', name: 'Remote Support Engineer', department: { name: 'Support' }, locations: [RP_LOC('Remote', 'US', 'REMOTE')] }],
+    page: 1, pageSize: 100, totalItems: 4, totalPages: 2,
+  };
+  const prevFetch14 = globalThis.fetch;
+  const rpCalls: string[] = [];
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u.startsWith('https://ats.rippling.com/api/v2/board/rippling/jobs')) {
+      rpCalls.push(u);
+      const page = new URL(u).searchParams.get('page');
+      return new Response(JSON.stringify(page === '0' ? RP_PAGE0 : RP_PAGE1), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const rep = { pages: [] as any[], reportedTotal: null as number | null };
+    const rj = await new RipplingAdapter().fetchJobs({ id: 'rippling', name: 'Rippling (Rippling)', type: 'rippling' as any, target: 'rippling', enabled: false }, { report: rep });
+    assert(rpCalls.length === 2, 'rippling: walks pages 0 and 1 using totalPages', rpCalls);
+    assert(rj.length === 3, 'rippling: 4 per-location rows merge into 3 distinct jobs', rj.length);
+    const bizops = rj.find((j) => j.source_job_id.endsWith('84d388b6-7656-434c-8862-0312eb6b97ac'));
+    assert(!!bizops && bizops.location === 'New York, NY; San Francisco, CA', 'rippling: locations of one job joined', bizops?.location);
+    assert(bizops?.country_code === 'US' && bizops?.remote === false && bizops?.remote_scope === 'onsite', 'rippling: country from countryCode, onsite from workplaceType');
+    const rem = rj.find((j) => j.source_job_id === 'rippling-syn-remote-1');
+    assert(rem?.remote === true && rem?.remote_scope === 'remote', 'rippling: REMOTE workplaceType marks remote');
+    assert(rj.every((j) => j.description === null && j.posted_at === null && j.salary_min === null), 'rippling: no description/date/pay invented');
+    assert(rep.pages.length === 2 && rep.reportedTotal === 4, 'rippling: report has both pages and provider totalItems (rows)', rep);
+  } finally {
+    globalThis.fetch = prevFetch14;
   }
 
   // Restore fetch before running subprocess

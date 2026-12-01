@@ -15,6 +15,7 @@ import { GemAdapter } from './gem';
 import { KekaAdapter } from './keka';
 import { ZohoRecruitAdapter } from './zohorecruit';
 import { JazzHRAdapter } from './jazzhr';
+import { RipplingAdapter } from './rippling';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -37,6 +38,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   keka: new KekaAdapter(),
   zoho_recruit: new ZohoRecruitAdapter(),
   jazzhr: new JazzHRAdapter(),
+  rippling: new RipplingAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -64,6 +66,7 @@ export {
   KekaAdapter,
   ZohoRecruitAdapter,
   JazzHRAdapter,
+  RipplingAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,
