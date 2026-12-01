@@ -1,0 +1,29 @@
+{
+  "contract_version": "alert-metrics-expectations-v1",
+  "note": "SYNTHETIC expectation matrix. An absent dimension or source is unmeasured, never zero.",
+  "sources": {
+    "greenhouse:acme": {
+      "countries": [
+        "US",
+        "IN",
+        "DE"
+      ],
+      "occupations": [
+        "engineering"
+      ]
+    },
+    "smartrecruiters:acme": {
+      "countries": [
+        "US"
+      ]
+    },
+    "lever:acme": {
+      "countries": [
+        "US"
+      ],
+      "occupations": [
+        "engineering"
+      ]
+    }
+  }
+}
