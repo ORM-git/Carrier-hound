@@ -53,6 +53,7 @@ The entries use the same shape as `ats-routing-manifest-schema.md`, with these d
   - It also pins the allow-list to greenhouse, ashby, lever, recruitee and personio.
 - **Owner review before handover (export names, kept verbatim):**
   - Rows 5551 (`full.io`) and 5552 (`fullcreative.com`) are both "Full Creative". The validator rejects the pair as a duplicate company; without 5552, the other 12 validate together.
+    - **Owner decision (2026-12-01): keep both rows for now.** Both stay in the draft manifest, and the closeout test keeps pinning the duplicate. Any handover of planner entries must pass only one of the two until the owner decides further.
   - Rows 2527 "Careers | dss⁺ Consulting", 6491 "Homepage", 6492 "Homepage (2)" and 7396 "Job list" carry page titles, not company names.
   - Renaming any of them here would fabricate a field.
 - **Resolving targets:** `routing resolve` fills a target only for a board that `ats_detect` calls supported. `ats_detect` lists recruitee and personio as unsupported, so these 13 entries stay unresolved until the owner changes that.
