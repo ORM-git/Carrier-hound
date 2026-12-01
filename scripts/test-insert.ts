@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { randomUUID } from 'crypto';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
@@ -19,15 +20,17 @@ async function check() {
   }
 
   const supabase = createClient(supabaseUrl, serviceKey);
-  const testId = `__test_insert_marker_${Date.now()}`;
-  const testApplyUrl = `https://example.invalid/test-insert/${testId}`;
+  // jobs.id is uuid; the marker lives in source_job_id.
+  const testId = randomUUID();
+  const marker = `__test_insert_marker_${Date.now()}`;
+  const testApplyUrl = `https://example.invalid/test-insert/${marker}`;
 
   try {
     const { error: insertErr } = await supabase.from('jobs').insert([
       {
         id: testId,
         source: 'test_marker',
-        source_job_id: testId,
+        source_job_id: marker,
         title: 'Throwaway Insert Test',
         company: 'Test Marker Corp',
         location: 'Remote',
@@ -46,7 +49,7 @@ async function check() {
         {
           id: testId,
           source: 'test_marker',
-          source_job_id: testId,
+          source_job_id: marker,
           title: 'Updated Throwaway Title Test',
           company: 'Test Marker Corp',
           location: 'Remote',
@@ -55,13 +58,20 @@ async function check() {
           status: 'expired',
         },
       ],
-      { onConflict: 'apply_url' }
+      // Same arbiter as scripts/ingest.ts. apply_url has only a partial unique index, which PostgREST cannot infer.
+      { onConflict: 'source,source_job_id' }
     );
 
-    console.log('Upsert on apply_url result:', { error: upsertErr?.message, code: upsertErr?.code });
+    console.log('Upsert on source,source_job_id result:', { error: upsertErr?.message, code: upsertErr?.code });
     if (upsertErr) {
       process.exit(1);
     }
+
+    const { data: rows, error: readErr } = await supabase.from('jobs').select('title').eq('id', testId);
+    if (readErr || rows?.length !== 1 || rows[0].title !== 'Updated Throwaway Title Test') {
+      throw new Error(`Upsert did not update the row in place: ${readErr?.message ?? JSON.stringify(rows)}`);
+    }
+    console.log('Upsert updated the existing row in place.');
   } finally {
     await supabase.from('jobs').delete().eq('id', testId);
     console.log('Cleaned up throwaway test row:', testId);

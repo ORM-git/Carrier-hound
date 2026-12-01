@@ -64,4 +64,4 @@ It uploads `tests/db-harness/out/` as the `db-harness-results` artifact.
 
 - **Local proof only.** The harness does not show which migrations production has applied. For example, the repo's `search_vector` is a generated column, which may differ from production's shape.
 - **Some suites assert nothing.** Several DB suites only print results; with data they run their queries, but they pass on exit code alone.
-- **`scripts/test-insert.ts` cannot pass on any seed.** It inserts the string `__test_insert_marker_<ts>` into the uuid `id` column. Fixing that is a change to the suite, not to the harness.
+- **`scripts/test-insert.ts` was fixed in this PR,** after the harness exposed two bugs. It now uses a uuid `id`, keeping the marker in `source_job_id`. Its upsert uses ingest's `source,source_job_id` arbiter instead of `apply_url`, which has only a partial unique index that PostgREST cannot infer. A read-back then proves the row was updated in place.
