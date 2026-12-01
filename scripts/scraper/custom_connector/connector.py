@@ -21,7 +21,7 @@ location, salary or date is left out, never defaulted ("Remote", "USD", now). Bo
 evidence.board = the profile's bare token, source_id "custom:<token>".
 
 Politeness: robots.txt is parsed per RFC 9309 (group for our user-agent token, else "*"; longest match wins, Allow wins
-a tie; * and $ wildcards; 4xx = no restrictions; 5xx or unreachable = disallow all). Disallowed or off-origin URLs get no
+a tie; * and $ wildcards; 4xx other than 429 = no restrictions; 429, 5xx or unreachable = disallow all). Disallowed or off-origin URLs get no
 fetch entry. The per-host interval is the largest of the default, robots crawl-delay and the profile's (stricter-only)
 override. Every entry carries the identifiable user-agent. Conditional GET is planned only when the profile declares
 etag support and a prior validator is supplied.
@@ -122,11 +122,12 @@ def _same_origin(url: str, origin: str) -> bool:
 class Robots:
     def __init__(self, status: int | None, body: str = "") -> None:
         self.status, self.rules, self.crawl_delay, self.group = status, [], None, None
-        if status is None or status >= 500:
-            self.mode = "disallow_all"  # unreachable or server error: assume complete disallow
+        if status is None or status >= 500 or status == 429:
+            # unreachable, server error or 429 Too Many Requests: assume complete disallow (RFC 9309)
+            self.mode = "disallow_all"
             return
         if 400 <= status < 500:
-            self.mode = "allow_all"  # robots file absent: no restrictions
+            self.mode = "allow_all"  # other 4xx (not 429): robots file absent, no restrictions
             return
         self.mode = "rules"
         groups, current, in_rules = [], None, False
