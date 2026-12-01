@@ -82,13 +82,13 @@ assumes every key resolves 1:1 and the DB rejects nothing:
 
 Workable and Recruitee have no Python fetcher and no sampled response. Their key fields (`shortcode`, `id`) are placeholders until owner samples exist.
 
-## Owner decisions / divergences found
+## Owner decisions (2026-12-01)
 
-1. **Migration h formula vs row 80 gate.** For Ashby/Lever the TS evaluator says `complete:true`, so h's DB-computed
-   `seen_set_complete` would be **true** (`dbFormulaWouldSay`). Only the row 80 consumer's reason check keeps them out of expiry.
-   Decide whether h should also require `completeness_reason = 'all_pages_ok_total_matches'`.
-2. **Board identity.** Evidence `board` = token (TS `source.target`). The row 80 consumer matches `jobs.source_id`, which
-   Python writes as `<provider>:<token>`. Confirm the join on both pipelines.
-3. **Overlap with open PR #962**, which adds `scripts/scraper/fetch_evidence.py` and wires it into `run_ingestion.py`. This module
-   is deliberately separate and unwired. Pick one before either is wired. Both use `py-ingest-map-v1`.
+1. **Migration h formula: DECIDED, owner fix pending.** Migration h's `seen_set_complete` will also require
+   `completeness_reason = 'all_pages_ok_total_matches'`. The owner lane makes that change, not this PR. Until it lands,
+   `dbFormulaWouldSay` shows the staged formula, which is still true for Ashby/Lever. After the fix it should equal `seenSetComplete`.
+2. **Python evidence path: DECIDED.** This offline strict module stays. #962 is on hold. When it resumes, it must not treat
+   `single_response_source` as complete.
+3. **Board identity: OPEN, owner checking.** Evidence `board` = token (TS `source.target`), but the row 80 consumer matches
+   `jobs.source_id`, which Python writes as `<provider>:<token>`. The owner confirms the join.
 4. Key→`jobs.id` resolution and the real RPC calls are a later, owner-gated step. Nothing here is apply-ready.
