@@ -18,7 +18,7 @@ This bundle covers only what open PRs #934 (rows 59/61/62) and #935 (rows 63–7
 | 61 | owner-gated | Owner decision below |
 | 65 | owner-gated | Owner decision below |
 | 67 | owner-gated | Owner decision below |
-| 63 / 64 | staged proposal text only | Section below (no migration file) |
+| 63 / 64 | moved to #980 | Section below: no proposal here; `search_vector` already exists on prod |
 | 69 | blocked by lane | Stable pagination belongs to the search-route owners |
 | 70 | blocked by lane | Merged in #967 |
 
@@ -107,29 +107,12 @@ planSnapshotDropBackfill(TieredSnapshot[] /* + tier, remainingRows */, policy & 
   event is not negative feedback.
 - No event collection, synthetic events or model exist in this bundle.
 
-## Staged proposal — Rows 63 / 64: FTS / trigram index and lexical ranking (NOT APPLIED)
+## Rows 63 / 64 — no proposal here (superseded)
 
-This is proposal text only. There is no migration file and nothing has been executed. Applying it needs owner SQL review.
-The read-only preflight is #935's `docs/proposed/row63-fts-preflight.READONLY.sql`, plus
-`docs/proposed/row63_4_live_explain.READONLY.sql` on main. Table and column names below must be confirmed against the live
-schema before anyone writes a migration.
-
-```sql
--- PROPOSAL ONLY. Do not run. Needs an owner decision on names, weights and lock impact (use CONCURRENTLY).
--- Row 63: generated search vector + GIN index. The trigram half already exists on main:
---   supabase/migrations/20261106k_autocomplete_pg_trgm.sql creates pg_trgm and jobs_title_trgm_idx, so it is NOT re-proposed.
--- ALTER TABLE jobs ADD COLUMN search_tsv tsvector GENERATED ALWAYS AS (
---   setweight(to_tsvector('simple', coalesce(title, '')), 'A') ||
---   setweight(to_tsvector('simple', coalesce(company_name, '')), 'B') ||
---   setweight(to_tsvector('simple', coalesce(description, '')), 'C')) STORED;
--- CREATE INDEX CONCURRENTLY jobs_search_tsv_gin ON jobs USING gin (search_tsv);
--- Row 64: lexical ranking = ts_rank_cd(search_tsv, websearch_to_tsquery('simple', $1)), bounded by a caller LIMIT,
---   ordered by rank then a stable key (see #935 lexicalRetrieval and the #967 cursor order).
-```
-
-Open owner questions: whether to use the `simple` or `english` dictionary, whether description weight risks the
-generated-column rewrite cost on a large table, and what the write amplification is during ingest. `pg_trgm` is already
-covered by `20261106k`.
+An earlier version of this file proposed a new `search_tsv` column. It was redundant and has been removed: prod already
+has `search_vector`, a plain `tsvector` column filled by the trigger `trg_jobs_search_vector_update` (20261201a), with
+the GIN index `jobs_search_vector_idx` (20261201c). The row 63/64 evidence, including the owner-run read-only EXPLAIN,
+is in `docs/proposed/search_ranking_schema.md` (#980). No migration file is part of this bundle.
 
 ## Negative controls
 

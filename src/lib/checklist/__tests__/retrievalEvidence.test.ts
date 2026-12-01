@@ -97,8 +97,10 @@ describe("owner-gated rows and staged proposals", () => {
   it("the module exposes no vector, behavioral, threshold or calibration capability", () => {
     expect(Object.keys(mod).filter((k) => /vector|embed|behav|event|threshold|calibrat/i.test(k))).toEqual([]);
   });
-  it("rows 63/64 are staged proposal text only; no migration file added", () => {
-    expect(doc).toMatch(/Staged proposal — Rows 63 \/ 64[^\n]*NOT APPLIED/);
+  it("rows 63/64 carry no proposal here (search_vector exists; evidence in #980); no migration file added", () => {
+    expect(doc).toMatch(/## Rows 63 \/ 64 — no proposal here/);
+    expect(doc).toContain("#980");
+    expect(doc).not.toMatch(/ALTER TABLE|CREATE INDEX|ADD COLUMN search_tsv/);
     const onMain = ["20261106k_autocomplete_pg_trgm.sql"]; // autocomplete trigram index, predates this bundle
     for (const dir of ["supabase/migrations", "docs/proposed/executable"])
       expect(readdirSync(join(root, dir)).filter((f) => /fts|trgm|tsv|lexical|row6[34]/i.test(f) && !onMain.includes(f))).toEqual([]);
