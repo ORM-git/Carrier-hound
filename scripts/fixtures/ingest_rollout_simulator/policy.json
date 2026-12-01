@@ -1,0 +1,27 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "ingest-rollout-policy-v1",
+  "stale_after_hours": 72,
+  "freshness_lag_hours": 48,
+  "duplicate_repost_rate_max": 0.3,
+  "expected_countries": [
+    "DE",
+    "GB",
+    "IN",
+    "US"
+  ],
+  "expected_occupations": [
+    "data",
+    "design",
+    "software"
+  ],
+  "source_down_max_failed_per_shard": 0,
+  "pause_max_warning_ratio": 0.25,
+  "rollback_max_failed_ratio": 0.5,
+  "alert_targets": {
+    "critical": "owner_pager",
+    "warning": "ops_channel",
+    "info": "weekly_report"
+  },
+  "partial_coverage_providers": []
+}

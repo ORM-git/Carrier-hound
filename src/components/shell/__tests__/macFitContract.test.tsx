@@ -24,8 +24,11 @@ describe("fit on short Mac viewports", () => {
   for (const f of ["login", "signup"]) {
     it(`${f} desktop card max-height leaves room for the header`, () => {
       const src = fs.readFileSync(path.join(process.cwd(), `src/app/${f}/page.tsx`), "utf8");
-      expect(src).toContain("sm:max-h-[calc(100vh-8rem)]");
+      expect(src).toContain("sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))]");
       expect(src).not.toContain("sm:max-h-[calc(100vh-32px)]");
+      // card must also stay clear of the live cookie notice (banner is 69px at 1280x620)
+      expect(src).toContain("--cm-cookie-notice-height,0px))]");
+      expect(src).not.toContain("sm:max-h-[calc(100vh-8rem)]");
     });
   }
 });
