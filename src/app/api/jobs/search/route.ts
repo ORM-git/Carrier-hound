@@ -642,6 +642,7 @@ async function getHandler(req: Request) {
     let nextCursor: string | null = null;
     let appliedEligibility: { countries: string[]; filteredOut: number } | null = null;
     let approximateTotalCount = 0;
+    let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
     if (isEligibilityFilterActive && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
@@ -653,11 +654,14 @@ async function getHandler(req: Request) {
       let rawHasMore = false;
       let estimatedCountVal: number | null = null;
 
+      // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
+      // A small page after many ineligible rows no longer comes back empty.
+      const scanSize = Math.max(pageSize, 100);
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         windowCount++;
         const isFirst = windowCount === 1;
         const countMode = isFirst ? initialCountMode : null;
-        const winLimit = pageSize + 1; // +1 to determine if raw rows have more
+        const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
         let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
@@ -697,8 +701,8 @@ async function getHandler(req: Request) {
           break;
         }
 
-        const hasMoreInBatch = rawBatch.length > pageSize;
-        const candidateRows = hasMoreInBatch ? rawBatch.slice(0, pageSize) : rawBatch;
+        const hasMoreInBatch = rawBatch.length > scanSize;
+        const candidateRows = hasMoreInBatch ? rawBatch.slice(0, scanSize) : rawBatch;
         rawHasMore = hasMoreInBatch;
 
         // Filter candidate rows for eligibility
@@ -748,6 +752,8 @@ async function getHandler(req: Request) {
 
       // Never show an exact total when filtered; use estimated count from PostgreSQL
       approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
+      totalCountScope = "unfiltered_estimate";
     } else {
       let queryResult = await buildSearchQuery(initialCountMode);
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
@@ -820,8 +826,8 @@ async function getHandler(req: Request) {
           return timeB - timeA;
         });
 
-        rows = rows.slice(from, to + 1);
-
+        // Filter eligibility on the whole candidate set BEFORE paging, so a page is never short
+        // just because its slice happened to contain ineligible rows.
         if (isEligibilityFilterActive) {
           const eligibilityResult = applyEligibilityFilter(rows, normalizedUserCountries.codes, { filterEnabled: true });
           rows = eligibilityResult.eligibleJobs;
@@ -829,7 +835,10 @@ async function getHandler(req: Request) {
             countries: normalizedUserCountries.names,
             filteredOut: eligibilityResult.filteredOut,
           };
+          totalCountScope = "unfiltered_estimate";
         }
+
+        rows = rows.slice(from, to + 1);
       }
 
       if (!isMultiWord) {
@@ -978,6 +987,7 @@ async function getHandler(req: Request) {
     return NextResponse.json({
       jobs: formattedJobs,
       totalCount: approximateTotalCount,
+      totalCountScope,
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
