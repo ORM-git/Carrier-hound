@@ -38,6 +38,10 @@ import {
 } from './utils/polite-fetch';
 import { isAuthorizedAtsUrl } from './board-ingest';
 import { SourceConfig } from './types';
+import { GemAdapter } from './adapters/gem';
+import { KekaAdapter } from './adapters/keka';
+import { ZohoRecruitAdapter } from './adapters/zohorecruit';
+import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 
 const isNegativeControl = process.argv.includes('--negative-control');
@@ -365,6 +369,33 @@ async function runTests() {
   assert(ttJobs[0].title === 'Engineering Manager', 'Teamtailor title parsed from RSS item');
   assert(ttJobs[0].remote === true, 'Teamtailor tt:status remote mapped to remote');
   assert(ttJobs[0].apply_url === 'https://acme.teamtailor.com/jobs/999-engineering-manager', 'Teamtailor link preserved');
+  for (const tgt of ['acme.na', 'acme.na.teamtailor.com', 'ACME.teamtailor.com']) {
+    const rj = await teamtailor.fetchJobs({ ...teamtailorSource, target: tgt });
+    assert(rj.length === ttJobs.length, `Teamtailor accepts target form "${tgt}"`);
+  }
+  let ttBad = false;
+  try { await teamtailor.fetchJobs({ ...teamtailorSource, target: 'evil.com/x' }); } catch { ttBad = true; }
+  assert(ttBad, 'Teamtailor rejects a target that is not a slug or teamtailor host');
+  {
+    const prevTt = globalThis.fetch;
+    let ttBody = '';
+    globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+      if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+      return new Response(ttBody, { status: 200, headers: { 'Content-Type': 'application/rss+xml' } });
+    };
+    try {
+      ttBody = '<?xml version="1.0"?><rss version="2.0"><channel><title>Bamboo </title><link>https://bamboo.teamtailor.com/jobs</link></channel></rss>';
+      const emptyJobs = await teamtailor.fetchJobs({ ...teamtailorSource, target: 'bamboo' });
+      assert(Array.isArray(emptyJobs) && emptyJobs.length === 0, 'Teamtailor: valid RSS with no items is a real empty board');
+      ttBody = '<html><body>Not found</body></html>';
+      let htmlFail = false;
+      try { await teamtailor.fetchJobs({ ...teamtailorSource, target: 'bamboo' }); } catch { htmlFail = true; }
+      assert(htmlFail, 'Teamtailor: HTML body throws instead of returning 0 jobs');
+    } finally {
+      globalThis.fetch = prevTt;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // 6. Personio Adapter Test
@@ -396,6 +427,8 @@ async function runTests() {
   assert(extractTokenFromUrl('https://jobs.smartrecruiters.com/visa/202')?.token === 'visa', 'SmartRecruiters extracted');
   assert(extractTokenFromUrl('https://hotjar.recruitee.com/o/303')?.token === 'hotjar', 'Recruitee extracted');
   assert(extractTokenFromUrl('https://acme.breezy.hr/p/404')?.token === 'acme', 'Breezy extracted');
+  assert(extractTokenFromUrl('https://jobs.gem.com/coupa-software-inc-ats-1/8a29-x')?.token === 'coupa-software-inc-ats-1', 'Gem extracted');
+  assert(extractTokenFromUrl('https://jobs.gem.com/') === null, 'Gem root URL yields no token');
   assert(extractTokenFromUrl('https://gitlab.bamboohr.com/careers/505')?.token === 'gitlab', 'BambooHR extracted');
   assert(extractTokenFromUrl('https://polestar.teamtailor.com/jobs')?.token === 'polestar', 'Teamtailor extracted');
   assert(extractTokenFromUrl('https://acme.jobs.personio.de/job/606')?.token === 'acme', 'Personio extracted');
@@ -533,6 +566,125 @@ async function runTests() {
 
 
   // ---------------------------------------------------------------------------
+  // 12. Draft adapters: gem, keka, zoho_recruit (flag OFF, owner-gated; fixtures are SYNTHETIC from public docs,
+  //     replace with one real feed sample per vendor before wiring)
+  // ---------------------------------------------------------------------------
+  console.log('\n12. Testing gem / keka / zoho_recruit draft adapters (offline)...');
+  // Row 1: trimmed copy of a LIVE response (api.gem.com, board coupa-software-inc-ats-1, 2026-12-01). Row 2 is synthetic.
+  const GEM_FIXTURE = [
+    {"absolute_url": "https://jobs.gem.com/coupa-software-inc-ats-1/8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "content": "<div>Coupa makes margins multiply through its community-gene", "content_plain": "Coupa makes margins multiply through its community-generated", "created_at": "2024-11-19T07:53:57.000Z", "departments": [{"child_ids": [], "id": "992a0f0542384f1ee5ef51b7cf4ae6c4", "name": "Services", "parent_id": null}], "employment_type": "full_time", "first_published_at": "2025-07-24T22:41:13.194Z", "id": "8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "internal_job_id": "8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "location": {"name": "Pune City, India"}, "location_type": "remote", "offices": [{"child_ids": [], "child_office_external_ids": [], "id": "04a0cf2591896de88eb1a42f391ec41c", "location": {"name": "Pune City, India"}, "name": "Pune, India", "parent_id": null, "parent_office_external_id": null}], "requisition_id": "8a292102-f0b7-4e88-8fa5-a2fdfb027eca", "title": "Sr. Associate Sourcing Consultant", "updated_at": "2025-07-24T22:41:13.194Z"},
+    { id: 'g-2', title: 'No URL job' },
+  ];
+  const KEKA_GUID = '11111111-2222-3333-4444-555555555555';
+  // Row 1 is a trimmed copy of a LIVE response (techdome.keka.com, 2026-12-01). Row 2 is synthetic (AED salary, '.' city) per public notes.
+  const KEKA_FIXTURE = [
+    {"id": 172234, "title": "Credit & Financial Analyst – CMA Data, Project Reports (DPR) & MSME Loans", "description": "<div><strong style=\"background-color: transparent; color: rg", "departmentIdentifier": "6b67f8ee-255a-4f64-935c-51478c7f39d1", "departmentName": "Finance", "excerpt": "Location: Indore / HyderabadExperience: 0–3 years (CA / CMA ", "jobLocations": [{"id": 24219, "name": "Hyderabad", "city": "Hyderabad", "state": "TG", "countryCode": "IN", "countryName": "India"}, {"id": 4374, "name": "Indore", "city": "Indore", "state": "MP", "countryCode": "IN", "countryName": "India"}], "jobType": 2, "experience": "0-3", "salaryRange": {"currency": "INR", "salaryPeriod": 0, "cultureInfo": "en-IN"}, "salaryRangeFormat": "", "publishedOn": "2026-11-30T13:29:14.017Z", "publishedSinceDays": 1, "skillNames": []},
+    { id: 11, title: 'SRE', departmentName: 'Eng', publishedOn: '2026-11-02T08:00:00Z', description: '<p>Run it</p>', salaryRangeFormat: 'AED 4,999.00 - 5,000.00',
+      jobLocations: [{ city: 'Dubai', countryName: 'UAE' }, { city: '.', name: 'Remote' }, { city: 'Dubai', countryName: 'UAE' }] },
+  ];
+  // Rows 1-2: trimmed copies of a LIVE response (vinfast.zohorecruit.com, 2026-12-01); row 3 is synthetic (unpublished).
+  const ZOHO_ROWS = [
+    {"Remote_Job": false, "Posting_Title": "Director of Global Customer Experience (Talent Pool)", "Is_Locked": false, "City": "Hanoi", "Industry": "Automotive", "Job_Description": "With respect to all your personal data shared to VinFast in the application and ", "Work_Experience": null, "Job_Type": "Full time", "Job_Opening_Name": "Director of Global Customer Experience (Talent Pool)", "State": "Ha Noi", "Country": "Vietnam", "id": "789504000037419717", "Publish": true, "Date_Opened": "2026-11-27", "Keep_on_Career_Site": false},
+    {"Remote_Job": false, "Posting_Title": "Battery Leasing Service Specialist", "Is_Locked": false, "City": "Hanoi", "Industry": "Automotive", "Job_Description": "With respect to all your personal data shared to VinFast in the application and ", "Work_Experience": null, "Job_Type": "Full time", "Job_Opening_Name": "Battery Leasing Service Specialist", "State": "Ha Noi", "Country": "Vietnam", "id": "789504000024244754", "Publish": true, "Date_Opened": "2026-11-25", "Keep_on_Career_Site": false},
+    { id: '100', Posting_Title: 'Hidden', Publish: false },
+  ];
+  const ZOHO_HTML = `<html><input type="hidden" id="jobs" value="${JSON.stringify(ZOHO_ROWS).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></html>`;
+  const prevFetch = globalThis.fetch;
+  let zohoMode: 'ok' | 'missing' = 'ok';
+  let kekaMode: 'ok' | 'dup' = 'ok';
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u.startsWith('https://api.gem.com/job_board/v0/acme/job_posts/')) return new Response(JSON.stringify(GEM_FIXTURE), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (u.includes('.keka.com/careers/api/embedjobs/default/active/')) {
+      const body = kekaMode === 'dup' ? [...KEKA_FIXTURE, ...KEKA_FIXTURE] : KEKA_FIXTURE;
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('.zohorecruit.com/jobs/Careers')) return new Response(zohoMode === 'ok' ? ZOHO_HTML : '<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const cfg = (type: any, target: string, name: string): SourceConfig => ({ id: target, name, type, target, enabled: false });
+    const gem = await new GemAdapter().fetchJobs(cfg('gem', 'acme', 'Acme (Gem)'));
+    assert(gem.length === 1, 'gem: drops posts without absolute_url', gem.length);
+    assert(gem[0].source === 'gem' && gem[0].source_job_id === 'acme-8a292102-f0b7-4e88-8fa5-a2fdfb027eca' && gem[0].company === 'Acme', 'gem: id/source/company mapped', gem[0]);
+    assert(gem[0].remote === true && gem[0].apply_url === 'https://jobs.gem.com/coupa-software-inc-ats-1/8a292102-f0b7-4e88-8fa5-a2fdfb027eca', 'gem: remote from location_type, apply_url from feed');
+    assert(gem[0].location === 'Pune City, India' && gem[0].posted_at === '2025-07-24T22:41:13.194Z', 'gem: location and first_published_at from live shape', [gem[0].location, gem[0].posted_at]);
+    assert(gem[0].salary_min === null && gem[0].salary_max === null && gem[0].salary_text === null, 'gem: no salary fabricated');
+
+    const keka = await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'Acme (Keka)'));
+    assert(keka.length === 2 && keka[0].source_job_id === 'acme-172234' && keka[1].source_job_id === 'acme-11', 'keka: live row (numeric id) and synthetic row mapped', keka);
+    assert(keka[0].location === 'Hyderabad, India; Indore, India' && keka[0].posted_at === '2026-11-30T13:29:14.017Z', 'keka: live multi-location row', [keka[0].location, keka[0].posted_at]);
+    assert(keka[1].location === 'Dubai, UAE; Remote', 'keka: locations deduped, "." city falls back to place name', keka[1].location);
+    assert(keka[1].apply_url === 'https://acme.keka.com/careers/jobdetails/11' && keka[0].salary_text === null, 'keka: job URL under /careers; empty salaryRangeFormat gives null');
+    assert(keka[1].salary_text === 'AED 4,999.00 - 5,000.00' && keka[1].salary_min === null, 'keka: salary text only, no parsed numbers');
+    let kekaBad = false; try { await new KekaAdapter().fetchJobs(cfg('keka', 'acme', 'A')); } catch { kekaBad = true; }
+    assert(kekaBad, 'keka: target without org_guid is rejected');
+    kekaMode = 'dup';
+    let kekaDup = false; try { await new KekaAdapter().fetchJobs(cfg('keka', `acme:${KEKA_GUID}`, 'A')); } catch { kekaDup = true; }
+    assert(kekaDup, 'keka: duplicate job id fails the run');
+
+    const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
+    assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
+    assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
+    zohoMode = 'missing';
+    let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
+    assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 15. JazzHR draft adapter (flag OFF). Job 1 is a trimmed copy of a LIVE feed (app.jazz.co/feeds/export/jobs/pura, 2026-12-01);
+  //     the Closed job is SYNTHETIC.
+  // ---------------------------------------------------------------------------
+  console.log('\n15. Testing JazzHR adapter (offline)...');
+  const JAZZ_FIXTURE = `<?xml version="1.0" encoding="utf-8"?>
+<jobs>
+	<publisher>JazzHR</publisher>
+	<company><![CDATA[Pura]]></company>
+	<job>
+			<id><![CDATA[job_20261124213833_2JZCQECQL5RE0CTQ]]></id>
+			<internalcode><![CDATA[]]></internalcode>
+			<status><![CDATA[Open]]></status>
+			<title><![CDATA[Business Systems Administrator]]></title>
+			<department><![CDATA[]]></department>
+			<url><![CDATA[https://pura.applytojob.com/apply/EiMZBgaEMt/Business-Systems-Administrator]]></url>
+			<city><![CDATA[Pleasant Grove]]></city>
+			<state><![CDATA[UT]]></state>
+			<country><![CDATA[United States]]></country>
+			<postalcode><![CDATA[]]></postalcode>
+			<description><![CDATA[<p>Business Systems Administrator</p><p>User Tracking &amp; Engagement &#183; Full Time</p>]]></description>
+			<type><![CDATA[Full Time]]></type>
+			<experience><![CDATA[Experienced]]></experience>
+			</job>
+	<job><id><![CDATA[job_syn_closed]]></id><status><![CDATA[Closed]]></status><title><![CDATA[Closed role]]></title><url><![CDATA[https://pura.applytojob.com/apply/x/Closed]]></url></job>
+</jobs>`;
+  const prevFetch15 = globalThis.fetch;
+  let jazzMode: 'ok' | 'html' = 'ok';
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nDisallow: /cb\n', { status: 200 });
+    if (u === 'https://app.jazz.co/feeds/export/jobs/pura') return new Response(jazzMode === 'ok' ? JAZZ_FIXTURE : '<html>login</html>', { status: 200, headers: { 'Content-Type': 'text/xml' } });
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const rep15 = { pages: [] as any[], reportedTotal: null as number | null };
+    const jz = await new JazzHRAdapter().fetchJobs({ id: 'pura', name: 'Pura (JazzHR)', type: 'jazzhr' as any, target: 'pura', enabled: false }, { report: rep15 });
+    assert(jz.length === 1, 'jazzhr: closed job skipped, open job kept', jz.length);
+    assert(jz[0].source_job_id === 'pura-job_20261124213833_2JZCQECQL5RE0CTQ' && jz[0].company === 'Pura', 'jazzhr: id and company mapped');
+    assert(jz[0].location === 'Pleasant Grove, UT, United States' && jz[0].country_code === 'US', 'jazzhr: location from city/state/country', [jz[0].location, jz[0].country_code]);
+    assert(jz[0].apply_url === 'https://pura.applytojob.com/apply/EiMZBgaEMt/Business-Systems-Administrator', 'jazzhr: apply_url from feed');
+    assert(jz[0].job_type === 'full-time', 'jazzhr: job_type from <type>', jz[0].job_type);
+    assert(jz[0].posted_at === null && jz[0].salary_min === null && jz[0].salary_text === null, 'jazzhr: no date or pay invented');
+    assert(typeof jz[0].description === 'string' && (jz[0].description as string).includes('User Tracking & Engagement'), 'jazzhr: HTML entities decoded in description', jz[0].description);
+    assert(rep15.pages.length === 1 && rep15.reportedTotal === null, 'jazzhr: report has one page and no invented total', rep15);
+    jazzMode = 'html';
+    let bad = false; try { await new JazzHRAdapter().fetchJobs({ id: 'pura', name: 'Pura', type: 'jazzhr' as any, target: 'pura', enabled: false }); } catch { bad = true; }
+    assert(bad, 'jazzhr: non-feed response fails the run instead of returning an empty board');
+  } finally {
+    globalThis.fetch = prevFetch15;
+  }
   // 13. BambooHR adapter validated against the REAL /careers/list row shape
   //     (shape from public write-ups: meta.totalCount; rows carry id, jobOpeningName, departmentLabel,
   //      employmentStatusLabel, location{city,state}, atsLocation{...}, isRemote, locationType; NO description, NO date, NO pay).

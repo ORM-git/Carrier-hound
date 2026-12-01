@@ -1,0 +1,11 @@
+{
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "robots": {
+    "status": 200,
+    "file": "robots.txt"
+  },
+  "pages": {
+    "https://www.initech.example/careers": "pages/careers.html",
+    "https://www.initech.example/careers?page=2": "pages/careers-page-2.html"
+  }
+}
