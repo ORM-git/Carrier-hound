@@ -73,3 +73,36 @@ They collide on three points:
   That is an owner-run production count. Agents run no SQL. If the number is material, approve B as a new, flag-gated change.
 
 **For the owner to decide:** A, B or C, and whether #734 should be closed as superseded (A), or kept and reworked (B).
+
+## 3. Refresh against main `19587961` (1 Dec evening; #1006 merged)
+
+I recomputed the section 1 table the same way: a fresh scratch worktree created this session, a real `git merge --no-commit --no-ff` of each
+PR head, then abort. Nothing was committed or pushed.
+
+**Result: no change.**
+- **Still open, same heads, same conflicts:** all 17 PRs in section 1. Conflicted-file counts, route.ts hunks and wiring lines are
+  identical: #734 2/33, #798/#810/#813 4/7, #799 3/3, #715 3/2, #698 2/2, the other six route conflicts with 0 wiring lines,
+  and #816/#806/#805/#796 with route.ts clean.
+- **Resolved by merging:** none of the 17.
+- **New conflicts from merged work:** none. #1006's squash (`19587961`) adds only its 4 files (flag-matrix test, fixtures, golden, doc).
+  No open PR other than #1011 touches them, and none of the 17 conflicts on them.
+- **Wired PRs that merge cleanly:** #1001, #978, #957 and #983 still merge cleanly onto `19587961`. #1001 and #978 remain no-ops: their
+  content is already on main.
+- **New PRs on the wired paths since the first table:** none.
+
+## 4. Queue awareness (Agent B's PRs vs the merge queue)
+
+**Merge queue (1 Dec evening):** #991, #999, #1005, #1007, then the scraper wiring stack #1012–#1019. None touches
+`src/app/api/jobs/recommended/`, `src/lib/checklist/` or any file in #1009, #1011 or #1015, so the queue can land in any order
+without conflicting with this lane. Re-check before the next session only if a queue PR is re-scoped.
+
+| PR | Base → head | Merge order | Still needs |
+|---|---|---|---|
+| #1009 edge fixtures + flip rehearsal | `main` → test/edge-cases-flip-rehearsal | First: it depends only on main (#1006 is merged) | Green CI on the current head (see PR body); QA rebind to the new head; owner read of the rehearsal tables before any flag flip |
+| #1011 soak, verification, conflict report, ledger, this note | #1009's branch → test/edge-soak-verification | After #1009 (GitHub retargets it to main when #1009 merges) | Green CI; owner read of sections 1–4 and of the #734 decision (section 2); adds workflow `edge-soak.yml` (pull_request, `test/edge-*` heads only), which the owner should consciously accept |
+| #1015 #983 check fix | `feat/multi-retriever-union` (#983) → fix/983-negative-control-scope | Into #983 before #983 merges, or dropped if #983 is closed | The publisher's decision whether #983 takes it. **Not rebased onto main**: on main alone it would have to carry #983's commit, duplicating another PR. It is proven against current main via #1011's `verify-open-prs` leg 1015 |
+
+**Not mine, but blocking in this lane:**
+- #734 needs an owner decision (section 2).
+- #1001 and #978 are still open with content already on main; the publisher can close or merge them as no-ops.
+- #983 fails against main until #1015 or an equivalent fix lands.
