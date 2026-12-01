@@ -1,0 +1,25 @@
+{
+  "contractVersion": "custom-connector-v1",
+  "provider": "custom",
+  "board": "nomatch",
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "company": {
+    "name": "NoMatch Ltd",
+    "slug": "nomatch"
+  },
+  "origin": "https://www.nomatch.example",
+  "startUrls": [
+    "https://www.nomatch.example/jobs"
+  ],
+  "strategies": [
+    "jsonld",
+    "html"
+  ],
+  "html": {
+    "item": "div.vacancy",
+    "fields": {
+      "title": "h2",
+      "apply_url": "a@href"
+    }
+  }
+}

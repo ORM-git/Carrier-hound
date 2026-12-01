@@ -1,0 +1,35 @@
+{
+  "contractVersion": "custom-connector-v1",
+  "provider": "custom",
+  "board": "initech",
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "company": {
+    "name": "Initech",
+    "slug": "initech"
+  },
+  "origin": "https://www.initech.example",
+  "startUrls": [
+    "https://www.initech.example/careers"
+  ],
+  "pagination": {
+    "kind": "query_param",
+    "param": "page",
+    "start": 1,
+    "maxPages": 2
+  },
+  "strategies": [
+    "html"
+  ],
+  "politeness": {
+    "minIntervalSeconds": 8,
+    "maxRequestsPerRun": 10
+  },
+  "html": {
+    "item": "div.opening",
+    "fields": {
+      "title": "h3",
+      "location": "span.city",
+      "apply_url": "a.apply@href"
+    }
+  }
+}
