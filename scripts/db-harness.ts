@@ -117,7 +117,7 @@ function main() {
   if (cmd === 'up') { supabase('start'); apply(); writeEnv(); }
   else if (cmd === 'reset') { supabase('db', 'reset'); apply(); writeEnv(); }
   else if (cmd === 'dump') dump(path.resolve(arg || path.join(workdir, 'out/dump.sql')));
-  else if (cmd === 'down') { supabase('stop', '--no-backup'); fs.rmSync(envFile, { force: true }); }
+  else if (cmd === 'down') { run('supabase', ['stop', '--no-backup', '--workdir', workdir]); fs.rmSync(envFile, { force: true }); }
   else { console.error('usage: db-harness.ts up | reset | dump <file> | down'); process.exit(2); }
 }
 
