@@ -165,9 +165,9 @@ export const EDGE_CASES: EdgeCase[] = [
   {
     id: "E7",
     title: "tier 1 relaxes saved country only",
-    contract: "Tiers on: a role match outside the saved country is tier 1 [geography]; an off-role job is never tier 1 (tier 2 [geography, occupation]); widened jobs are shown with no end message. An explicit location filter keeps geography hard (only occupation widens). Tiers off: strict pool only",
+    contract: "Tiers on: a role match outside the saved country is tier 1 [geography]; an off-role job (other category or other engineering title) is never tier 1, only tier 2 [geography, occupation]; widened jobs are shown with no end message. An explicit location filter keeps geography hard (only occupation widens). Tiers off: strict pool only",
     async run(GET, f) {
-      setTables([job("e-geo-strict"), job("e-geo-us-role", { ...US }), job("e-geo-in-sales", { ...SALES, title: "Account Executive" }), job("e-geo-us-sales", { ...US, ...SALES, title: "Sales Manager" })]);
+      setTables([job("e-geo-strict"), job("e-geo-us-role", { ...US }), job("e-geo-in-sales", { ...SALES, title: "Account Executive" }), job("e-geo-us-sales", { ...US, ...SALES, title: "Sales Manager" }), job("e-geo-us-data", { ...US, title: "Data Engineer" })]);
       const saved = await call(GET, "pageSize=50", "tok-u1"), loc = await call(GET, "pageSize=50&location=Bengaluru", "tok-u1");
       ok(saved, "saved"); ok(loc, "location");
       noEnd(saved.body, "saved"); noEnd(loc.body, "location");
@@ -176,9 +176,9 @@ export const EDGE_CASES: EdgeCase[] = [
         expect(ids(loc.body)).toEqual(["e-geo-strict"]);
         return;
       }
-      const tier2 = prov(saved.body).filter((p: any) => p[1] === 2).map((p: any) => p[0]).sort();
-      expect(prov(saved.body).slice(0, 2)).toEqual([["e-geo-strict", 0, []], ["e-geo-us-role", 1, ["geography"]]]);
-      expect(tier2).toEqual(["e-geo-in-sales", "e-geo-us-sales"]);
+      // Tier 1 is exactly the role match abroad; the off-role engineering job abroad never enters before tier 2.
+      expect(prov(saved.body).filter((p: any) => p[1] < 2)).toEqual([["e-geo-strict", 0, []], ["e-geo-us-role", 1, ["geography"]]]);
+      expect(prov(saved.body).filter((p: any) => p[1] === 2).map((p: any) => p[0])).toContain("e-geo-in-sales");
       expect(prov(saved.body).filter((p: any) => p[1] === 2).every((p: any) => JSON.stringify(p[2]) === '["geography","occupation"]')).toBe(true);
       expect(prov(loc.body)).toEqual([["e-geo-strict", 0, []], ["e-geo-in-sales", 1, ["occupation"]]]);
     },

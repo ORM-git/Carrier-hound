@@ -14,7 +14,7 @@ const MUTATIONS = [
   ["seniority gate skipped on widened tiers", ROUTE, `if (experienceParam && experienceParam.trim()`, `if (tierAnswers === answers && experienceParam && experienceParam.trim()`],
   ["added end-of-results message", ROUTE, "      pageSize,\n    });", "      pageSize,\n      endOfResults: true,\n    });"],
   ["dropped RANKING_POOL_VERSION gate", ROUTE, "&& signedInUserId && rankingPoolVersion\n", "&& signedInUserId\n"],
-  ["geography relaxation also drops role", ROUTE, "geography: (a) => ({ ...a, locations: [], country: null, countryCode: null }),", "geography: (a) => ({ ...a, locations: [], country: null, countryCode: null, roles: [] }),"],
+  ["geography relaxation also drops role and category", ROUTE, "geography: (a) => ({ ...a, locations: [], country: null, countryCode: null }),", "geography: (a) => ({ ...a, locations: [], country: null, countryCode: null, roles: [], categories: [] }),"],
   ["validator accepts any owner- id", VALIDATOR, "s.continuationPolicy.decidedBy === ROW71_SETTLED_POLICY_ID", `String(s.continuationPolicy.decidedBy).toLowerCase().startsWith("owner-2026-12-01")`],
 ];
 

@@ -23,7 +23,7 @@ Stacked on #1006 (`test/flag-matrix`), which supplies the matrix fixtures and th
 | E4 | Salary hard-gate boundary | `salaryMin=100000` keeps 100000 and drops 99999 and `null`, in tier 0 **and** in widened tiers 1/2 | all 8 |
 | E5 | Seniority hard-gate boundary | `experience=senior` keeps only Senior/Sr.; `experience=3-5` drops Senior/Lead; holds in widened tiers | all 8 |
 | E6 | Tier exhaustion | Contract: paging all tiers ends in `exhausted_all_tiers`, `nextCursor: null`, each job once in tier order, no message field; empty pools exhaust at once. Route: paging to the end and one page past it gives no end message | all 8 |
-| E7 | Tier 1 = saved country only | A role match abroad is tier 1 `[geography]`; an off-role job is never tier 1 (always tier 2 `[geography, occupation]`); an explicit `location` filter keeps geography hard | all 8 (tiers-off: strict only) |
+| E7 | Tier 1 = saved country only | A role match abroad is tier 1 `[geography]`; an off-role job (other category, or an engineering job with another title such as "Data Engineer") is never tier 1; an explicit `location` filter keeps geography hard | all 8 (tiers-off: strict only) |
 | E8 | Cache gate on `RANKING_POOL_VERSION` | Unset, `""` or whitespace: zero I/O **and** no adapter built; `wave:42`: zero I/O. `wave-42`: miss writes a `pool-wave-42` key, then a hit with one by-id query and the same body; a bump to `wave-43` gives a miss on a new key. Any tiers-on or cache-off state: zero I/O | all 8 |
 | E9 | #1001 validator | `owner-2026-12-01-row49-row50` (decided) and undecided/null decode as `present` and encode. 21 lookalikes (case, whitespace, date, row, separator, Unicode hyphen, suffix/prefix, wrong types, status mismatch, slot typo) decode as `unknown`, and encode throws | all 8 (flag-independent) |
 
@@ -112,5 +112,5 @@ Results: see the run summary on this PR.
 | Seniority gate skipped on widened tiers | E5 |
 | Added `endOfResults: true` to the response | E1, E2, E6 (row 49 check) |
 | Dropped the `RANKING_POOL_VERSION` gate | E8 (adapter-construction check) |
-| Geography relaxation also drops the role | E7 |
+| Geography relaxation also drops role and category | E7 (first CI run: a roles-only mutation survived because `categories` still fenced; fixture and mutation strengthened) |
 | Validator accepts any `owner-2026-12-01*` id | E9 |
