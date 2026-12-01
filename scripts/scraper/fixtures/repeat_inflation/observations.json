@@ -1,0 +1,26 @@
+{
+  "contractVersion": "repeat-inflation-observations-v1",
+  "note": "SYNTHETIC re-sightings.",
+  "rows": [
+    {
+      "seen_at": "2026-12-01T10:00:00Z",
+      "source_id": "greenhouse:acme",
+      "source_job_id": "1"
+    },
+    {
+      "seen_at": "2026-12-01T10:30:00Z",
+      "source_id": "smartrecruiters:acme",
+      "source_job_id": "a1"
+    },
+    {
+      "seen_at": "2026-11-30T12:00:00Z",
+      "source_id": "greenhouse:acme",
+      "source_job_id": "2"
+    },
+    {
+      "seen_at": "2026-12-01T09:00:00Z",
+      "source_id": "workable:acme",
+      "source_job_id": "w1"
+    }
+  ]
+}
