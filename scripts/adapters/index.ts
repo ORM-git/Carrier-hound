@@ -11,6 +11,9 @@ import { TeamtailorAdapter } from './teamtailor';
 import { PersonioAdapter } from './personio';
 import { BambooHRAdapter } from './bamboohr';
 import { JoinAdapter } from './join';
+import { GemAdapter } from './gem';
+import { KekaAdapter } from './keka';
+import { ZohoRecruitAdapter } from './zohorecruit';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -29,6 +32,9 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   personio: new PersonioAdapter(),
   bamboohr: new BambooHRAdapter(),
   join: new JoinAdapter(),
+  gem: new GemAdapter(),
+  keka: new KekaAdapter(),
+  zoho_recruit: new ZohoRecruitAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -52,6 +58,9 @@ export {
   PersonioAdapter,
   BambooHRAdapter,
   JoinAdapter,
+  GemAdapter,
+  KekaAdapter,
+  ZohoRecruitAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,
