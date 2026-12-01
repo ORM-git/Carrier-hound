@@ -177,6 +177,26 @@ def test_discovery_cli_writes_only_outside_data(tmp_path):
     assert not (discovery._FORBIDDEN_OUT[0] / "x").exists()
 
 
+def test_sheet_csv_input_skips_prior_ats_finds_and_counts_prior_classes(tmp_path):
+    csv_path = tmp_path / "custom_or_unknown.csv"  # SYNTHETIC rows in the owner's export shape
+    csv_path.write_text("company_name,url,row_number,ats_classification\n"
+                        "Acme,https://acme.example/careers,2,custom_no_ats_detected\n"
+                        "Globex,https://globex.example,3,ats_found:ashby\n"
+                        "Initech,https://initech.example,4,not_crawled_http_403\n"
+                        "Hooli,https://www.hooli.example,5,not_crawled_http_429\n"
+                        "Dup,https://hooli.example/,6,custom_no_ats_detected\n", encoding="utf-8")
+    out = discovery.generate(discovery.companies_from_sheet_csv(csv_path))
+    assert [(s["source_row"], s["reason"]) for s in out["skipped"]] == [(3, "ats_found_previously"), (6, "duplicate_domain")]
+    assert [d["domain"] for d in out["domains"]] == ["acme.example", "initech.example", "www.hooli.example"]
+    assert out["domains"][0]["candidates"][0] == {"rank": 0, "tier": "sheet_url", "url": "https://acme.example/careers"}
+    assert out["summary"]["keptByPriorClassification"] == {"custom_no_ats_detected": 1, "not_crawled_http": 2}
+    assert all(not discovery.check_candidate(d, c) for d in out["domains"] for c in d["candidates"])
+    bad = tmp_path / "bad.csv"
+    bad.write_text("company,website\nA,https://a.example\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="lacks columns"):
+        discovery.companies_from_sheet_csv(bad)
+
+
 # ---- negative control ------------------------------------------------------------------------------------------------
 
 # Any network call needs a network module, so the scan bars those imports and every dynamic import or eval.

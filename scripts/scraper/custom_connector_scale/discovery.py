@@ -13,12 +13,19 @@ Per kept domain, candidates in fixed tier order (the live run stops a domain at 
   2 common_path  CAREER_PATHS on the site's host
   3 subdomain    https://careers.<apex>/, https://jobs.<apex>/
 Domains are ordered by whether they have a tier-0 URL, then by sheet row.
-Skipped domains get one named reason: no_domain, invalid_host, ip_address, third_party_host or duplicate_domain.
+Skipped domains get one named reason: ats_found_previously, no_domain, invalid_host, ip_address, third_party_host or
+duplicate_domain.
+
+Alternative input: --sheet-csv, the owner's custom_or_unknown export (company_name, url, row_number,
+ats_classification). Its ats_classification comes from an earlier crawl the owner ran; a row it marks ats_found:* is
+skipped (that company belongs to an ATS lane), every other row is kept and counted by its prior classification.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
 import ipaddress
 import json
 import re
@@ -34,7 +41,8 @@ SITEMAP_PATHS = ("/robots.txt", "/sitemap.xml", "/sitemap_index.xml")
 CAREER_PATHS = ("/careers", "/jobs", "/join-us", "/about/careers", "/company/careers", "/work-with-us", "/en/careers")
 SUBDOMAINS = ("careers", "jobs")
 TIERS = ("sheet_url", "sitemap", "common_path", "subdomain")
-SKIP_REASONS = ("no_domain", "invalid_host", "ip_address", "third_party_host", "duplicate_domain")
+SKIP_REASONS = ("ats_found_previously", "no_domain", "invalid_host", "ip_address", "third_party_host", "duplicate_domain")
+SHEET_COLUMNS = ("company_name", "url", "row_number", "ats_classification")
 _CAREERISH = re.compile(r"career|job|join|hiring|vacanc|opening|work-with", re.IGNORECASE)
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 _FORBIDDEN_OUT = (Path(__file__).resolve().parents[3] / "data", Path(__file__).resolve().parents[3] / ".github")
@@ -62,7 +70,33 @@ def skip_reason(host: str | None, seen: set[str]) -> str | None:
 
 
 def apex(host: str) -> str:
+    # shortcut: strips only "www.", so app.x.ai yields careers.app.x.ai; use a public-suffix list if the live run shows misses.
     return host[4:] if host.startswith("www.") else host
+
+
+def companies_from_sheet_csv(path: Path) -> list[dict]:
+    """The owner's custom_or_unknown export -> pipeline-report-shaped rows. Read-only; the classification is carried."""
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        missing = [c for c in SHEET_COLUMNS if c not in (reader.fieldnames or [])]
+        if missing:
+            raise ValueError(f"sheet CSV lacks columns {missing}")
+        rows = list(reader)
+    out = []
+    for r in rows:
+        url = (r["url"] or "").strip()
+        try:
+            host = urlsplit(url).hostname
+        except ValueError:
+            host = None
+        out.append({"source_row": int(r["row_number"]) if r["row_number"].strip().isdigit() else None,
+                    "company_name": r["company_name"], "bucket": "custom_or_unknown", "normalized_domain": host,
+                    "normalized_website": url or None, "prior_classification": (r["ats_classification"] or "").strip() or None})
+    return out
+
+
+def _prior_group(c: str | None) -> str:
+    return "none" if not c else re.sub(r"_\d+$", "", c)  # not_crawled_http_403 -> not_crawled_http
 
 
 def candidates_for(company: dict) -> list[dict]:
@@ -92,14 +126,16 @@ def generate(companies: list[dict]) -> dict:
     kept, skipped, seen = [], [], set()
     for c in sorted((c for c in companies if c.get("bucket") == "custom_or_unknown"), key=lambda c: c.get("source_row", 0)):
         host = (c.get("normalized_domain") or "").strip().lower() or None
-        reason = skip_reason(host, seen)
+        prior = c.get("prior_classification") or ""
+        reason = "ats_found_previously" if prior.startswith("ats_found:") else skip_reason(host, seen)
         if reason:
-            skipped.append({"source_row": c.get("source_row"), "domain": host, "reason": reason})
+            skipped.append({"source_row": c.get("source_row"), "domain": host, "reason": reason, "prior": prior or None})
             continue
         seen.add(apex(host))
         cands = candidates_for(c)
         kept.append({"source_row": c.get("source_row"), "company": c.get("company_name"), "domain": host,
-                     "priority": 0 if cands[0]["tier"] == "sheet_url" else 1, "candidates": cands})
+                     "priority": 0 if cands[0]["tier"] == "sheet_url" else 1, "candidates": cands,
+                     "prior": c.get("prior_classification")})
     kept.sort(key=lambda k: (k["priority"], k["source_row"] or 0))
     by_tier = dict.fromkeys(TIERS, 0)
     for k in kept:
@@ -109,6 +145,11 @@ def generate(companies: list[dict]) -> dict:
                "skipped": len(skipped), "skippedByReason": {r: sum(1 for s in skipped if s["reason"] == r) for r in SKIP_REASONS},
                "candidates": sum(by_tier.values()), "candidatesByTier": by_tier,
                "domainsWithSheetCareersUrl": sum(1 for k in kept if k["priority"] == 0)}
+    if any(c.get("prior_classification") for c in companies):
+        groups: dict[str, int] = {}
+        for k in kept:
+            groups[_prior_group(k["prior"])] = groups.get(_prior_group(k["prior"]), 0) + 1
+        summary["keptByPriorClassification"] = dict(sorted(groups.items()))
     return {"summary": summary, "domains": kept, "skipped": skipped}
 
 
@@ -131,14 +172,19 @@ def check_candidate(domain_row: dict, cand: dict) -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--report", required=True, type=Path, help="pipeline_report.json from verified_board_pipeline")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--report", type=Path, help="pipeline_report.json from verified_board_pipeline")
+    src.add_argument("--sheet-csv", type=Path, help="owner's custom_or_unknown export (" + ", ".join(SHEET_COLUMNS) + ")")
     ap.add_argument("--out-dir", required=True, type=Path)
     a = ap.parse_args(argv)
     out = a.out_dir.resolve()
     if any(out == b or b in out.parents for b in _FORBIDDEN_OUT):
         print(f"error: refusing to write into {out}: candidates never go to data/ or .github/", file=sys.stderr)
         return 2
-    result = generate(json.loads(a.report.read_text(encoding="utf-8"))["companies"])
+    path = a.report or a.sheet_csv
+    companies = json.loads(path.read_text(encoding="utf-8"))["companies"] if a.report else companies_from_sheet_csv(path)
+    result = generate(companies)
+    result["summary"]["inputSha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
     out.mkdir(parents=True, exist_ok=True)
     (out / "discovery_summary.json").write_text(json.dumps(result["summary"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
     with (out / "discovery_candidates.jsonl").open("w", encoding="utf-8", newline="\n") as fh:

@@ -29,6 +29,44 @@ All of the following is proven on SYNTHETIC fixtures only.
    - Malformed, IP, third-party and duplicate domains are skipped with named reasons.
    - An independent guard rejects any candidate outside those fixed shapes.
 
+## Discovery candidates over the 14,016 rows (counted, offline)
+
+**Input:** the owner-supplied `custom_or_unknown` export (`company_name, url, row_number, ats_classification`; sha256 `6bcad63a…a332f615`).
+- It was run through `discovery.py --sheet-csv`.
+- The counts are in `scripts/scraper/custom_connector_scale/discovery_summary_sheet.json`.
+- The per-domain list (~14 MB) is not committed; rerun the command to rebuild it.
+
+| result | count |
+|---|---|
+| input rows | 14,016 |
+| domains with candidates | **12,923** |
+| skipped: `ats_found_previously` | 1,081 |
+| skipped: `third_party_host` (LinkedIn, Wellfound, Crunchbase, Notion, Google Docs, Play Store…) | 12 |
+| skipped: no_domain / invalid_host / ip_address / duplicate_domain | 0 / 0 / 0 / 0 |
+| candidates generated | **156,300** (all pass the guard) |
+| by tier: sheet_url / sitemap / common_path / subdomain | 4,381 / 38,769 / 87,434 / 25,716 |
+| domains whose sheet URL already reads as careers (tier 0) | 4,381 |
+
+**Kept domains, by the export's prior classification:**
+
+| prior classification | domains |
+|---|---|
+| custom_no_ats_detected | 10,261 |
+| not_crawled_fetch_error | 1,126 |
+| not_crawled_http_* | 957 |
+| not_crawled_robots_* | 436 |
+| page_parse_error | 98 |
+| ats_ambiguous | 45 |
+
+The live run re-checks robots, so most of the 436 robots-blocked domains will likely end as `blocked_by_robots`.
+
+**The export's own crawl found an ATS for 1,081 of these "custom" rows:**
+- 642 on supported providers (ashby 393, greenhouse 139, lever 102, smartrecruiters 8);
+- 132 on workday, which the planner bans;
+- 307 tagged unsupported (keka 70, zoho_recruit 36, bamboohr 34, …).
+
+Routing those rows to the ATS lanes is the owner's or the backend lane's call. This lane only excludes them.
+
 ## What the live run will measure (owner-run; plan in `custom-connector-live-run-plan.md`)
 
 - **Discovery hit rate** per tier, and the share of domains with no findable careers page.
