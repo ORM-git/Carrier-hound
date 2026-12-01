@@ -5,17 +5,17 @@ The owner export (sha256 `6bcad63a…a332f615`) tags 307 rows `ats_found:<vendor
 | Fact | Value |
 |---|---|
 | Code | `scripts/scraper/custom_connector_scale/triage.py` |
-| Files | `scripts/scraper/custom_connector_scale/routing/unsupported/{recruitee,personio,bamboohr}.json` and `triage_summary.json` |
+| Files | `scripts/scraper/custom_connector_scale/routing/unsupported/{recruitee,personio,bamboohr,keka,zoho_recruit,gem}.json` and `triage_summary.json` |
 | Tests | `scripts/scraper/custom_connector_scale/test_triage_shards.py` |
 
 ## The 307 rows
 
 | vendor | rows | disposition | blocker |
 |---|---|---|---|
-| keka | 70 | excluded | `pending_adapter`: owner go-ahead 2026-12-01 20:36 (flags OFF); adapter only in open #1012 |
-| zoho_recruit | 36 | excluded | `pending_adapter` (#1012) |
+| keka | 70 | **manifest (DRAFT)** | none for the draft. Adapter on main via #1012 (`372bea9f`); main's planner validator still allows only greenhouse/ashby/lever |
+| zoho_recruit | 36 | **manifest (DRAFT)** | none for the draft. Adapter on main via #1012 (`372bea9f`); main's planner validator still allows only greenhouse/ashby/lever |
 | bamboohr | 34 | **manifest (DRAFT)** | none for the draft. `scripts/adapters/bamboohr.ts` is on main and its fixes are in open #1016; main's planner validator still allows only greenhouse/ashby/lever |
-| gem | 23 | excluded | `pending_adapter` (#1012 adapter, #1013 token) |
+| gem | 23 | **manifest (DRAFT)** | none for the draft. Adapter on main via #1012 (`372bea9f`); main's planner validator still allows only greenhouse/ashby/lever; token extraction in open #1013 |
 | rippling | 23 | excluded | `pending_adapter` (#1017) |
 | workable | 23 | excluded | `validator_banned`: the adapter exists, but `scripts/test-ingest-board-scale.ts` bans workable |
 | jazzhr | 13 | excluded | `pending_adapter` (#1014) |
@@ -34,7 +34,7 @@ The owner export (sha256 `6bcad63a…a332f615`) tags 307 rows `ats_found:<vendor
 | homerun | 2 | excluded | `no_connector` |
 | taleo | 2 | excluded | `no_connector` |
 | jobvite | 1 | excluded | `no_connector` |
-| **total** | **307** | 47 routed (recruitee 6, personio 7, bamboohr 34) + 0 already routed + 260 excluded | |
+| **total** | **307** | 176 routed (keka 70, zoho_recruit 36, bamboohr 34, gem 23, personio 7, recruitee 6) + 0 already routed + 131 excluded | |
 
 - Every row appears once, in a manifest, `already_routed` or `excluded_rows`. `triage_summary.json` lists each excluded row's `source_row`, `company_name`, `vendor` and `blocker`.
 - The per-vendor counts equal #1005's `routing_summary.json` `out_of_scope.unsupported.by_vendor`, and a test pins this.

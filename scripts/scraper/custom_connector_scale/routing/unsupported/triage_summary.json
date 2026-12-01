@@ -4,22 +4,26 @@
   "live_fetch": false,
   "unsupported_rows": 307,
   "partition": {
-    "manifest_routed": 47,
+    "manifest_routed": 176,
     "already_routed": 0,
-    "excluded": 260
+    "excluded": 131
   },
   "by_vendor": {
     "keka": {
       "count": 70,
-      "disposition": "excluded",
-      "blocker": "pending_adapter",
-      "why": "owner go-ahead 2026-12-01 20:36 (flags OFF); adapter only in open #1012"
+      "disposition": "manifest_routed",
+      "manifest": 70,
+      "already_routed": 0,
+      "blocker": null,
+      "why": "Owner go-ahead 2026-12-01 20:36 (flags OFF). scripts/adapters/keka.ts is on main via #1012 (372bea9f). The planner validator on main allows only greenhouse/ashby/lever, so no planner entry validates until that changes (outside this lane). ats_detect lists keka as unsupported, so routing.resolve leaves these entries unresolved."
     },
     "zoho_recruit": {
       "count": 36,
-      "disposition": "excluded",
-      "blocker": "pending_adapter",
-      "why": "owner go-ahead 2026-12-01 20:36 (flags OFF); adapter only in open #1012"
+      "disposition": "manifest_routed",
+      "manifest": 36,
+      "already_routed": 0,
+      "blocker": null,
+      "why": "Owner go-ahead 2026-12-01 20:36 (flags OFF). scripts/adapters/zohorecruit.ts is on main via #1012 (372bea9f). The planner validator on main allows only greenhouse/ashby/lever, so no planner entry validates until that changes (outside this lane). ats_detect lists zoho_recruit as unsupported, so routing.resolve leaves these entries unresolved."
     },
     "bamboohr": {
       "count": 34,
@@ -31,9 +35,11 @@
     },
     "gem": {
       "count": 23,
-      "disposition": "excluded",
-      "blocker": "pending_adapter",
-      "why": "owner go-ahead 2026-12-01 20:36 (flags OFF); adapter in open #1012, token extraction in #1013"
+      "disposition": "manifest_routed",
+      "manifest": 23,
+      "already_routed": 0,
+      "blocker": null,
+      "why": "Owner go-ahead 2026-12-01 20:36 (flags OFF). scripts/adapters/gem.ts is on main via #1012 (372bea9f). The planner validator on main allows only greenhouse/ashby/lever, so no planner entry validates until that changes (outside this lane). ats_detect lists gem as unsupported, so routing.resolve leaves these entries unresolved. Board-token extraction from gem URLs is in open #1013."
     },
     "rippling": {
       "count": 23,
@@ -157,12 +163,6 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 229,
-      "company_name": "Adaan Digital Solutions",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 343,
       "company_name": "Afriex",
       "vendor": "jazzhr",
@@ -175,12 +175,6 @@
       "blocker": "no_connector"
     },
     {
-      "source_row": 431,
-      "company_name": "AidenAI",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 512,
       "company_name": "AJAIA",
       "vendor": "workable",
@@ -190,12 +184,6 @@
       "source_row": 548,
       "company_name": "Albertsons",
       "vendor": "oracle",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 588,
-      "company_name": "Algoworks",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -235,81 +223,15 @@
       "blocker": "no_connector"
     },
     {
-      "source_row": 920,
-      "company_name": "Aparajitha Corporate Services Private Limited",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 977,
-      "company_name": "Applify",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1022,
-      "company_name": "Apty",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 1144,
       "company_name": "Arpio",
       "vendor": "breezy",
       "blocker": "sample_blocked"
     },
     {
-      "source_row": 1194,
-      "company_name": "Ascentis Group",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1272,
-      "company_name": "AstroForge",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1343,
-      "company_name": "Attentive.ai",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 1348,
       "company_name": "ATUM",
       "vendor": "jazzhr",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1370,
-      "company_name": "Augnito",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1388,
-      "company_name": "Auriga IT Consulting",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1398,
-      "company_name": "Aurum Analytica",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1438,
-      "company_name": "AuxoAI",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1483,
-      "company_name": "AviaryAI",
-      "vendor": "gem",
       "blocker": "pending_adapter"
     },
     {
@@ -325,34 +247,10 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 1521,
-      "company_name": "Awiros",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 1620,
       "company_name": "Bamboo",
       "vendor": "teamtailor",
       "blocker": "sample_blocked"
-    },
-    {
-      "source_row": 1631,
-      "company_name": "Barak & Brazos Engineering PVT LTD",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1642,
-      "company_name": "Basalt Health",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 1744,
-      "company_name": "Benison Technologies",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 1802,
@@ -371,24 +269,6 @@
       "company_name": "BizScout",
       "vendor": "breezy",
       "blocker": "sample_blocked"
-    },
-    {
-      "source_row": 1977,
-      "company_name": "Blitz",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 2019,
-      "company_name": "Blue Flame Labs",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 2021,
-      "company_name": "Blue J",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 2058,
@@ -415,22 +295,10 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 2235,
-      "company_name": "Brilworks Software",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 2282,
       "company_name": "Bud",
       "vendor": "workable",
       "blocker": "validator_banned"
-    },
-    {
-      "source_row": 2322,
-      "company_name": "burnt",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 2386,
@@ -442,18 +310,6 @@
       "source_row": 2388,
       "company_name": "Caddy",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 2468,
-      "company_name": "CapGrid Solutions",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 2572,
-      "company_name": "Casap",
-      "vendor": "gem",
       "blocker": "pending_adapter"
     },
     {
@@ -469,33 +325,9 @@
       "blocker": "export_tagged_unsupported"
     },
     {
-      "source_row": 2981,
-      "company_name": "Cloudanix",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 3092,
-      "company_name": "Coding Ninjas",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 3192,
       "company_name": "Community Phone Company",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 3286,
-      "company_name": "Context.dev",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 3310,
-      "company_name": "Converge",
-      "vendor": "gem",
       "blocker": "pending_adapter"
     },
     {
@@ -505,28 +337,10 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 3366,
-      "company_name": "Corporate Professionals",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 3388,
-      "company_name": "Cotelligent",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 3410,
       "company_name": "Coursedog",
       "vendor": "pinpoint",
       "blocker": "no_connector"
-    },
-    {
-      "source_row": 3520,
-      "company_name": "Cropin",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 3616,
@@ -565,22 +379,10 @@
       "blocker": "sample_blocked"
     },
     {
-      "source_row": 4376,
-      "company_name": "ECOG Core Technologies",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 4450,
       "company_name": "Egnyte",
       "vendor": "jobvite",
       "blocker": "no_connector"
-    },
-    {
-      "source_row": 4466,
-      "company_name": "Eka Care",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 4594,
@@ -601,12 +403,6 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 4766,
-      "company_name": "eSparkBiz",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 4902,
       "company_name": "EXL Service",
       "vendor": "oracle",
@@ -619,22 +415,10 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 4953,
-      "company_name": "F22 Labs",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 5037,
       "company_name": "FAZZ",
       "vendor": "greenhouse",
       "blocker": "export_tagged_unsupported"
-    },
-    {
-      "source_row": 5096,
-      "company_name": "FiftyFive Technologies",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 5151,
@@ -643,21 +427,9 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 5304,
-      "company_name": "FloBiz",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 5339,
       "company_name": "Flowspace",
       "vendor": "jazzhr",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 5427,
-      "company_name": "Fornax",
-      "vendor": "zoho_recruit",
       "blocker": "pending_adapter"
     },
     {
@@ -671,12 +443,6 @@
       "company_name": "GALE",
       "vendor": "icims",
       "blocker": "no_connector"
-    },
-    {
-      "source_row": 5695,
-      "company_name": "Gem",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 5727,
@@ -694,12 +460,6 @@
       "source_row": 5823,
       "company_name": "GlassPoint Solar",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 5904,
-      "company_name": "GoKwik",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -745,21 +505,9 @@
       "blocker": "go_ahead_gated"
     },
     {
-      "source_row": 6229,
-      "company_name": "Hasura",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 6237,
       "company_name": "Havells",
       "vendor": "oracle",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 6264,
-      "company_name": "HealthAsyst",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -799,70 +547,16 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 6734,
-      "company_name": "ideyaLabs",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 6786,
-      "company_name": "Imagen",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 6857,
-      "company_name": "Increff",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 6860,
-      "company_name": "IncubXperts",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 6937,
-      "company_name": "Infinite Uptime",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 6963,
-      "company_name": "Infollion Research Services",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 6969,
       "company_name": "Infor",
       "vendor": "pinpoint",
       "blocker": "no_connector"
     },
     {
-      "source_row": 7028,
-      "company_name": "Innofied",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 7087,
-      "company_name": "InstaSafe",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 7249,
       "company_name": "ISHIR",
       "vendor": "breezy",
       "blocker": "sample_blocked"
-    },
-    {
-      "source_row": 7269,
-      "company_name": "iTech India",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 7322,
@@ -877,27 +571,9 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 7457,
-      "company_name": "Jupiter",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 7463,
       "company_name": "Just Appraised",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 7541,
-      "company_name": "Kapture CRM",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 7625,
-      "company_name": "KeyValue",
-      "vendor": "zoho_recruit",
       "blocker": "pending_adapter"
     },
     {
@@ -919,12 +595,6 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 8041,
-      "company_name": "Lera Technologies",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 8133,
       "company_name": "LineLeap",
       "vendor": "rippling",
@@ -940,48 +610,6 @@
       "source_row": 8253,
       "company_name": "Longeye",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8265,
-      "company_name": "Loop Health",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8328,
-      "company_name": "Lumel",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8344,
-      "company_name": "Lumiq",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8601,
-      "company_name": "MatchLog Solutions",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8686,
-      "company_name": "Mechademy",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8762,
-      "company_name": "Mensa Brands",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 8765,
-      "company_name": "Menten AI",
-      "vendor": "gem",
       "blocker": "pending_adapter"
     },
     {
@@ -1003,22 +631,10 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 8979,
-      "company_name": "Minfy",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 9172,
       "company_name": "Moody's",
       "vendor": "successfactors",
       "blocker": "no_connector"
-    },
-    {
-      "source_row": 9322,
-      "company_name": "myPaisaa",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 9428,
@@ -1045,12 +661,6 @@
       "blocker": "sample_blocked"
     },
     {
-      "source_row": 9563,
-      "company_name": "Neuron Industries",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 9585,
       "company_name": "NewEdge Power",
       "vendor": "jazzhr",
@@ -1069,12 +679,6 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 9895,
-      "company_name": "Nurix",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 9943,
       "company_name": "Obie",
       "vendor": "rippling",
@@ -1084,12 +688,6 @@
       "source_row": 9968,
       "company_name": "ODAIA",
       "vendor": "jazzhr",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 10033,
-      "company_name": "Olyv",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -1105,12 +703,6 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 10166,
-      "company_name": "Open Destinations",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 10315,
       "company_name": "Origin",
       "vendor": "workable",
@@ -1120,12 +712,6 @@
       "source_row": 10461,
       "company_name": "Paladin",
       "vendor": "jazzhr",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 10495,
-      "company_name": "Pandorum Technologies",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -1141,22 +727,10 @@
       "blocker": "no_connector"
     },
     {
-      "source_row": 10719,
-      "company_name": "People10 Technologies",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 10938,
       "company_name": "PlanSource",
       "vendor": "icims",
       "blocker": "no_connector"
-    },
-    {
-      "source_row": 10952,
-      "company_name": "PlatinumRx",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 11105,
@@ -1171,58 +745,16 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 11630,
-      "company_name": "Rapidflow Inc",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 11669,
-      "company_name": "Rayden Interactive",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12001,
-      "company_name": "Revspot",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12058,
-      "company_name": "Rinsed",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 12122,
       "company_name": "Robusta Studio",
       "vendor": "workable",
       "blocker": "validator_banned"
     },
     {
-      "source_row": 12144,
-      "company_name": "ROE",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12177,
-      "company_name": "Rootly",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 12200,
       "company_name": "Rovex Technologies",
       "vendor": "workable",
       "blocker": "validator_banned"
-    },
-    {
-      "source_row": 12261,
-      "company_name": "Rupeeseed",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 12283,
@@ -1237,57 +769,15 @@
       "blocker": "export_tagged_unsupported"
     },
     {
-      "source_row": 12414,
-      "company_name": "Sanlayan",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12459,
-      "company_name": "SatSure",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 12522,
       "company_name": "Science Exchange",
       "vendor": "jazzhr",
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 12527,
-      "company_name": "Scimplify",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12563,
-      "company_name": "Scrut Automation",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12599,
-      "company_name": "Sedin Technologies",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12628,
-      "company_name": "sellability.in",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 12747,
       "company_name": "Sharp Performance",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 12811,
-      "company_name": "ShopOS",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -1321,64 +811,10 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 13035,
-      "company_name": "Skyroot",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13104,
-      "company_name": "SMS-Magic",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13160,
-      "company_name": "Softobiz Technologies",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13177,
-      "company_name": "Solarium",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 13310,
       "company_name": "SPARETECH",
       "vendor": "greenhouse",
       "blocker": "export_tagged_unsupported"
-    },
-    {
-      "source_row": 13425,
-      "company_name": "Spyne",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13574,
-      "company_name": "Stockarea",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13680,
-      "company_name": "Suffescom Solutions Inc",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13756,
-      "company_name": "Supertails",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13778,
-      "company_name": "Surepass Technologies",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 13831,
@@ -1387,21 +823,9 @@
       "blocker": "no_connector"
     },
     {
-      "source_row": 13834,
-      "company_name": "SwitchOn",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 13865,
       "company_name": "sync.",
       "vendor": "rippling",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 13929,
-      "company_name": "Taazaa Inc",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     },
     {
@@ -1411,33 +835,9 @@
       "blocker": "no_connector"
     },
     {
-      "source_row": 14080,
-      "company_name": "Teachmint",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14108,
-      "company_name": "Techdome",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 14170,
       "company_name": "Tejas Networks",
       "vendor": "oracle",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14280,
-      "company_name": "TestVagrant Technologies",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14319,
-      "company_name": "The ePlane Company",
-      "vendor": "zoho_recruit",
       "blocker": "pending_adapter"
     },
     {
@@ -1447,58 +847,10 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 14369,
-      "company_name": "The/Nudge",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14512,
-      "company_name": "Token Transit",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14649,
-      "company_name": "TrashLab",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14663,
-      "company_name": "Trayd",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 14736,
       "company_name": "TripStack",
       "vendor": "teamtailor",
       "blocker": "sample_blocked"
-    },
-    {
-      "source_row": 14783,
-      "company_name": "Truliv",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14836,
-      "company_name": "Turno",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14917,
-      "company_name": "Ultra",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 14918,
-      "company_name": "Ultrahuman",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 14979,
@@ -1507,52 +859,10 @@
       "blocker": "no_connector"
     },
     {
-      "source_row": 14992,
-      "company_name": "Unmannd",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15061,
-      "company_name": "UrbanPiper",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 15102,
       "company_name": "Vagaro Inc",
       "vendor": "breezy",
       "blocker": "sample_blocked"
-    },
-    {
-      "source_row": 15104,
-      "company_name": "Vahura",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15134,
-      "company_name": "ValueCoders",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15189,
-      "company_name": "Vecmocon",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15214,
-      "company_name": "Vegapay",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15256,
-      "company_name": "Venwiz",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 15307,
@@ -1579,12 +889,6 @@
       "blocker": "validator_banned"
     },
     {
-      "source_row": 15429,
-      "company_name": "Visit",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 15497,
       "company_name": "Volga Partners",
       "vendor": "workable",
@@ -1603,57 +907,9 @@
       "blocker": "pending_adapter"
     },
     {
-      "source_row": 15570,
-      "company_name": "Vyapar",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15584,
-      "company_name": "W3softech India Private Limited",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15592,
-      "company_name": "Wadhwani AI",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15614,
-      "company_name": "Wardstone",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15671,
-      "company_name": "Weaddo",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15699,
-      "company_name": "Webindia INC",
-      "vendor": "zoho_recruit",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15728,
-      "company_name": "Well renowned Infrastructure engineering brand",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
       "source_row": 15863,
       "company_name": "Wolfia",
       "vendor": "eightfold",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 15876,
-      "company_name": "WoodenStreet",
-      "vendor": "zoho_recruit",
       "blocker": "pending_adapter"
     },
     {
@@ -1667,12 +923,6 @@
       "company_name": "Writesonic",
       "vendor": "workable",
       "blocker": "validator_banned"
-    },
-    {
-      "source_row": 16103,
-      "company_name": "Zalos",
-      "vendor": "gem",
-      "blocker": "pending_adapter"
     },
     {
       "source_row": 16151,
@@ -1690,24 +940,6 @@
       "source_row": 16165,
       "company_name": "Zensar Technologies",
       "vendor": "oracle",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 16174,
-      "company_name": "Zenwork",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 16264,
-      "company_name": "Zluri",
-      "vendor": "keka",
-      "blocker": "pending_adapter"
-    },
-    {
-      "source_row": 16316,
-      "company_name": "Zuper",
-      "vendor": "keka",
       "blocker": "pending_adapter"
     }
   ]

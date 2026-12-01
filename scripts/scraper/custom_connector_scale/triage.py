@@ -19,14 +19,11 @@ from pathlib import Path
 from scripts.scraper.custom_connector_scale import routing
 
 CONTRACT_VERSION = "unsupported-triage-v1"
-ROUTED_VENDORS = ("recruitee", "personio", "bamboohr")   # adapter exists; drafts only (enabled:false, target null)
+ROUTED_VENDORS = ("recruitee", "personio", "bamboohr", "keka", "zoho_recruit", "gem")   # adapter exists; drafts only (enabled:false, target null)
 # vendor -> (blocker, why). A vendor missing here is a test failure, not a silent bucket.
 BLOCKERS = {
     "breezy": ("sample_blocked", "adapter exists; waits for a real captured board sample (docs/scraper/ats-sample-request.md)"),
     "teamtailor": ("sample_blocked", "adapter exists; waits for a real captured board sample (docs/scraper/ats-sample-request.md)"),
-    "zoho_recruit": ("pending_adapter", "owner go-ahead 2026-12-01 20:36 (flags OFF); adapter only in open #1012"),
-    "keka": ("pending_adapter", "owner go-ahead 2026-12-01 20:36 (flags OFF); adapter only in open #1012"),
-    "gem": ("pending_adapter", "owner go-ahead 2026-12-01 20:36 (flags OFF); adapter in open #1012, token extraction in #1013"),
     "jazzhr": ("pending_adapter", "adapter only in open #1014"),
     "rippling": ("pending_adapter", "adapter only in open #1017"),
     "oracle": ("pending_adapter", "adapter only in open #1019"),
@@ -45,6 +42,12 @@ VENDOR_NOTES = {
     "bamboohr": ("scripts/adapters/bamboohr.ts is on main; its fixes are in open #1016. The planner validator on main allows only "
                  "greenhouse/ashby/lever, so no bamboohr planner entry validates until that changes (outside this lane). "
                  "ats_detect lists bamboohr as unsupported, so routing.resolve leaves these entries unresolved."),
+    **{v: (f"Owner go-ahead 2026-12-01 20:36 (flags OFF). {f} is on main via #1012 (372bea9f). The planner validator on main "
+           "allows only greenhouse/ashby/lever, so no planner entry validates until that changes (outside this lane). "
+           f"ats_detect lists {v} as unsupported, so routing.resolve leaves these entries unresolved.{extra}")
+       for v, f, extra in (("keka", "scripts/adapters/keka.ts", ""),
+                           ("zoho_recruit", "scripts/adapters/zohorecruit.ts", ""),
+                           ("gem", "scripts/adapters/gem.ts", " Board-token extraction from gem URLs is in open #1013."))},
 }
 
 

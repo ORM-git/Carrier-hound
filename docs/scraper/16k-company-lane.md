@@ -94,7 +94,7 @@ The live run re-checks robots, so most of the 436 robots-blocked domains will li
 **Out of scope, counted only:**
 - Workday: **132** (the backend lane owns Workday).
 - Unsupported: **307** (keka 70, zoho_recruit 36, bamboohr 34, gem 23, rippling 23, workable 23, jazzhr 13, oracle 13, breezy 11, successfactors 8, teamtailor 8, greenhouse-tagged-unsupported 7, personio 7, icims 6, recruitee 6, eightfold 5, careers_page 3, freshteam 3, pinpoint 3, homerun 2, taleo 2, jobvite 1).
-  - **Triaged:** recruitee 6, personio 7 and bamboohr 34 are now in DRAFT manifests. The other 260 rows are excluded with named blockers. See `unsupported-vendor-triage.md`; samples to unblock breezy and teamtailor are in `ats-sample-request.md`.
+  - **Triaged:** keka 70, zoho_recruit 36, bamboohr 34, gem 23, personio 7 and recruitee 6 (176 rows) are now in DRAFT manifests. The other 131 rows are excluded with named blockers. See `unsupported-vendor-triage.md`; samples to unblock breezy and teamtailor are in `ats-sample-request.md`.
 - The 12,923 kept domains are split into 259 DRAFT crawl shards, with a checkpoint/failure ledger: `crawl-shard-plan.md`.
 
 ### What the owner runs to execute a manifest (when he chooses; nothing here does it)
@@ -148,13 +148,15 @@ Not in this list: row 2527 is resolved from its stated text (`dss⁺ Consulting`
 - `triage validate --sheet-csv <export>` passes for all three manifests.
 - **Still owner/other-lane gated:** the adapter's fixes are in open #1016, and main's planner validator allows only greenhouse/ashby/lever. ats_detect lists bamboohr as unsupported, so no target resolves.
 
-**The other wiring vendors: pending-adapter.** The merge queue (#999, #1005, #1007) and the wiring stack (#1012–#1019) were still open when last checked. #991 has merged, and main is `b580f5db`.
+**keka, zoho_recruit, gem: 70 + 36 + 23 DRAFT rows built** in `routing/unsupported/{keka,zoho_recruit,gem}.json`.
+- #1012 merged their adapters to main (`372bea9f`), after the owner's 20:36 go-ahead (flags OFF).
+- Same format and checks as bamboohr: verbatim from the export, `unresolved`, target null, `enabled: false`, no duplicate names.
+- gem's board-token extraction is still in open #1013.
+
+**The remaining wiring vendors: pending-adapter.** As of main `372bea9f`: #991, #999 and #1012 have merged, while #1005, #1007, #1013, #1014, #1016, #1017 and #1019 are still open.
 
 | vendor | export rows | state | builds when |
 |---|---|---|---|
-| keka | 70 | **pending-adapter** | #1012 merges (the 20:36 go-ahead removed the gate, not the missing adapter) |
-| zoho_recruit | 36 | **pending-adapter** | #1012 merges |
-| gem | 23 | **pending-adapter** | #1012 and #1013 merge |
 | jazzhr | 13 | **pending-adapter** | #1014 merges |
 | rippling | 23 | **pending-adapter** | #1017 merges |
 | oracle / eightfold | 13 / 5 | **pending-adapter** | #1019 merges |
