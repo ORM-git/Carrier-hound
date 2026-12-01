@@ -109,6 +109,12 @@ def test_robots_status_rules_and_request_cap():
     assert dead["plan"]["fetch"] == [] and dead["status"] == "unsupported"
     on_origin = [b for b in dead["plan"]["blocked"] if not b["reason"].startswith("off_origin")]
     assert on_origin and all("disallow all" in b["reason"] for b in on_origin)
+    for status in (429, 500, 503, None):  # RFC 9309: 429 is treated like a server error, never as "absent"
+        assert cc.Robots(status).mode == "disallow_all"
+        assert cc.Robots(status).allows("https://jobs.globex.example/careers/")[0] is False
+    throttled = cc.extract_site(profile, pages, cc.Robots(429))
+    assert throttled["plan"]["fetch"] == [] and throttled["status"] == "unsupported"
+    assert all(cc.Robots(c).mode == "allow_all" for c in (400, 401, 403, 404, 410))
     absent = cc.extract_site(profile, pages, cc.Robots(404))
     assert "https://jobs.globex.example/careers/positions/internal/ops-9" in [e["url"] for e in absent["plan"]["fetch"]]
     p = copy.deepcopy(profile)
