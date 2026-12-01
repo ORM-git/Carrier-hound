@@ -1,0 +1,45 @@
+{
+  "contractVersion": "mapping-version-registry-v1",
+  "note": "SYNTHETIC registry for fixtures; real versions are an owner decision.",
+  "versions": {
+    "py-ingest-map-v1": {
+      "description": "job id and title per listing item",
+      "normalizer": {
+        "kind": "json_list",
+        "idField": "id",
+        "fields": [
+          "id",
+          "title"
+        ],
+        "listPaths": {
+          "greenhouse": "jobs",
+          "smartrecruiters": "content",
+          "ashby": "jobs"
+        }
+      }
+    },
+    "py-ingest-map-v2": {
+      "description": "v1 plus location name",
+      "normalizer": {
+        "kind": "json_list",
+        "idField": "id",
+        "fields": [
+          "id",
+          "title",
+          "location"
+        ],
+        "listPaths": {
+          "greenhouse": "jobs",
+          "smartrecruiters": "content",
+          "ashby": "jobs"
+        }
+      }
+    },
+    "html-detail-v1": {
+      "description": "detail page title text",
+      "normalizer": {
+        "kind": "html_title"
+      }
+    }
+  }
+}

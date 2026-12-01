@@ -1,0 +1,2 @@
+# Payload bytes are hashed: never convert line endings.
+payloads/** -text

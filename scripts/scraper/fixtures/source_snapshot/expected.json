@@ -1,0 +1,35 @@
+{
+  "note": "Hand-derived from the fixtures at now=2026-12-01T00:00:00Z (retention: listing 30 days, detail 90 days).",
+  "verdicts": {"s1": "valid", "s2": "valid", "s3": "valid", "s4": "rejected", "s5": "valid", "s6": "rejected", "s7": "valid"},
+  "problems": {"s4": ["undeclared_mapping_version: py-ingest-map-v9"], "s6": ["hash_mismatch: payload_sha256 is not the sha256 of the payload bytes"]},
+  "immutability": {
+    "why": "s2 is a changed payload for s1's slot (new hash); s3 repeats s1 exactly; s7 has s1's (source_key, external_job_id, sha256), #910's idempotency key, so it is a duplicate even though its URL differs",
+    "s1": ["first_in_slot", null], "s2": ["newSnapshotOf", "s1"], "s3": ["duplicate_of", "s1"], "s5": ["first_in_slot", null], "s7": ["duplicate_of", "s1"]
+  },
+  "retention": {
+    "s1": ["within_retention", "listing: 30 days", "2026-12-20T00:00:00+00:00"],
+    "s2": ["within_retention", "listing: 30 days", "2026-12-21T00:00:00+00:00"],
+    "s3": ["within_retention", "listing: 30 days", "2026-12-22T00:00:00+00:00"],
+    "s5": ["expired_for_retention", "detail: 90 days", "2026-10-30T00:00:00+00:00"],
+    "s7": ["expired_for_retention", "listing: 30 days", "2026-10-31T00:00:00+00:00"]
+  },
+  "replaySameVersion": {
+    "s1": [[11, "Role 11"], [12, "Role 12"]],
+    "s2": [[11, "Role 11 (Senior)"], [12, "Role 12"]],
+    "s5": ["Data Engineer - Acme"]
+  },
+  "replayV2": {
+    "s1": {"label": "different_version: py-ingest-map-v1 -> py-ingest-map-v2", "output": [[11, "Role 11", {"name": "Remote"}], [12, "Role 12", {"name": "Pune"}]]},
+    "s5": {"label": "different_version: html-detail-v1 -> py-ingest-map-v2", "output": null}
+  },
+  "drift": {
+    "public.raw_source_snapshots": [["contract_only", "payload_kind", null], ["table_only", null, "created_at"], ["table_only", null, "id"]],
+    "internal_ingestion.job_source_records": [
+      ["type_mismatch", "source_key", "source_id"], ["contract_only", "provider", null], ["contract_only", "board_token", null],
+      ["contract_only", "payload_kind", null], ["contract_only", "mapping_version", null], ["contract_only", "content_hash", null],
+      ["contract_only", "payload_bytes", null], ["type_mismatch", "payload", "raw_payload"], ["contract_only", "content_type", null],
+      ["contract_only", "source_url", null], ["contract_only", "retention_expires_at", null],
+      ["table_only", null, "created_at"], ["table_only", null, "dedupe_hash"], ["table_only", null, "error_message"],
+      ["table_only", null, "id"], ["table_only", null, "processed_at"], ["table_only", null, "status"]]
+  }
+}

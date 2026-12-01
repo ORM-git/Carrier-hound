@@ -1,0 +1,22 @@
+{
+  "_note": "SYNTHETIC fixture payload",
+  "jobs": [
+    {
+      "id": 11,
+      "title": "Role 11",
+      "location": {
+        "name": "Remote"
+      }
+    },
+    {
+      "id": 12,
+      "title": "Role 12",
+      "location": {
+        "name": "Pune"
+      }
+    }
+  ],
+  "meta": {
+    "total": 2
+  }
+}

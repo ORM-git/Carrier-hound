@@ -1,0 +1,13 @@
+{
+  "contractVersion": "snapshot-retention-policy-v1",
+  "status": "PROPOSAL",
+  "note": "PROPOSAL retention days per payload kind (within #910's 180-day window).",
+  "kinds": {
+    "listing": {
+      "days": 30
+    },
+    "detail": {
+      "days": 90
+    }
+  }
+}
