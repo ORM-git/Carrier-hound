@@ -75,6 +75,11 @@ The entries use the same shape as `ats-routing-manifest-schema.md`, with these d
 - A name read off a domain would be a guess, so none is proposed.
 - Either supply the names, or have the owner's live fetch capture each careers page or recruitee board. The page's stated organization name then resolves the row.
 - Rows 5551 and 5552 ("Full Creative") stay as decided above.
+
+**Owner decision (2026-12-01): leave rows 6491, 6492 and 7396 for the live run.**
+- They keep their export names verbatim and stay `unresolved` with `enabled:false`.
+- The owner's live run resolves each name from the organization name stated on its captured careers page or recruitee board.
+- Until then, no planner entry for these three is handed over.
 - **Resolving targets:** `routing resolve` fills a target only for a board that `ats_detect` calls supported. `ats_detect` lists recruitee and personio as unsupported, so these 13 entries stay unresolved until the owner changes that.
 
 ## Rebuild (offline)
