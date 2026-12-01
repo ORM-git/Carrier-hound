@@ -36,6 +36,15 @@ jobs:
 
       - run: npm ci
 
+      # Same prerequisites ci.yml gives test:all's offline suites (python identity contract, static export in out/).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - run: pip install pytest -r scripts/scraper/requirements.txt
+
+      - run: npm run build
+
       - uses: supabase/setup-cli@v1
         with:
           version: 3.4.0
