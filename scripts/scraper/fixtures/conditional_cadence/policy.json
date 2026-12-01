@@ -1,0 +1,31 @@
+{
+  "cleanStreakForDecrease": 5,
+  "contractVersion": "conditional-cadence-policy-v1",
+  "cooldownMinutesAfterFailure": 240,
+  "currentIntervals": {
+    "ashby:a1": 360,
+    "greenhouse:atmax": 1440,
+    "greenhouse:atmin": 60,
+    "greenhouse:clean": 240,
+    "greenhouse:dead": 240,
+    "greenhouse:empty": 120,
+    "greenhouse:failing": 240,
+    "greenhouse:mixed": 240,
+    "greenhouse:short": 240,
+    "greenhouse:stalecomplete": 240,
+    "greenhouse:warned": 240,
+    "lever:l1": 360,
+    "smartrecruiters:clean": 360,
+    "workable:w1": 360
+  },
+  "emptyRunsForIncrease": 3,
+  "failuresForIncrease": 3,
+  "maxIntervalMinutes": 1440,
+  "maxLastCompleteAgeForDecreaseMinutes": 720,
+  "minFetchHistory": 5,
+  "minIntervalMinutes": 60,
+  "note": "PROPOSAL policy for fixtures, not production policy. Current intervals are SYNTHETIC.",
+  "pauseAfterFailures": 6,
+  "status": "PROPOSAL",
+  "stepFactor": 2
+}

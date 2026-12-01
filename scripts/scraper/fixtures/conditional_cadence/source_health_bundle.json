@@ -1,0 +1,189 @@
+{
+  "alert": false,
+  "approvalEvidence": false,
+  "contractVersion": "source-health-dry-run-v2",
+  "coverage": {
+    "evidenceRowsUsed": 105,
+    "malformedDetail": [],
+    "malformedRows": 0,
+    "missingEvidenceSources": [],
+    "plannedMissingEvidence": 0,
+    "plannedSources": 14,
+    "plannedWithEvidence": 14,
+    "unplannedEvidenceSources": []
+  },
+  "deliveryProof": false,
+  "evidenceBasis": "fixture-derived; not production evidence",
+  "fired": false,
+  "input": {
+    "columnsRead": null,
+    "kind": "stats_bundle",
+    "notRead": "source_fetch_state (conditional-GET validators and last job keys only)",
+    "statsContract": "fetch-stats-offline-v1",
+    "table": null
+  },
+  "liveBaseline": false,
+  "liveSourceHealth": false,
+  "mode": "dry_run",
+  "now": "2026-12-01T06:00:00Z",
+  "planContract": "ingest-scale-plan-v1",
+  "productionEvidence": false,
+  "routed": false,
+  "sent": false,
+  "shardFlags": [],
+  "sources": {
+    "ashby:a1": {
+      "ageHours": null,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": null,
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "ashby",
+      "reason": "single_response_source: completeness unprovable",
+      "state": "single_response_unverifiable"
+    },
+    "greenhouse:atmax": {
+      "ageHours": 30.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-11-30T00:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 30.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:atmin": {
+      "ageHours": 1.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-12-01T05:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 1.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:clean": {
+      "ageHours": 1.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-12-01T05:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 1.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:dead": {
+      "ageHours": null,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": null,
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "no provider-proven complete fetch in the evidence",
+      "state": "never_complete"
+    },
+    "greenhouse:empty": {
+      "ageHours": 2.0,
+      "evidenceRows": 6,
+      "lastCompleteFetchAt": "2026-12-01T04:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 2.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:failing": {
+      "ageHours": 30.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-11-30T00:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 30.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:mixed": {
+      "ageHours": 1.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-12-01T05:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 1.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:short": {
+      "ageHours": 1.0,
+      "evidenceRows": 3,
+      "lastCompleteFetchAt": "2026-12-01T05:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 1.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:stalecomplete": {
+      "ageHours": 20.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-11-30T10:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 20.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "greenhouse:warned": {
+      "ageHours": 1.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-12-01T05:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "greenhouse",
+      "reason": "last complete fetch 1.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "lever:l1": {
+      "ageHours": null,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": null,
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "lever",
+      "reason": "single_response_source: completeness unprovable",
+      "state": "single_response_unverifiable"
+    },
+    "smartrecruiters:clean": {
+      "ageHours": 2.0,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": "2026-12-01T04:00:00Z",
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "smartrecruiters",
+      "reason": "last complete fetch 2.00h ago <= 72h window",
+      "state": "healthy"
+    },
+    "workable:w1": {
+      "ageHours": null,
+      "evidenceRows": 8,
+      "lastCompleteFetchAt": null,
+      "latestFetchAt": null,
+      "latestReason": null,
+      "provider": "workable",
+      "reason": "unsampled_or_unknown_provider: workable",
+      "state": "unknown"
+    }
+  },
+  "stateCounts": {
+    "healthy": 10,
+    "never_complete": 1,
+    "single_response_unverifiable": 2,
+    "stale": 0,
+    "unknown": 1
+  },
+  "status": "DRY_RUN_ONLY",
+  "window": {
+    "source": "declared constant",
+    "stalenessWindowHours": 72,
+    "status": "PROPOSAL"
+  }
+}
