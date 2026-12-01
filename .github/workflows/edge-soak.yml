@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pr: [1001, 978, 957, 988, 983, 940, 938]
+        pr: [1001, 978, 957, 988, 983, 1015, 940, 938]
     steps:
       - uses: actions/checkout@v7
         with:
