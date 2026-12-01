@@ -105,7 +105,8 @@ function writeEnv() {
 }
 
 function dump(out: string) {
-  const pgDump = (...a: string[]) => must('docker', ['exec', DB_CONTAINER, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '--no-comments', ...a]);
+  const pgDump = (...a: string[]) => must('docker', ['exec', DB_CONTAINER, 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '--no-comments', '--restrict-key=cmdbharness', ...a]);
+  // fixed key: pg_dump otherwise writes a random estrict token per dump, the only line that differed between setups
   const text = pgDump('--schema=public') + pgDump('--data-only', '--table=auth.users');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, text);
