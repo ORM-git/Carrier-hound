@@ -94,6 +94,8 @@ The live run re-checks robots, so most of the 436 robots-blocked domains will li
 **Out of scope, counted only:**
 - Workday: **132** (the backend lane owns Workday).
 - Unsupported: **307** (keka 70, zoho_recruit 36, bamboohr 34, gem 23, rippling 23, workable 23, jazzhr 13, oracle 13, breezy 11, successfactors 8, teamtailor 8, greenhouse-tagged-unsupported 7, personio 7, icims 6, recruitee 6, eightfold 5, careers_page 3, freshteam 3, pinpoint 3, homerun 2, taleo 2, jobvite 1).
+  - **Triaged:** recruitee 6 and personio 7 are now in DRAFT manifests. The other 294 rows are excluded with named blockers. See `unsupported-vendor-triage.md`; samples to unblock breezy and teamtailor are in `ats-sample-request.md`.
+- The 12,923 kept domains are split into 259 DRAFT crawl shards, with a checkpoint/failure ledger: `crawl-shard-plan.md`.
 
 ### What the owner runs to execute a manifest (when he chooses; nothing here does it)
 

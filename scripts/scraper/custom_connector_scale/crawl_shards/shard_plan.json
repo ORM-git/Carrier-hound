@@ -1,0 +1,70 @@
+{
+  "contract_version": "crawl-shard-v1",
+  "input_sha256": "6bcad63af9c78909dd023a21b10856328281554216861b50df16d677a332f615",
+  "live_fetch": false,
+  "executed": false,
+  "domains": 12923,
+  "shard_size": 50,
+  "shard_count": 259,
+  "last_shard_size": 23,
+  "assignment": "sorted by (sha256(domain), domain), cut every 50",
+  "domains_digest": "d1efdb8b789a7ed7dd5ae3462ae13fd2ee7f5751cea65d6f5d0d6d98f094512c",
+  "waves": {
+    "pilot": {
+      "shards": [
+        0,
+        1
+      ],
+      "domains": 100
+    },
+    "wave_1": {
+      "shards": [
+        2,
+        21
+      ],
+      "domains": 1000
+    },
+    "wave_2": {
+      "shards": [
+        22,
+        61
+      ],
+      "domains": 2000
+    },
+    "wave_3": {
+      "shards": [
+        62,
+        101
+      ],
+      "domains": 2000
+    },
+    "wave_4": {
+      "shards": [
+        102,
+        141
+      ],
+      "domains": 2000
+    },
+    "wave_5": {
+      "shards": [
+        142,
+        181
+      ],
+      "domains": 2000
+    },
+    "wave_6": {
+      "shards": [
+        182,
+        221
+      ],
+      "domains": 2000
+    },
+    "wave_7": {
+      "shards": [
+        222,
+        258
+      ],
+      "domains": 1823
+    }
+  }
+}
