@@ -5,21 +5,21 @@ The owner export (sha256 `6bcad63a…a332f615`) tags 307 rows `ats_found:<vendor
 | Fact | Value |
 |---|---|
 | Code | `scripts/scraper/custom_connector_scale/triage.py` |
-| Files | `scripts/scraper/custom_connector_scale/routing/unsupported/{recruitee,personio}.json` and `triage_summary.json` |
+| Files | `scripts/scraper/custom_connector_scale/routing/unsupported/{recruitee,personio,bamboohr,keka,zoho_recruit,gem}.json` and `triage_summary.json` |
 | Tests | `scripts/scraper/custom_connector_scale/test_triage_shards.py` |
 
 ## The 307 rows
 
 | vendor | rows | disposition | blocker |
 |---|---|---|---|
-| keka | 70 | excluded | `go_ahead_gated`: no connector; the owner's go-ahead comes first |
-| zoho_recruit | 36 | excluded | `go_ahead_gated` |
-| bamboohr | 34 | excluded | `adapter_unvalidated`: `scripts/adapters/bamboohr.ts` exists, but no lane PR has validated it |
-| gem | 23 | excluded | `no_connector` |
-| rippling | 23 | excluded | `no_connector` |
+| keka | 70 | **manifest (DRAFT)** | none for the draft. Adapter on main via #1012 (`372bea9f`); main's planner validator still allows only greenhouse/ashby/lever |
+| zoho_recruit | 36 | **manifest (DRAFT)** | none for the draft. Adapter on main via #1012 (`372bea9f`); main's planner validator still allows only greenhouse/ashby/lever |
+| bamboohr | 34 | **manifest (DRAFT)** | none for the draft. `scripts/adapters/bamboohr.ts` is on main and its fixes are in open #1016; main's planner validator still allows only greenhouse/ashby/lever |
+| gem | 23 | **manifest (DRAFT)** | none for the draft. Adapter on main via #1012 (`372bea9f`); main's planner validator still allows only greenhouse/ashby/lever; token extraction in open #1013 |
+| rippling | 23 | excluded | `pending_adapter` (#1017) |
 | workable | 23 | excluded | `validator_banned`: the adapter exists, but `scripts/test-ingest-board-scale.ts` bans workable |
-| jazzhr | 13 | excluded | `no_connector` |
-| oracle | 13 | excluded | `no_connector` |
+| jazzhr | 13 | excluded | `pending_adapter` (#1014) |
+| oracle | 13 | excluded | `pending_adapter` (#1019) |
 | breezy | 11 | excluded | `sample_blocked`: waits for one real feed sample (`ats-sample-request.md`) |
 | successfactors | 8 | excluded | `no_connector` |
 | teamtailor | 8 | excluded | `sample_blocked` |
@@ -27,14 +27,14 @@ The owner export (sha256 `6bcad63a…a332f615`) tags 307 rows `ats_found:<vendor
 | **personio** | **7** | **manifest_routed** | none: 7 DRAFT entries |
 | icims | 6 | excluded | `no_connector` |
 | **recruitee** | **6** | **manifest_routed** | none: 6 DRAFT entries |
-| eightfold | 5 | excluded | `no_connector` |
+| eightfold | 5 | excluded | `pending_adapter` (#1019) |
 | careers_page | 3 | excluded | `not_a_vendor`: the tag names no ATS; the owner decides whether these join the custom crawl |
 | freshteam | 3 | excluded | `go_ahead_gated` |
 | pinpoint | 3 | excluded | `no_connector` |
 | homerun | 2 | excluded | `no_connector` |
 | taleo | 2 | excluded | `no_connector` |
 | jobvite | 1 | excluded | `no_connector` |
-| **total** | **307** | 13 routed + 0 already routed + 294 excluded | |
+| **total** | **307** | 176 routed (keka 70, zoho_recruit 36, bamboohr 34, gem 23, personio 7, recruitee 6) + 0 already routed + 131 excluded | |
 
 - Every row appears once, in a manifest, `already_routed` or `excluded_rows`. `triage_summary.json` lists each excluded row's `source_row`, `company_name`, `vendor` and `blocker`.
 - The per-vendor counts equal #1005's `routing_summary.json` `out_of_scope.unsupported.by_vendor`, and a test pins this.

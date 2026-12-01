@@ -19,15 +19,16 @@ from pathlib import Path
 from scripts.scraper.custom_connector_scale import routing
 
 CONTRACT_VERSION = "unsupported-triage-v1"
-ROUTED_VENDORS = ("recruitee", "personio")   # adapters validate (enabled:false) after #997/#998
+ROUTED_VENDORS = ("recruitee", "personio", "bamboohr", "keka", "zoho_recruit", "gem")   # adapter exists; drafts only (enabled:false, target null)
 # vendor -> (blocker, why). A vendor missing here is a test failure, not a silent bucket.
 BLOCKERS = {
     "breezy": ("sample_blocked", "adapter exists; waits for a real captured board sample (docs/scraper/ats-sample-request.md)"),
     "teamtailor": ("sample_blocked", "adapter exists; waits for a real captured board sample (docs/scraper/ats-sample-request.md)"),
-    "zoho_recruit": ("go_ahead_gated", "no connector; the owner's go-ahead comes before any build"),
-    "keka": ("go_ahead_gated", "no connector; the owner's go-ahead comes before any build"),
+    "jazzhr": ("pending_adapter", "adapter only in open #1014"),
+    "rippling": ("pending_adapter", "adapter only in open #1017"),
+    "oracle": ("pending_adapter", "adapter only in open #1019"),
+    "eightfold": ("pending_adapter", "adapter only in open #1019"),
     "freshteam": ("go_ahead_gated", "no connector; the owner's go-ahead comes before any build"),
-    "bamboohr": ("adapter_unvalidated", "scripts/adapters/bamboohr.ts exists but no lane PR validated it; owner decides"),
     "workable": ("validator_banned", "scripts/adapters/workable.ts exists but scripts/test-ingest-board-scale.ts bans workable"),
     "greenhouse": ("export_tagged_unsupported", "the earlier crawl saw greenhouse but tagged it unsupported; no board evidence, "
                                                 "so not moved into the greenhouse manifest"),
@@ -37,6 +38,21 @@ NO_CONNECTOR = ("no_connector", "no connector in scripts/adapters and none plann
 ROUTED_NOTE = ("The planner validator accepts recruitee/personio enabled:false only with #997 (open; main still bans recruitee). "
                "routing.resolve fills targets only for boards ats_detect calls supported, and it lists recruitee and personio "
                "as unsupported, so these entries stay unresolved until the owner changes that (outside this lane).")
+VENDOR_NOTES = {
+    "bamboohr": ("scripts/adapters/bamboohr.ts is on main; its fixes are in open #1016. The planner validator on main allows only "
+                 "greenhouse/ashby/lever, so no bamboohr planner entry validates until that changes (outside this lane). "
+                 "ats_detect lists bamboohr as unsupported, so routing.resolve leaves these entries unresolved."),
+    **{v: (f"Owner go-ahead 2026-12-01 20:36 (flags OFF). {f} is on main via #1012 (372bea9f). The planner validator on main "
+           "allows only greenhouse/ashby/lever, so no planner entry validates until that changes (outside this lane). "
+           f"ats_detect lists {v} as unsupported, so routing.resolve leaves these entries unresolved.{extra}")
+       for v, f, extra in (("keka", "scripts/adapters/keka.ts", ""),
+                           ("zoho_recruit", "scripts/adapters/zohorecruit.ts", ""),
+                           ("gem", "scripts/adapters/gem.ts", " Board-token extraction from gem URLs is in open #1013."))},
+}
+
+
+def vendor_note(vendor: str) -> str:
+    return VENDOR_NOTES.get(vendor, ROUTED_NOTE)
 
 
 def blocker(vendor: str) -> tuple[str, str]:
@@ -64,7 +80,7 @@ def build(rows: list[dict], routed: dict[tuple[str, str], str], input_sha: str |
     files = {v: {"contract_version": routing.CONTRACT_VERSION, "kind": "ats_routing_manifest", "vendor": v, "draft": True,
                  "note": "DRAFT, enabled:false. Not in the registry, scheduled or seed files; not executed. Built from rows "
                          "the export tagged unsupported; targets stay null until the owner's run resolves them.",
-                 "vendor_note": ROUTED_NOTE, "input_sha256": input_sha, "count": len(e), "entries": e}
+                 "vendor_note": vendor_note(v), "input_sha256": input_sha, "count": len(e), "entries": e}
              for v, e in manifests.items()}
     counts: dict[str, int] = {}
     for x in [*already, *excluded, *(e for m in manifests.values() for e in m)]:
@@ -73,7 +89,7 @@ def build(rows: list[dict], routed: dict[tuple[str, str], str], input_sha: str |
     for v, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
         if v in ROUTED_VENDORS:
             by_vendor[v] = {"count": n, "disposition": "manifest_routed", "manifest": len(manifests[v]),
-                            "already_routed": sum(1 for a in already if a["vendor"] == v), "blocker": None, "why": ROUTED_NOTE}
+                            "already_routed": sum(1 for a in already if a["vendor"] == v), "blocker": None, "why": vendor_note(v)}
         else:
             b, why = blocker(v)
             by_vendor[v] = {"count": n, "disposition": "excluded", "blocker": b, "why": why}
@@ -86,7 +102,7 @@ def build(rows: list[dict], routed: dict[tuple[str, str], str], input_sha: str |
 
 
 def validate(manifest: dict, source_rows: dict[int, dict] | None = None) -> list[str]:
-    """Same rules as routing.validate, for the two triage vendors; source vendor tag is `ats_found:<v>(unsupported)`."""
+    """Same rules as routing.validate, for the routed triage vendors; source vendor tag is `ats_found:<v>(unsupported)`."""
     v = manifest.get("vendor")
     if manifest.get("contract_version") != routing.CONTRACT_VERSION or manifest.get("kind") != "ats_routing_manifest" \
             or v not in ROUTED_VENDORS:
