@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ROW66_MATRIX, unionRetrieverResults, validateUnion, type RetrieverResult } from "../multiRetrieverUnion";
@@ -86,11 +86,14 @@ describe("absent kinds", () => {
 });
 
 describe("negative controls", () => {
-  it("no checklist module imports recommendations, a route, cache, scoring or network/client library", () => {
-    const dir = join(__dirname, "..");
-    for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
-      expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/from ["'][^"']*(jobs\/recommendations|app\/api|\/route|lib\/cache\/|matcher\/scoring|matcher\/scoreCache|redis|axios|node-fetch|undici|openai|@supabase)["']/);
-    }
+  // Scoped to this row's module: other checklist modules on main (e.g. scoreConsistency.ts) read the scorer by design.
+  const FORBIDDEN = /from ["'][^"']*(jobs\/recommendations|app\/api|\/route|lib\/cache\/|matcher\/scoring|matcher\/scoreCache|redis|axios|node-fetch|undici|openai|@supabase)["']/;
+  it("the row 66 module imports no recommendations, route, cache, scoring or network/client library", () => {
+    expect(readFileSync(join(__dirname, "..", "multiRetrieverUnion.ts"), "utf8")).not.toMatch(FORBIDDEN);
+  });
+  it("the import guard still catches a forbidden import (self-check)", () => {
+    expect('import { reconcileFeedWithDetail } from "@/lib/matcher/scoreCache";').toMatch(FORBIDDEN);
+    expect('import { getRedis } from "@/lib/cache/redis";').toMatch(FORBIDDEN);
   });
   it("every output is contract_only, fixture-derived and claims no recall, quality or activation", () => {
     const outs = [unionRetrieverResults(FIXTURES), unionRetrieverResults([]), ROW66_MATRIX];
