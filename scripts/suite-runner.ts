@@ -15,6 +15,13 @@ const {
   DEFAULT_TEST_PROJECT_ALLOWLIST: GUARD_DEFAULT_ALLOWLIST,
 } = require("./lib/test-guard.cjs");
 
+// Offline DB harness: `npx tsx scripts/db-harness.ts up` writes this file (loopback URL + local stack keys); loaded
+// first so it wins over .env.local. The guard still authorizes it only for a loopback target.
+const harnessEnvPath = path.resolve(process.cwd(), "tests/db-harness/.harness.env");
+if (fs.existsSync(harnessEnvPath)) {
+  dotenv.config({ path: harnessEnvPath, override: true });
+}
+
 // Load .env.local if present in normal local workflow
 const envLocalPath = path.resolve(process.cwd(), ".env.local");
 if (fs.existsSync(envLocalPath)) {
@@ -302,6 +309,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingest-board-scale.ts", command: "npx tsx scripts/test-ingest-board-scale.ts", classification: "offline" },
   { name: "scripts/test-landing-parity.ts", command: "npx tsx scripts/test-landing-parity.ts", classification: "offline" },
   { name: "tests/landing-ssampe-parity.ts", command: "npx tsx tests/landing-ssampe-parity.ts", classification: "offline" },
+  { name: "scripts/test-db-harness.ts", command: "npx tsx scripts/test-db-harness.ts", classification: "offline" },
   { name: "scripts/test-custom-domain-types.ts", command: "npx tsx scripts/test-custom-domain-types.ts", classification: "offline" },
   { name: "scripts/test-token-generation-guard.ts", command: "npx tsx scripts/test-token-generation-guard.ts", classification: "offline" },
   { name: "scripts/test-token-budget.ts", command: "npx tsx scripts/test-token-budget.ts", classification: "offline" },

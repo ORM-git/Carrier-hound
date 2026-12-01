@@ -1,0 +1,90 @@
+# Offline DB harness run for test:all (scripts/db-harness.ts). Scoped to this draft PR's branch only:
+# pull_request trigger, and the job runs only when the head branch is feat/offline-test-db-harness.
+# Ephemeral local Supabase stack on loopback, seeded from committed SYNTHETIC fixtures. No secrets, no remote DB.
+name: DB harness (draft PR, offline test database)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    if: github.head_ref == 'feat/offline-test-db-harness'
+    name: test:all against the offline DB harness
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    env:
+      # Same placeholders as ci.yml; suite-runner overrides them from tests/db-harness/.harness.env.
+      NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
+      SUPABASE_URL: 'https://placeholder.supabase.co'
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+      SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+      SUPABASE_SERVICE_ROLE_KEY: ''
+      SUPABASE_SERVICE_KEY: ''
+      GROQ_API_KEY: ''
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - run: npm ci
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+
+      - name: Harness offline self-test (guard, parser, seeds, AST network scan)
+        run: npx tsx scripts/test-db-harness.ts
+
+      - name: Harness up (setup 1)
+        run: |
+          mkdir -p tests/db-harness/out
+          npx tsx scripts/db-harness.ts up
+
+      - name: Dump setup 1
+        run: npx tsx scripts/db-harness.ts dump tests/db-harness/out/dump-1.sql | tee tests/db-harness/out/dump-1.sha
+
+      - name: Harness reset (setup 2)
+        run: npx tsx scripts/db-harness.ts reset
+
+      - name: Dump setup 2 and compare (determinism)
+        run: |
+          npx tsx scripts/db-harness.ts dump tests/db-harness/out/dump-2.sql | tee tests/db-harness/out/dump-2.sha
+          cmp tests/db-harness/out/dump-1.sql tests/db-harness/out/dump-2.sql
+          echo "identical: $(sha256sum tests/db-harness/out/dump-1.sql | cut -c1-64)" | tee tests/db-harness/out/determinism.txt
+
+      - name: Mutation - the real DB suites at a non-loopback URL are all blocked
+        run: |
+          npx tsx -e "
+            const { SUITES } = require('./scripts/suite-runner.ts');
+            const { executeSuiteList } = require('./scripts/lib/test-guard.cjs');
+            const db = SUITES.filter((s) => s.classification !== 'offline');
+            const url = 'https://harness-mutation.example';
+            const r = executeSuiteList(db, { quiet: true, env: { ...process.env, CM_DB_HARNESS: 'local', NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_URL: url } });
+            console.log('db suites', db.length, 'passed', r.passed, 'failed', r.failed, 'blocked', r.blocked);
+            process.exit(r.blocked === db.length && r.passed + r.failed + r.skipped === 0 ? 0 : 1);
+          " | tee tests/db-harness/out/mutation.txt
+
+      - name: test:all with the harness
+        run: |
+          set -o pipefail
+          npm run test:all 2>&1 | tee tests/db-harness/out/test-all.log
+
+      - name: Upload harness results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-harness-results
+          path: tests/db-harness/out/
+          if-no-files-found: warn
+
+      - name: Harness down
+        if: always()
+        run: npx tsx scripts/db-harness.ts down

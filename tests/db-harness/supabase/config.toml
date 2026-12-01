@@ -1,0 +1,35 @@
+# Offline DB harness: an ephemeral local Supabase stack for test:all's DB suites (scripts/db-harness.ts).
+# Loopback ports only. No remote project is linked, and nothing here may name one.
+project_id = "cm-db-harness"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+
+[db]
+port = 54322
+
+[db.seed]
+# The harness applies schema, migrations and committed synthetic seeds itself, in a fixed order.
+enabled = false
+
+[studio]
+enabled = false
+
+[inbucket]
+enabled = false
+
+[realtime]
+enabled = false
+
+[edge_runtime]
+enabled = false
+
+[analytics]
+enabled = false
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"

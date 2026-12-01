@@ -119,6 +119,17 @@ The live run re-checks robots, so most of the 436 robots-blocked domains will li
    - `npx tsx scripts/test-ingest-board-scale.ts` validates them.
    - Board verification (`verified_board_pipeline` or `board_verify`) and activation stay the owner's.
 
+## Left for the owner's live run (re-verified 2026-12-01, offline)
+
+Re-checked against the committed files on this branch. No URL was fetched.
+
+| item | state on disk | what resolves it |
+|---|---|---|
+| recruitee rows **6491** "Homepage", **6492** "Homepage (2)", **7396** "Job list" | `routing/unsupported/recruitee.json`: each `unresolved`, `target: null`, `enabled: false`; export names kept verbatim | the owner's live run captures each careers page or recruitee board; its stated organization name resolves the row (owner decision, 2026-12-01). No planner entry is handed over before that. |
+| **12,923** custom_or_unknown domains | `crawl_shards/shards.jsonl`: **259** shards, 12,923 unique domains, every shard `enabled: false`, sha256 `28f895f1…e3a5c` (unchanged) | the owner's discovery crawl, run per `crawl-shard-plan.md` and `custom-connector-live-run-plan.md` |
+
+Not in this list: row 2527 is resolved from its stated text (`dss⁺ Consulting`), and rows 5551/5552 ("Full Creative") are both kept per the owner's decision. See `unsupported-vendor-triage.md`.
+
 ## What the live run will measure (owner-run; plan in `custom-connector-live-run-plan.md`)
 
 - **Discovery hit rate** per tier, and the share of domains with no findable careers page.

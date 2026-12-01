@@ -23,6 +23,26 @@ const DENIED_PROJECT_REFS = Object.freeze(["szakevhxhwpeskidvtfs"]);
 // Must contain explicit non-production test project reference IDs to authorize execution.
 const DEFAULT_TEST_PROJECT_ALLOWLIST = Object.freeze([]);
 
+// Offline DB harness (scripts/db-harness.ts): an ephemeral local Supabase stack. It authorizes DB suites only when
+// CM_DB_HARNESS=local AND the target URL is loopback; the remote allowlist above stays empty.
+const HARNESS_ENV_FLAG = "CM_DB_HARNESS";
+const HARNESS_PROJECT_REF = "local-harness";
+const HARNESS_CHILD_VARS = Object.freeze([
+  "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+  "SUPABASE_ANON_KEY",
+  "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_SERVICE_KEY",
+]);
+
+function isLoopbackUrl(value) {
+  try {
+    const u = new URL(String(value));
+    return (u.protocol === "http:" || u.protocol === "https:") && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 const SUITE_CLASSIFICATIONS = Object.freeze({
   // Pure offline unit & regression suites
   "scripts/test-admin-secret-bypass.ts": "offline",
@@ -254,7 +274,15 @@ function checkTargetAuthorization(options) {
     }
   }
 
-  // 2. Missing or unknown target project configuration
+  // 2. Local DB harness: loopback only, never a remote host
+  if (opts.harness === true) {
+    if (isLoopbackUrl(target)) {
+      return { authorized: true, reason: "Local DB harness on loopback", projectRef: HARNESS_PROJECT_REF, isProductionDeny: false, isLocalHarness: true };
+    }
+    return { authorized: false, reason: "Local DB harness target must be a loopback URL", projectRef, isProductionDeny: false };
+  }
+
+  // 3. Missing or unknown target project configuration
   if (!target || !projectRef) {
     return {
       authorized: false,
@@ -264,7 +292,7 @@ function checkTargetAuthorization(options) {
     };
   }
 
-  // 3. Test project allowlist is empty
+  // 4. Test project allowlist is empty
   if (!allowlist || allowlist.length === 0) {
     return {
       authorized: false,
@@ -274,7 +302,7 @@ function checkTargetAuthorization(options) {
     };
   }
 
-  // 4. Target ref not present in allowlist
+  // 5. Target ref not present in allowlist
   if (!allowlist.includes(projectRef)) {
     return {
       authorized: false,
@@ -284,7 +312,7 @@ function checkTargetAuthorization(options) {
     };
   }
 
-  // 5. Authorized for test database
+  // 6. Authorized for test database
   return {
     authorized: true,
     reason: `Target ref '${projectRef}' authorized in test allowlist`,
@@ -351,6 +379,7 @@ function executeSuiteList(suitesToRun, options) {
     allowlist,
     customDenied,
     url: baseEnv.NEXT_PUBLIC_SUPABASE_URL || baseEnv.SUPABASE_URL || "",
+    harness: baseEnv[HARNESS_ENV_FLAG] === "local",
   });
 
   const { cleanEnv, strippedNames } = stripCredentials(baseEnv);
@@ -399,6 +428,12 @@ function executeSuiteList(suitesToRun, options) {
       NODE_OPTIONS: preloadArg,
       TEST_DB: "0",
     };
+    // Harness children get the loopback target and its local-only keys back; nothing else stripped returns.
+    if (needsDb && auth.isLocalHarness) {
+      const target = baseEnv.NEXT_PUBLIC_SUPABASE_URL || baseEnv.SUPABASE_URL;
+      Object.assign(childEnv, { NEXT_PUBLIC_SUPABASE_URL: target, SUPABASE_URL: target, TEST_DB: "1", [HARNESS_ENV_FLAG]: "local" });
+      for (const k of HARNESS_CHILD_VARS) if (baseEnv[k]) childEnv[k] = baseEnv[k];
+    }
 
     const res = spawnSync(suite.command, {
       cwd: process.cwd(),
@@ -484,6 +519,9 @@ function executeSuiteList(suitesToRun, options) {
 module.exports = {
   DENIED_PROJECT_REFS,
   DEFAULT_TEST_PROJECT_ALLOWLIST,
+  HARNESS_ENV_FLAG,
+  HARNESS_PROJECT_REF,
+  isLoopbackUrl,
   SUITE_CLASSIFICATIONS,
   CREDENTIAL_ENV_VARS,
   EXIT_CODES,
