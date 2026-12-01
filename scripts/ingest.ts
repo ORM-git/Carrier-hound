@@ -1326,4 +1326,4 @@ if (isMainScript) {
     console.error('Fatal Ingestion Pipeline Failure:', err);
     process.exit(1);
   });
-      }
+}
