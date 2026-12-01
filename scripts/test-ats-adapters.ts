@@ -42,6 +42,7 @@ import { GemAdapter } from './adapters/gem';
 import { KekaAdapter } from './adapters/keka';
 import { ZohoRecruitAdapter } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
+import { BambooHRAdapter } from './adapters/bamboohr';
 
 const isNegativeControl = process.argv.includes('--negative-control');
 
@@ -707,6 +708,43 @@ async function runTests() {
     assert(bad, 'jazzhr: non-feed response fails the run instead of returning an empty board');
   } finally {
     globalThis.fetch = prevFetch15;
+  }
+  // 13. BambooHR adapter validated against the REAL /careers/list row shape
+  //     (shape from public write-ups: meta.totalCount; rows carry id, jobOpeningName, departmentLabel,
+  //      employmentStatusLabel, location{city,state}, atsLocation{...}, isRemote, locationType; NO description, NO date, NO pay).
+  //     Fixture is a hand-built copy of that shape, replace with one captured live board before enabling.
+  // ---------------------------------------------------------------------------
+  console.log('\n13. Testing BambooHR adapter on the real list-row shape (offline)...');
+  // Rows 1-2: LIVE copy (californiaclosets.bamboohr.com, 2026-12-01; meta.totalCount there was 8, trimmed to 2 rows + total kept as 3 below). Row 3 is synthetic (part-time, remote, internship wording).
+  const BAMBOOHR_FIXTURE = {
+    meta: { totalCount: 3 },
+    result: [
+      {"id": "27", "jobOpeningName": "Cabinet Installer - Nashville", "departmentId": "18584", "departmentLabel": "Operations", "employmentStatusLabel": "Full-Time", "employmentType": null, "location": {"city": "Nashville", "state": "Tennessee"}, "atsLocation": {"country": null, "state": null, "province": null, "city": null}, "isRemote": null, "locationType": "0"},
+      {"id": "32", "jobOpeningName": "Sales & Design Consultant - Huntsville", "departmentId": "18578", "departmentLabel": "Sales", "employmentStatusLabel": "Full-Time", "employmentType": null, "location": {"city": null, "state": null}, "atsLocation": {"country": "United States", "state": "Alabama", "province": null, "city": "Huntsville"}, "isRemote": null, "locationType": "1"},
+      { id: '38', jobOpeningName: 'Intern, Marketing', departmentLabel: 'Marketing', employmentStatusLabel: 'Part-Time', employmentType: null,
+        location: { city: 'Pune', state: 'MH' }, atsLocation: null, isRemote: true, locationType: '0' },
+    ],
+  };
+  const prevFetch13 = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u === 'https://acme.bamboohr.com/careers/list') return new Response(JSON.stringify(BAMBOOHR_FIXTURE), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const report = { pages: [] as any[], reportedTotal: null as number | null };
+    const bj = await new BambooHRAdapter().fetchJobs({ id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: false }, { report });
+    assert(bj.length === 3, 'bamboohr: 3 rows mapped', bj.length);
+    assert(bj[0].location === 'Nashville, Tennessee', 'bamboohr: display location used when atsLocation is empty', bj[0].location);
+    assert(bj[1].location === 'Huntsville, Alabama, United States', 'bamboohr: atsLocation used when location is empty', bj[1].location);
+    assert(bj[2].remote === true && bj[0].remote === false, 'bamboohr: remote from isRemote (null is not remote)');
+    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'part-time', 'bamboohr: job_type from employmentStatusLabel', [bj[0].job_type, bj[2].job_type]);
+    assert(bj[0].apply_url === 'https://acme.bamboohr.com/careers/27' && bj[0].source_job_id === 'acme-27', 'bamboohr: apply_url and id built from slug + id');
+    assert(!bj[0].description && !bj[0].posted_at, 'bamboohr: list feed has no description/date, none invented', [bj[0].description, bj[0].posted_at]);
+    assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);
+  } finally {
+    globalThis.fetch = prevFetch13;
   }
 
   // Restore fetch before running subprocess
