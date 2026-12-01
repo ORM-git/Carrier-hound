@@ -41,6 +41,7 @@ import { SourceConfig } from './types';
 import { GemAdapter } from './adapters/gem';
 import { KekaAdapter } from './adapters/keka';
 import { ZohoRecruitAdapter } from './adapters/zohorecruit';
+import { JazzHRAdapter } from './adapters/jazzhr';
 
 const isNegativeControl = process.argv.includes('--negative-control');
 
@@ -603,6 +604,58 @@ async function runTests() {
     assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
   } finally {
     globalThis.fetch = prevFetch;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 15. JazzHR draft adapter (flag OFF). Job 1 is a trimmed copy of a LIVE feed (app.jazz.co/feeds/export/jobs/pura, 2026-12-01);
+  //     the Closed job is SYNTHETIC.
+  // ---------------------------------------------------------------------------
+  console.log('\n15. Testing JazzHR adapter (offline)...');
+  const JAZZ_FIXTURE = `<?xml version="1.0" encoding="utf-8"?>
+<jobs>
+	<publisher>JazzHR</publisher>
+	<company><![CDATA[Pura]]></company>
+	<job>
+			<id><![CDATA[job_20261124213833_2JZCQECQL5RE0CTQ]]></id>
+			<internalcode><![CDATA[]]></internalcode>
+			<status><![CDATA[Open]]></status>
+			<title><![CDATA[Business Systems Administrator]]></title>
+			<department><![CDATA[]]></department>
+			<url><![CDATA[https://pura.applytojob.com/apply/EiMZBgaEMt/Business-Systems-Administrator]]></url>
+			<city><![CDATA[Pleasant Grove]]></city>
+			<state><![CDATA[UT]]></state>
+			<country><![CDATA[United States]]></country>
+			<postalcode><![CDATA[]]></postalcode>
+			<description><![CDATA[<p>Business Systems Administrator</p><p>User Tracking &amp; Engagement &#183; Full Time</p>]]></description>
+			<type><![CDATA[Full Time]]></type>
+			<experience><![CDATA[Experienced]]></experience>
+			</job>
+	<job><id><![CDATA[job_syn_closed]]></id><status><![CDATA[Closed]]></status><title><![CDATA[Closed role]]></title><url><![CDATA[https://pura.applytojob.com/apply/x/Closed]]></url></job>
+</jobs>`;
+  const prevFetch15 = globalThis.fetch;
+  let jazzMode: 'ok' | 'html' = 'ok';
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nDisallow: /cb\n', { status: 200 });
+    if (u === 'https://app.jazz.co/feeds/export/jobs/pura') return new Response(jazzMode === 'ok' ? JAZZ_FIXTURE : '<html>login</html>', { status: 200, headers: { 'Content-Type': 'text/xml' } });
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const rep15 = { pages: [] as any[], reportedTotal: null as number | null };
+    const jz = await new JazzHRAdapter().fetchJobs({ id: 'pura', name: 'Pura (JazzHR)', type: 'jazzhr' as any, target: 'pura', enabled: false }, { report: rep15 });
+    assert(jz.length === 1, 'jazzhr: closed job skipped, open job kept', jz.length);
+    assert(jz[0].source_job_id === 'pura-job_20261124213833_2JZCQECQL5RE0CTQ' && jz[0].company === 'Pura', 'jazzhr: id and company mapped');
+    assert(jz[0].location === 'Pleasant Grove, UT, United States' && jz[0].country_code === 'US', 'jazzhr: location from city/state/country', [jz[0].location, jz[0].country_code]);
+    assert(jz[0].apply_url === 'https://pura.applytojob.com/apply/EiMZBgaEMt/Business-Systems-Administrator', 'jazzhr: apply_url from feed');
+    assert(jz[0].job_type === 'full-time', 'jazzhr: job_type from <type>', jz[0].job_type);
+    assert(jz[0].posted_at === null && jz[0].salary_min === null && jz[0].salary_text === null, 'jazzhr: no date or pay invented');
+    assert(typeof jz[0].description === 'string' && (jz[0].description as string).includes('User Tracking & Engagement'), 'jazzhr: HTML entities decoded in description', jz[0].description);
+    assert(rep15.pages.length === 1 && rep15.reportedTotal === null, 'jazzhr: report has one page and no invented total', rep15);
+    jazzMode = 'html';
+    let bad = false; try { await new JazzHRAdapter().fetchJobs({ id: 'pura', name: 'Pura', type: 'jazzhr' as any, target: 'pura', enabled: false }); } catch { bad = true; }
+    assert(bad, 'jazzhr: non-feed response fails the run instead of returning an empty board');
+  } finally {
+    globalThis.fetch = prevFetch15;
   }
 
   // Restore fetch before running subprocess

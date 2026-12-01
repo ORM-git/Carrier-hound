@@ -13,6 +13,7 @@ export type SourceType =
   | 'gem'
   | 'keka'
   | 'zoho_recruit'
+  | 'jazzhr'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'
