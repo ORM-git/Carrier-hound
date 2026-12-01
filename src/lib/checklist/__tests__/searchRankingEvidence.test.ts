@@ -44,7 +44,13 @@ describe("row 63 migration shape on the local test schema", () => {
     expect(COLUMN_DDL).toContain("coalesce(description, '')), 'C'");
     expect(INDEX_DDL).toMatch(/USING GIN \(search_vector\)/);
   });
-  it("the local schema has the generated tsvector column and GIN index", async () => {
+  it("doc and matrix say the prod shape (plain column + trigger) differs and is unverified", () => {
+    expect(doc).toMatch(/prod shape is different and NOT verified/);
+    expect(doc).toContain("trg_jobs_search_vector_update");
+    expect(doc).toMatch(/plain `tsvector` column, not generated/);
+    expect(SEARCH_RANKING_MATRIX[0].ownerGates.join(" ")).toMatch(/prod shape differs and is unverified[\s\S]*trg_jobs_search_vector_update/);
+  });
+  it("the local schema has the generated tsvector column and GIN index (old 20261001 shape)", async () => {
     const col = (await db.query<{ type: string; attgenerated: string }>(
       "SELECT format_type(atttypid, atttypmod) AS type, attgenerated FROM pg_attribute WHERE attrelid = 'public.jobs'::regclass AND attname = 'search_vector'")).rows;
     expect(col).toEqual([{ type: DECLARED_SHAPE.type, attgenerated: "s" }]);

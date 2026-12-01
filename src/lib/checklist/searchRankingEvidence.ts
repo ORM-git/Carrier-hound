@@ -11,7 +11,12 @@ export const CONTRACT_VERSION = "search-ranking-evidence-v1";
 export const LABEL = "ordering_difference_only" as const;
 export const NO_QUALITY_REASON = "ordering differences are not relevance judgments; better or worse needs judged data (rows 61/62, #974)";
 
-/** Shape declared by supabase/migrations/20261001_filter_upgrades.sql (the only search_vector DDL in the repo). */
+/**
+ * Shape declared by supabase/migrations/20261001_filter_upgrades.sql (the only search_vector DDL in the repo): a
+ * GENERATED column. This is NOT the prod shape. Prod (owner-reported) has a plain tsvector column filled by trigger
+ * trg_jobs_search_vector_update (20261201a) with GIN jobs_search_vector_idx (20261201c); that DDL is not in the repo,
+ * so the prod shape and the trigger's tsvector expression are unverified here.
+ */
 export const DECLARED_SHAPE = {
   migration: "supabase/migrations/20261001_filter_upgrades.sql",
   column: "search_vector",
@@ -84,8 +89,9 @@ export const SEARCH_RANKING_MATRIX = [
   {
     row: "63",
     closeout: "Partial",
-    provenLocally: ["local schema built from the 20261001 DDL matches the declared column and GIN index", "the staged EXPLAIN text parses and can use the index on the local test database"],
-    ownerGates: ["owner-run read-only EXPLAIN on prod (docs/proposed/search_ranking_schema.md)", "20261201a-c trigger DDL is not in the repo, so its shape is unchecked here"],
+    provenLocally: ["local schema built from the old 20261001 GENERATED-column DDL matches that declaration and its GIN index", "the staged EXPLAIN text parses and can use the index on the local test database"],
+    ownerGates: ["owner-run read-only EXPLAIN on prod (docs/proposed/search_ranking_schema.md)",
+      "prod shape differs and is unverified: plain tsvector + trigger trg_jobs_search_vector_update (20261201a) + GIN (20261201c); that DDL is not in the repo"],
     claim: "local_only",
   },
   {
