@@ -122,8 +122,61 @@ EXPECTED = {
                                 ("common_path", "https://careers.initech.example/company/careers"),
                                 ("common_path", "https://careers.initech.example/work-with-us"),
                                 ("common_path", "https://careers.initech.example/en/careers"),
-                                ("subdomain", "https://jobs.careers.initech.example/")],
+                                ("subdomain", "https://jobs.initech.example/")],
 }
+
+
+def test_subdomain_fix_duplicate_guess_cases():
+    g = discovery.subdomain_guesses
+    assert g("acme.example") == (["careers.acme.example", "jobs.acme.example"], None)
+    assert g("www.acme.example") == (["careers.acme.example", "jobs.acme.example"], None)
+    assert g("acme.co.in") == (["careers.acme.co.in", "jobs.acme.co.in"], None)          # ccTLD second level is the root
+    assert g("careers.acme.example") == (["jobs.acme.example"], "own_careers_host")       # never jobs.careers.acme...
+    assert g("jobs.acme.com.br") == (["careers.acme.com.br"], "own_careers_host")
+    assert g("app.acme.example") == ([], "host_not_registrable_root")                     # never careers.app.acme...
+    assert g("acme.hrplatform.example") == ([], "host_not_registrable_root")              # never the platform's careers.
+
+
+def test_subdomain_fix_cross_domain_duplicates_are_dropped_and_reranked():
+    rows = [company(2, "zeta.example", "https://zeta.example/"),
+            company(3, "careers.zeta.example", "https://careers.zeta.example/"),  # a second sheet row on zeta's careers host
+            company(4, "app.zeta.example", "https://app.zeta.example/")]
+    out = discovery.generate(rows)
+    by = {d["domain"]: [c["url"] for c in d["candidates"]] for d in out["domains"]}
+    assert [d["domain"] for d in out["domains"]] == ["careers.zeta.example", "zeta.example", "app.zeta.example"]
+    assert "https://careers.zeta.example/" in by["careers.zeta.example"]
+    assert "https://careers.zeta.example/" not in by["zeta.example"]                       # held by the tier-0 row
+    assert "https://jobs.zeta.example/" in by["careers.zeta.example"] and "https://jobs.zeta.example/" not in by["zeta.example"]
+    assert not any("careers.app." in u or u.startswith("https://jobs.app.") for u in by["app.zeta.example"])
+    assert out["summary"]["crossDomainDuplicatesDropped"] == 2
+    assert out["summary"]["domainsWithSubdomainGuessesSuppressed"] == {"own_careers_host": 1, "host_not_registrable_root": 1}
+    for d in out["domains"]:
+        assert [c["rank"] for c in d["candidates"]] == list(range(len(d["candidates"])))
+        assert all(discovery.check_candidate(d, c) is None for c in d["candidates"])
+    all_urls = [c["url"] for d in out["domains"] for c in d["candidates"]]
+    assert len(all_urls) == len(set(all_urls))
+
+
+@pytest.mark.parametrize("domain,url", [("app.acme.example", "https://careers.app.acme.example/"),
+                                        ("careers.acme.example", "https://jobs.careers.acme.example/"),
+                                        ("acme.hrplatform.example", "https://careers.hrplatform.example/")])
+def test_guard_rejects_the_old_defective_subdomain_guesses(domain, url):
+    assert discovery.check_candidate({"domain": domain}, {"tier": "subdomain", "url": url})
+
+
+def test_before_after_artifact_is_consistent():
+    ba = json.loads((HERE / "discovery_before_after.json").read_text(encoding="utf-8"))
+    assert ba["before"]["candidates"] - sum(ba["removed"].values()) + sum(ba["added"].values()) == ba["after"]["candidates"]
+    for side in ("before", "after"):
+        assert sum(ba[side]["byTier"].values()) == ba[side]["candidates"]
+    assert ba["after"]["duplicateUrlsAcrossDomains"] == 0 and ba["guardFailuresAfter"] == 0
+    summary = json.loads((HERE / "discovery_summary_sheet.json").read_text(encoding="utf-8"))
+    assert summary["candidates"] == ba["after"]["candidates"] and summary["domainsWithCandidates"] == ba["domains"]
+    assert summary["inputSha256"] == ba["inputSha256"]
+
+
+def test_guard_rejects_a_new_candidate_class():
+    assert discovery.check_candidate({"domain": "acme.example"}, {"tier": "guessed_ats", "url": "https://jobs.lever.co/acme"})
 
 
 def test_known_shape_domains_get_the_expected_ranked_candidates():
@@ -237,10 +290,13 @@ def test_negative_control_runs_with_sockets_disabled(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     assert harness.build_report()["liveFetch"] is False
     assert discovery.generate(PIPELINE)["summary"]["liveFetch"] is False
+    from scripts.scraper.custom_connector_scale import routing
+    assert routing.build([{"company_name": "A", "url": "https://a.example", "row_number": "2", "ats_classification": "ats_found:ashby"}],
+                         routing.load_routed())["summary"]["live_fetch"] is False
 
 
 def test_negative_control_no_network_in_new_modules():
-    for f in ("corpus.py", "harness.py", "discovery.py"):
+    for f in ("corpus.py", "harness.py", "discovery.py", "routing.py", "test_routing.py"):
         assert network_uses((HERE / f).read_text(encoding="utf-8")) == [], f
     # the tests import socket only to disable it (test_negative_control_runs_with_sockets_disabled)
     assert network_uses((HERE / "test_scale.py").read_text(encoding="utf-8")) == ["import socket"]

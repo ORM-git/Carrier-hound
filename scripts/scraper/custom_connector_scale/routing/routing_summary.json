@@ -1,0 +1,352 @@
+{
+  "contract_version": "ats-routing-manifest-v1",
+  "input_sha256": "6bcad63af9c78909dd023a21b10856328281554216861b50df16d677a332f615",
+  "live_fetch": false,
+  "supported_rows": 642,
+  "manifest_counts": {
+    "ashby": 365,
+    "greenhouse": 126,
+    "lever": 100,
+    "smartrecruiters": 8
+  },
+  "excluded": {
+    "already_routed": 43
+  },
+  "already_routed": [
+    {
+      "source_row": 577,
+      "company_name": "Algolia",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-algolia"
+    },
+    {
+      "source_row": 647,
+      "company_name": "Almabase",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-almabase"
+    },
+    {
+      "source_row": 796,
+      "company_name": "Amplitude",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-amplitude"
+    },
+    {
+      "source_row": 908,
+      "company_name": "Anyscale",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-anyscale"
+    },
+    {
+      "source_row": 1131,
+      "company_name": "ArmorCode",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#greenhouse-armorcode"
+    },
+    {
+      "source_row": 1650,
+      "company_name": "Baseten",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-baseten"
+    },
+    {
+      "source_row": 2191,
+      "company_name": "Brave",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#greenhouse-brave"
+    },
+    {
+      "source_row": 2535,
+      "company_name": "CareMessage",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-caremessage"
+    },
+    {
+      "source_row": 2963,
+      "company_name": "Clipboard",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-clipboard"
+    },
+    {
+      "source_row": 2973,
+      "company_name": "Close",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-close"
+    },
+    {
+      "source_row": 3120,
+      "company_name": "Cognition",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-cognition"
+    },
+    {
+      "source_row": 3129,
+      "company_name": "Cohere",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-cohere"
+    },
+    {
+      "source_row": 3609,
+      "company_name": "Customer.io",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#greenhouse-customerio"
+    },
+    {
+      "source_row": 3841,
+      "company_name": "Deepgram",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-deepgram"
+    },
+    {
+      "source_row": 3848,
+      "company_name": "Deepnote",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-deepnote"
+    },
+    {
+      "source_row": 3926,
+      "company_name": "Depot",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-depot"
+    },
+    {
+      "source_row": 4603,
+      "company_name": "Endor Labs",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#greenhouse-endorlabs"
+    },
+    {
+      "source_row": 5100,
+      "company_name": "Figma",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-figma"
+    },
+    {
+      "source_row": 5275,
+      "company_name": "Flexport",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-flexport"
+    },
+    {
+      "source_row": 5794,
+      "company_name": "Ginkgo Bioworks",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-ginkgobioworks"
+    },
+    {
+      "source_row": 6423,
+      "company_name": "Hinge Health",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-hinge-health"
+    },
+    {
+      "source_row": 7894,
+      "company_name": "LangChain",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-langchain"
+    },
+    {
+      "source_row": 7931,
+      "company_name": "LaunchDarkly",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-launchdarkly"
+    },
+    {
+      "source_row": 8173,
+      "company_name": "Litmus",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-litmus"
+    },
+    {
+      "source_row": 8621,
+      "company_name": "Mattermost",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-mattermost"
+    },
+    {
+      "source_row": 9089,
+      "company_name": "Modern Treasury",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-moderntreasury"
+    },
+    {
+      "source_row": 9305,
+      "company_name": "Mux",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-mux"
+    },
+    {
+      "source_row": 9526,
+      "company_name": "Netlify",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#greenhouse-netlify"
+    },
+    {
+      "source_row": 9791,
+      "company_name": "Notion",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-notion"
+    },
+    {
+      "source_row": 10200,
+      "company_name": "OpenRouter",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-openrouter"
+    },
+    {
+      "source_row": 10423,
+      "company_name": "Oyster HR",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-oyster"
+    },
+    {
+      "source_row": 10669,
+      "company_name": "Paytm",
+      "vendor": "lever",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#lever-paytm"
+    },
+    {
+      "source_row": 10744,
+      "company_name": "Percona",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-percona"
+    },
+    {
+      "source_row": 12113,
+      "company_name": "Roboflow",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-roboflow"
+    },
+    {
+      "source_row": 13145,
+      "company_name": "Socure",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-socure"
+    },
+    {
+      "source_row": 13223,
+      "company_name": "Sonatype",
+      "vendor": "lever",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#lever-sonatype"
+    },
+    {
+      "source_row": 13729,
+      "company_name": "Supabase",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-supabase"
+    },
+    {
+      "source_row": 13804,
+      "company_name": "Svix",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-svix"
+    },
+    {
+      "source_row": 14071,
+      "company_name": "Tavus",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#ashby-tavus"
+    },
+    {
+      "source_row": 14224,
+      "company_name": "Tenstorrent",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#greenhouse-tenstorrent"
+    },
+    {
+      "source_row": 14455,
+      "company_name": "Tide",
+      "vendor": "greenhouse",
+      "reason": "already_routed",
+      "matched": "scripts/config/companies-scheduled.json#greenhouse-tide"
+    },
+    {
+      "source_row": 15621,
+      "company_name": "Warp",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-warp"
+    },
+    {
+      "source_row": 16110,
+      "company_name": "Zapier",
+      "vendor": "ashby",
+      "reason": "already_routed",
+      "matched": "data/ats-company-registry.json#ashby-zapier"
+    }
+  ],
+  "out_of_scope": {
+    "workday": {
+      "count": 132,
+      "reason": "backend lane owns Workday"
+    },
+    "unsupported": {
+      "count": 307,
+      "by_vendor": {
+        "bamboohr": 34,
+        "breezy": 11,
+        "careers_page": 3,
+        "eightfold": 5,
+        "freshteam": 3,
+        "gem": 23,
+        "greenhouse": 7,
+        "homerun": 2,
+        "icims": 6,
+        "jazzhr": 13,
+        "jobvite": 1,
+        "keka": 70,
+        "oracle": 13,
+        "personio": 7,
+        "pinpoint": 3,
+        "recruitee": 6,
+        "rippling": 23,
+        "successfactors": 8,
+        "taleo": 2,
+        "teamtailor": 8,
+        "workable": 23,
+        "zoho_recruit": 36
+      },
+      "reason": "no connector, or connector awaiting real samples / owner go-ahead"
+    }
+  }
+}

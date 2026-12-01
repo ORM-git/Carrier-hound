@@ -26,6 +26,10 @@ All of the following is proven on SYNTHETIC fixtures only.
    - So does patching the connector's own row builder in memory.
 4. **Discovery candidates** (`discovery.py`): ranked guesses per domain.
    - Order: the sheet's own careers URL, then robots/sitemap, then 7 common paths, then the `careers.`/`jobs.` subdomains.
+   - Subdomains are guessed only on the registrable root.
+     - A site already on `careers.x` gets only `jobs.x`.
+     - A site on any other subdomain, including HR-platform tenants, gets no subdomain guesses.
+     - A URL another domain already holds is dropped, and ranks are renumbered.
    - Malformed, IP, third-party and duplicate domains are skipped with named reasons.
    - An independent guard rejects any candidate outside those fixed shapes.
 
@@ -43,9 +47,21 @@ All of the following is proven on SYNTHETIC fixtures only.
 | skipped: `ats_found_previously` | 1,081 |
 | skipped: `third_party_host` (LinkedIn, Wellfound, Crunchbase, Notion, Google Docs, Play Store…) | 12 |
 | skipped: no_domain / invalid_host / ip_address / duplicate_domain | 0 / 0 / 0 / 0 |
-| candidates generated | **156,300** (all pass the guard) |
-| by tier: sheet_url / sitemap / common_path / subdomain | 4,381 / 38,769 / 87,434 / 25,716 |
+| candidates after the subdomain fix and dedupe | **156,149** (was 156,300; all pass the stricter guard; no URL appears under two domains) |
+| by tier: sheet_url / sitemap / common_path / subdomain | 4,381 / 38,769 / 87,434 / 25,565 |
 | domains whose sheet URL already reads as careers (tier 0) | 4,381 |
+
+**Subdomain fix, before → after** (`scripts/scraper/custom_connector_scale/discovery_before_after.json`). Only the subdomain tier changed:
+
+| change | candidates |
+|---|---|
+| removed: nested guess under the site's own `careers.`/`jobs.` host (e.g. `jobs.careers.x.com`) | −129 |
+| removed: guess under a non-root subdomain (e.g. `careers.app.x.ai`, or `careers.<platform>` for platform tenants) | −149 |
+| removed: URL already held by an earlier domain | −1 |
+| added: sibling guess for a `careers.`/`jobs.` host (`careers.x.com` → `jobs.x.com`) | +128 |
+
+- Subdomain guesses are suppressed for 129 domains already on their own careers host and for 75 domains on a non-root subdomain.
+- The stricter guard rejects 278 of the old candidates.
 
 **Kept domains, by the export's prior classification:**
 
@@ -60,12 +76,46 @@ All of the following is proven on SYNTHETIC fixtures only.
 
 The live run re-checks robots, so most of the 436 robots-blocked domains will likely end as `blocked_by_robots`.
 
-**The export's own crawl found an ATS for 1,081 of these "custom" rows:**
-- 642 on supported providers (ashby 393, greenhouse 139, lever 102, smartrecruiters 8);
-- 132 on workday, which the planner bans;
-- 307 tagged unsupported (keka 70, zoho_recruit 36, bamboohr 34, …).
+## The 1,081 rows the export's crawl found on an ATS
 
-Routing those rows to the ATS lanes is the owner's or the backend lane's call. This lane only excludes them.
+**642 supported** (ashby 393, greenhouse 139, lever 102, smartrecruiters 8) are routed into DRAFT manifests. Schema: `ats-routing-manifest-schema.md`; files: `scripts/scraper/custom_connector_scale/routing/`.
+
+| manifest | entries | state |
+|---|---|---|
+| ashby | 365 | unresolved, `enabled:false` |
+| greenhouse | 126 | unresolved, `enabled:false` |
+| lever | 100 | unresolved, `enabled:false` |
+| smartrecruiters | 8 | unresolved, `enabled:false`; the TS planner bans smartrecruiters, so the owner picks the pipeline |
+| excluded `already_routed` | 43 | same company (normalized name) and vendor already in the registry, scheduled or seed config. Each names the matched id; a name match, so review it. |
+| **total** | **642** | |
+
+**No entry has a board token yet.** The export states the vendor and the company's own URL, never the board. The repo's ATS datasets (`ats-candidates*.json`) match none of the 599 by name and vendor. A token guessed from a company name would be fabricated, so every target stays `null` until the owner's run resolves it.
+
+**Out of scope, counted only:**
+- Workday: **132** (the backend lane owns Workday).
+- Unsupported: **307** (keka 70, zoho_recruit 36, bamboohr 34, gem 23, rippling 23, workable 23, jazzhr 13, oracle 13, breezy 11, successfactors 8, teamtailor 8, greenhouse-tagged-unsupported 7, personio 7, icims 6, recruitee 6, eightfold 5, careers_page 3, freshteam 3, pinpoint 3, homerun 2, taleo 2, jobvite 1).
+
+### What the owner runs to execute a manifest (when he chooses; nothing here does it)
+
+1. **Fetch (live, owner-run).** For each entry, fetch `stated_url` once with the project's polite fetcher: robots first, 5 s per host.
+   - Save one record per row as `pages.json`: `[{source_row, final_url, http_status, redirect_chain, html}]`.
+   - 599 pages is about 1,200 requests and about 4 min at 20 hosts in parallel _(agent estimate)_.
+2. **Discover (offline):**
+   ```
+   python -m scripts.scraper.ats_discovery discover --pages pages.json --out discovery.json
+   ```
+3. **Resolve (offline).** Run once per vendor file; the output must be outside `data/`, `scripts/config/` and `.github/`:
+   ```
+   python -m scripts.scraper.custom_connector_scale.routing resolve --manifest scripts/scraper/custom_connector_scale/routing/ashby.json --discovery discovery.json --out resolved_ashby.json
+   ```
+4. **Validate (offline):**
+   ```
+   python -m scripts.scraper.custom_connector_scale.routing validate --manifest resolved_ashby.json --sheet-csv <export>
+   ```
+5. **Review.** Look at `resolved_unverified` entries, especially `linked_only: true`, and at every `vendor_mismatch`.
+6. **Hand over (backend lane).** The backend lane moves the reviewed `planner_entry` objects, all still `enabled:false`, into its own files in its own PR.
+   - `npx tsx scripts/test-ingest-board-scale.ts` validates them.
+   - Board verification (`verified_board_pipeline` or `board_verify`) and activation stay the owner's.
 
 ## What the live run will measure (owner-run; plan in `custom-connector-live-run-plan.md`)
 

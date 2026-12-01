@@ -56,8 +56,9 @@ Shards run in parallel across hosts. Requests to one registrable domain always r
 | time per domain | ~27 s _(est.)_ | 5 requests: 4 intervals × 5 s, plus ~1.5 s per response |
 | hosts in parallel | 20 _(est.)_ | the same figure as #991 `SCALE.md` |
 | full discovery pass | ~4.8 h _(est.)_ | 12,923 domains with candidates (counted) × 27 s ÷ 20 |
-| worst-case pass | ~13 h _(est.)_ | every domain exhausts all 14 requests (~72 s each) |
-| total requests | ~65,000 _(est.)_ | 12,923 × 5; the worst case is 156,300 candidates + 12,923 robots = ~169,000 (counted bound) |
+| worst-case pass | ~14 h _(est.)_ | every domain exhausts all its candidates, at most 13 requests (~80 s: 12 × 5 s + 13 × ~1.5 s) |
+| total requests | ~65,000 _(est.)_ | 12,923 × 5; the counted upper bound is 156,149, because `/robots.txt` is itself a candidate |
+| ATS routing fetch (separate) | ~1,200 requests, ~4 min _(est.)_ | 599 manifest URLs × (robots + page); see the lane doc |
 | pilot wall time | ~5 min _(est.)_ | 100 × 27 s ÷ 20 |
 
 ## Phase 2: extraction (only for sites with a reviewed profile)
