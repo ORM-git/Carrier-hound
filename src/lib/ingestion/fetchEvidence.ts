@@ -1,0 +1,96 @@
+/**
+ * Row 78: per-fetch evidence for one board, shared shape for the TS and Python pipelines.
+ * OFFLINE CONTRACT, unwired: nothing imports this outside its test. It decides one question only:
+ * was this fetch provably the COMPLETE board? A later row (80 guarded expiry, 81 adaptive cadence)
+ * may expire jobs only on complete evidence. Anything unknown is "incomplete"; a zero-job response,
+ * a failed page, a cap, a page gap or a total mismatch never counts as proof that jobs are gone.
+ */
+export const FETCH_EVIDENCE_VERSION = "fetch-evidence-v1";
+
+export type PageStatus = "ok" | "error" | "rate_limited" | "timeout";
+export interface PageAttempt { index: number; status: PageStatus; httpStatus: number | null; jobsReturned: number }
+
+export type IncompleteReason =
+  | "no_pages" | "page_error" | "page_rate_limited" | "page_timeout" | "page_gap" | "capped"
+  | "total_mismatch" | "total_unknown" | "empty_without_reported_total";
+export type Completeness =
+  | { complete: true; reason: "all_pages_ok_total_matches" | "single_response_source" }
+  | { complete: false; reason: IncompleteReason };
+
+export interface CompletenessInput {
+  pages: readonly PageAttempt[];
+  /** Total the source itself reported (count field / last page marker). null when the source gives none. */
+  reportedTotal: number | null;
+  /** Jobs that survived mapping into our schema. Fewer than returned means mapping dropped some. */
+  mappedJobs: number;
+  /** A run/page cap stopped the fetch early. */
+  capped?: boolean;
+  /** The source is declared to return the whole board in one response (no pagination, no total). */
+  singleResponseSource?: boolean;
+}
+
+export function evaluateBoardCompleteness(input: CompletenessInput): Completeness {
+  const pages = [...input.pages].sort((a, b) => a.index - b.index);
+  if (pages.length === 0) return { complete: false, reason: "no_pages" };
+  for (const p of pages) {
+    if (p.status !== "ok") return { complete: false, reason: `page_${p.status}` as IncompleteReason };
+  }
+  if (pages.some((p, i) => p.index !== i)) return { complete: false, reason: "page_gap" };
+  if (input.capped) return { complete: false, reason: "capped" };
+  const returned = pages.reduce((n, p) => n + p.jobsReturned, 0);
+  if (input.reportedTotal === null) {
+    if (returned === 0) return { complete: false, reason: "empty_without_reported_total" };
+    if (input.singleResponseSource && pages.length === 1 && input.mappedJobs === returned) return { complete: true, reason: "single_response_source" };
+    return { complete: false, reason: "total_unknown" };
+  }
+  if (returned !== input.reportedTotal || input.mappedJobs !== input.reportedTotal) return { complete: false, reason: "total_mismatch" };
+  return { complete: true, reason: "all_pages_ok_total_matches" };
+}
+
+export interface FetchEvidenceInput extends CompletenessInput {
+  source: string;
+  board: string;
+  pipeline: "ts" | "python";
+  schemaMappingVersion: string;
+  startedAt: string;
+  finishedAt: string;
+}
+export interface FetchEvidence {
+  version: typeof FETCH_EVIDENCE_VERSION;
+  source: string;
+  board: string;
+  pipeline: "ts" | "python";
+  schemaMappingVersion: string;
+  startedAt: string;
+  finishedAt: string;
+  pages: PageAttempt[];
+  reportedTotal: number | null;
+  mappedJobs: number;
+  completeness: Completeness;
+}
+
+function iso(label: string, v: string): number {
+  const t = Date.parse(v);
+  if (!v || Number.isNaN(t)) throw new Error(`${label} must be an ISO timestamp`);
+  return t;
+}
+
+export function buildFetchEvidence(input: FetchEvidenceInput): FetchEvidence {
+  if (!input.schemaMappingVersion.trim()) throw new Error("schemaMappingVersion is required");
+  const s = iso("startedAt", input.startedAt);
+  const f = iso("finishedAt", input.finishedAt);
+  if (f < s) throw new Error("finishedAt is before startedAt");
+  return {
+    version: FETCH_EVIDENCE_VERSION,
+    source: input.source,
+    board: input.board,
+    pipeline: input.pipeline,
+    schemaMappingVersion: input.schemaMappingVersion,
+    startedAt: input.startedAt,
+    finishedAt: input.finishedAt,
+    pages: [...input.pages].sort((a, b) => a.index - b.index),
+    reportedTotal: input.reportedTotal,
+    mappedJobs: input.mappedJobs,
+    completeness: evaluateBoardCompleteness(input),
+  };
+}
