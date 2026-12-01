@@ -479,6 +479,7 @@ function JobsPageInner() {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
   const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
@@ -1090,6 +1091,7 @@ function JobsPageInner() {
           resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
           setTotalCount(res.totalCount);
+          setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
           cursorRef.current = res.nextCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
@@ -1218,6 +1220,7 @@ function JobsPageInner() {
           cursorRef.current = res.nextCursor ?? null;
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
+          if (res.totalCountScope) setTotalCountScope(res.totalCountScope);
         }
       );
       if (outcome !== "applied") break;
@@ -2767,7 +2770,7 @@ function JobsPageInner() {
             isOpen={welcomeOpen}
             onClose={() => finishWelcome(null)}
             onConfirm={(levels) => finishWelcome(levels)}
-            recommendedCount={welcomeRecommendedCount({ isDegraded, logoHidAny, totalCount, loaded: liveJobs.length })}
+            recommendedCount={welcomeRecommendedCount({ isDegraded, logoHidAny, totalCount, totalCountScope, loaded: liveJobs.length })}
             initialLevels={selectedLevel}
             savedExperienceLevel={preferences?.experienceLevel}
           />
@@ -2800,4 +2803,4 @@ export default function JobsPage() {
       <JobsPageInner />
     </Suspense>
   );
-}
+         }
