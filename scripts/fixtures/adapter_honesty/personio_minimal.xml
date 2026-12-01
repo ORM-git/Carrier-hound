@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC fixture for scripts/test-adapter-honesty.ts; documented elements (https://developer.personio.de/docs/retrieving-open-job-positions), nothing optional stated. -->
+<workzag-jobs><position><id>8000</id><name>Office Assistant</name></position></workzag-jobs>

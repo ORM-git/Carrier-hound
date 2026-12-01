@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC fixture for scripts/test-adapter-honesty.ts; adapter-interface shape (jobs.rss is not in Teamtailor's reachable docs), nothing optional stated. -->
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations"><channel><title>Acme</title>
+<item><title>Office Coordinator</title><link>https://acme.teamtailor.com/jobs/302-office-coordinator</link></item>
+</channel></rss>

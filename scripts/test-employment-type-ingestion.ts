@@ -25,7 +25,7 @@ async function main() {
     ['lever', new LeverAdapter(), (v, title) => [{ id: '1', text: title, hostedUrl: 'https://jobs.lever.co/fixture/1', categories: { commitment: v } }]],
     ['join', new JoinAdapter(), (v, title) => [{ id: '1', title, employmentType: v }]],
     ['workable', new WorkableAdapter(), (v, title) => ({ jobs: [{ shortcode: '1', title, type: v }] })],
-    ['breezy', new BreezyAdapter(), (v, title) => [{ id: '1', name: title, type: v === undefined ? undefined : { name: v } }]],
+    ['breezy', new BreezyAdapter(), (v, title) => [{ id: '1', name: title, url: 'https://fixture.breezy.hr/p/1', type: v === undefined ? undefined : { name: v } }]],
     ['smartrecruiters', sr, (v, title) => ({ content: [{ id: '1', name: title, typeOfEmployment: { label: v } }], totalFound: 1 })],
     ['remotive', new RemotiveAdapter(), (v, title) => ({ jobs: [{ id: '1', title, company_name: 'Fixture', url: 'https://fixture.test/1', job_type: v }] })],
   ];
@@ -44,7 +44,9 @@ async function main() {
         };
         lastRequestByDomain.clear();
         const rows = await adapter.fetchJobs({ id: 'fixture', name: 'Fixture', type, target: type === 'remotive' ? 'https://fixture.test/jobs' : 'fixture', enabled: true });
-        check(`${type} ${String(value)} / ${title}`, rows.map((r: any) => r.job_type), [expected]);
+        // Breezy emits honest rows: with no stated employment type, job_type is absent instead of title-inferred.
+        const want = type === 'breezy' && value === undefined ? undefined : expected;
+        check(`${type} ${String(value)} / ${title}`, rows.map((r: any) => r.job_type), [want]);
       }
     }
   } finally { globalThis.fetch = originalFetch; lastRequestByDomain.clear(); }

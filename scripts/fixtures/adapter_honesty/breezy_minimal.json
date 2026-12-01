@@ -1,0 +1,12 @@
+[
+  {
+    "_note": "SYNTHETIC fixture for scripts/test-adapter-honesty.ts; adapter-interface shape (the /json feed is not in Breezy's docs), nothing optional stated.",
+    "id": "b8",
+    "name": "Recruiter",
+    "url": "https://acme.breezy.hr/p/b8-recruiter"
+  },
+  {
+    "id": "b0",
+    "name": "No URL Role"
+  }
+]

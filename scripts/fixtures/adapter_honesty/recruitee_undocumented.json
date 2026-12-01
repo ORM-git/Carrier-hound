@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC fixture for scripts/test-adapter-honesty.ts; carries ONLY undocumented top-level location fields (the old adapter read them). They must not reach the row.",
+  "offers": [
+    {
+      "id": 7002,
+      "title": "Account Manager",
+      "careers_url": "https://acme.recruitee.com/o/account-manager",
+      "location": "London, United Kingdom",
+      "city": "London",
+      "country": "United Kingdom",
+      "country_code": "GB"
+    }
+  ]
+}
