@@ -134,7 +134,8 @@ describe("search eligibility filter fills the page", () => {
     const inn = Array.from({ length: 5 }, (_, i) => mk(i + 701, "IN"));
     state.tables.jobs = [...us, ...inn];
     state.tables.jobs_public = [...us, ...inn];
-    const first = await get("page=1&pageSize=3");
+    // sortBy=newest: this fake models the (posted_at, id) keyset only; the verified-led match order is covered by cursorOrder.test.ts
+    const first = await get("page=1&pageSize=3&sortBy=newest");
     expect(first.jobs).toHaveLength(0); // 5 windows x 100 rows = 500 scanned, all ineligible
     expect(first.hasNextPage).toBe(true);
     expect(first.nextCursor).toBeTruthy();
@@ -142,7 +143,7 @@ describe("search eligibility filter fills the page", () => {
     // The cursor must sit exactly after the last scanned row (row 500), so continuing loses nothing.
     const [, lastId] = JSON.parse(Buffer.from(first.nextCursor, "base64url").toString("utf-8"));
     expect(lastId).toBe(us[499].id);
-    const second = await get(`page=2&pageSize=3&cursor=${encodeURIComponent(first.nextCursor)}`);
+    const second = await get(`page=2&pageSize=3&sortBy=newest&cursor=${encodeURIComponent(first.nextCursor)}`);
     expect(second.jobs).toHaveLength(3);
     expect(second.jobs.every((r: any) => r.country === "IN")).toBe(true);
   });

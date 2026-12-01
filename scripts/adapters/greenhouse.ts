@@ -1,4 +1,4 @@
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -38,18 +38,26 @@ export interface GreenhouseJob {
 
 export interface GreenhouseResponse {
   jobs?: GreenhouseJob[];
+  meta?: { total?: number };
 }
 
 export class GreenhouseAdapter implements SourceAdapter {
   readonly type = 'greenhouse';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true`;
     const data = await politeFetchJson<GreenhouseResponse>(url);
 
     if (!data || !Array.isArray(data.jobs)) {
       return [];
+    }
+
+    // Row 78: the boards API returns the whole board in one response with meta.total. Report it only when
+    // it is a positive integer. A missing/zero/odd total reports nothing, so the run stays "incomplete".
+    const total = data.meta?.total;
+    if (ctx && typeof total === 'number' && Number.isInteger(total) && total > 0) {
+      ctx.report = { pages: [{ index: 0, status: 'ok', httpStatus: null, jobsReturned: data.jobs.length }], reportedTotal: total };
     }
 
     const companyName = source.name.replace(/\s*\(Greenhouse\)$/i, '').trim();
