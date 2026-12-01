@@ -142,7 +142,10 @@ Not in this list: row 2527 is resolved from its stated text (`dss⁺ Consulting`
 
 ### Manifest extension for newly wired vendors: every candidate row is pending
 
-No draft rows were built. Main is `19587961`. Re-checked later the same evening: the merge queue (#991, #999, #1005, #1007) and the wiring stack (#1012–#1019) are all still open, and none has merged. Each vendor's row count comes from `routing/unsupported/triage_summary.json`.
+No draft rows were built. Main is `19587961`. Re-checked later the same evening:
+- **#991** (custom connector) has merged, and main is now `b580f5db`. It is not a vendor adapter, so nothing changes in the table below.
+- **#999, #1005 and #1007** are still in the merge queue.
+- **The wiring stack (#1012–#1019)** is all still open. Each vendor's row count comes from `routing/unsupported/triage_summary.json`.
 
 | vendor | export rows | state | why no draft rows yet |
 |---|---|---|---|
