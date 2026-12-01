@@ -48,7 +48,13 @@ The entries use the same shape as `ats-routing-manifest-schema.md`, with these d
 - `triage.validate` applies the same rules as `routing.validate` and also checks that tag. `routing.py` is unchanged.
 
 **Two limits, both outside this lane:**
-- **Planner validator:** it accepts recruitee and personio entries (`enabled:false`) only with #997, which is still open. `main` still bans recruitee.
+- **Planner validator:** this lane carries #997's widening of `scripts/test-ingest-board-scale.ts`, byte-identical (#997 is still open). With it, recruitee and personio entries are accepted only as `enabled:false`.
+  - `scripts/test-recruitee-personio-closeout.ts` proves the 13 rows' only planner error is the missing target.
+  - It also pins the allow-list to greenhouse, ashby, lever, recruitee and personio.
+- **Owner review before handover (export names, kept verbatim):**
+  - Rows 5551 (`full.io`) and 5552 (`fullcreative.com`) are both "Full Creative". The validator rejects the pair as a duplicate company; without 5552, the other 12 validate together.
+  - Rows 2527 "Careers | dss⁺ Consulting", 6491 "Homepage", 6492 "Homepage (2)" and 7396 "Job list" carry page titles, not company names.
+  - Renaming any of them here would fabricate a field.
 - **Resolving targets:** `routing resolve` fills a target only for a board that `ats_detect` calls supported. `ats_detect` lists recruitee and personio as unsupported, so these 13 entries stay unresolved until the owner changes that.
 
 ## Rebuild (offline)
