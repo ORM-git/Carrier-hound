@@ -1,0 +1,4 @@
+{
+  "greenhouse": {"conditional_get": true, "evidence": "fetch_greenhouse captures ETag/Last-Modified via conditional_state (fetchers.py)"},
+  "ashby": {"conditional_get": false}
+}
