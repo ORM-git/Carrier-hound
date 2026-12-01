@@ -11,8 +11,10 @@ Per kept domain, candidates in fixed tier order (the live run stops a domain at 
   0 sheet_url    the sheet's own URL, when its path already reads as a careers page
   1 sitemap      /robots.txt (its Sitemap: lines, and politeness), /sitemap.xml, /sitemap_index.xml
   2 common_path  CAREER_PATHS on the site's host
-  3 subdomain    https://careers.<apex>/, https://jobs.<apex>/
-Domains are ordered by whether they have a tier-0 URL, then by sheet row.
+  3 subdomain    https://careers.<root>/, https://jobs.<root>/, only when the site host is the registrable root (or one
+                 of those two hosts itself, which then gets only its sibling); see subdomain_guesses()
+Domains are ordered by whether they have a tier-0 URL, then by sheet row. A URL already held by an earlier domain is
+dropped from later ones and their ranks are renumbered.
 Skipped domains get one named reason: ats_found_previously, no_domain, invalid_host, ip_address, third_party_host or
 duplicate_domain.
 
@@ -70,8 +72,35 @@ def skip_reason(host: str | None, seen: set[str]) -> str | None:
 
 
 def apex(host: str) -> str:
-    # shortcut: strips only "www.", so app.x.ai yields careers.app.x.ai; use a public-suffix list if the live run shows misses.
     return host[4:] if host.startswith("www.") else host
+
+
+# shortcut: second-level labels under a 2-letter ccTLD treated as public suffixes (co.in, com.br, co.uk, ...), not the
+# full public-suffix list (none is installed); move to one if the live run shows a wrong root.
+_SECOND_LEVEL = {"co", "com", "net", "org", "ac", "gov", "edu", "bank", "ltd", "plc", "gen", "firm", "ind", "nic", "res", "or", "ne", "go"}
+SUBDOMAIN_SUPPRESSED = ("own_careers_host", "host_not_registrable_root")
+
+
+def registrable(host: str) -> str:
+    labels = apex(host).split(".")
+    n = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    return ".".join(labels[-n:])
+
+
+def subdomain_guesses(host: str) -> tuple[list[str], str | None]:
+    """The careers./jobs. hosts worth guessing for a site host, and why any were left out.
+
+    Root host (acme.com, www.acme.com, acme.co.in): both guesses. A careers./jobs. host of the root: only its sibling (the
+    host itself is already in the candidate set). Any other subdomain (app.acme.ai, acme.hrplatform.com): none, since the
+    root may be a hosting platform's, and careers.<platform> would be the platform's own careers page.
+    """
+    a, root = apex(host), registrable(host)
+    if a == root:
+        return [f"{s}.{root}" for s in SUBDOMAINS], None
+    first, rest = a.split(".", 1)
+    if first in SUBDOMAINS and rest == root:
+        return [f"{s}.{root}" for s in SUBDOMAINS if s != first], "own_careers_host"
+    return [], "host_not_registrable_root"
 
 
 def companies_from_sheet_csv(path: Path) -> list[dict]:
@@ -110,15 +139,14 @@ def candidates_for(company: dict) -> list[dict]:
         if url not in {c["url"] for c in out}:
             out.append({"rank": len(out), "tier": tier, "url": url})
 
-    if site.hostname and (_CAREERISH.search(site.path or "") or host.split(".", 1)[0] in SUBDOMAINS):
+    if site.hostname and (_CAREERISH.search(site.path or "") or apex(host).split(".", 1)[0] in SUBDOMAINS):
         add("sheet_url", f"https://{host}{site.path or '/'}")
     for p in SITEMAP_PATHS:
         add("sitemap", f"https://{host}{p}")
     for p in CAREER_PATHS:
         add("common_path", f"https://{host}{p}")
-    for sub in SUBDOMAINS:
-        if host.split(".", 1)[0] != sub:
-            add("subdomain", f"https://{sub}.{apex(domain)}/")
+    for g in subdomain_guesses(host)[0]:
+        add("subdomain", f"https://{g}/")
     return out
 
 
@@ -137,6 +165,18 @@ def generate(companies: list[dict]) -> dict:
                      "priority": 0 if cands[0]["tier"] == "sheet_url" else 1, "candidates": cands,
                      "prior": c.get("prior_classification")})
     kept.sort(key=lambda k: (k["priority"], k["source_row"] or 0))
+    # One URL is tried once: a later domain (in priority order) drops a URL an earlier domain already holds, then re-ranks.
+    seen_urls, cross_dupes = set(), 0
+    for k in kept:
+        own = [c for c in k["candidates"] if c["url"] not in seen_urls]
+        cross_dupes += len(k["candidates"]) - len(own)
+        seen_urls.update(c["url"] for c in own)
+        k["candidates"] = [{**c, "rank": i} for i, c in enumerate(own)]
+    suppressed = dict.fromkeys(SUBDOMAIN_SUPPRESSED, 0)
+    for k in kept:
+        why = subdomain_guesses(k["domain"])[1]
+        if why:
+            suppressed[why] += 1
     by_tier = dict.fromkeys(TIERS, 0)
     for k in kept:
         for cand in k["candidates"]:
@@ -144,7 +184,8 @@ def generate(companies: list[dict]) -> dict:
     summary = {"liveFetch": False, "inputCustomOrUnknown": len(kept) + len(skipped), "domainsWithCandidates": len(kept),
                "skipped": len(skipped), "skippedByReason": {r: sum(1 for s in skipped if s["reason"] == r) for r in SKIP_REASONS},
                "candidates": sum(by_tier.values()), "candidatesByTier": by_tier,
-               "domainsWithSheetCareersUrl": sum(1 for k in kept if k["priority"] == 0)}
+               "domainsWithSheetCareersUrl": sum(1 for k in kept if k["priority"] == 0),
+               "crossDomainDuplicatesDropped": cross_dupes, "domainsWithSubdomainGuessesSuppressed": suppressed}
     if any(c.get("prior_classification") for c in companies):
         groups: dict[str, int] = {}
         for k in kept:
@@ -160,13 +201,15 @@ def check_candidate(domain_row: dict, cand: dict) -> str | None:
     site_hosts = {domain_row["domain"], apex(domain_row["domain"]), "www." + apex(domain_row["domain"])}
     if u.scheme != "https":
         return "not https"
+    if cand["tier"] not in TIERS:
+        return f"unknown tier {cand['tier']}"
     if cand["tier"] == "sheet_url":
-        return None if host in site_hosts | {f"{s}.{apex(domain_row['domain'])}" for s in SUBDOMAINS} else "sheet url off-domain"
+        return None if host in site_hosts else "sheet url off-domain"
     if host not in site_hosts and cand["tier"] != "subdomain":
         return f"host {host} is not the company's"
     allowed = {"sitemap": SITEMAP_PATHS, "common_path": CAREER_PATHS, "subdomain": ("/",)}[cand["tier"]]
-    if cand["tier"] == "subdomain" and host not in {f"{s}.{apex(domain_row['domain'])}" for s in SUBDOMAINS}:
-        return f"subdomain host {host} is not a declared pattern"
+    if cand["tier"] == "subdomain" and host not in subdomain_guesses(domain_row["domain"])[0]:
+        return f"subdomain host {host} is not a guess allowed for {domain_row['domain']}"
     return None if u.path in allowed and not u.query else f"path {u.path} is not in the {cand['tier']} list"
 
 

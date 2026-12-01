@@ -1,13 +1,18 @@
 {
-  "candidates": 156300,
+  "candidates": 156149,
   "candidatesByTier": {
     "common_path": 87434,
     "sheet_url": 4381,
     "sitemap": 38769,
-    "subdomain": 25716
+    "subdomain": 25565
   },
+  "crossDomainDuplicatesDropped": 2,
   "domainsWithCandidates": 12923,
   "domainsWithSheetCareersUrl": 4381,
+  "domainsWithSubdomainGuessesSuppressed": {
+    "host_not_registrable_root": 75,
+    "own_careers_host": 129
+  },
   "inputCustomOrUnknown": 14016,
   "inputSha256": "6bcad63af9c78909dd023a21b10856328281554216861b50df16d677a332f615",
   "keptByPriorClassification": {

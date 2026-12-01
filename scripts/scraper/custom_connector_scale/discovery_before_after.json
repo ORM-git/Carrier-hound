@@ -1,0 +1,39 @@
+{
+  "added": {
+    "subdomain: sibling guess for a careers./jobs. host": 128
+  },
+  "after": {
+    "byTier": {
+      "common_path": 87434,
+      "sheet_url": 4381,
+      "sitemap": 38769,
+      "subdomain": 25565
+    },
+    "candidates": 156149,
+    "domainsWithSubdomainGuessesSuppressed": {
+      "host_not_registrable_root": 75,
+      "own_careers_host": 129
+    },
+    "duplicateUrlsAcrossDomains": 0
+  },
+  "before": {
+    "byTier": {
+      "common_path": 87434,
+      "sheet_url": 4381,
+      "sitemap": 38769,
+      "subdomain": 25716
+    },
+    "candidates": 156300,
+    "duplicateUrlsAcrossDomains": 0
+  },
+  "domains": 12923,
+  "guardFailuresAfter": 0,
+  "guardFailuresOfBeforeUnderNewGuard": 278,
+  "inputSha256": "6bcad63af9c78909dd023a21b10856328281554216861b50df16d677a332f615",
+  "note": "Before = #999 head db5cd321 discovery.py; after = this PR. Both run offline over the owner's custom_or_unknown export (sha256 below). Counts only; no URL was fetched.",
+  "removed": {
+    "cross_domain_duplicate (kept on the earlier domain)": 1,
+    "guess under a non-root subdomain (incl. hosting-platform tenants)": 149,
+    "nested guess under the site's own careers./jobs. host": 129
+  }
+}
