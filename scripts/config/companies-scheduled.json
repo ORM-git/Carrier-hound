@@ -3981,5 +3981,89 @@
     "type": "zoho_recruit",
     "target": "woodenstreet.zohorecruit.in",
     "enabled": true
+  },
+  {
+    "id": "jazzhr-atumdna20",
+    "name": "ATUM",
+    "type": "jazzhr",
+    "target": "atumdna20",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-changejar",
+    "name": "Jar App",
+    "type": "jazzhr",
+    "target": "changejar",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-coreshelltech",
+    "name": "Coreshell Technologies",
+    "type": "jazzhr",
+    "target": "coreshelltech",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-flexcompany",
+    "name": "The Flex Company",
+    "type": "jazzhr",
+    "target": "flexcompany",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-flowspace",
+    "name": "Flowspace",
+    "type": "jazzhr",
+    "target": "flowspace",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-herthametals",
+    "name": "Hertha Metals",
+    "type": "jazzhr",
+    "target": "herthametals",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-histowizinc",
+    "name": "HistoWiz",
+    "type": "jazzhr",
+    "target": "histowizinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-newedgepower",
+    "name": "NewEdge Power",
+    "type": "jazzhr",
+    "target": "newedgepower",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-odaiaintelligenceinc",
+    "name": "ODAIA",
+    "type": "jazzhr",
+    "target": "odaiaintelligenceinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-paladindrones",
+    "name": "Paladin",
+    "type": "jazzhr",
+    "target": "paladindrones",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-scienceexchange",
+    "name": "Science Exchange",
+    "type": "jazzhr",
+    "target": "scienceexchange",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-zenflow",
+    "name": "Zenflow",
+    "type": "jazzhr",
+    "target": "zenflow",
+    "enabled": true
   }
 ]
