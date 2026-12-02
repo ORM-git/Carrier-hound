@@ -3246,5 +3246,488 @@
     "type": "gem",
     "target": "zalos-ai",
     "enabled": true
+  },
+  {
+    "id": "keka-adaan",
+    "name": "Adaan Digital Solutions",
+    "type": "keka",
+    "target": "adaan",
+    "enabled": true
+  },
+  {
+    "id": "keka-aidenai",
+    "name": "AidenAI",
+    "type": "keka",
+    "target": "aidenai",
+    "enabled": true
+  },
+  {
+    "id": "keka-algoworks",
+    "name": "Algoworks",
+    "type": "keka",
+    "target": "algoworks",
+    "enabled": true
+  },
+  {
+    "id": "keka-applify",
+    "name": "Applify",
+    "type": "keka",
+    "target": "applify",
+    "enabled": true
+  },
+  {
+    "id": "keka-attentiveos",
+    "name": "Attentive.ai",
+    "type": "keka",
+    "target": "attentiveos",
+    "enabled": true
+  },
+  {
+    "id": "keka-augnito",
+    "name": "Augnito",
+    "type": "keka",
+    "target": "augnito",
+    "enabled": true
+  },
+  {
+    "id": "keka-aurigait",
+    "name": "Auriga IT Consulting",
+    "type": "keka",
+    "target": "aurigait",
+    "enabled": true
+  },
+  {
+    "id": "keka-aurumanalytica",
+    "name": "Aurum Analytica",
+    "type": "keka",
+    "target": "aurumanalytica",
+    "enabled": true
+  },
+  {
+    "id": "keka-awiros",
+    "name": "Awiros",
+    "type": "keka",
+    "target": "awiros",
+    "enabled": true
+  },
+  {
+    "id": "keka-benison",
+    "name": "Benison Technologies",
+    "type": "keka",
+    "target": "benison",
+    "enabled": true
+  },
+  {
+    "id": "keka-blitznow",
+    "name": "Blitz",
+    "type": "keka",
+    "target": "blitznow",
+    "enabled": true
+  },
+  {
+    "id": "keka-blueflamelabs",
+    "name": "Blue Flame Labs",
+    "type": "keka",
+    "target": "blueflamelabs",
+    "enabled": true
+  },
+  {
+    "id": "keka-brilworks",
+    "name": "Brilworks Software",
+    "type": "keka",
+    "target": "brilworks",
+    "enabled": true
+  },
+  {
+    "id": "keka-capgrid",
+    "name": "CapGrid Solutions",
+    "type": "keka",
+    "target": "capgrid",
+    "enabled": true
+  },
+  {
+    "id": "keka-codingninjas",
+    "name": "Coding Ninjas",
+    "type": "keka",
+    "target": "codingninjas",
+    "enabled": true
+  },
+  {
+    "id": "keka-cropinhrms",
+    "name": "Cropin",
+    "type": "keka",
+    "target": "cropinhrms",
+    "enabled": true
+  },
+  {
+    "id": "keka-ekacare",
+    "name": "Eka Care",
+    "type": "keka",
+    "target": "ekacare",
+    "enabled": true
+  },
+  {
+    "id": "keka-fiftyfive",
+    "name": "FiftyFive Technologies",
+    "type": "keka",
+    "target": "fiftyfive",
+    "enabled": true
+  },
+  {
+    "id": "keka-getvisitapp",
+    "name": "Visit",
+    "type": "keka",
+    "target": "getvisitapp",
+    "enabled": true
+  },
+  {
+    "id": "keka-gokwik",
+    "name": "GoKwik",
+    "type": "keka",
+    "target": "gokwik",
+    "enabled": true
+  },
+  {
+    "id": "keka-healthasyst",
+    "name": "HealthAsyst",
+    "type": "keka",
+    "target": "healthasyst",
+    "enabled": true
+  },
+  {
+    "id": "keka-ideyalabs",
+    "name": "ideyaLabs",
+    "type": "keka",
+    "target": "ideyalabs",
+    "enabled": true
+  },
+  {
+    "id": "keka-infiniteuptime",
+    "name": "Infinite Uptime",
+    "type": "keka",
+    "target": "infiniteuptime",
+    "enabled": true
+  },
+  {
+    "id": "keka-infollion",
+    "name": "Infollion Research Services",
+    "type": "keka",
+    "target": "infollion",
+    "enabled": true
+  },
+  {
+    "id": "keka-itech",
+    "name": "iTech India",
+    "type": "keka",
+    "target": "itech",
+    "enabled": true
+  },
+  {
+    "id": "keka-jupiter",
+    "name": "Jupiter",
+    "type": "keka",
+    "target": "jupiter",
+    "enabled": true
+  },
+  {
+    "id": "keka-kapturecrm",
+    "name": "Kapture CRM",
+    "type": "keka",
+    "target": "kapturecrm",
+    "enabled": true
+  },
+  {
+    "id": "keka-lera",
+    "name": "Lera Technologies",
+    "type": "keka",
+    "target": "lera",
+    "enabled": true
+  },
+  {
+    "id": "keka-loop",
+    "name": "Loop Health",
+    "type": "keka",
+    "target": "loop",
+    "enabled": true
+  },
+  {
+    "id": "keka-lumel",
+    "name": "Lumel",
+    "type": "keka",
+    "target": "lumel",
+    "enabled": true
+  },
+  {
+    "id": "keka-mechademy",
+    "name": "Mechademy",
+    "type": "keka",
+    "target": "mechademy",
+    "enabled": true
+  },
+  {
+    "id": "keka-mensa",
+    "name": "Mensa Brands",
+    "type": "keka",
+    "target": "mensa",
+    "enabled": true
+  },
+  {
+    "id": "keka-minfy",
+    "name": "Minfy",
+    "type": "keka",
+    "target": "minfy",
+    "enabled": true
+  },
+  {
+    "id": "keka-moolya",
+    "name": "Moolya",
+    "type": "keka",
+    "target": "moolya",
+    "enabled": true
+  },
+  {
+    "id": "keka-nurix",
+    "name": "Nurix",
+    "type": "keka",
+    "target": "nurix",
+    "enabled": true
+  },
+  {
+    "id": "keka-opendestinations",
+    "name": "Open Destinations",
+    "type": "keka",
+    "target": "opendestinations",
+    "enabled": true
+  },
+  {
+    "id": "keka-pandorum",
+    "name": "Pandorum Technologies",
+    "type": "keka",
+    "target": "pandorum",
+    "enabled": true
+  },
+  {
+    "id": "keka-petfully",
+    "name": "Supertails",
+    "type": "keka",
+    "target": "petfully",
+    "enabled": true
+  },
+  {
+    "id": "keka-platinumrx",
+    "name": "PlatinumRx",
+    "type": "keka",
+    "target": "platinumrx",
+    "enabled": true
+  },
+  {
+    "id": "keka-rapidflowapps",
+    "name": "Rapidflow Inc",
+    "type": "keka",
+    "target": "rapidflowapps",
+    "enabled": true
+  },
+  {
+    "id": "keka-revspottechnologiesprivatelimited",
+    "name": "Revspot",
+    "type": "keka",
+    "target": "revspottechnologiesprivatelimited",
+    "enabled": true
+  },
+  {
+    "id": "keka-sanlayantechnologies",
+    "name": "Sanlayan",
+    "type": "keka",
+    "target": "sanlayantechnologies",
+    "enabled": true
+  },
+  {
+    "id": "keka-satsure",
+    "name": "SatSure",
+    "type": "keka",
+    "target": "satsure",
+    "enabled": true
+  },
+  {
+    "id": "keka-scimplify",
+    "name": "Scimplify",
+    "type": "keka",
+    "target": "scimplify",
+    "enabled": true
+  },
+  {
+    "id": "keka-screenmagic",
+    "name": "SMS-Magic",
+    "type": "keka",
+    "target": "screenmagic",
+    "enabled": true
+  },
+  {
+    "id": "keka-scrut",
+    "name": "Scrut Automation",
+    "type": "keka",
+    "target": "scrut",
+    "enabled": true
+  },
+  {
+    "id": "keka-sellability",
+    "name": "sellability.in",
+    "type": "keka",
+    "target": "sellability",
+    "enabled": true
+  },
+  {
+    "id": "keka-shopos",
+    "name": "ShopOS",
+    "type": "keka",
+    "target": "shopos",
+    "enabled": true
+  },
+  {
+    "id": "keka-smartcoin",
+    "name": "Olyv",
+    "type": "keka",
+    "target": "smartcoin",
+    "enabled": true
+  },
+  {
+    "id": "keka-softobiz",
+    "name": "Softobiz Technologies",
+    "type": "keka",
+    "target": "softobiz",
+    "enabled": true
+  },
+  {
+    "id": "keka-solarium",
+    "name": "Solarium",
+    "type": "keka",
+    "target": "solarium",
+    "enabled": true
+  },
+  {
+    "id": "keka-spyneai",
+    "name": "Spyne",
+    "type": "keka",
+    "target": "spyneai",
+    "enabled": true
+  },
+  {
+    "id": "keka-taazaa",
+    "name": "Taazaa Inc",
+    "type": "keka",
+    "target": "taazaa",
+    "enabled": true
+  },
+  {
+    "id": "keka-teachmint",
+    "name": "Teachmint",
+    "type": "keka",
+    "target": "teachmint",
+    "enabled": true
+  },
+  {
+    "id": "keka-techdome",
+    "name": "Techdome",
+    "type": "keka",
+    "target": "techdome",
+    "enabled": true
+  },
+  {
+    "id": "keka-thenudge",
+    "name": "The/Nudge",
+    "type": "keka",
+    "target": "thenudge",
+    "enabled": true
+  },
+  {
+    "id": "keka-trulivproperties",
+    "name": "Truliv",
+    "type": "keka",
+    "target": "trulivproperties",
+    "enabled": true
+  },
+  {
+    "id": "keka-turno",
+    "name": "Turno",
+    "type": "keka",
+    "target": "turno",
+    "enabled": true
+  },
+  {
+    "id": "keka-urbanpiper",
+    "name": "UrbanPiper",
+    "type": "keka",
+    "target": "urbanpiper",
+    "enabled": true
+  },
+  {
+    "id": "keka-valorem",
+    "name": "FloBiz",
+    "type": "keka",
+    "target": "valorem",
+    "enabled": true
+  },
+  {
+    "id": "keka-vecmocon",
+    "name": "Vecmocon",
+    "type": "keka",
+    "target": "vecmocon",
+    "enabled": true
+  },
+  {
+    "id": "keka-vegapay",
+    "name": "Vegapay",
+    "type": "keka",
+    "target": "vegapay",
+    "enabled": true
+  },
+  {
+    "id": "keka-venwiztechnologies",
+    "name": "Venwiz",
+    "type": "keka",
+    "target": "venwiztechnologies",
+    "enabled": true
+  },
+  {
+    "id": "keka-vinove",
+    "name": "ValueCoders",
+    "type": "keka",
+    "target": "vinove",
+    "enabled": true
+  },
+  {
+    "id": "keka-vyaparapp",
+    "name": "Vyapar",
+    "type": "keka",
+    "target": "vyaparapp",
+    "enabled": true
+  },
+  {
+    "id": "keka-weaddo",
+    "name": "Weaddo",
+    "type": "keka",
+    "target": "weaddo",
+    "enabled": true
+  },
+  {
+    "id": "keka-zenwork",
+    "name": "Zenwork",
+    "type": "keka",
+    "target": "zenwork",
+    "enabled": true
+  },
+  {
+    "id": "keka-zluri",
+    "name": "Zluri",
+    "type": "keka",
+    "target": "zluri",
+    "enabled": true
+  },
+  {
+    "id": "keka-zupersoft",
+    "name": "Zuper",
+    "type": "keka",
+    "target": "zupersoft",
+    "enabled": true
   }
 ]
