@@ -1,0 +1,978 @@
+{
+  "captureId": "current",
+  "schemaVersion": "score-snapshot-v1",
+  "profiles": {
+    "pf.a444294f": {
+      "roles": [
+        "Frontend Engineer"
+      ],
+      "minSalary": 50000,
+      "salaryCurrency": "USD"
+    },
+    "pf.392e5f05": {
+      "roles": [
+        "Backend Engineer"
+      ],
+      "experienceLevel": "senior",
+      "locations": [
+        "India"
+      ],
+      "employmentTypes": [
+        "full-time"
+      ],
+      "country": "India",
+      "countryCode": "IN"
+    },
+    "pf.90959acd": {
+      "roles": [
+        "Data Analyst"
+      ],
+      "experienceLevel": "entry",
+      "locations": [
+        "United Kingdom"
+      ],
+      "employmentTypes": [
+        "contract"
+      ],
+      "categories": [
+        "data"
+      ]
+    }
+  },
+  "records": [
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-fe",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.ee2807cf",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Salary mismatch: compensation below minimum salary requirement"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Frontend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "US",
+        "posted_at": "2026-11-20T00:00:00Z",
+        "description": "React TypeScript design systems",
+        "skills": [
+          "React",
+          "TypeScript"
+        ],
+        "salary_text": null,
+        "salary_min": 4000,
+        "salary_max": 5000,
+        "currency": "USD",
+        "salary_period": "yearly",
+        "country": "United States"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-fe",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 43,
+      "scoreRevision": "1.f.a4456cff",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Target role match: \"Frontend Engineer\""
+        ]
+      },
+      "scoreInputs": {
+        "title": "Frontend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "US",
+        "posted_at": "2026-11-20T00:00:00Z",
+        "country": "United States"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-fe",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 23,
+      "scoreRevision": "1.p.ee2807cf",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 10,
+          "jobTypeScore": 10,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Frontend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "US",
+        "posted_at": "2026-11-20T00:00:00Z",
+        "description": "React TypeScript design systems",
+        "skills": [
+          "React",
+          "TypeScript"
+        ],
+        "salary_text": null,
+        "salary_min": 4000,
+        "salary_max": 5000,
+        "currency": "USD",
+        "salary_period": "yearly",
+        "country": "United States"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-fe",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 23,
+      "scoreRevision": "1.f.a4456cff",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 10,
+          "jobTypeScore": 10,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Frontend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "US",
+        "posted_at": "2026-11-20T00:00:00Z",
+        "country": "United States"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-fe",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.ee2807cf",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Not relevant: no overlap with your target role, field or skills"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Frontend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "US",
+        "posted_at": "2026-11-20T00:00:00Z",
+        "description": "React TypeScript design systems",
+        "skills": [
+          "React",
+          "TypeScript"
+        ],
+        "salary_text": null,
+        "salary_min": 4000,
+        "salary_max": 5000,
+        "currency": "USD",
+        "salary_period": "yearly",
+        "country": "United States"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-fe",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.a4456cff",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Not relevant: no overlap with your target role, field or skills"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Frontend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "US",
+        "posted_at": "2026-11-20T00:00:00Z",
+        "country": "United States"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-be",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.a526c2b3",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 3
+        },
+        "reasons": []
+      },
+      "scoreInputs": {
+        "title": "Senior Backend Engineer",
+        "location": "Bengaluru, Karnataka",
+        "remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "IN",
+        "posted_at": "2026-11-19T12:00:00Z",
+        "description": "Go Kubernetes Postgres",
+        "skills": [
+          "Go",
+          "Kubernetes"
+        ],
+        "salary_text": null,
+        "salary_min": 3000000,
+        "salary_max": 4500000,
+        "currency": "INR",
+        "salary_period": "yearly",
+        "country": "India"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-be",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.12633910",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 3
+        },
+        "reasons": []
+      },
+      "scoreInputs": {
+        "title": "Senior Backend Engineer",
+        "location": "Bengaluru, Karnataka",
+        "remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "IN",
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": "India"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-be",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 83,
+      "scoreRevision": "1.p.a526c2b3",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 10,
+          "experienceScore": 20,
+          "jobTypeScore": 10,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Target role match: \"Backend Engineer\"",
+          "Location match: India",
+          "Senior role match",
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Senior Backend Engineer",
+        "location": "Bengaluru, Karnataka",
+        "remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "IN",
+        "posted_at": "2026-11-19T12:00:00Z",
+        "description": "Go Kubernetes Postgres",
+        "skills": [
+          "Go",
+          "Kubernetes"
+        ],
+        "salary_text": null,
+        "salary_min": 3000000,
+        "salary_max": 4500000,
+        "currency": "INR",
+        "salary_period": "yearly",
+        "country": "India"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-be",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 83,
+      "scoreRevision": "1.f.12633910",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 10,
+          "experienceScore": 20,
+          "jobTypeScore": 10,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Target role match: \"Backend Engineer\"",
+          "Location match: India",
+          "Senior role match",
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Senior Backend Engineer",
+        "location": "Bengaluru, Karnataka",
+        "remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "IN",
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": "India"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-be",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.a526c2b3",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Senior Backend Engineer",
+        "location": "Bengaluru, Karnataka",
+        "remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "IN",
+        "posted_at": "2026-11-19T12:00:00Z",
+        "description": "Go Kubernetes Postgres",
+        "skills": [
+          "Go",
+          "Kubernetes"
+        ],
+        "salary_text": null,
+        "salary_min": 3000000,
+        "salary_max": 4500000,
+        "currency": "INR",
+        "salary_period": "yearly",
+        "country": "India"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-be",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.12633910",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Senior Backend Engineer",
+        "location": "Bengaluru, Karnataka",
+        "remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": "IN",
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": "India"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-bc",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.91013da4",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 3
+        },
+        "reasons": []
+      },
+      "scoreInputs": {
+        "title": "Backend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": null,
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": null
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-bc",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.1bfda107",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 3
+        },
+        "reasons": []
+      },
+      "scoreInputs": {
+        "title": "Backend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": null,
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": null
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-bc",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 63,
+      "scoreRevision": "1.p.91013da4",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 0,
+          "experienceScore": 10,
+          "jobTypeScore": 10,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Target role match: \"Backend Engineer\"",
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Backend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": null,
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": null
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-bc",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 63,
+      "scoreRevision": "1.f.1bfda107",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 0,
+          "experienceScore": 10,
+          "jobTypeScore": 10,
+          "recencyScore": 3
+        },
+        "reasons": [
+          "Target role match: \"Backend Engineer\"",
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Backend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": null,
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": null
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-bc",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.91013da4",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Not relevant: no overlap with your target role, field or skills"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Backend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": null,
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": null
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-bc",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.1bfda107",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 3,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Not relevant: no overlap with your target role, field or skills"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Backend Engineer",
+        "location": "Remote",
+        "remote": true,
+        "remote_scope": "worldwide",
+        "remote_eligibility": null,
+        "job_type": "full-time",
+        "category": "software",
+        "country_code": null,
+        "posted_at": "2026-11-19T12:00:00Z",
+        "country": null
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-da",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.59b03777",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 1,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Not relevant: no overlap with your target role, field or skills"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Data Analyst",
+        "location": "London, UK",
+        "remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": null,
+        "job_type": "contract",
+        "category": "data",
+        "country_code": "GB",
+        "posted_at": "2026-11-01T00:00:00Z",
+        "description": "SQL Python Tableau",
+        "skills": [
+          "SQL",
+          "Python"
+        ],
+        "salary_text": null,
+        "salary_min": null,
+        "salary_max": null,
+        "currency": null,
+        "salary_period": null,
+        "country": "United Kingdom"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-da",
+      "profileFingerprint": "pf.a444294f",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.6dac5bfe",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 1,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Not relevant: no overlap with your target role, field or skills"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Data Analyst",
+        "location": "London, UK",
+        "remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": null,
+        "job_type": "contract",
+        "category": "data",
+        "country_code": "GB",
+        "posted_at": "2026-11-01T00:00:00Z",
+        "country": "United Kingdom"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-da",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.p.59b03777",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 1,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Location mismatch: job restricted outside user preferences"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Data Analyst",
+        "location": "London, UK",
+        "remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": null,
+        "job_type": "contract",
+        "category": "data",
+        "country_code": "GB",
+        "posted_at": "2026-11-01T00:00:00Z",
+        "description": "SQL Python Tableau",
+        "skills": [
+          "SQL",
+          "Python"
+        ],
+        "salary_text": null,
+        "salary_min": null,
+        "salary_max": null,
+        "currency": null,
+        "salary_period": null,
+        "country": "United Kingdom"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-da",
+      "profileFingerprint": "pf.392e5f05",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 10,
+      "scoreRevision": "1.f.6dac5bfe",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 1,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 0,
+          "locationScore": 0,
+          "experienceScore": 0,
+          "jobTypeScore": 0,
+          "recencyScore": 0
+        },
+        "reasons": [
+          "Location mismatch: job restricted outside user preferences"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Data Analyst",
+        "location": "London, UK",
+        "remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": null,
+        "job_type": "contract",
+        "category": "data",
+        "country_code": "GB",
+        "posted_at": "2026-11-01T00:00:00Z",
+        "country": "United Kingdom"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-da",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "p",
+      "scorerVersion": 1,
+      "score": 75,
+      "scoreRevision": "1.p.59b03777",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 1,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 10,
+          "experienceScore": 14,
+          "jobTypeScore": 10,
+          "recencyScore": 1
+        },
+        "reasons": [
+          "Target role match: \"Data Analyst\"",
+          "Location match: United Kingdom",
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Data Analyst",
+        "location": "London, UK",
+        "remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": null,
+        "job_type": "contract",
+        "category": "data",
+        "country_code": "GB",
+        "posted_at": "2026-11-01T00:00:00Z",
+        "description": "SQL Python Tableau",
+        "skills": [
+          "SQL",
+          "Python"
+        ],
+        "salary_text": null,
+        "salary_min": null,
+        "salary_max": null,
+        "currency": null,
+        "salary_period": null,
+        "country": "United Kingdom"
+      }
+    },
+    {
+      "schemaVersion": "score-snapshot-v1",
+      "jobId": "j-da",
+      "profileFingerprint": "pf.90959acd",
+      "tier": "f",
+      "scorerVersion": 1,
+      "score": 75,
+      "scoreRevision": "1.f.6dac5bfe",
+      "referenceInstant": "2026-11-21T06:00:00.000Z",
+      "recencyPoints": 1,
+      "explanation": {
+        "breakdown": {
+          "roleScore": 40,
+          "locationScore": 10,
+          "experienceScore": 14,
+          "jobTypeScore": 10,
+          "recencyScore": 1
+        },
+        "reasons": [
+          "Target role match: \"Data Analyst\"",
+          "Location match: United Kingdom",
+          "Employment type match"
+        ]
+      },
+      "scoreInputs": {
+        "title": "Data Analyst",
+        "location": "London, UK",
+        "remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": null,
+        "job_type": "contract",
+        "category": "data",
+        "country_code": "GB",
+        "posted_at": "2026-11-01T00:00:00Z",
+        "country": "United Kingdom"
+      }
+    }
+  ]
+}
