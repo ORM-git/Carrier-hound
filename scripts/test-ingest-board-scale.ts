@@ -36,7 +36,8 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit']);
+const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
 const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters', 'recruitee', 'workable']);
 
 export interface ValidationReport {
@@ -96,10 +97,12 @@ export function validateBoardList(
     if (!target) {
       errors.push(`Entry at index ${i} (${b.id}) has empty target token`);
     } else {
-      if (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?')) {
+      // zoho_recruit tenants live on regional hosts (.com, .in, ...): its target is the bare host, nothing else may carry a dot.
+      const isZohoHost = ats === 'zoho_recruit' && ZOHO_HOST_RE.test(target);
+      if (!isZohoHost && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
       }
-      if (!/^[a-z0-9_-]+$/i.test(target)) {
+      if (!isZohoHost && !/^[a-z0-9_-]+$/i.test(target)) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
       }
 

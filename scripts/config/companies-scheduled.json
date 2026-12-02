@@ -3729,5 +3729,257 @@
     "type": "keka",
     "target": "zupersoft",
     "enabled": true
+  },
+  {
+    "id": "zoho_recruit-aparajitha",
+    "name": "Aparajitha Corporate Services Private Limited",
+    "type": "zoho_recruit",
+    "target": "aparajitha.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-apty",
+    "name": "Apty",
+    "type": "zoho_recruit",
+    "target": "apty.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-ascentis",
+    "name": "Ascentis Group",
+    "type": "zoho_recruit",
+    "target": "ascentis.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-auxoai",
+    "name": "AuxoAI",
+    "type": "zoho_recruit",
+    "target": "auxoai.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-barakandbrazos",
+    "name": "Barak & Brazos Engineering PVT LTD",
+    "type": "zoho_recruit",
+    "target": "barakandbrazos.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-corporateprofessionals",
+    "name": "Corporate Professionals",
+    "type": "zoho_recruit",
+    "target": "corporateprofessionals.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-ecogproducts",
+    "name": "ECOG Core Technologies",
+    "type": "zoho_recruit",
+    "target": "ecogproducts.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-eplane",
+    "name": "The ePlane Company",
+    "type": "zoho_recruit",
+    "target": "eplane.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-esparkinfo",
+    "name": "eSparkBiz",
+    "type": "zoho_recruit",
+    "target": "esparkinfo.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-f22labs",
+    "name": "F22 Labs",
+    "type": "zoho_recruit",
+    "target": "f22labs.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-fornaxhq",
+    "name": "Fornax",
+    "type": "zoho_recruit",
+    "target": "fornaxhq.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-increff",
+    "name": "Increff",
+    "type": "zoho_recruit",
+    "target": "increff.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-incubxperts",
+    "name": "IncubXperts",
+    "type": "zoho_recruit",
+    "target": "incubxperts.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-innofied",
+    "name": "Innofied",
+    "type": "zoho_recruit",
+    "target": "innofied.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-instasafe",
+    "name": "InstaSafe",
+    "type": "zoho_recruit",
+    "target": "instasafe.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-joinswitchon",
+    "name": "SwitchOn",
+    "type": "zoho_recruit",
+    "target": "joinswitchon.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-keyvalue",
+    "name": "KeyValue",
+    "type": "zoho_recruit",
+    "target": "keyvalue.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-lumiq",
+    "name": "Lumiq",
+    "type": "zoho_recruit",
+    "target": "lumiq.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-matchlog",
+    "name": "MatchLog Solutions",
+    "type": "zoho_recruit",
+    "target": "matchlog.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-mypaisaa",
+    "name": "myPaisaa",
+    "type": "zoho_recruit",
+    "target": "mypaisaa.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-people10",
+    "name": "People10 Technologies",
+    "type": "zoho_recruit",
+    "target": "people10.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-raydeninteractive",
+    "name": "Rayden Interactive",
+    "type": "zoho_recruit",
+    "target": "raydeninteractive.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-rupeeseed",
+    "name": "Rupeeseed",
+    "type": "zoho_recruit",
+    "target": "rupeeseed.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-sedintechnologies",
+    "name": "Sedin Technologies",
+    "type": "zoho_recruit",
+    "target": "sedintechnologies.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-skyroot",
+    "name": "Skyroot",
+    "type": "zoho_recruit",
+    "target": "skyroot.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-stockarea",
+    "name": "Stockarea",
+    "type": "zoho_recruit",
+    "target": "stockarea.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-suffescom",
+    "name": "Suffescom Solutions Inc",
+    "type": "zoho_recruit",
+    "target": "suffescom.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-surepass",
+    "name": "Surepass Technologies",
+    "type": "zoho_recruit",
+    "target": "surepass.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-techdemocracy",
+    "name": "Cotelligent",
+    "type": "zoho_recruit",
+    "target": "techdemocracy.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-testvagrant",
+    "name": "TestVagrant Technologies",
+    "type": "zoho_recruit",
+    "target": "testvagrant.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-ultrahuman",
+    "name": "Ultrahuman",
+    "type": "zoho_recruit",
+    "target": "ultrahuman.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-unmannd",
+    "name": "Unmannd",
+    "type": "zoho_recruit",
+    "target": "unmannd.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-vahura",
+    "name": "Vahura",
+    "type": "zoho_recruit",
+    "target": "vahura.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-wadhwaniai",
+    "name": "Wadhwani AI",
+    "type": "zoho_recruit",
+    "target": "wadhwaniai.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-webindiainc",
+    "name": "Webindia INC",
+    "type": "zoho_recruit",
+    "target": "webindiainc.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-woodenstreet",
+    "name": "WoodenStreet",
+    "type": "zoho_recruit",
+    "target": "woodenstreet.zohorecruit.in",
+    "enabled": true
   }
 ]
