@@ -2,9 +2,9 @@
   "version": 1,
   "generated": "2026-12-02",
   "files": {
-    "netlify.toml": "20f14a3ab1adc7771fc0ddd2bf5db1c46f74f9b69fa454aec40a0b83851e48a6",
+    "netlify.toml": "757c7bd5b09e59ec644ec52595e2bcf53cc6b8869e7226151f927e097cf9546a",
     "next.config.mjs": "b34c92433af8875fc77036dfe97a8fa13a33aa8cdab1885fe206134e41daff90",
-    "package.json": "5f04af6fd351cfb6b7f95901d3af747010e095a16ac7aa3d30a719f81252fd3a",
+    "package.json": "0528e146fb8bd90f84411229ad7366691c1322744aa6b4227c1ad85a6e26071c",
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
     ".github/workflows/ci.yml": "98a0764ae8741060c6515c2b4238e934845d76e7aea3007b2710cf4c92a84126",

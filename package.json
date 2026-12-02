@@ -57,6 +57,7 @@
     "react-toastify": "^10.0.6",
     "tailwind-merge": "^2.5.4",
     "three": "^0.187.0",
+    "postcss": "^8.5.32",
     "undici": "^6.29.1"
   },
   "devDependencies": {
@@ -91,6 +92,7 @@
   },
   "overrides": {
     "dompurify": "^3.4.17",
+    "postcss": "^8.5.32",
     "undici": "^6.29.1",
     "ws": "^8.21.3",
     "zod": "^4.6.7"
