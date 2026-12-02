@@ -1891,7 +1891,9 @@ function JobsPageInner() {
   const handleSelectJob = async (job: LiveJob) => {
     const selectionToken = jobSelectionGateRef.current!.begin();
     pendingJobIdRef.current = null;
-    if (typeof window !== "undefined") {
+    // Only a LIST offset is worth restoring on Back. Opening another job (Similar jobs) from inside a detail page
+    // must keep the list offset captured when the first detail opened, not the reader's detail scroll.
+    if (typeof window !== "undefined" && !selectedJob) {
       scrollPositionRef.current = window.scrollY;
     }
     setSelectedJob(job);
