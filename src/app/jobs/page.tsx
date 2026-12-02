@@ -35,6 +35,7 @@ import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
 import { applyLogoHidePolicy, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { phCapture } from "@/lib/analytics/posthog";
 import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
 /** Extra network pages (one per automatic continuation) allowed per empty-feed incident under the #44 policy. */
@@ -1648,6 +1649,11 @@ function JobsPageInner() {
     if (selectedJob?.id) window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
   }, [selectedJob?.id]);
 
+  // Analytics: a job detail view, keyed by identity so same-job enrichment does not double-count.
+  useEffect(() => {
+    if (selectedJob?.id) phCapture("job_viewed", { jobId: selectedJob.id });
+  }, [selectedJob?.id]);
+
   // Similar jobs: same category first, country only as fallback; API-fetched if direct link
   const similarJobs = useMemo(() => {
     if (!selectedJob) return [];
@@ -2125,6 +2131,7 @@ function JobsPageInner() {
   };
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
+    phCapture("filter_changed", { path: "/jobs" });
     dismissSaved(SAVED_CONTROL_KEYS);
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
@@ -2305,6 +2312,7 @@ function JobsPageInner() {
                 onToggleApplied={() => handleToggleApplied(selectedJob)}
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
+                  phCapture("job_apply_clicked", { jobId: selectedJob?.id });
                   if (!isPro || selectedJob?.proUnlockError) {
                     handleLockedAction(e);
                   }
