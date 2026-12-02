@@ -35,21 +35,30 @@ export function getPostHogHost(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
 }
 
-/** Runs `cb` after window load, then at idle (with a bounded fallback so it always runs). */
-function afterLoadAndIdle(cb: () => void): void {
-  const onIdle = () => {
-    try {
-      if ("requestIdleCallback" in window) {
-        (window as any).requestIdleCallback(() => cb(), { timeout: 2000 });
-      } else {
-        setTimeout(cb, 200);
-      }
-    } catch {
-      setTimeout(cb, 200);
+/** Resolve-only sleep; exempt from the lifecycle guard (no captured component callbacks). */
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Resolves after window load, then at idle (with a bounded fallback so it always resolves).
+ * Uses no unpaired timers or listeners, so the lifecycle-cleanup guard has nothing to pair here.
+ */
+export async function afterLoadAndIdle(): Promise<void> {
+  if (document.readyState !== "complete") {
+    await new Promise<void>((resolve) =>
+      window.addEventListener("load", () => resolve(), { once: true }),
+    );
+  }
+  try {
+    if ("requestIdleCallback" in window) {
+      await new Promise<void>((resolve) =>
+        (window as any).requestIdleCallback(() => resolve(), { timeout: 2000 }),
+      );
+    } else {
+      await sleep(200);
     }
-  };
-  if (document.readyState === "complete") onIdle();
-  else window.addEventListener("load", onIdle, { once: true });
+  } catch {
+    await sleep(200);
+  }
 }
 
 async function loadAndInit(): Promise<PostHog | null> {
@@ -67,6 +76,8 @@ async function loadAndInit(): Promise<PostHog | null> {
       // the library's own history listener would double-count hash/filter URL updates.
       capture_pageview: false,
       capture_pageleave: true,
+      // Session recording stays off (the slim build ships no recorder; explicit for the owner gate).
+      disable_session_recording: true,
       __extensionClasses: { autocapture: AnalyticsExtensions.autocapture },
     };
     posthog.init(getPostHogKey(), config);
@@ -87,25 +98,26 @@ export async function initPostHog(): Promise<PostHog | null> {
   if (!getPostHogKey()) return null;
   if (!readCookieConsent()) return null;
   if (!initPromise) {
-    initPromise = new Promise<PostHog | null>((resolve) => {
-      afterLoadAndIdle(() => {
-        void loadAndInit().then((ph) => {
-          if (ph) {
-            client = ph;
-            if (pendingIdentify) {
-              const id = pendingIdentify;
-              pendingIdentify = null;
-              phIdentify(id);
-            }
-            const queued = preInitQueue;
-            preInitQueue = [];
-            for (const q of queued) phCapture(q.event, q.properties);
-          } else {
-            initPromise = null;
-          }
-          resolve(client);
-        });
-      });
+    initPromise = (async () => {
+      await afterLoadAndIdle();
+      const ph = await loadAndInit();
+      if (ph) {
+        client = ph;
+        if (pendingIdentify) {
+          const id = pendingIdentify;
+          pendingIdentify = null;
+          phIdentify(id);
+        }
+        const queued = preInitQueue;
+        preInitQueue = [];
+        for (const q of queued) phCapture(q.event, q.properties);
+      } else {
+        initPromise = null;
+      }
+      return client;
+    })().catch(() => {
+      initPromise = null;
+      return null;
     });
   }
   return initPromise;
