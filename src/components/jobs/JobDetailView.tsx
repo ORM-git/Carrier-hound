@@ -127,6 +127,9 @@ interface JobDetailViewProps {
   isRetryingUnlock?: boolean;
   similarJobs?: LiveJob[];
   onSelectJob?: (job: LiveJob) => void;
+  /** Row 44 rollout: a Similar card whose logo has no source left to render reports its job id so the
+   * caller can hide it (same settled hide policy as the jobs list). Wired only when the employer is shown. */
+  onSimilarLogoUnresolved?: (jobId: string) => void;
   isExpired?: boolean;
   onLoadCompanyProfile?: () => Promise<void> | void;
   /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
@@ -223,6 +226,7 @@ export default function JobDetailView({
   isRetryingUnlock = false,
   similarJobs,
   onSelectJob,
+  onSimilarLogoUnresolved,
   isExpired = false,
   onLoadCompanyProfile,
   resumeState: resumeStateProp,
@@ -1291,7 +1295,9 @@ export default function JobDetailView({
                       maskSeed={simJob.id}
                       applyUrl={simJob.applyUrl}
                       logoUrl={simJob.logoUrl}
+                      companyLogoUrl={simJob.companyLogoUrl}
                       domain={simJob.companyDomain}
+                      onUnresolved={isUnlocked && onSimilarLogoUnresolved ? () => onSimilarLogoUnresolved(simJob.id) : undefined}
                       className="w-9 h-9 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                     />
                     <div className="min-w-0 flex-1">
@@ -1381,7 +1387,9 @@ export default function JobDetailView({
                     maskSeed={simJob.id}
                     applyUrl={simJob.applyUrl}
                     logoUrl={simJob.logoUrl}
+                    companyLogoUrl={simJob.companyLogoUrl}
                     domain={simJob.companyDomain}
+                    onUnresolved={isUnlocked && onSimilarLogoUnresolved ? () => onSimilarLogoUnresolved(simJob.id) : undefined}
                     className="w-10 h-10 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                   />
                   <div className="min-w-0 flex-1">
