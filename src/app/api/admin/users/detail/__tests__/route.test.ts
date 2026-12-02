@@ -31,7 +31,7 @@ describe("GET /api/admin/users/detail", () => {
     m.detail.mockResolvedValue({ user: { id: U }, sections: { pageViews: { status: "ok", count: 3, rows: [] } }, journey: [], jobViews: [], notStored: [] });
     const res = await call(`?userId=${U}`);
     expect(res.status).toBe(200);
-    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     expect((await res.json()).ok).toBe(true);
     expect(m.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "pii_read", targetId: U, metadata: { view: "full_record", sections: { pageViews: 3 } } }));
   });
