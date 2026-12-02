@@ -102,7 +102,7 @@ export function driftReport(baseline: SnapshotSet, current: SnapshotSet, toleran
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error("tolerance must be a finite number >= 0");
   const b = new Map(baseline.records.map((r) => [key(r), r]));
   const c = new Map(current.records.map((r) => [key(r), r]));
-  const pairs = [...b.keys()].filter((k) => c.has(k)).map((k) => [b.get(k)!, c.get(k)!] as const);
+  const pairs = Array.from(b.keys()).filter((k) => c.has(k)).map((k) => [b.get(k)!, c.get(k)!] as const);
   const scoreChanged = (x: SnapshotRecord, y: SnapshotRecord) =>
     x.score === null || y.score === null ? x.score !== y.score : Math.abs(y.score - x.score) > tolerance;
 
@@ -117,8 +117,8 @@ export function driftReport(baseline: SnapshotSet, current: SnapshotSet, toleran
     revisionChangedScoreChanged: pairs.filter(([x, y]) => x.scoreRevision !== y.scoreRevision && scoreChanged(x, y)).length,
     // Over-invalidation: harmless for correctness, costs a cache miss.
     revisionChangedScoreSame: pairs.filter(([x, y]) => x.scoreRevision !== y.scoreRevision && !scoreChanged(x, y)).length,
-    baselineOnly: [...b.keys()].filter((k) => !c.has(k)).length,
-    currentOnly: [...c.keys()].filter((k) => !b.has(k)).length,
+    baselineOnly: Array.from(b.keys()).filter((k) => !c.has(k)).length,
+    currentOnly: Array.from(c.keys()).filter((k) => !b.has(k)).length,
   };
   const violations = pairs.filter(([x, y]) => x.scoreRevision === y.scoreRevision && scoreChanged(x, y))
     .map(([x, y]) => ({ jobKey: x.jobKey, profileKey: x.profileKey, tier: x.tier, scoreRevision: x.scoreRevision, scoreBefore: x.score, scoreAfter: y.score }));
@@ -130,7 +130,7 @@ export function driftReport(baseline: SnapshotSet, current: SnapshotSet, toleran
     return { tier, baseline: db, current: dc, psi: psi(db.histogram, dc.histogram), meanPairDelta: mean(deltas), changedBeyondTolerance: deltas.filter((d) => Math.abs(d) > tolerance).length };
   });
 
-  const components = [...new Set(pairs.flatMap(([x, y]) => [...Object.keys(x.breakdown), ...Object.keys(y.breakdown)]))].sort();
+  const components = Array.from(new Set(pairs.flatMap(([x, y]) => [...Object.keys(x.breakdown), ...Object.keys(y.breakdown)]))).sort();
   const featureShift = components.map((name) => {
     const both = pairs.filter(([x, y]) => typeof x.breakdown[name] === "number" && typeof y.breakdown[name] === "number");
     const before = both.map(([x]) => x.breakdown[name]), after = both.map(([, y]) => y.breakdown[name]);
