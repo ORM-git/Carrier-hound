@@ -28,7 +28,7 @@ export async function GET(req: Request) {
         request: req,
       });
     }
-    return NextResponse.json({ ok: true, ...detail }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ok: true, ...detail }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err: any) {
     reportRequestErrorToSentry(req, err);
     return NextResponse.json({ error: err?.message || "Failed to retrieve user record" }, { status: 500 });
