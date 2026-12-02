@@ -94,8 +94,10 @@ jobs:
       - name: Sub-processor Inventory Check
         run: npx tsx scripts/test-subprocessor-inventory.ts
 
-      - name: Run Test Suite (test:all)
-        run: npm run test:all -- --coverage
+      - name: Run Test Suite (test:all, suite runner half)
+        # test:all = suite runner && vitest. The vitest half runs in parallel in the
+        # "unit" job below; serially they took ~16 of this job's 20 minutes.
+        run: npx tsx scripts/suite-runner.ts
 
       - name: API Versioning Policy Check
         run: npx tsx scripts/test-api-versioning-policy.ts
@@ -111,3 +113,33 @@ jobs:
 
       - name: Suite-runner Integrity
         run: npx tsx scripts/test-suite-runner-integrity.ts
+
+  unit:
+    name: Unit Tests (test:all, vitest half + coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
+      SUPABASE_URL: 'https://placeholder.supabase.co'
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+      SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+      SUPABASE_SERVICE_ROLE_KEY: ''
+      SUPABASE_SERVICE_KEY: ''
+      GROQ_API_KEY: ''
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Unit Tests with coverage thresholds
+        run: npm run test:unit -- --coverage
