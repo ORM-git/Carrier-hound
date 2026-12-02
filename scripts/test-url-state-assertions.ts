@@ -358,6 +358,33 @@ async function runSuite() {
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
+    // DIAG: timeline of navigations, console, failed and unfinished requests
+    const t0 = Date.now();
+    const ev: string[] = [];
+    const log = (m: string) => ev.push(`${((Date.now() - t0) / 1000).toFixed(2)}s ${m}`);
+    const pending = new Map<any, string>();
+    page.on("framenavigated", (f: any) => { if (f === page.mainFrame()) log(`NAV ${f.url()}`); });
+    page.on("console", (m: any) => log(`CONSOLE ${m.type()} ${m.text().slice(0, 200)}`));
+    page.on("pageerror", (e: any) => log(`PAGEERROR ${String(e).slice(0, 300)}`));
+    page.on("request", (r: any) => { pending.set(r, r.url()); if (!r.url().includes("/_next/static/")) log(`REQ ${r.method()} ${r.url().slice(0, 160)}`); });
+    page.on("requestfinished", (r: any) => pending.delete(r));
+    page.on("requestfailed", (r: any) => { pending.delete(r); log(`REQFAIL ${r.url().slice(0, 160)} ${r.failure()?.errorText}`); });
+    (globalThis as any).__diag = async (label: string) => {
+      let dom: any = null;
+      try {
+        dom = await page.evaluate(() => ({
+          url: location.href,
+          back: !!document.querySelector('[aria-label="Back to jobs list"]'),
+          notFound: !!document.querySelector('[data-testid="job-not-found-state"]'),
+          cards: document.querySelectorAll('[data-testid="job-card"]').length,
+          skeleton: document.querySelectorAll(".bg-slate-200").length,
+          text: document.body.innerText.slice(0, 300),
+        }));
+      } catch (e) { dom = String(e); }
+      console.log(`DIAG ${label}: ${JSON.stringify(dom)}`);
+      console.log(`DIAG pending: ${JSON.stringify([...pending.values()].filter((u) => !u.includes("/_next/static/")))}`);
+      for (const l of ev) console.log(`DIAG ${l}`);
+    };
     await setupPageMocks(page, { isSigned: true, isPro: true, cookieNotice: false });
 
     // Step A: Initial load of recommended jobs feed
@@ -383,6 +410,7 @@ async function runSuite() {
     console.log("  -> [PASS-LOCAL] Detail view opened; URL synchronized with id parameter.");
 
     // Step C: Real Browser Back Navigation
+    log("STEP C back");
     await page.goBack();
     await settle(page, () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null);
     const urlAfterBack = page.url();
@@ -392,6 +420,7 @@ async function runSuite() {
     console.log("  -> [PASS-LOCAL] Browser Back restored feed and dismissed detail view.");
 
     // Step D: Real Browser Forward Navigation
+    log("STEP D forward");
     await page.goForward();
     await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
     const urlAfterForward = page.url();
@@ -400,6 +429,7 @@ async function runSuite() {
     console.log("  -> [PASS-LOCAL] Browser Forward restored detail view and URL id parameter.");
 
     // Step E: Real Browser Page Reload
+    log("STEP E reload");
     await page.reload({ waitUntil: "domcontentloaded" });
     await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
     const urlAfterReload = page.url();
@@ -890,6 +920,9 @@ async function runSuite() {
     } finally {
       await modalPage.close();
     }
+  } catch (e) {
+    await (globalThis as any).__diag?.("FAILURE");
+    throw e;
   } finally {
     await browser.close();
     server.close();
