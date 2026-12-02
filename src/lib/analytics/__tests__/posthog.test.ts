@@ -8,6 +8,7 @@ const posthogMock = { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset:
 vi.mock("posthog-js/dist/module.slim", () => ({ default: posthogMock }));
 vi.mock("posthog-js/dist/extension-bundles", () => ({
   AnalyticsExtensions: { autocapture: class FakeAutocapture {}, historyAutocapture: class FakeHistory {} },
+  SessionReplayExtensions: { sessionRecording: class FakeSessionRecording {} },
 }));
 
 const KEY = "phc_test_key";
@@ -68,6 +69,14 @@ describe("posthog facade", () => {
     expect(config.capture_pageview).toBe(false);
     expect(config.__extensionClasses.autocapture).toBeDefined();
     expect(config.__extensionClasses.historyAutocapture).toBeUndefined();
+    // The slim build creates the recorder only when the extension class is passed explicitly.
+    expect(config.__extensionClasses.sessionRecording).toBeDefined();
+    // Session replay: enabled but consent-gated by init timing, console logs off, maximum masking.
+    expect(config.disable_session_recording).toBe(false);
+    expect(config.enable_recording_console_log).toBe(false);
+    expect(config.session_recording.maskAllInputs).toBe(true);
+    expect(config.session_recording.maskTextSelector).toBe("*");
+    expect(config.session_recording.blockSelector).toContain('input[type="password"]');
     expect(await ph.initPostHog()).toBe(first);
     expect(posthogMock.init).toHaveBeenCalledTimes(1);
     ph.phCapture("job_viewed", { jobId: "j1" });

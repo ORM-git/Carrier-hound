@@ -33,3 +33,8 @@ script: https://checkout.razorpay.com/v1/checkout.js | exception: Razorpay updat
   check) allows only the exact origins listed in `script-src`.
 - All other scripts ship from our own bundle (`script-src 'self'` covers
   them); images and fonts from third-party hosts are out of scope for SRI.
+- **PostHog session-replay recorder (us-assets.i.posthog.com).** Not a `<script>`
+  tag in our code: the bundled posthog-js slim build lazy-loads `recorder.js`
+  from the PostHog CDN at runtime, with the SRI hash pinned inside the library
+  (verified in `posthog-js/dist/module.slim.js`). CSP `script-src` allows the
+  exact host; it loads only after cookie consent + window load + idle.
