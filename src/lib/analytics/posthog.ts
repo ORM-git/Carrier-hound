@@ -6,13 +6,26 @@
  * NEXT_PUBLIC_POSTHOG_KEY / NEXT_PUBLIC_POSTHOG_HOST env vars; with no key set the whole module
  * is a silent no-op. Fail-open everywhere: analytics never breaks a user flow.
  *
+ * Performance contract (CI perf + bundle budgets): the library is NEVER in the critical path.
+ * It loads via dynamic import (its own async chunk) of the slim build plus only the autocapture
+ * extension, and init waits for window load + idle time. Nothing here imports posthog-js
+ * statically, so no layout/page chunk carries it.
+ *
  * Identify uses the Supabase user id only - never email, name or other PII.
  */
-import type { PostHog } from "posthog-js";
+import type { PostHog, PostHogConfig } from "posthog-js/dist/module.slim";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 
 let client: PostHog | null = null;
 let initPromise: Promise<PostHog | null> | null = null;
+
+// Events fired between consent and the idle-time init land here (bounded; analytics is
+// best-effort, never a reason to hold the library in the critical path).
+const PRE_INIT_QUEUE_LIMIT = 20;
+type QueuedEvent = { event: string; properties?: Record<string, unknown> };
+let preInitQueue: QueuedEvent[] = [];
+// Latest identify before init; applied on init so queued and later events land on the person.
+let pendingIdentify: string | null = null;
 
 export function getPostHogKey(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_KEY || "").trim();
@@ -22,10 +35,51 @@ export function getPostHogHost(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
 }
 
+/** Runs `cb` after window load, then at idle (with a bounded fallback so it always runs). */
+function afterLoadAndIdle(cb: () => void): void {
+  const onIdle = () => {
+    try {
+      if ("requestIdleCallback" in window) {
+        (window as any).requestIdleCallback(() => cb(), { timeout: 2000 });
+      } else {
+        setTimeout(cb, 200);
+      }
+    } catch {
+      setTimeout(cb, 200);
+    }
+  };
+  if (document.readyState === "complete") onIdle();
+  else window.addEventListener("load", onIdle, { once: true });
+}
+
+async function loadAndInit(): Promise<PostHog | null> {
+  try {
+    // Slim build: no session replay / surveys / toolbar / experiments code. Autocapture (and the
+    // history listener it does not need - pageviews are manual) is the only extension added back.
+    const [{ default: posthog }, { AnalyticsExtensions }] = await Promise.all([
+      import("posthog-js/dist/module.slim"),
+      import("posthog-js/dist/extension-bundles"),
+    ]);
+    const config: Partial<PostHogConfig> = {
+      api_host: getPostHogHost(),
+      autocapture: true,
+      // Pageviews are captured manually on app-router route changes (see PostHogProvider);
+      // the library's own history listener would double-count hash/filter URL updates.
+      capture_pageview: false,
+      capture_pageleave: true,
+      __extensionClasses: { autocapture: AnalyticsExtensions.autocapture },
+    };
+    posthog.init(getPostHogKey(), config);
+    return posthog;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Initialize PostHog exactly once, only with consent and a configured key. Returns the client,
- * or null when analytics stays off. The library is imported lazily so an unconfigured deploy
- * never pays the bundle cost at runtime.
+ * Initialize PostHog exactly once, only with consent and a configured key, and only after window
+ * load + idle so it can never compete with first paint or LCP. Returns the client, or null when
+ * analytics stays off.
  */
 export async function initPostHog(): Promise<PostHog | null> {
   if (typeof window === "undefined") return null;
@@ -33,24 +87,26 @@ export async function initPostHog(): Promise<PostHog | null> {
   if (!getPostHogKey()) return null;
   if (!readCookieConsent()) return null;
   if (!initPromise) {
-    initPromise = (async () => {
-      try {
-        const { default: posthog } = await import("posthog-js");
-        posthog.init(getPostHogKey(), {
-          api_host: getPostHogHost(),
-          autocapture: true,
-          // Pageviews are captured manually on app-router route changes (see PostHogProvider);
-          // the library's own history listener would double-count hash/filter URL updates.
-          capture_pageview: false,
-          capture_pageleave: true,
+    initPromise = new Promise<PostHog | null>((resolve) => {
+      afterLoadAndIdle(() => {
+        void loadAndInit().then((ph) => {
+          if (ph) {
+            client = ph;
+            if (pendingIdentify) {
+              const id = pendingIdentify;
+              pendingIdentify = null;
+              phIdentify(id);
+            }
+            const queued = preInitQueue;
+            preInitQueue = [];
+            for (const q of queued) phCapture(q.event, q.properties);
+          } else {
+            initPromise = null;
+          }
+          resolve(client);
         });
-        client = posthog;
-        return client;
-      } catch {
-        initPromise = null;
-        return null;
-      }
-    })();
+      });
+    });
   }
   return initPromise;
 }
@@ -64,10 +120,20 @@ function canCapture(): boolean {
   }
 }
 
-/** Capture one event. No-op without consent, without a configured/initialized client, or on the server. */
+/**
+ * Capture one event. No-op without consent or on the server. Before the idle-time init completes,
+ * events queue (bounded) instead of forcing the library into the critical path.
+ */
 export function phCapture(event: string, properties?: Record<string, unknown>): void {
   try {
-    if (!canCapture()) return;
+    if (!readCookieConsent()) return;
+    if (!canCapture()) {
+      if (initPromise) {
+        preInitQueue.push({ event, properties });
+        if (preInitQueue.length > PRE_INIT_QUEUE_LIMIT) preInitQueue.shift();
+      }
+      return;
+    }
     client!.capture(event, properties);
   } catch {
     // fail-open
@@ -77,7 +143,11 @@ export function phCapture(event: string, properties?: Record<string, unknown>): 
 /** Identify the signed-in user by Supabase user id only (no email/PII). */
 export function phIdentify(userId: string): void {
   try {
-    if (!canCapture() || !userId) return;
+    if (!userId || !readCookieConsent()) return;
+    if (!canCapture()) {
+      if (initPromise) pendingIdentify = userId;
+      return;
+    }
     client!.identify(userId);
   } catch {
     // fail-open
