@@ -2131,8 +2131,8 @@ function JobsPageInner() {
   };
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
-    phCapture("filter_changed", { path: "/jobs" });
     dismissSaved(SAVED_CONTROL_KEYS);
+    phCapture("filter_changed", { path: "/jobs" });
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
