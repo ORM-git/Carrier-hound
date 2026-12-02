@@ -63,15 +63,13 @@ const GENERIC_WORLDWIDE_TOKENS = new Set([
 // Static lookups derived only from COUNTRY_CODE_TO_NAME (never mutated), built once on first use. Not at module
 // load: countries.ts re-exports this module, so COUNTRY_CODE_TO_NAME is still uninitialized while we load.
 let countryTables:
-  | { nameToCode: Readonly<Record<string, string>>; matchers: (readonly [string, string, RegExp])[] }
+  | { nameToCode: Readonly<Record<string, string>>; matchers: (readonly [string, string])[] }
   | undefined;
 function getCountryTables() {
   return (countryTables ??= {
     // Inverted map: lowercase country name -> code
     nameToCode: Object.fromEntries(Object.entries(COUNTRY_CODE_TO_NAME).map(([code, name]) => [name.toLowerCase(), code])),
-    matchers: Object.entries(COUNTRY_CODE_TO_NAME).map(
-      ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
-    ),
+    matchers: Object.entries(COUNTRY_CODE_TO_NAME).map(([code, name]) => [code, name.toLowerCase()] as const),
   });
 }
 
@@ -147,17 +145,28 @@ export function normalizeUserCountries(locations: string[] | null | undefined): 
   };
 }
 
+// US state context (owner 2 Dec): a ", MA" style abbreviation (case-sensitive) or a full state name. A location in a
+// US state stays US: it is never read as another country ("Boston, MA" is not Morocco, "Atlanta, Georgia" not Georgia).
+const US_STATE_ABBR = /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)(?![A-Za-z])/;
+const US_STATE_NAME = /\b(?:alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|district of columbia)\b/i;
+export function hasUsStateContext(location: string | null | undefined): boolean {
+  return Boolean(location) && (US_STATE_ABBR.test(location as string) || US_STATE_NAME.test(location as string));
+}
+
 /**
  * Checks whether a job location contains an explicit reference to a foreign country
- * outside the user's allowed country list.
+ * outside the user's allowed country list. Only full country names count: a 2-letter code is never read as a
+ * country (owner 2 Dec), and in a US state context only the United States can match.
  */
 function hasForeignCountryRestriction(location: string, allowedCodes: string[]): boolean {
   if (!location) return false;
   const loc = location.toLowerCase();
   const allowedSet = new Set(allowedCodes.map((c) => c.toUpperCase()));
+  const usState = hasUsStateContext(location);
 
-  for (const [code, name, codeRegex] of getCountryTables().matchers) {
+  for (const [code, name] of getCountryTables().matchers) {
     if (allowedSet.has(code)) continue;
+    if (usState && code !== "US") continue;
 
     // Strict Indiana/India guard
     if (code === "IN") {
@@ -171,11 +180,6 @@ function hasForeignCountryRestriction(location: string, allowedCodes: string[]):
     }
 
     if (loc.includes(name)) {
-      return true;
-    }
-
-    // Two-letter word boundary check for prominent codes like US, UK, DE, FR
-    if (codeRegex.test(loc) && !loc.includes("remote")) {
       return true;
     }
   }
@@ -237,7 +241,7 @@ export function isJobEligible(
   // 3. Remote with NO country restriction
   if (isRemote && elig !== "country_restricted" && scope !== "onsite") {
     const hasKnownCode = countryCode && countryCode !== "UNKNOWN" && countryCode !== "ALL" && countryCode !== "WW";
-    const hasForeignLoc = hasForeignCountryRestriction(loc, normalized.codes);
+    const hasForeignLoc = hasForeignCountryRestriction(job.location || "", normalized.codes);
 
     if (!hasKnownCode && !hasForeignLoc) {
       return true;
