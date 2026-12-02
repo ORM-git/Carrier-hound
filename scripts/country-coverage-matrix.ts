@@ -78,8 +78,8 @@ export function buildMatrix(inp: Inputs): Matrix {
     byCode.set(code, e);
   }
   const live = new Map((inp.live ?? []).map((l) => [normaliseHint(l.country_code) ?? "", l]));
-  for (const code of live.keys()) if (code && !byCode.has(code)) byCode.set(code, { boards: 0, companies: new Set(), scheduled: 0 });
-  const rows = [...byCode.entries()]
+  for (const code of Array.from(live.keys())) if (code && !byCode.has(code)) byCode.set(code, { boards: 0, companies: new Set(), scheduled: 0 });
+  const rows = Array.from(byCode.entries())
     .map(([code, e]) => ({ code, registryBoards: e.boards, registryCompanies: e.companies.size, scheduledBoards: e.scheduled, live: live.get(code) ?? null }))
     .sort((a, b) => (b.live?.live_jobs ?? -1) - (a.live?.live_jobs ?? -1) || b.registryBoards - a.registryBoards || a.code.localeCompare(b.code));
 
@@ -89,7 +89,7 @@ export function buildMatrix(inp: Inputs): Matrix {
     rows,
     unrecognisedHints,
     missingHint,
-    scheduledWithoutRegistry: [...scheduled].filter((id) => !registryIds.has(id)).length,
+    scheduledWithoutRegistry: Array.from(scheduled).filter((id) => !registryIds.has(id)).length,
     unstatedBoards: inp.unstatedBoards,
     discovery: {
       boards: inp.candidates.length, jobCount: sum("job_count"), indiaJobCount: sum("india_job_count"), remoteJobCount: sum("remote_job_count"),
@@ -133,7 +133,7 @@ export function reconcile(m: Matrix, ui: UiChoice[], dictionary: string[]): Reco
   const uiCodes = new Set(ui.map((c) => c.code).filter(Boolean));
   return {
     choices,
-    zeroInventoryIso: [...new Set([...dictionary, ...uiCodes])].filter((c) => !has(c)).sort(),
+    zeroInventoryIso: Array.from(new Set([...Array.from(dictionary), ...Array.from(uiCodes)])).filter((c) => !has(c)).sort(),
     inventoryMissingFromUi: m.rows.map((r) => r.code).filter((c) => isIso(c) && has(c) && !uiCodes.has(c)).sort(),
   };
 }
