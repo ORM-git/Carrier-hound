@@ -39,7 +39,8 @@ A pre-commit hook runs `lint-staged` (`.husky/pre-commit`).
 The gate is the job "Build, Lint & Test Suite" in `.github/workflows/ci.yml`. In order it runs several policy checks
 (error budget, log retention doc, account deletion, tail latency, sourcemaps, sub-processor inventory, API
 versioning, release versioning, config drift, suite-runner integrity), the type check, lint, `npm run build`, the
-performance and bundle budgets, `npm run test:all`, and coverage thresholds. Read the workflow file for the exact
+performance and bundle budgets, and the suite-runner half of `npm run test:all`. The vitest half (`npm run test:unit
+-- --coverage`, with coverage thresholds) runs in parallel as the "Unit Tests" job. Read the workflow file for the exact
 order and for which steps need a network or browser.
 
 ## 4. Adding a test

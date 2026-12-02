@@ -41,10 +41,13 @@ for (const [path, label] of cited) {
   check(`cited path exists: ${path}`, existsSync(path));
 }
 
-// The CI test command the doc points at must still exist.
+// The CI test command the doc points at must still exist. CI runs test:all's
+// two halves (suite runner, vitest) as parallel jobs, so both must stay wired.
 const ci = readFileSync(".github/workflows/ci.yml", "utf8");
-check("ci.yml still defines the test suite run (npm run test:all)", ci.includes("npm run test:all"));
-check("package.json still defines test:all", readFileSync("package.json", "utf8").includes('"test:all"'));
+const testAll: string = JSON.parse(readFileSync("package.json", "utf8")).scripts?.["test:all"] ?? "";
+check("package.json still defines test:all", testAll.length > 0);
+check("ci.yml runs test:all's suite-runner half", testAll.includes("scripts/suite-runner.ts") && ci.includes("run: npx tsx scripts/suite-runner.ts"));
+check("ci.yml runs test:all's vitest half with coverage", testAll.includes("vitest run") && ci.includes("run: npm run test:unit -- --coverage"));
 
 // Honesty markers.
 check("no backup maintainer claimed as verified", doc.includes("No secondary maintainer has been verified"));
