@@ -284,8 +284,7 @@ export async function POST(req: Request) {
       } else {
         const supabaseUrl =
           getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", cfEnv) ||
-          getRuntimeEnv("SUPABASE_URL", cfEnv) ||
-          "https://szakevhxhwpeskidvtfs.supabase.co";
+          getRuntimeEnv("SUPABASE_URL", cfEnv);
         const serviceKey =
           getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
           getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
