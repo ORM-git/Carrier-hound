@@ -10,14 +10,14 @@ interface Section { status: "ok" | "unavailable"; count: number; rows: Row[]; er
 interface Detail {
   user: Row | null;
   sections: Record<string, Section>;
-  journey: Array<{ at: string; path: string; tab: string; confidence: string; sessionGapMinutes: number | null }>;
+  journey: Array<{ at: string; path: string; tab: string; kind: string; detail: string | null; confidence: string; sessionGapMinutes: number | null }>;
   jobViews: Array<{ at: string; path: string; jobId: string | null; title: string | null; company: string | null }>;
   notStored: string[];
 }
 
 const LABELS: Record<string, string> = {
   profile: "Profile", preferences: "Preferences / onboarding", candidateProfile: "Candidate profile (resume summary)", subscription: "Subscription",
-  payments: "Payment orders", addonCredits: "Add-on credits", pageViews: "Page views (identified)", funnelEvents: "Funnel events", applications: "Applications (tracker)",
+  payments: "Payment orders", addonCredits: "Add-on credits", pageViews: "Page views (identified)", userEvents: "Tracked events (impressions, logins, filters, searches, clicks)", funnelEvents: "Funnel events", applications: "Applications (tracker)",
   savedJobs: "Saved jobs", resumes: "Resume files (metadata)", onboardingResume: "Onboarding resume upload (metadata)", tailoredResumes: "Generated resume records (titles only)",
   aiGenerations: "Generation records", planUsage: "Plan usage", digests: "Daily digests", consents: "Consents", errors: "Errors", blocked: "Blocked status",
 };
@@ -93,7 +93,7 @@ function UserDetailInner() {
             <p className="text-xs text-slate-500 mb-3">
               certain = stored with this user&apos;s id. probable_same_device = anonymous visit from the same network and device as an identified view, so it can be before login, but may also be someone else on that network.
             </p>
-            <Table rows={data.journey.map((s) => ({ time_ist: s.at, tab: s.tab, path: s.path, confidence: s.confidence, minutes_since_previous: s.sessionGapMinutes }))} />
+            <Table rows={data.journey.map((s) => ({ time_ist: s.at, tab: s.tab, path: s.path, what: s.kind, detail: s.detail, confidence: s.confidence, minutes_since_previous: s.sessionGapMinutes }))} />
           </section>
 
           <section className="bg-white border border-slate-200 rounded-lg p-4">
