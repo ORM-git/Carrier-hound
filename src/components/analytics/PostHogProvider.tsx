@@ -1,23 +1,48 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { createElement, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
-import { initPostHog, phCapture, phIdentify, phReset } from "@/lib/analytics/posthog";
+import {
+  afterLoadAndIdle,
+  initPostHog,
+  phCapture,
+  phIdentify,
+  phReset,
+} from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
 
 /** A SIGNED_IN within this window of the account's creation is a fresh signup, not a login. */
 const SIGNUP_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * Consent-gated PostHog wiring for the whole app. Initializes lazily once consent exists (or as
- * soon as it is granted), captures one pageview per app-router route change, and mirrors the
- * Supabase session: identify by user id plus a login/signup_completed event on sign-in, reset on
- * sign-out. Renders nothing; no layout or UI effect.
+ * Consent-gated PostHog wiring for the whole app. The root layout mounts only this shell: it
+ * renders null and, after window load + idle, mounts the inner provider that owns init,
+ * pageviews and the session mirror. Nothing is awaited in the root layout, nothing renders
+ * above the fold, and no useSearchParams hook is used, so static prerendering, hydration and
+ * LCP are unaffected (query strings are read from window.location after mount).
  */
 export default function PostHogProvider() {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void afterLoadAndIdle().then(() => {
+      if (!cancelled) setMounted(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!mounted) return null;
+  // createElement, not JSX: this file intentionally mounts nothing during SSR/hydration and the
+  // repo's vitest transform is classic-runtime.
+  return createElement(PostHogProviderInner);
+}
+
+function PostHogProviderInner() {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const [ready, setReady] = useState(false);
   const lastPageviewRef = useRef<string>("");
 
@@ -37,11 +62,13 @@ export default function PostHogProvider() {
     };
   }, []);
 
-  // Manual pageview per route change (autocapture of clicks is handled by the library itself).
+  // Manual pageview per app-router route change (autocapture of clicks is handled by the
+  // library itself). Query string comes from window.location, not useSearchParams, so the
+  // layout keeps static prerendering; query-only URL churn (filters, hash) is not a pageview.
   useEffect(() => {
     if (!pathname) return;
     if (pathname.startsWith("/_next") || pathname.startsWith("/api/")) return;
-    const query = searchParams?.toString();
+    const query = window.location.search.replace(/^\?/, "");
     const url = query ? `${pathname}?${query}` : pathname;
     // Before init lands nothing is recorded or sent; the ready flip re-runs this effect and the
     // current route's pageview goes out then. Routes churned through pre-consent are not backfilled.
@@ -49,7 +76,7 @@ export default function PostHogProvider() {
     if (lastPageviewRef.current === url) return;
     lastPageviewRef.current = url;
     phCapture("$pageview", { $current_url: window.location.origin + url });
-  }, [pathname, searchParams, ready]);
+  }, [pathname, ready]);
 
   // Session mirror: identify on sign-in (login vs fresh signup), reset on sign-out.
   useEffect(() => {
