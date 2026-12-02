@@ -26,11 +26,11 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - run: npm run build
-      - name: Loop suite 30x
+      - name: Loop suite 50x
         run: |
           if [ "${{ matrix.load }}" = stress ]; then sudo apt-get install -y -qq stress-ng >/dev/null; stress-ng --cpu "$(nproc)" --cpu-load 70 --timeout 30m >/dev/null 2>&1 & fi
           fails=0
-          for i in $(seq 1 30); do
+          for i in $(seq 1 50); do
             if npx tsx scripts/test-url-state-assertions.ts > out.txt 2>&1; then echo "iter $i PASS"; else fails=$((fails+1)); echo "iter $i FAIL"; grep -E "DIAG|Error|assert|expected|actual" out.txt | head -120; fi
           done
-          echo "FAILS=$fails/30"
+          echo "FAILS=$fails/50"

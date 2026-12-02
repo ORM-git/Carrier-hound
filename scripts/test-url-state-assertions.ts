@@ -40,6 +40,7 @@ const PORT = 3599;
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html",
+  ".txt": "text/plain",
   ".js": "application/javascript",
   ".css": "text/css",
   ".json": "application/json",
