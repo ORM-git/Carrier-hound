@@ -6,6 +6,7 @@ import "./globals.css";
 import { ToastContainer } from "react-toastify";
 import BackToTop from "@/components/BackToTop";
 import PageViewTracker from "@/components/analytics/PageViewTracker";
+import PostHogProvider from "@/components/analytics/PostHogProvider";
 import WebVitalsTracker from "@/components/analytics/WebVitalsTracker";
 import GlobalErrorReporter from "@/components/monitoring/GlobalErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
@@ -130,6 +131,9 @@ export default function RootLayout({
         </div>
         <Suspense fallback={null}>
           <PageViewTracker />
+        </Suspense>
+        <Suspense fallback={null}>
+          <PostHogProvider />
         </Suspense>
         <Suspense fallback={null}>
           <WebVitalsTracker />

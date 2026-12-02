@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
+import { phCapture } from "@/lib/analytics/posthog";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import { toast } from "react-toastify";
@@ -151,6 +152,7 @@ export default function PricingPage() {
       } catch {return;}
       if (activeUserRef.current !== user.id || ownerGenerationRef.current !== recoveryGeneration) return;
       if (!error && data?.status === "paid") {
+        phCapture("payment_completed", { mode: "recovered" });
         try {sessionStorage.removeItem(pendingKey)} catch {}
         setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
         window.dispatchEvent(new Event("careermonke_pro_updated"));
@@ -159,6 +161,7 @@ export default function PricingPage() {
   }, [pendingKey, user?.id]);
 
   const handleBuyPlan = async (planCode: string) => {
+    phCapture("upgrade_clicked", { plan: planCode });
     if (!authReady || !recoveryReady) return;
     if (!isBillingEnabled) {
       toast.error("Payments not enabled. Billing is currently disabled.");
@@ -224,6 +227,7 @@ export default function PricingPage() {
       };
 
       try {
+        phCapture("payment_started", { plan: "monthly", mode: "subscription" });
         await openRazorpaySubscription({
           planCode: "monthly",
           consent: consentRecord,
@@ -233,6 +237,7 @@ export default function PricingPage() {
             toast.error(errMsg || "Subscription processing failed. Please try again.");
           },
           onSuccess: () => {
+            phCapture("payment_completed", { plan: "monthly", mode: "subscription" });
             resetLock();
           },
           onDismiss: () => {
@@ -249,6 +254,7 @@ export default function PricingPage() {
     const checkoutUserId = currentUser.id;
     const checkoutGeneration = ownerGenerationRef.current;
     try {
+      phCapture("payment_started", { plan: planCode, mode: "one_time" });
       await handleProCheckout({
         planCode,
         onPending: (payment) => {
@@ -264,6 +270,7 @@ export default function PricingPage() {
         },
         onSuccess: () => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
+          phCapture("payment_completed", { plan: planCode, mode: "one_time" });
           if (pendingKey) try {sessionStorage.removeItem(pendingKey)} catch {}
           setPendingPayment(null);
           resetLock();
