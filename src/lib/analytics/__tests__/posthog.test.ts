@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-// PostHog facade: env-driven, strictly consent-gated, fail-open, id-only identify.
+// PostHog facade: env-driven, strictly consent-gated, fail-open, id-only identify, never in the
+// critical path (slim build via dynamic import, init only after window load + idle).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COOKIE_CONSENT_KEY } from "@/components/CookieNotice";
 
 const posthogMock = { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn() };
-vi.mock("posthog-js", () => ({ default: posthogMock }));
-
-import { initPostHog, phCapture, phIdentify, phReset } from "../posthog";
+vi.mock("posthog-js/dist/module.slim", () => ({ default: posthogMock }));
+vi.mock("posthog-js/dist/extension-bundles", () => ({
+  AnalyticsExtensions: { autocapture: class FakeAutocapture {}, historyAutocapture: class FakeHistory {} },
+}));
 
 const KEY = "phc_test_key";
 const consent = (on: boolean) =>
@@ -18,11 +20,13 @@ beforeEach(() => {
   Object.values(posthogMock).forEach((f) => f.mockReset());
   process.env.NEXT_PUBLIC_POSTHOG_KEY = KEY;
   process.env.NEXT_PUBLIC_POSTHOG_HOST = "https://us.i.posthog.com";
+  // jsdom has no requestIdleCallback; run idle work synchronously in tests.
+  (window as any).requestIdleCallback = (cb: () => void) => cb();
 });
-afterEach(async () => {
+afterEach(() => {
   delete process.env.NEXT_PUBLIC_POSTHOG_KEY;
   delete process.env.NEXT_PUBLIC_POSTHOG_HOST;
-  // Reset the module singleton between tests.
+  delete (window as any).requestIdleCallback;
   vi.resetModules();
 });
 
@@ -51,7 +55,7 @@ describe("posthog facade", () => {
     expect(posthogMock.identify).not.toHaveBeenCalled();
   });
 
-  it("consent + key: init once with autocapture and manual pageviews; capture/identify pass through", async () => {
+  it("consent + key: init once with the slim build, autocapture extension and manual pageviews", async () => {
     consent(true);
     const ph = await freshFacade();
     const first = await ph.initPostHog();
@@ -62,6 +66,8 @@ describe("posthog facade", () => {
     expect(config.api_host).toBe("https://us.i.posthog.com");
     expect(config.autocapture).toBe(true);
     expect(config.capture_pageview).toBe(false);
+    expect(config.__extensionClasses.autocapture).toBeDefined();
+    expect(config.__extensionClasses.historyAutocapture).toBeUndefined();
     expect(await ph.initPostHog()).toBe(first);
     expect(posthogMock.init).toHaveBeenCalledTimes(1);
     ph.phCapture("job_viewed", { jobId: "j1" });
@@ -70,6 +76,37 @@ describe("posthog facade", () => {
     expect(posthogMock.identify).toHaveBeenCalledWith("user-uuid-1");
     ph.phReset();
     expect(posthogMock.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it("init waits for idle time: no library work happens synchronously at call time", async () => {
+    consent(true);
+    let idle: (() => void) | null = null;
+    (window as any).requestIdleCallback = (cb: () => void) => {
+      idle = cb;
+    };
+    const ph = await freshFacade();
+    const pending = ph.initPostHog();
+    expect(posthogMock.init).not.toHaveBeenCalled();
+    idle!();
+    expect(await pending).not.toBeNull();
+    expect(posthogMock.init).toHaveBeenCalledTimes(1);
+  });
+
+  it("events and identify before init completes are queued and flushed after", async () => {
+    consent(true);
+    let idle: (() => void) | null = null;
+    (window as any).requestIdleCallback = (cb: () => void) => {
+      idle = cb;
+    };
+    const ph = await freshFacade();
+    const pending = ph.initPostHog();
+    ph.phIdentify("u-early");
+    ph.phCapture("filter_changed", { path: "/jobs" });
+    expect(posthogMock.capture).not.toHaveBeenCalled();
+    idle!();
+    await pending;
+    expect(posthogMock.identify).toHaveBeenCalledWith("u-early");
+    expect(posthogMock.capture).toHaveBeenCalledWith("filter_changed", { path: "/jobs" });
   });
 
   it("consent revoked after init: capture and identify stop, reset still allowed", async () => {
@@ -90,8 +127,7 @@ describe("posthog facade", () => {
     const ph = await freshFacade();
     await ph.initPostHog();
     ph.phIdentify("user-uuid-2");
-    const args = posthogMock.identify.mock.calls[0];
-    expect(args).toEqual(["user-uuid-2"]);
+    expect(posthogMock.identify.mock.calls[0]).toEqual(["user-uuid-2"]);
   });
 
   it("a failing library load stays fail-open and later init can retry", async () => {
@@ -100,7 +136,6 @@ describe("posthog facade", () => {
       throw new Error("boom");
     });
     const ph = await freshFacade();
-    // init throwing synchronously is contained
     expect(await ph.initPostHog()).toBeNull();
     expect(await ph.initPostHog()).not.toBeNull();
   });
