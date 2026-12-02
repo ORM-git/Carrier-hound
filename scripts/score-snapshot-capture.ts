@@ -135,6 +135,50 @@ export function toDriftSet(c: Capture, profileKeyOf: (fp: string) => string = (f
   };
 }
 
+/**
+ * Owner decisions of 2 Dec 2026 (docs/proposed/score_snapshot_format.md): production keeps derived data only (job ids,
+ * scores, profile fingerprint), never raw answers or responses; 1% sampling; main jobs feed route only; 30-day
+ * retention; a user's snapshots go when the account goes. Offline prototype of those rules; nothing here writes anywhere.
+ */
+export interface ProductionSnapshot {
+  /** Implied by the cascade-delete decision: the key the delete runs on. */
+  userId: string;
+  jobId: string;
+  profileFingerprint: string;
+  score: number | null;
+  /** Implied by the 30-day retention decision: the age it is measured from. */
+  capturedAt: string;
+}
+/** Needed for the row 43 / row 75 counters but not in the owner's list: left out until confirmed. */
+export const PRODUCTION_PENDING_FIELDS = {
+  scoreRevision: "without it a same-revision/changed-score violation cannot be told from a real input change",
+  scorerVersion: "without it a scorer release reads as drift",
+  tier: "without it Pro (paid inputs) and Free scores for one job/profile pair are mixed",
+} as const;
+export const SAMPLE_RATE = 0.01;
+export const RETENTION_DAYS = 30;
+
+export function toProductionSnapshot(rec: ScoreSnapshotRecord, userId: string): ProductionSnapshot {
+  return { userId, jobId: rec.jobId, profileFingerprint: rec.profileFingerprint, score: rec.score, capturedAt: rec.referenceInstant };
+}
+
+// shortcut: deterministic hash sampling (same user/job/day is always in or out, so one day's captures are comparable);
+// the owner set the 1% rate, not the method. Swap for another method if the owner prefers.
+export function sampledForCapture(userId: string, jobId: string, day: string, rate = SAMPLE_RATE): boolean {
+  return parseInt(fnv1aHex(`${userId}|${jobId}|${day}`), 16) / 0x100000000 < rate;
+}
+
+/** Keeps snapshots no older than RETENTION_DAYS at `now`; unparseable timestamps are dropped, never kept forever. */
+export function retained(rows: ProductionSnapshot[], now: number, days = RETENTION_DAYS): ProductionSnapshot[] {
+  return rows.filter((r) => {
+    const t = Date.parse(r.capturedAt);
+    return Number.isFinite(t) && now - t <= days * 86400e3;
+  });
+}
+
+/** Account deletion: every snapshot of that user goes (the cascade on user id). */
+export const afterAccountDeletion = (rows: ProductionSnapshot[], userId: string) => rows.filter((r) => r.userId !== userId);
+
 const arg = (argv: string[], n: string) => (argv.indexOf(n) >= 0 ? argv[argv.indexOf(n) + 1] : undefined);
 const readJson = (p: string) => JSON.parse(fs.readFileSync(p, "utf8"));
 

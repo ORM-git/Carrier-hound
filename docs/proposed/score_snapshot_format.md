@@ -81,7 +81,29 @@ The violation is the #1038 finding: `jobs.country` changes the score but is not 
 snapshot stores `country`, the cause is named instead of being reported as unknown. It is still reported, not fixed;
 the scorer is untouched.
 
-## Owner-pending questions (list only; nothing here decides them)
+## Owner decisions (2 Dec 2026)
+
+| # | Decision | What it means for this design |
+|---|---|---|
+| 1 | Do not store real responses. Production keeps **derived data only: job ids, scores, profile fingerprint**, in a separate table, with **1% sampling**, on the **main jobs feed route only**. **Never raw answers.** | The production record is `ProductionSnapshot` = `{ userId, jobId, profileFingerprint, score, capturedAt }` (`toProductionSnapshot`). `userId` and `capturedAt` are included only because decision 2 needs them. `scoreInputs`, `explanation` and the profile answers stay fixture-only. Sampling: `sampledForCapture` at `SAMPLE_RATE = 0.01`. |
+| 2 | **Retention 30 days.** Deleting an account deletes that user's snapshots (cascade on user id). | `retained(rows, now)` keeps rows at most 30 days old and drops unparseable timestamps. `afterAccountDeletion(rows, userId)` removes exactly that user's rows. |
+| 3 | **No server profile version for now; the derived fingerprint is enough.** Replaying raw answers needs a privacy review first. | `profileFingerprint` stays derived. **Production snapshots are compare-only, not replayable.** `replay` stays an offline fixture tool. |
+| 4 | **No relevance label set yet**; pending until the owner's row 61 labels exist. | Nothing judged is attached. |
+| 5 | **Do not add `country` to the score-input revision; the scorer stays untouched.** This is offline design and prototype only, with no production writes or SQL. | The `it.fails` test in #1038 keeps documenting the gap. No migration, table, SQL or write exists in this PR; the table is described here only. |
+
+### Still pending (needs the owner; not guessed)
+
+- **Three fields the counters need but decision 1 does not list:** `scoreRevision`, `scorerVersion` and `tier`
+  (`PRODUCTION_PENDING_FIELDS`, each with its reason). Without them a production row shows only that a score moved:
+  the fixtures have 6 moved pairs (4 real invalidations and 2 country violations) that cannot be told apart (see the
+  "documented limit" test). Should these three derived fields be added to the production record?
+- **Which route is "the main jobs feed".** The `/jobs` list goes through `src/lib/jobs/service.ts`, which reaches
+  `/api/jobs/recommended` (`service.ts:560`) and `/api/jobs/search`. The owner should name one.
+- **Sampling method.** The rate is decided (1%). The prototype samples deterministically by hash of
+  user/job/day, so the same pair is consistently in or out for a day. That method is a prototype choice, not an owner
+  decision.
+
+## Original questions (answered above, kept for the record)
 
 1. **Production capture and storage.** Should real responses be captured at all? If so, where: a table, an object
    store, or a queue to a worker? At what sampling rate, and on which routes (search, pro, recommended, detail)?

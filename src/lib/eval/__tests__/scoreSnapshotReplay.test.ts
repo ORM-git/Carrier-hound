@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { capture, captureOne, compareCaptures, main, profileFingerprint, replay, toDriftSet, type Capture } from "../../../../scripts/score-snapshot-capture";
+import { PRODUCTION_PENDING_FIELDS, RETENTION_DAYS, SAMPLE_RATE, afterAccountDeletion, capture, captureOne, compareCaptures, main, profileFingerprint, replay, retained, sampledForCapture, toDriftSet, toProductionSnapshot, type Capture } from "../../../../scripts/score-snapshot-capture";
 import { driftReport } from "../../../../scripts/score-drift-metrics";
 
 // Durable score snapshot prototype (docs/proposed/score_snapshot_format.md): capture from fixture runs, replay across
@@ -101,6 +101,53 @@ describe("cross-time comparison of two captures (the revision cases)", () => {
   it("captures feed the #1038 drift metrics unchanged: same counters as the drift fixtures", () => {
     const r = driftReport(toDriftSet(baseline), toDriftSet(current), 0);
     expect(r.versionCounters).toMatchObject({ revisionSameScoreSame: 16, revisionSameScoreChanged: 2, revisionChangedScoreChanged: 4, revisionChangedScoreSame: 2 });
+  });
+});
+
+describe("owner decisions of 2 Dec: production projection, 1% sampling, 30-day retention, account cascade", () => {
+  const prod = baseline.records.map((r, i) => toProductionSnapshot(r, `user-${i % 3}`));
+
+  it("the production record holds only derived data: no raw answers, inputs, explanation or response fields", () => {
+    for (const p of prod) expect(Object.keys(p).sort()).toEqual(["capturedAt", "jobId", "profileFingerprint", "score", "userId"]);
+    const text = JSON.stringify(prod);
+    for (const a of Object.values(baseline.profiles)) for (const role of a.roles ?? []) expect(text).not.toContain(role);
+    expect(text).not.toMatch(/scoreInputs|breakdown|reasons|description|salary/);
+  });
+
+  it("fields the counters need but the owner did not list stay out, each with its reason", () => {
+    expect(Object.keys(PRODUCTION_PENDING_FIELDS).sort()).toEqual(["scoreRevision", "scorerVersion", "tier"]);
+    for (const f of Object.keys(PRODUCTION_PENDING_FIELDS)) expect(prod[0]).not.toHaveProperty(f);
+  });
+
+  it("sampling is 1% and deterministic per user/job/day", () => {
+    let hit = 0;
+    for (let i = 0; i < 100000; i++) if (sampledForCapture(`u${i % 997}`, `j${i}`, "2026-12-02")) hit++;
+    expect(SAMPLE_RATE).toBe(0.01);
+    expect(hit / 100000).toBeGreaterThan(0.008);
+    expect(hit / 100000).toBeLessThan(0.012);
+    expect(sampledForCapture("u1", "j7", "2026-12-02")).toBe(sampledForCapture("u1", "j7", "2026-12-02"));
+  });
+
+  it("retention keeps exactly 30 days; older or unparseable rows are dropped", () => {
+    const at = Date.parse(prod[0].capturedAt);
+    const day = 86400e3;
+    expect(RETENTION_DAYS).toBe(30);
+    expect(retained(prod, at + 30 * day).length).toBe(prod.length);
+    expect(retained(prod, at + 30 * day + 1).length).toBe(0);
+    expect(retained([{ ...prod[0], capturedAt: "?" }], at)).toEqual([]);
+  });
+
+  it("deleting an account removes that user's snapshots and only those", () => {
+    const left = afterAccountDeletion(prod, "user-1");
+    expect(left.some((r) => r.userId === "user-1")).toBe(false);
+    expect(left.length).toBe(prod.filter((r) => r.userId !== "user-1").length);
+  });
+
+  it("documented limit: without the pending fields, production rows show a score moved but cannot classify why", () => {
+    const after = current.records.map((r, i) => toProductionSnapshot(r, `user-${i % 3}`));
+    const moved = prod.filter((p, i) => p.score !== after[i].score);
+    expect(moved.length).toBe(6); // 4 real invalidations + 2 country violations: indistinguishable here
+    expect(after[0]).not.toHaveProperty("scoreRevision");
   });
 });
 
