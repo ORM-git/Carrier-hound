@@ -16,6 +16,7 @@ export const SECTION_SPECS: SectionSpec[] = [
   { key: "payments", table: "payment_orders", userCol: "user_id", orderCol: "created_at", limit: 100, columns: ["id", "user_id", "provider", "provider_order_id", "plan_code", "addon_code", "amount_paise", "currency", "status", "created_at", "paid_at", "mode", "metadata"] },
   { key: "addonCredits", table: "user_addon_credits", userCol: "user_id", orderCol: "created_at", limit: 50, columns: ["id", "user_id", "pack_code", "sets_total", "sets_remaining", "expires_at", "created_at", "order_id"] },
   { key: "pageViews", table: "page_views", userCol: "user_id", orderCol: "created_at", limit: 500, columns: ["id", "path", "user_id", "referrer", "ip_hash", "user_agent", "created_at", "deleted_at"] },
+  { key: "userEvents", table: "user_events", userCol: "user_id", orderCol: "created_at", limit: 1000, columns: ["id", "user_id", "event_type", "path", "session_id", "properties", "client_ts", "created_at"] },
   { key: "funnelEvents", table: "funnel_events", userCol: "user_id", orderCol: "created_at", limit: 200, columns: ["id", "event", "user_id", "anonymous_id", "path", "ip_hash", "metadata", "created_at"] },
   { key: "applications", table: "applications", userCol: "user_id", orderCol: "created_at", limit: 300, columns: ["id", "user_id", "job_id", "company", "title", "location", "salary_text", "apply_url", "stage", "notes", "applied_at", "follow_up_at", "created_at", "updated_at", "deleted_at", "row_version"] },
   { key: "savedJobs", table: "saved_jobs", userCol: "user_id", orderCol: "created_at", limit: 300, columns: ["id", "user_id", "job_id", "created_at", "deleted_at", "job_posting_id", "notes", "updated_at"] },
@@ -86,7 +87,7 @@ export async function resolveJobViews(admin: any, pageViews: Record<string, unkn
   return views.map((v) => ({ at: v.at, path: v.path, jobId: v.id, title: titles.get(v.id as string)?.title ?? null, company: titles.get(v.id as string)?.company ?? null }));
 }
 
-export interface JourneyStep { at: string; path: string; tab: string; confidence: "certain" | "probable_same_device"; sessionGapMinutes: number | null }
+export interface JourneyStep { at: string; path: string; tab: string; kind: string; detail: string | null; confidence: "certain" | "probable_same_device"; sessionGapMinutes: number | null }
 
 /** First path segment is the "tab": /jobs?id=.. -> jobs, / -> home. */
 export function tabOf(path: string): string {
@@ -99,8 +100,23 @@ export function tabOf(path: string): string {
  * (no user id, so before login or before the attribution fix) whose ip_hash AND user_agent equal one of the user's
  * identified views. Probable rows can still belong to someone else on the same network and device type: they are labelled.
  */
-export async function buildJourney(admin: any, certainRows: Record<string, unknown>[]): Promise<JourneyStep[]> {
-  const steps: Array<Omit<JourneyStep, "sessionGapMinutes">> = certainRows.map((r) => ({ at: String(r.created_at), path: String(r.path ?? ""), tab: tabOf(String(r.path ?? "")), confidence: "certain" as const }));
+export function describeEvent(e: Record<string, unknown>): string | null {
+  const p = (e.properties && typeof e.properties === "object" ? e.properties : {}) as Record<string, any>;
+  switch (e.event_type) {
+    case "feed_impression": return `${p.shownCount ?? (Array.isArray(p.jobIds) ? p.jobIds.length : 0)} jobs shown (${p.source ?? "?"}, page ${p.page ?? "?"}${p.totalCount != null ? `, total ${p.totalCount}` : ""})${p.filters && Object.keys(p.filters).length ? ` filters ${JSON.stringify(p.filters)}` : ""}`;
+    case "job_click": return `clicked job ${p.jobId ?? "?"}`;
+    case "login": return `signed in${p.provider ? ` via ${p.provider}` : ""}`;
+    case "filter_change": return `filters ${JSON.stringify(p.filters ?? {})}`;
+    case "search": return `searched "${p.query ?? ""}"`;
+    default: return null;
+  }
+}
+
+export async function buildJourney(admin: any, certainRows: Record<string, unknown>[], eventRows: Record<string, unknown>[] = []): Promise<JourneyStep[]> {
+  const steps: Array<Omit<JourneyStep, "sessionGapMinutes">> = [
+    ...certainRows.map((r) => ({ at: String(r.created_at), path: String(r.path ?? ""), tab: tabOf(String(r.path ?? "")), kind: "page_view", detail: null, confidence: "certain" as const })),
+    ...eventRows.map((r) => ({ at: String(r.created_at), path: String(r.path ?? ""), tab: tabOf(String(r.path ?? "")), kind: String(r.event_type), detail: describeEvent(r), confidence: "certain" as const })),
+  ];
   const pairs = new Set<string>();
   const hashes = new Set<string>();
   for (const r of certainRows) if (r.ip_hash) { pairs.add(`${r.ip_hash}|${r.user_agent ?? ""}`); hashes.add(String(r.ip_hash)); }
@@ -109,7 +125,7 @@ export async function buildJourney(admin: any, certainRows: Record<string, unkno
       const { data } = await admin.from("page_views").select("id, path, ip_hash, user_agent, created_at").is("user_id", null)
         .in("ip_hash", Array.from(hashes).slice(0, 20)).order("created_at", { ascending: false }).limit(1000);
       for (const r of (data as any[]) || []) {
-        if (pairs.has(`${r.ip_hash}|${r.user_agent ?? ""}`)) steps.push({ at: String(r.created_at), path: String(r.path ?? ""), tab: tabOf(String(r.path ?? "")), confidence: "probable_same_device" });
+        if (pairs.has(`${r.ip_hash}|${r.user_agent ?? ""}`)) steps.push({ at: String(r.created_at), path: String(r.path ?? ""), tab: tabOf(String(r.path ?? "")), kind: "page_view", detail: null, confidence: "probable_same_device" });
       }
     } catch { /* journey falls back to identified views only */ }
   }
@@ -126,10 +142,8 @@ export interface UserDetail {
 }
 
 export const NOT_STORED = [
-  "Jobs shown per page (impressions): not recorded anywhere. Only job pages opened (?id=) are known.",
-  "Individual sign-ins: only the latest sign-in time is stored by auth.",
-  "Searches and filter-bar choices: no table stores them.",
-  "Hidden jobs and job-card clicks: no table stores them.",
+  "Jobs shown, logins, filters, searches and job clicks are recorded only from when the user_events migration is applied and the capture code is live, and only for signed-in users who accepted cookies. Earlier history does not exist.",
+  "Hidden jobs are not recorded.",
   "Page views before the attribution fix (#1044) are mostly stored without a user id and cannot be assigned to a user.",
   "Resume file contents and tailored resume bodies are not shown here by design (metadata only).",
 ];
@@ -151,6 +165,6 @@ export async function getUserDetail(userId: string, admin: any): Promise<UserDet
   const sections: Record<string, Section> = {};
   SECTION_SPECS.forEach((s, i) => { sections[s.key] = results[i]; });
   const jobViews = await resolveJobViews(admin, sections.pageViews.rows);
-  const journey = await buildJourney(admin, sections.pageViews.rows);
+  const journey = await buildJourney(admin, sections.pageViews.rows, sections.userEvents.rows);
   return { user, sections, journey, jobViews, notStored: NOT_STORED };
 }
