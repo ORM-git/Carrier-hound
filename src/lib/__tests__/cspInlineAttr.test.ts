@@ -24,6 +24,11 @@ it("every policy blocks inline handlers and is otherwise the same policy on both
   ]);
 });
 
+it("lets PostHog deliver events to its default host", () => {
+  const host = readFileSync("src/lib/analytics/posthog.ts", "utf8").match(/NEXT_PUBLIC_POSTHOG_HOST \|\| "([^"]+)"/)![1];
+  expect(directive(policies[0], "connect-src")).toContain(host);
+});
+
 const walk = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = path.join(dir, e.name);
