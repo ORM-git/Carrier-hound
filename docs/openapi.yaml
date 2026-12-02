@@ -412,6 +412,18 @@ paths:
       summary: Client analytics events (incl. Web Vitals)
       responses:
         "200": { description: Event recorded }
+  /api/events:
+    post:
+      tags: [analytics]
+      summary: Signed-in user behaviour events (impressions, logins, filters, searches, job clicks)
+      description: >-
+        Requires a Bearer session token; anonymous requests are dropped with 204.
+        The user id comes only from the token. Batches are capped and validated.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Events stored }
+        "204": { description: Nothing stored }
+        "429": { description: Rate limited }
 components:
   securitySchemes:
     bearerAuth:

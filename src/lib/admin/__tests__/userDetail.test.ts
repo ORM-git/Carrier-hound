@@ -61,7 +61,7 @@ describe("getUserDetail", () => {
     expect(d.sections.candidateProfile.rows[0]).toMatchObject({ headline: "Dev" });
     expect(d.sections.aiGenerations.status).toBe("unavailable");
     expect(d.sections.aiGenerations.error).toContain("ai_generations");
-    expect(d.notStored.join(" ")).toContain("impressions");
+    expect(d.notStored.join(" ")).toContain("user_events migration");
   });
   it("falls back when the order column is missing", async () => {
     const d = await getUserDetail(U, fakeAdmin(tables, { failOrderOn: "subscriptions" }));
@@ -133,5 +133,21 @@ describe("explicit column reads", () => {
     expect(missingColumnFrom("Could not find the 'ghost' column of 'x' in the schema cache", ["ghost"])).toBe("ghost");
     expect(missingColumnFrom("column other does not exist", ["id"])).toBeNull();
     expect(missingColumnFrom("permission denied", ["id"])).toBeNull();
+  });
+});
+
+describe("journey with tracked events", () => {
+  it("merges events into the timeline with readable detail", async () => {
+    const rows = [{ created_at: "2026-12-02T10:00:00Z", path: "/jobs", ip_hash: null, user_agent: null }];
+    const ev = [
+      { created_at: "2026-12-02T10:00:05Z", path: "/jobs", event_type: "feed_impression", properties: { source: "recommended", page: 1, shownCount: 20, totalCount: 85, jobIds: [], filters: { country: "IN" } } },
+      { created_at: "2026-12-02T10:01:00Z", path: "/jobs", event_type: "job_click", properties: { jobId: "j1" } },
+      { created_at: "2026-12-02T09:59:00Z", path: "/", event_type: "login", properties: { provider: "google" } },
+    ];
+    const j = await buildJourney(fakeAdmin({}), rows, ev);
+    expect(j.map((s) => s.kind)).toEqual(["login", "page_view", "feed_impression", "job_click"]);
+    expect(j[2].detail).toContain("20 jobs shown");
+    expect(j[2].detail).toContain("total 85");
+    expect(j[0].detail).toBe("signed in via google");
   });
 });
