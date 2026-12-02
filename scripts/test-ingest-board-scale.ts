@@ -36,7 +36,7 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem']);
 const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters', 'recruitee', 'workable']);
 
 export interface ValidationReport {
@@ -253,7 +253,7 @@ function runSuite() {
   check('Contains Greenhouse boards', greenhouseCount > 200);
   check('Contains Ashby boards', ashbyCount > 100);
   check('Contains Lever boards', leverCount > 30);
-  check('Sum of allowed ATS equals total boards', (greenhouseCount + ashbyCount + leverCount) === boards.length);
+  check('Sum of allowed ATS equals total boards', boards.filter(b => ALLOWED_ATS.has(b.type)).length === boards.length);
 
   // 4. Sharding verification across 6 shards
   const shards: ScheduledBoard[][] = [];
