@@ -351,6 +351,7 @@ export default function AdminUsersPage() {
                           : "Never"}
                       </td>
                       <td className="px-5 py-3.5 text-center">
+                        <a href={`/admin/users/detail?userId=${user.id}`} className="block mb-1 text-xs font-semibold text-slate-600 hover:text-slate-900 underline">Full record</a>
                         <button
                           onClick={() => openActivity(user)}
                           className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-md transition-colors"

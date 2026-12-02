@@ -157,6 +157,14 @@ paths:
       responses:
         "200": { description: Activity payload }
         "403": { description: Not an admin }
+  /api/admin/users/detail:
+    get:
+      tags: [admin]
+      summary: Full record of one user (profile, billing, activity, journey)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User record }
+        "403": { description: Not an admin }
   /api/admin/users/block:
     post:
       tags: [admin]
