@@ -18,6 +18,7 @@ import { JazzHRAdapter } from './jazzhr';
 import { RipplingAdapter } from './rippling';
 import { EightfoldAdapter } from './eightfold';
 import { OracleCloudAdapter } from './oracle';
+import { PinpointAdapter } from './pinpoint';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -43,6 +44,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   rippling: new RipplingAdapter(),
   eightfold: new EightfoldAdapter(),
   oracle: new OracleCloudAdapter(),
+  pinpoint: new PinpointAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -73,6 +75,7 @@ export {
   RipplingAdapter,
   EightfoldAdapter,
   OracleCloudAdapter,
+  PinpointAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,

@@ -17,6 +17,7 @@ export type SourceType =
   | 'rippling'
   | 'eightfold'
   | 'oracle'
+  | 'pinpoint'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'

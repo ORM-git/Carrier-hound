@@ -46,6 +46,7 @@ import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
 import { EightfoldAdapter } from './adapters/eightfold';
 import { OracleCloudAdapter } from './adapters/oracle';
+import { PinpointAdapter } from './adapters/pinpoint';
 
 const isNegativeControl = process.argv.includes('--negative-control');
 
@@ -845,6 +846,52 @@ async function runTests() {
     assert(orEmpty, 'oracle: empty requisitionList with TotalJobsCount > 0 fails the run (missing expand must not look like 0 jobs)');
   } finally {
     globalThis.fetch = prevFetch16;
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // 15. Pinpoint draft adapter (flag OFF). Row 1 is copied from a live response
+  //     (cfra.pinpointhq.com/postings.json, 2026-12-01, description trimmed); rows 2-3 are SYNTHETIC.
+  // ---------------------------------------------------------------------------
+  console.log('\n15. Testing Pinpoint adapter: workplace type, stated pay only, shape errors (offline)...');
+  const PP_ROWS = [
+    {"id": "604981", "title": "Client Success Manager, Partnerships", "url": "https://cfra.pinpointhq.com/en/postings/edd7c236-01f7-44b2-bba7-4c9675eaa918", "path": "/en/postings/edd7c236-01f7-44b2-bba7-4c9675eaa918", "description": "<div><!--block-->The <strong>Client Success Manager, Partnerships </strong>supports our network of distribution partners within the financial services sector, including resellers, data vendors, and platform providers. Rather than working with direct end clients, you will manage a portfolio of smalle", "employment_type": "full_time", "employment_type_text": "Full Time", "workplace_type": "remote", "compensation": "$55,000 - $70,000 / year", "compensation_minimum": 55000.0, "compensation_maximum": 70000.0, "compensation_currency": "USD", "compensation_frequency": "year", "compensation_visible": true, "job": {"id": "604311", "requisition_id": "PIN-0262", "department": {"id": "13250", "name": "Account Management"}, "division": null, "structure_custom_group_one": null}, "location": {"id": "7035", "city": "", "name": "Remote US", "postal_code": "", "province": "", "street_address": ""}},
+    { id: 'syn-hybrid-1', title: 'Hybrid Analyst', url: 'https://acme.pinpointhq.com/en/postings/syn-hybrid-1', description: '<p>x</p>', employment_type: 'full_time', employment_type_text: 'Full Time', workplace_type: 'hybrid', compensation_visible: false, compensation_minimum: 1, compensation_maximum: 2, compensation_currency: 'USD', compensation_frequency: 'year', job: { department: { name: 'Data' } }, location: { name: 'Pune', city: 'Pune', province: null } },
+    { id: 'syn-onsite-1', title: 'Site Engineer', path: '/en/postings/syn-onsite-1', employment_type_text: 'Full Time', workplace_type: 'onsite', compensation_visible: false, location: { name: 'Berlin', city: 'Berlin', province: null } },
+  ];
+  const prevFetch17 = globalThis.fetch;
+  let ppBody: any = { data: PP_ROWS };
+  let ppStatus = 200;
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u === 'https://acme.pinpointhq.com/postings.json') {
+      return new Response(typeof ppBody === 'string' ? ppBody : JSON.stringify(ppBody), { status: ppStatus, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const ppSrc = { id: 'acme', name: 'Acme (Pinpoint)', type: 'pinpoint' as any, target: 'acme', enabled: false };
+    const rep = { pages: [] as any[], reportedTotal: null as number | null };
+    const pj = await new PinpointAdapter().fetchJobs(ppSrc, { report: rep });
+    assert(pj.length === 3, 'pinpoint: 3 postings normalized', pj.length);
+    assert(pj[0].remote === true && pj[0].remote_scope === 'remote', 'pinpoint: live row workplace_type remote');
+    assert(pj[0].salary_min === 55000 && pj[0].salary_max === 70000 && pj[0].currency === 'USD' && pj[0].salary_period === 'yearly', 'pinpoint: stated pay kept when compensation_visible is true', pj[0]);
+    assert(pj[1].remote_scope === 'hybrid' && pj[1].remote === false, 'pinpoint: hybrid is not remote');
+    assert(pj[1].salary_min === null && pj[1].salary_max === null && pj[1].salary_text === null, 'pinpoint: pay ignored when compensation_visible is false');
+    assert(pj[2].apply_url === 'https://acme.pinpointhq.com/en/postings/syn-onsite-1' && pj[2].remote_scope === 'onsite', 'pinpoint: apply_url built from path, onsite');
+    assert(pj.every((j) => j.posted_at === null), 'pinpoint: no posted date invented');
+    assert(rep.pages.length === 1 && rep.pages[0].jobsReturned === 3 && rep.reportedTotal === null, 'pinpoint: report has returned count and no invented total', rep);
+    ppBody = '<html>not json</html>';
+    let ppFail = false;
+    try { await new PinpointAdapter().fetchJobs(ppSrc); } catch { ppFail = true; }
+    assert(ppFail, 'pinpoint: non-JSON response throws instead of returning an empty board');
+    ppBody = { error: 'x' };
+    ppFail = false;
+    try { await new PinpointAdapter().fetchJobs(ppSrc); } catch { ppFail = true; }
+    assert(ppFail, 'pinpoint: missing data array throws instead of returning an empty board');
+  } finally {
+    globalThis.fetch = prevFetch17;
   }
 
   // Restore fetch before running subprocess
