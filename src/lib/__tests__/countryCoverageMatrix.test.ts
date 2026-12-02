@@ -120,6 +120,14 @@ describe("main (end to end on a fixture root, read-only)", () => {
     expect(md).toMatch(/\| France \| FR \| 0 \| 0 \| 0 \| pending \(no live rows in repo\) \| pending \|/);
     expect(md).toContain("company_seeds.json`, `companies-phase2.json`, which have no country field): 7"); // 2 + 1 + 1 seeds + 3 phase2
     expect(md).toContain("Unrecognised hint values: {\"EMEA\":1}");
+    // With a live export: real counts, explicit 0 for a UI country absent from it, n/a for non-country hints, NULL labelled.
+    fs.writeFileSync(path.join(root, "live.csv"), "country_code,live_jobs,distinct_sources,distinct_companies,freshest_posted_at\nUS,40,3,9,2026-12-01\n,6,2,2,2026-12-02\n");
+    const live = main(["--live", path.join(root, "live.csv")], root);
+    expect(live).toMatch(/\| United States \| US \| 2 \| 1 \| 1 \| 40 \| yes \|/);
+    expect(live).toMatch(/\| France \| FR \| 0 \| 0 \| 0 \| 0 \| no \|/);
+    expect(live).toMatch(/\| Worldwide \| \(none\) \| 2 \| 2 \| 1 \| 46 \| yes \|/);
+    expect(live).toMatch(/\| remote \| \(non-country hint\) \| 1 \| 1 \| 1 \| n\/a/);
+    expect(live).toContain("| NULL | (no country_code on the job) | 0 | 0 | 0 | 6 |");
     fs.rmSync(root, { recursive: true, force: true });
   });
 });

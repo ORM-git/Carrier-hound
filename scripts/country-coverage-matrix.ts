@@ -81,7 +81,7 @@ export function buildMatrix(inp: Inputs): Matrix {
   for (const code of live.keys()) if (code && !byCode.has(code)) byCode.set(code, { boards: 0, companies: new Set(), scheduled: 0 });
   const rows = [...byCode.entries()]
     .map(([code, e]) => ({ code, registryBoards: e.boards, registryCompanies: e.companies.size, scheduledBoards: e.scheduled, live: live.get(code) ?? null }))
-    .sort((a, b) => b.registryBoards - a.registryBoards || (b.live?.live_jobs ?? 0) - (a.live?.live_jobs ?? 0) || a.code.localeCompare(b.code));
+    .sort((a, b) => (b.live?.live_jobs ?? -1) - (a.live?.live_jobs ?? -1) || b.registryBoards - a.registryBoards || a.code.localeCompare(b.code));
 
   const dates = inp.candidates.map((c) => c.verified_at).filter((d): d is string => Boolean(d)).sort();
   const sum = (k: keyof Candidate) => inp.candidates.reduce((n, c) => n + (Number(c[k]) || 0), 0);
@@ -164,7 +164,8 @@ GROUP BY 1 ORDER BY 2 DESC;`;
 
 const PENDING = "pending (no live rows in repo)";
 const fmtLive = (r: CountryRow | null, m: Matrix, k: keyof LiveRow) =>
-  !m.liveProvided ? PENDING : r?.live ? String(r.live[k] ?? "pending (null in export)") : "0";
+  r && NON_ISO.has(r.code) ? "n/a (board hint, not a job country_code)"
+    : !m.liveProvided ? PENDING : r?.live ? String(r.live[k] ?? "pending (null in export)") : "0";
 
 export function renderMarkdown(m: Matrix, rec: Reconciliation, sources: Array<{ file: string; sha256: string; records: number }>, liveSource: string | null): string {
   const L: string[] = [];
@@ -182,7 +183,7 @@ export function renderMarkdown(m: Matrix, rec: Reconciliation, sources: Array<{ 
 
   L.push("## 1. Matrix by country", "", "| Code | Name | Registry boards | Registry companies | Scheduled | Live jobs | Live sources | Live companies | Freshest posting |", "|---|---|---|---|---|---|---|---|---|");
   for (const r of m.rows) {
-    L.push(`| ${r.code} | ${COUNTRY_CODE_TO_NAME[r.code] ?? (isIso(r.code) ? "(not in dictionary)" : "(non-country hint)")} | ${r.registryBoards} | ${r.registryCompanies} | ${r.scheduledBoards} | ${fmtLive(r, m, "live_jobs")} | ${fmtLive(r, m, "distinct_sources")} | ${fmtLive(r, m, "distinct_companies")} | ${fmtLive(r, m, "freshest_posted_at")} |`);
+    L.push(`| ${r.code} | ${COUNTRY_CODE_TO_NAME[r.code] ?? (isIso(r.code) ? "(not in dictionary)" : r.code === "NULL" ? "(no country_code on the job)" : "(non-country hint)")} | ${r.registryBoards} | ${r.registryCompanies} | ${r.scheduledBoards} | ${fmtLive(r, m, "live_jobs")} | ${fmtLive(r, m, "distinct_sources")} | ${fmtLive(r, m, "distinct_companies")} | ${fmtLive(r, m, "freshest_posted_at")} |`);
   }
   L.push("");
   L.push("Boards with no stated country:", "");
