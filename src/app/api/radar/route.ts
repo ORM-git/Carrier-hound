@@ -61,21 +61,23 @@ async function fetchJobsChunks(
   return jobs;
 }
 
-async function computeRadarPayload(supabase: any, now: number): Promise<any> {
+async function computeRadarPayload(supabase: any, runsClient: any, now: number): Promise<any> {
     // 1. Fetch metadata from latest ingest_run
-    const { data: latestRun } = await supabase
+    const { data: latestRun } = await runsClient
       .from('ingest_runs')
-      .select('finished_at, total_active, total_verified')
+      .select('finished_at')
       .order('started_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
     // 2. Fetch active jobs in parallel chunks (bypassing PostgREST 1000 row cap)
-    const { count: totalActive } = await supabase
+    const { count: totalActive, error: countError } = await supabase
       .from('jobs_public')
       .select('*', { count: 'exact', head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq('is_active', true)
       .eq('status', 'active');
+    // Fail closed: a refused or timed-out count must not be cached as an empty radar.
+    if (countError) throw new Error(`Failed to count jobs: ${countError.message || JSON.stringify(countError)}`);
 
     const jobs = await fetchJobsChunks(supabase, totalActive);
 
@@ -245,20 +247,24 @@ export async function GET(req: Request) {
   }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-  if (!supabaseUrl || !serviceKey) {
+  if (!supabaseUrl || !anonKey) {
     return NextResponse.json({ error: 'Supabase credentials not configured' }, { status: 500 });
   }
 
-  const supabase = createClient(supabaseUrl, serviceKey, {
+  const supabase = createClient(supabaseUrl, anonKey, {
+    auth: { persistSession: false },
+  });
+  // ingest_runs is revoked from anon (20261101): this one-column read is the only service-role use here.
+  const runsClient = createClient(supabaseUrl, process.env.SUPABASE_SERVICE_ROLE_KEY || anonKey, {
     auth: { persistSession: false },
   });
 
   try {
     // Cache stampede guard: concurrent misses share ONE aggregation (and its
     // Supabase reads); every caller still builds its own response below.
-    const payload = await singleFlight("radar:aggregate", () => computeRadarPayload(supabase, now));
+    const payload = await singleFlight("radar:aggregate", () => computeRadarPayload(supabase, runsClient, now));
 
     return radarJsonResponse(req, payload, {
       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',

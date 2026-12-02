@@ -131,6 +131,7 @@ beforeEach(() => {
   h.goodTokens.clear();
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fixture.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-service-key";
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "fixture-anon-key";
 });
 
 describe("X1/X2 stats aggregate gating", () => {
