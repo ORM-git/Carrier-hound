@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({
-  facade: { initPostHog: vi.fn(), phCapture: vi.fn(), phIdentify: vi.fn(), phReset: vi.fn() },
+  facade: {
+    afterLoadAndIdle: vi.fn(),
+    initPostHog: vi.fn(),
+    phCapture: vi.fn(),
+    phIdentify: vi.fn(),
+    phReset: vi.fn(),
+  },
   nav: { pathname: "/jobs", search: "" },
   auth: { cb: null as null | ((event: string, session: any) => void) },
   unsubscribe: vi.fn(),
@@ -46,6 +52,8 @@ beforeEach(() => {
   setNav("/jobs");
   mocks.auth.cb = null;
   Object.values(facade).forEach((f) => f.mockReset());
+  // The provider shell defers the inner mount until load+idle; resolve immediately in tests.
+  facade.afterLoadAndIdle.mockResolvedValue(undefined);
   facade.initPostHog.mockResolvedValue({ fake: "client" });
   mocks.unsubscribe.mockReset();
 });
