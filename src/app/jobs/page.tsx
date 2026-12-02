@@ -34,7 +34,7 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
-import { applyLogoHidePolicy, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
@@ -1660,8 +1660,14 @@ function JobsPageInner() {
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
     const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
     const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
-    return [...sameCategory, ...sameCountryFallback].slice(0, 5);
-  }, [selectedJob, liveJobs, apiSimilarJobs]);
+    const merged = [...sameCategory, ...sameCountryFallback];
+    // Row 44 rollout: the Similar rail is a discovery feed, never the viewer's own records, so the settled hide
+    // policy applies on it wherever the employer is shown (Pro with a working unlock), on any list tab.
+    const visible = isPro && !selectedJob.proUnlockError
+      ? merged.filter((j) => !isLogoHidden(j, { isPro: true, activeTab: "similar", viewingHidden: false, unresolvedIds: unresolvedLogoIds }))
+      : merged;
+    return visible.slice(0, 5);
+  }, [selectedJob, liveJobs, apiSimilarJobs, isPro, unresolvedLogoIds]);
 
   // When opened by direct link (liveJobs is empty/minimal), fetch similar jobs from API
   useEffect(() => {
@@ -2329,6 +2335,7 @@ function JobsPageInner() {
                   void handleSelectJob(job);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
+                onSimilarLogoUnresolved={markLogoUnresolved}
                 isExpired={detailStatus === "expired" || selectedJob.isExpired}
                 onLoadCompanyProfile={handleLoadCompanyProfile}
               />
