@@ -1,0 +1,21 @@
+{
+  "_note": "Synthetic fixture jobs and profiles for row 75 offline drift metrics. Not production data. baseline and current are recorded by scripts/score-drift-metrics.ts record from this file.",
+  "profiles": {
+    "remoteFrontendUSD": { "roles": ["Frontend Engineer"], "minSalary": 50000, "salaryCurrency": "USD" },
+    "indiaBackend": { "roles": ["Backend Engineer"], "experienceLevel": "senior", "locations": ["India"], "employmentTypes": ["full-time"], "country": "India", "countryCode": "IN" },
+    "entryData": { "roles": ["Data Analyst"], "experienceLevel": "entry", "locations": ["United Kingdom"], "employmentTypes": ["contract"], "categories": ["data"] }
+  },
+  "jobs": {
+    "frontendRemoteUS": { "id": "j-fe", "title": "Frontend Engineer", "location": "Remote", "remote": true, "remote_scope": "worldwide", "remote_eligibility": null, "job_type": "full-time", "category": "software", "country": "United States", "country_code": "US", "posted_at": "2026-11-20T00:00:00Z", "description": "React TypeScript design systems", "skills": ["React", "TypeScript"], "salary_text": null, "salary_min": 4000, "salary_max": 5000, "currency": "USD", "salary_period": "monthly" },
+    "backendBangalore": { "id": "j-be", "title": "Senior Backend Engineer", "location": "Bengaluru, Karnataka", "remote": false, "remote_scope": "onsite", "remote_eligibility": null, "job_type": "full-time", "category": "software", "country": "India", "country_code": "IN", "posted_at": "2026-11-19T12:00:00Z", "description": "Go Kubernetes Postgres", "skills": ["Go", "Kubernetes"], "salary_text": null, "salary_min": 3000000, "salary_max": 4500000, "currency": "INR", "salary_period": "yearly" },
+    "backendRemoteCountryOnly": { "id": "j-bc", "title": "Backend Engineer", "location": "Remote", "remote": true, "remote_scope": "worldwide", "remote_eligibility": null, "job_type": "full-time", "category": "software", "country": "India", "country_code": null, "posted_at": "2026-11-19T12:00:00Z" },
+    "analystLondonContract": { "id": "j-da", "title": "Data Analyst", "location": "London, UK", "remote": false, "remote_scope": "hybrid", "remote_eligibility": null, "job_type": "contract", "category": "data", "country": "United Kingdom", "country_code": "GB", "posted_at": "2026-11-01T00:00:00Z", "description": "SQL Python Tableau", "skills": ["SQL", "Python"], "salary_text": null, "salary_min": null, "salary_max": null, "currency": null, "salary_period": null }
+  },
+  "sets": [
+    { "snapshotSetId": "baseline", "referenceInstant": "2026-11-20T20:00:00Z" },
+    { "snapshotSetId": "current", "referenceInstant": "2026-11-21T06:00:00Z", "jobOverrides": {
+      "frontendRemoteUS": { "salary_period": "yearly" },
+      "backendRemoteCountryOnly": { "country": null }
+    } }
+  ]
+}

@@ -1,0 +1,367 @@
+{
+  "snapshotSetId": "current",
+  "capturedAt": "2026-11-21T06:00:00Z",
+  "scorerVersion": 1,
+  "records": [
+    {
+      "jobKey": "frontendRemoteUS",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.ee2807cf",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "frontendRemoteUS",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "f",
+      "score": 43,
+      "scoreRevision": "1.f.a4456cff",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "frontendRemoteUS",
+      "profileKey": "indiaBackend",
+      "tier": "p",
+      "score": 23,
+      "scoreRevision": "1.p.ee2807cf",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 10,
+        "jobTypeScore": 10,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "frontendRemoteUS",
+      "profileKey": "indiaBackend",
+      "tier": "f",
+      "score": 23,
+      "scoreRevision": "1.f.a4456cff",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 10,
+        "jobTypeScore": 10,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "frontendRemoteUS",
+      "profileKey": "entryData",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.ee2807cf",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "frontendRemoteUS",
+      "profileKey": "entryData",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.a4456cff",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "backendBangalore",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.a526c2b3",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendBangalore",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.12633910",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendBangalore",
+      "profileKey": "indiaBackend",
+      "tier": "p",
+      "score": 83,
+      "scoreRevision": "1.p.a526c2b3",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 10,
+        "experienceScore": 20,
+        "jobTypeScore": 10,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendBangalore",
+      "profileKey": "indiaBackend",
+      "tier": "f",
+      "score": 83,
+      "scoreRevision": "1.f.12633910",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 10,
+        "experienceScore": 20,
+        "jobTypeScore": 10,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendBangalore",
+      "profileKey": "entryData",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.a526c2b3",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "backendBangalore",
+      "profileKey": "entryData",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.12633910",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "backendRemoteCountryOnly",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.91013da4",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendRemoteCountryOnly",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.1bfda107",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendRemoteCountryOnly",
+      "profileKey": "indiaBackend",
+      "tier": "p",
+      "score": 63,
+      "scoreRevision": "1.p.91013da4",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 0,
+        "experienceScore": 10,
+        "jobTypeScore": 10,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendRemoteCountryOnly",
+      "profileKey": "indiaBackend",
+      "tier": "f",
+      "score": 63,
+      "scoreRevision": "1.f.1bfda107",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 0,
+        "experienceScore": 10,
+        "jobTypeScore": 10,
+        "recencyScore": 3
+      }
+    },
+    {
+      "jobKey": "backendRemoteCountryOnly",
+      "profileKey": "entryData",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.91013da4",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "backendRemoteCountryOnly",
+      "profileKey": "entryData",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.1bfda107",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "analystLondonContract",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.59b03777",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "analystLondonContract",
+      "profileKey": "remoteFrontendUSD",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.6dac5bfe",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "analystLondonContract",
+      "profileKey": "indiaBackend",
+      "tier": "p",
+      "score": 10,
+      "scoreRevision": "1.p.59b03777",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "analystLondonContract",
+      "profileKey": "indiaBackend",
+      "tier": "f",
+      "score": 10,
+      "scoreRevision": "1.f.6dac5bfe",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 0,
+        "locationScore": 0,
+        "experienceScore": 0,
+        "jobTypeScore": 0,
+        "recencyScore": 0
+      }
+    },
+    {
+      "jobKey": "analystLondonContract",
+      "profileKey": "entryData",
+      "tier": "p",
+      "score": 75,
+      "scoreRevision": "1.p.59b03777",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 10,
+        "experienceScore": 14,
+        "jobTypeScore": 10,
+        "recencyScore": 1
+      }
+    },
+    {
+      "jobKey": "analystLondonContract",
+      "profileKey": "entryData",
+      "tier": "f",
+      "score": 75,
+      "scoreRevision": "1.f.6dac5bfe",
+      "referenceInstant": "2026-11-21T06:00:00Z",
+      "breakdown": {
+        "roleScore": 40,
+        "locationScore": 10,
+        "experienceScore": 14,
+        "jobTypeScore": 10,
+        "recencyScore": 1
+      }
+    }
+  ]
+}
