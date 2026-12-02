@@ -18,8 +18,8 @@ interface Detail {
 const LABELS: Record<string, string> = {
   profile: "Profile", preferences: "Preferences / onboarding", candidateProfile: "Candidate profile (resume summary)", subscription: "Subscription",
   payments: "Payment orders", addonCredits: "Add-on credits", pageViews: "Page views (identified)", funnelEvents: "Funnel events", applications: "Applications (tracker)",
-  savedJobs: "Saved jobs", resumes: "Resume files (metadata)", onboardingResume: "Onboarding resume upload (metadata)", tailoredResumes: "Tailored resumes (titles only)",
-  aiGenerations: "AI generations", planUsage: "Plan usage", digests: "Daily digests", consents: "Consents", errors: "Errors", blocked: "Blocked status",
+  savedJobs: "Saved jobs", resumes: "Resume files (metadata)", onboardingResume: "Onboarding resume upload (metadata)", tailoredResumes: "Generated resume records (titles only)",
+  aiGenerations: "Generation records", planUsage: "Plan usage", digests: "Daily digests", consents: "Consents", errors: "Errors", blocked: "Blocked status",
 };
 
 const ist = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) : v == null ? "" : String(v));
