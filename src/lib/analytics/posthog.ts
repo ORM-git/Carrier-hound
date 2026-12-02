@@ -27,6 +27,12 @@ let preInitQueue: QueuedEvent[] = [];
 // Latest identify before init; applied on init so queued and later events land on the person.
 let pendingIdentify: string | null = null;
 
+/**
+ * Single switch for session replay (owner, 2 Dec). false = recording fully off at init.
+ * The recorder itself lazy-loads from the PostHog CDN after init, never from our bundle.
+ */
+const SESSION_RECORDING_ENABLED = true;
+
 export function getPostHogKey(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_KEY || "").trim();
 }
@@ -63,9 +69,10 @@ export async function afterLoadAndIdle(): Promise<void> {
 
 async function loadAndInit(): Promise<PostHog | null> {
   try {
-    // Slim build: no session replay / surveys / toolbar / experiments code. Autocapture (and the
-    // history listener it does not need - pageviews are manual) is the only extension added back.
-    const [{ default: posthog }, { AnalyticsExtensions }] = await Promise.all([
+    // Slim build: no bundled replay / surveys / toolbar / experiments code. Autocapture and the
+    // session-replay class are added back; the replay class lazy-loads recorder.js from the
+    // PostHog CDN at runtime, so the recorder still never lands in our bundle.
+    const [{ default: posthog }, { AnalyticsExtensions, SessionReplayExtensions }] = await Promise.all([
       import("posthog-js/dist/module.slim"),
       import("posthog-js/dist/extension-bundles"),
     ]);
@@ -76,9 +83,23 @@ async function loadAndInit(): Promise<PostHog | null> {
       // the library's own history listener would double-count hash/filter URL updates.
       capture_pageview: false,
       capture_pageleave: true,
-      // Session recording stays off (the slim build ships no recorder; explicit for the owner gate).
-      disable_session_recording: true,
-      __extensionClasses: { autocapture: AnalyticsExtensions.autocapture },
+      // Session replay (owner, 2 Dec): ON, consent-gated by init timing. Console logs are never
+      // recorded. Masking is maximum by default: every input value and ALL text (resumes, profile
+      // and payment fields hold free text) is masked; the most sensitive elements are blocked
+      // outright. Elements can opt into blocking with the ph-block class or data-ph-block.
+      disable_session_recording: !SESSION_RECORDING_ENABLED,
+      enable_recording_console_log: false,
+      session_recording: {
+        maskAllInputs: true,
+        maskTextSelector: "*",
+        blockSelector:
+          'input[type="password"], [data-ph-block], .ph-block, [id*="razorpay"], [class*="razorpay"], [id*="stripe"], [class*="stripe"]',
+      },
+      __extensionClasses: {
+        autocapture: AnalyticsExtensions.autocapture,
+        // The slim build creates the recorder ONLY when the class is passed explicitly.
+        sessionRecording: SessionReplayExtensions.sessionRecording,
+      },
     };
     posthog.init(getPostHogKey(), config);
     return posthog;
