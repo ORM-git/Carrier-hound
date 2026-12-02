@@ -2,10 +2,16 @@
 // The real PreferencesSheet with the real model/serializer. onSave receives the exact UserPreferences
 // that saveUserPreferences would persist (its storage round trip is covered in userPreferencesConstraints).
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import PreferencesSheet from "../PreferencesSheet";
 import { emptyUserPreferences, type UserPreferences } from "@/lib/auth/types";
+import { getUserPreferences } from "@/lib/auth/session";
+
+// The sheet re-probes storage once per open when committed says the feed-constraint columns are
+// missing. Default: the probe fails (as with no Supabase env), so unavailable stays unavailable.
+const mockGetUserPreferences = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth/session", () => ({ getUserPreferences: mockGetUserPreferences }));
 
 afterEach(cleanup);
 
@@ -25,6 +31,11 @@ const committed = (over: Partial<UserPreferences> = {}): UserPreferences => ({
   excludedCompanies: [],
   datePosted: null,
   ...over,
+});
+
+beforeEach(() => {
+  mockGetUserPreferences.mockReset();
+  mockGetUserPreferences.mockRejectedValue(new Error("probe unavailable in test"));
 });
 
 function setup(over: Partial<UserPreferences> = {}, onSave = vi.fn(async () => {})) {
@@ -461,6 +472,35 @@ describe("PreferencesSheet", () => {
     expect(saved.workModels).toEqual(["hybrid"]);
     expect(saved.excludedTitles).toEqual([]); // the committed value, never the (uneditable) draft
     expect(saved.feedConstraintsAvailable).toBe(false); // so saveUserPreferences writes no constraint column
+  });
+
+  it("stale unavailable flag recovers on open when the storage read succeeds again", async () => {
+    mockGetUserPreferences.mockResolvedValue(committed({ feedConstraintsAvailable: true }));
+    const { onSave } = setup({ feedConstraintsAvailable: false });
+    openGroup("Basic");
+    expect(screen.getAllByText(/Waiting for a storage update on our side/).length).toBeGreaterThan(0);
+    await act(async () => {});
+    await screen.findByPlaceholderText("e.g. Sales, Intern");
+    // multi-select work models after recovery (committed already has Remote checked)
+    fireEvent.click(screen.getByRole("checkbox", { name: "Onsite" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
+    expect((screen.getByRole("checkbox", { name: "Onsite" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Hybrid" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(true);
+    await act(async () => update());
+    const saved = lastSaved(onSave);
+    expect(saved.feedConstraintsAvailable).toBe(true); // constraint columns get written
+    expect([...(saved.workModels ?? [])].sort()).toEqual(["hybrid", "onsite", "remote"]);
+  });
+
+  it("keeps the pending note and single-select when the re-probe still finds no storage", async () => {
+    mockGetUserPreferences.mockResolvedValue(committed({ feedConstraintsAvailable: false }));
+    setup({ feedConstraintsAvailable: false });
+    openGroup("Basic");
+    await act(async () => {});
+    expect(screen.getAllByText(/Waiting for a storage update on our side/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
+    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("Escape cancels the draft without saving; reopening hydrates the committed values", () => {
