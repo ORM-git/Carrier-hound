@@ -75,7 +75,16 @@ changes no production code. The fix needs a scorer-side change: add `country` to
 change also invalidates every stored revision once. It is pinned by an `it.fails` test in
 `src/lib/__tests__/scoreSameScoreInvariant.test.ts`, which turns red once the gap is fixed.
 
-## Owner-pending gates (questions, out of scope here)
+## Owner decisions (2 Dec 2026)
+
+- **Country revision gap: not fixed.** `country` stays out of the score-input revision and the scorer stays
+  untouched. The `it.fails` test remains as documentation of the known gap.
+- **Judged relevance: pending** until the owner supplies row 61 labels.
+- **Runtime capture:** decided at design level in `docs/proposed/score_snapshot_format.md` (#1041). The rules are
+  derived data only, 1% sampling, the main jobs feed route only, 30-day retention, deletion with the user's account,
+  and no production writes or SQL from this work.
+
+## Owner-pending gates (original questions, kept for the record; see decisions above)
 
 1. **Judged-relevance data.** Should drift be measured against an owner-judged relevance set, and who labels it?
    Without one, these metrics show only that scores *moved*, not whether ranking got better or worse. The row 61
