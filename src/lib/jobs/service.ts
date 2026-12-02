@@ -1,3 +1,4 @@
+import { trackFeedImpression } from "@/lib/analytics/userEvents";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
@@ -584,6 +585,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const json = await recRes.json();
         const count = json.totalCount ?? (json.jobs?.length || 0);
+        trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
         return {
           jobs: (json.jobs || []).map(normalizeLeanWireRow),
           totalCount: count,
@@ -644,6 +646,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
       if (res.ok) {
         const json = await res.json();
+        trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
           jobs: (json.jobs || []).map(normalizeLeanWireRow),
           ...resolveSearchTotal(json),
