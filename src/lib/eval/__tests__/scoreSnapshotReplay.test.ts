@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { PRODUCTION_PENDING_FIELDS, RETENTION_DAYS, SAMPLE_RATE, afterAccountDeletion, capture, captureOne, compareCaptures, main, profileFingerprint, replay, retained, sampledForCapture, toDriftSet, toProductionSnapshot, type Capture } from "../../../../scripts/score-snapshot-capture";
+import { PRODUCTION_ROUTE, RETENTION_DAYS, SAMPLE_RATE, afterAccountDeletion, capture, captureOne, compareCaptures, main, productionToDriftSet, profileFingerprint, replay, retained, sampledForCapture, toDriftSet, toProductionSnapshot, type Capture } from "../../../../scripts/score-snapshot-capture";
 import { driftReport } from "../../../../scripts/score-drift-metrics";
 
 // Durable score snapshot prototype (docs/proposed/score_snapshot_format.md): capture from fixture runs, replay across
@@ -108,15 +108,14 @@ describe("owner decisions of 2 Dec: production projection, 1% sampling, 30-day r
   const prod = baseline.records.map((r, i) => toProductionSnapshot(r, `user-${i % 3}`));
 
   it("the production record holds only derived data: no raw answers, inputs, explanation or response fields", () => {
-    for (const p of prod) expect(Object.keys(p).sort()).toEqual(["capturedAt", "jobId", "profileFingerprint", "score", "userId"]);
+    for (const p of prod) expect(Object.keys(p).sort()).toEqual(["capturedAt", "jobId", "profileFingerprint", "score", "scoreRevision", "scorerVersion", "tier", "userId"]);
     const text = JSON.stringify(prod);
     for (const a of Object.values(baseline.profiles)) for (const role of a.roles ?? []) expect(text).not.toContain(role);
     expect(text).not.toMatch(/scoreInputs|breakdown|reasons|description|salary/);
   });
 
-  it("fields the counters need but the owner did not list stay out, each with its reason", () => {
-    expect(Object.keys(PRODUCTION_PENDING_FIELDS).sort()).toEqual(["scoreRevision", "scorerVersion", "tier"]);
-    for (const f of Object.keys(PRODUCTION_PENDING_FIELDS)) expect(prod[0]).not.toHaveProperty(f);
+  it("captures only the main jobs feed route (owner: /api/jobs/recommended; search later)", () => {
+    expect(PRODUCTION_ROUTE).toBe("/api/jobs/recommended");
   });
 
   it("sampling is 1% and deterministic per user/job/day", () => {
@@ -143,11 +142,13 @@ describe("owner decisions of 2 Dec: production projection, 1% sampling, 30-day r
     expect(left.length).toBe(prod.filter((r) => r.userId !== "user-1").length);
   });
 
-  it("documented limit: without the pending fields, production rows show a score moved but cannot classify why", () => {
+  it("with revision, version and tier, production rows alone tell real invalidations from row 43 violations", () => {
     const after = current.records.map((r, i) => toProductionSnapshot(r, `user-${i % 3}`));
-    const moved = prod.filter((p, i) => p.score !== after[i].score);
-    expect(moved.length).toBe(6); // 4 real invalidations + 2 country violations: indistinguishable here
-    expect(after[0]).not.toHaveProperty("scoreRevision");
+    const r = driftReport(productionToDriftSet(prod, "prod-before"), productionToDriftSet(after, "prod-after"), 0);
+    // Same counters as the full fixture captures: 6 moved scores split into 4 invalidations and 2 country violations.
+    expect(r.versionCounters).toMatchObject({ scorerVersionMismatch: false, revisionTierNotRecordTier: 0, revisionSameScoreSame: 16, revisionSameScoreChanged: 2, revisionChangedScoreChanged: 4, revisionChangedScoreSame: 2 });
+    expect(r.invariantViolations.map((v) => v.jobKey)).toEqual(["j-bc", "j-bc"]);
+    expect(r.featureShift).toEqual([]); // no breakdown in production rows, by decision
   });
 });
 

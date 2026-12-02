@@ -137,8 +137,9 @@ export function toDriftSet(c: Capture, profileKeyOf: (fp: string) => string = (f
 
 /**
  * Owner decisions of 2 Dec 2026 (docs/proposed/score_snapshot_format.md): production keeps derived data only (job ids,
- * scores, profile fingerprint), never raw answers or responses; 1% sampling; main jobs feed route only; 30-day
- * retention; a user's snapshots go when the account goes. Offline prototype of those rules; nothing here writes anywhere.
+ * scores, profile fingerprint, plus scoreRevision / scorerVersion / tier for the counters), never raw answers or
+ * responses; 1% sampling by user/job/day hash; /api/jobs/recommended only (search later); 30-day retention; a user's
+ * snapshots go when the account goes. Offline prototype of those rules; nothing here writes anywhere.
  */
 export interface ProductionSnapshot {
   /** Implied by the cascade-delete decision: the key the delete runs on. */
@@ -146,20 +147,29 @@ export interface ProductionSnapshot {
   jobId: string;
   profileFingerprint: string;
   score: number | null;
+  scoreRevision: string;
+  scorerVersion: number;
+  tier: "p" | "f";
   /** Implied by the 30-day retention decision: the age it is measured from. */
   capturedAt: string;
 }
-/** Needed for the row 43 / row 75 counters but not in the owner's list: left out until confirmed. */
-export const PRODUCTION_PENDING_FIELDS = {
-  scoreRevision: "without it a same-revision/changed-score violation cannot be told from a real input change",
-  scorerVersion: "without it a scorer release reads as drift",
-  tier: "without it Pro (paid inputs) and Free scores for one job/profile pair are mixed",
-} as const;
+export const PRODUCTION_ROUTE = "/api/jobs/recommended";
 export const SAMPLE_RATE = 0.01;
 export const RETENTION_DAYS = 30;
 
 export function toProductionSnapshot(rec: ScoreSnapshotRecord, userId: string): ProductionSnapshot {
-  return { userId, jobId: rec.jobId, profileFingerprint: rec.profileFingerprint, score: rec.score, capturedAt: rec.referenceInstant };
+  return {
+    userId, jobId: rec.jobId, profileFingerprint: rec.profileFingerprint, score: rec.score,
+    scoreRevision: rec.scoreRevision, scorerVersion: rec.scorerVersion, tier: rec.tier, capturedAt: rec.referenceInstant,
+  };
+}
+
+/** Production rows into the #1038 drift metrics. No breakdown is stored, so per-feature shift stays empty by design. */
+export function productionToDriftSet(rows: ProductionSnapshot[], snapshotSetId: string): SnapshotSet {
+  return {
+    snapshotSetId, capturedAt: rows[0]?.capturedAt ?? "", scorerVersion: rows[0]?.scorerVersion ?? MATCH_SCORE_VERSION,
+    records: rows.map((r) => ({ jobKey: r.jobId, profileKey: `${r.userId}/${r.profileFingerprint}`, tier: r.tier, score: r.score, scoreRevision: r.scoreRevision, referenceInstant: r.capturedAt, breakdown: {} })),
+  };
 }
 
 // shortcut: deterministic hash sampling (same user/job/day is always in or out, so one day's captures are comparable);
