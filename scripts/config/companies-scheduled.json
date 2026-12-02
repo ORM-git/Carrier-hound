@@ -3064,5 +3064,187 @@
     "type": "lever",
     "target": "zensurance",
     "enabled": true
+  },
+  {
+    "id": "gem-astroforge-io",
+    "name": "AstroForge",
+    "type": "gem",
+    "target": "astroforge-io",
+    "enabled": true
+  },
+  {
+    "id": "gem-aviary",
+    "name": "AviaryAI",
+    "type": "gem",
+    "target": "aviary",
+    "enabled": true
+  },
+  {
+    "id": "gem-basalt-health",
+    "name": "Basalt Health",
+    "type": "gem",
+    "target": "basalt-health",
+    "enabled": true
+  },
+  {
+    "id": "gem-blue-j",
+    "name": "Blue J",
+    "type": "gem",
+    "target": "blue-j",
+    "enabled": true
+  },
+  {
+    "id": "gem-blueonion-ai",
+    "name": "Blue Onion",
+    "type": "gem",
+    "target": "blueonion-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-buildtrayd-com",
+    "name": "Trayd",
+    "type": "gem",
+    "target": "buildtrayd-com",
+    "enabled": true
+  },
+  {
+    "id": "gem-casap",
+    "name": "Casap",
+    "type": "gem",
+    "target": "casap",
+    "enabled": true
+  },
+  {
+    "id": "gem-chasi-ai",
+    "name": "Chasi",
+    "type": "gem",
+    "target": "chasi-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-cloudanix-com",
+    "name": "Cloudanix",
+    "type": "gem",
+    "target": "cloudanix-com",
+    "enabled": true
+  },
+  {
+    "id": "gem-contextdev",
+    "name": "Context.dev",
+    "type": "gem",
+    "target": "contextdev",
+    "enabled": true
+  },
+  {
+    "id": "gem-converge",
+    "name": "Converge",
+    "type": "gem",
+    "target": "converge",
+    "enabled": true
+  },
+  {
+    "id": "gem-gem",
+    "name": "Token Transit",
+    "type": "gem",
+    "target": "gem",
+    "enabled": true
+  },
+  {
+    "id": "gem-imagen-technologies",
+    "name": "Imagen",
+    "type": "gem",
+    "target": "imagen-technologies",
+    "enabled": true
+  },
+  {
+    "id": "gem-menten-ai",
+    "name": "Menten AI",
+    "type": "gem",
+    "target": "menten-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-neuron",
+    "name": "Neuron Industries",
+    "type": "gem",
+    "target": "neuron",
+    "enabled": true
+  },
+  {
+    "id": "gem-paces",
+    "name": "Paces",
+    "type": "gem",
+    "target": "paces",
+    "enabled": true
+  },
+  {
+    "id": "gem-promptql",
+    "name": "Hasura",
+    "type": "gem",
+    "target": "promptql",
+    "enabled": true
+  },
+  {
+    "id": "gem-rinsed",
+    "name": "Rinsed",
+    "type": "gem",
+    "target": "rinsed",
+    "enabled": true
+  },
+  {
+    "id": "gem-roe-ai",
+    "name": "ROE",
+    "type": "gem",
+    "target": "roe-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-rootly",
+    "name": "Rootly",
+    "type": "gem",
+    "target": "rootly",
+    "enabled": true
+  },
+  {
+    "id": "gem-theburntapp-com",
+    "name": "burnt",
+    "type": "gem",
+    "target": "theburntapp-com",
+    "enabled": true
+  },
+  {
+    "id": "gem-trashlab",
+    "name": "TrashLab",
+    "type": "gem",
+    "target": "trashlab",
+    "enabled": true
+  },
+  {
+    "id": "gem-trata",
+    "name": "Trata",
+    "type": "gem",
+    "target": "trata",
+    "enabled": true
+  },
+  {
+    "id": "gem-ultra",
+    "name": "Ultra",
+    "type": "gem",
+    "target": "ultra",
+    "enabled": true
+  },
+  {
+    "id": "gem-wardstone-space",
+    "name": "Wardstone",
+    "type": "gem",
+    "target": "wardstone-space",
+    "enabled": true
+  },
+  {
+    "id": "gem-zalos-ai",
+    "name": "Zalos",
+    "type": "gem",
+    "target": "zalos-ai",
+    "enabled": true
   }
 ]
