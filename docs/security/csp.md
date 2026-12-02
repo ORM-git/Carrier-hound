@@ -5,6 +5,7 @@
 ```text
 default-src 'self';
 script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com;
+script-src-attr 'none';
 style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
 font-src 'self' data: https://fonts.gstatic.com;
 img-src 'self' data: blob: https://images.unsplash.com https://randomuser.me https://avatar.iran.liara.run https://i.pravatar.cc https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co;
@@ -30,6 +31,11 @@ frame-ancestors 'none';
    - `object-src 'none'` — Blocks legacy plugin execution (`<object>`, `<embed>`, `<applet>`).
 3. **Added `Content-Security-Policy-Report-Only` Header**:
    - Configured alongside the enforced policy in `public/_headers` and `netlify.toml` so future candidate directive tightenings can be staged in `Content-Security-Policy-Report-Only` first without breaking page rendering.
+
+4. **Added `script-src-attr 'none'`** (audit pass 1):
+   - Inline event-handler attributes (`onclick=`, `onerror=`, ...) no longer execute: `'unsafe-inline'` now reaches
+     `<script>` elements only. React never renders handler attributes, and `cspInlineAttr.test.ts` keeps the app and
+     the static HTML free of them.
 
 ---
 
