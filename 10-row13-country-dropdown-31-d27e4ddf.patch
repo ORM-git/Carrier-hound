@@ -1,0 +1,203 @@
+diff --git a/src/lib/__tests__/countryDropdownAdditions.test.ts b/src/lib/__tests__/countryDropdownAdditions.test.ts
+index 17b2b543..d1afd911 100644
+--- a/src/lib/__tests__/countryDropdownAdditions.test.ts
++++ b/src/lib/__tests__/countryDropdownAdditions.test.ts
+@@ -21,8 +21,8 @@ describe("country dropdown additions", () => {
+     expect(codes.slice(0, ORIGINAL.length)).toEqual(ORIGINAL);
+   });
+ 
+-  it("appends exactly the 28 live-job countries, sorted by live job count", () => {
+-    expect(codes.slice(ORIGINAL.length)).toEqual(LIVE_JOBS.map(([c]) => c));
++  it("appends the 28 live-job countries right after the original 15, sorted by live job count", () => {
++    expect(codes.slice(ORIGINAL.length, ORIGINAL.length + LIVE_JOBS.length)).toEqual(LIVE_JOBS.map(([c]) => c));
+     const counts = LIVE_JOBS.map(([, n]) => n);
+     expect(counts.every((n, i) => n > 0 && (i === 0 || n <= counts[i - 1]))).toBe(true);
+   });
+diff --git a/src/lib/__tests__/countryDropdownMoreCountries.test.ts b/src/lib/__tests__/countryDropdownMoreCountries.test.ts
+new file mode 100644
+index 00000000..f706ffe5
+--- /dev/null
++++ b/src/lib/__tests__/countryDropdownMoreCountries.test.ts
+@@ -0,0 +1,81 @@
++/**
++ * Row 13 follow-up (owner ask 3 Dec): the dropdown gains the 31 countries that have live jobs but were not
++ * offered. Live counts: jobs_public active rows grouped by country_code, 3 Dec 2026 08:55 IST (35,889 rows).
++ */
++import { describe, expect, it } from "vitest";
++import {
++  COUNTRY_CODE_TO_NAME,
++  SUPPORTED_COUNTRIES,
++  getCountryFilterClause,
++  matchCountryWithStrictFallback,
++} from "@/lib/countries";
++
++const ADDED: Array<[string, number]> = [
++  ["KR", 124],
++  ["CN", 103],
++  ["VN", 66],
++  ["RS", 65],
++  ["CO", 62],
++  ["TW", 50],
++  ["TH", 39],
++  ["MY", 38],
++  ["CL", 36],
++  ["ID", 24],
++  ["CR", 22],
++  ["SA", 18],
++  ["AR", 17],
++  ["TR", 9],
++  ["EG", 7],
++  ["ZA", 7],
++  ["NA", 5],
++  ["GE", 4],
++  ["PE", 4],
++  ["UA", 4],
++  ["LK", 3],
++  ["PK", 3],
++  ["UY", 3],
++  ["PA", 2],
++  ["IS", 1],
++  ["KE", 1],
++  ["MA", 1],
++  ["MU", 1],
++  ["NP", 1],
++  ["PR", 1],
++  ["UZ", 1],
++];
++
++describe("country dropdown: 31 more live-job countries", () => {
++  const codes = SUPPORTED_COUNTRIES.map((c) => c.code);
++
++  it("appends the 31 countries after the first 43 choices, sorted by live job count then code", () => {
++    expect(codes.slice(43)).toEqual(ADDED.map(([c]) => c));
++    expect(codes.length).toBe(74);
++    const counts = ADDED.map(([, n]) => n);
++    expect(counts.every((n, i) => n > 0 && (i === 0 || n <= counts[i - 1]))).toBe(true);
++  });
++
++  it("every added entry is in the dictionary with a matching name and label", () => {
++    for (const c of SUPPORTED_COUNTRIES.slice(43)) {
++      expect(COUNTRY_CODE_TO_NAME[c.code], c.code).toBe(c.name);
++      expect(c.label).toBe(`${c.name} (${c.code})`);
++    }
++  });
++
++  it("has no duplicate codes", () => {
++    expect(new Set(codes).size).toBe(codes.length);
++  });
++
++  it("Georgia the country does not match Georgia the US state", () => {
++    expect(matchCountryWithStrictFallback(null, "Atlanta, Georgia, USA", "GE")).toBe(false);
++    expect(matchCountryWithStrictFallback(null, "Georgia, United States", "GE")).toBe(false);
++    expect(matchCountryWithStrictFallback(null, "Tbilisi, Georgia", "GE")).toBe(true);
++    expect(matchCountryWithStrictFallback("GE", "Remote", "GE")).toBe(true);
++    expect(getCountryFilterClause("GE")).toContain("location.not.ilike.%USA%");
++  });
++
++  it("a new code filters by country_code and name", () => {
++    expect(getCountryFilterClause("KR")).toBe("country_code.eq.KR,location.ilike.%South Korea%");
++    expect(matchCountryWithStrictFallback("KR", "Seoul", "KR")).toBe(true);
++    expect(matchCountryWithStrictFallback("JP", "Tokyo", "KR")).toBe(false);
++  });
++});
+diff --git a/src/lib/countries.ts b/src/lib/countries.ts
+index f387eb56..d13a90da 100644
+--- a/src/lib/countries.ts
++++ b/src/lib/countries.ts
+@@ -56,6 +56,37 @@ export const SUPPORTED_COUNTRIES: CountryOption[] = [
+   { code: "SI", name: "Slovenia", label: "Slovenia (SI)" },
+   { code: "SK", name: "Slovakia", label: "Slovakia (SK)" },
+   { code: "MT", name: "Malta", label: "Malta (MT)" },
++  { code: "KR", name: "South Korea", label: "South Korea (KR)" },
++  { code: "CN", name: "China", label: "China (CN)" },
++  { code: "VN", name: "Vietnam", label: "Vietnam (VN)" },
++  { code: "RS", name: "Serbia", label: "Serbia (RS)" },
++  { code: "CO", name: "Colombia", label: "Colombia (CO)" },
++  { code: "TW", name: "Taiwan", label: "Taiwan (TW)" },
++  { code: "TH", name: "Thailand", label: "Thailand (TH)" },
++  { code: "MY", name: "Malaysia", label: "Malaysia (MY)" },
++  { code: "CL", name: "Chile", label: "Chile (CL)" },
++  { code: "ID", name: "Indonesia", label: "Indonesia (ID)" },
++  { code: "CR", name: "Costa Rica", label: "Costa Rica (CR)" },
++  { code: "SA", name: "Saudi Arabia", label: "Saudi Arabia (SA)" },
++  { code: "AR", name: "Argentina", label: "Argentina (AR)" },
++  { code: "TR", name: "Turkey", label: "Turkey (TR)" },
++  { code: "EG", name: "Egypt", label: "Egypt (EG)" },
++  { code: "ZA", name: "South Africa", label: "South Africa (ZA)" },
++  { code: "NA", name: "Namibia", label: "Namibia (NA)" },
++  { code: "GE", name: "Georgia", label: "Georgia (GE)" },
++  { code: "PE", name: "Peru", label: "Peru (PE)" },
++  { code: "UA", name: "Ukraine", label: "Ukraine (UA)" },
++  { code: "LK", name: "Sri Lanka", label: "Sri Lanka (LK)" },
++  { code: "PK", name: "Pakistan", label: "Pakistan (PK)" },
++  { code: "UY", name: "Uruguay", label: "Uruguay (UY)" },
++  { code: "PA", name: "Panama", label: "Panama (PA)" },
++  { code: "IS", name: "Iceland", label: "Iceland (IS)" },
++  { code: "KE", name: "Kenya", label: "Kenya (KE)" },
++  { code: "MA", name: "Morocco", label: "Morocco (MA)" },
++  { code: "MU", name: "Mauritius", label: "Mauritius (MU)" },
++  { code: "NP", name: "Nepal", label: "Nepal (NP)" },
++  { code: "PR", name: "Puerto Rico", label: "Puerto Rico (PR)" },
++  { code: "UZ", name: "Uzbekistan", label: "Uzbekistan (UZ)" },
+ ];
+ 
+ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
+@@ -102,6 +133,38 @@ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
+   RO: "Romania",
+   SK: "Slovakia",
+   SI: "Slovenia",
++  // Row 13: countries with live jobs added to the dropdown (owner ask 3 Dec).
++  KR: "South Korea",
++  CN: "China",
++  VN: "Vietnam",
++  RS: "Serbia",
++  CO: "Colombia",
++  TW: "Taiwan",
++  TH: "Thailand",
++  MY: "Malaysia",
++  CL: "Chile",
++  ID: "Indonesia",
++  CR: "Costa Rica",
++  SA: "Saudi Arabia",
++  AR: "Argentina",
++  TR: "Turkey",
++  EG: "Egypt",
++  ZA: "South Africa",
++  NA: "Namibia",
++  GE: "Georgia",
++  PE: "Peru",
++  UA: "Ukraine",
++  LK: "Sri Lanka",
++  PK: "Pakistan",
++  UY: "Uruguay",
++  PA: "Panama",
++  IS: "Iceland",
++  KE: "Kenya",
++  MA: "Morocco",
++  MU: "Mauritius",
++  NP: "Nepal",
++  PR: "Puerto Rico",
++  UZ: "Uzbekistan",
+ };
+ 
+ /**
+@@ -130,6 +193,9 @@ export function getCountryFilterClause(countryCode: string): string | null {
+   if (code === "MX") {
+     return "country_code.eq.MX,and(location.ilike.%Mexico%,location.not.ilike.%New Mexico%)";
+   }
++  if (code === "GE") {
++    return "country_code.eq.GE,and(location.ilike.%Georgia%,location.not.ilike.%USA%,location.not.ilike.%United States%)";
++  }
+   return `country_code.eq.${code},location.ilike.%${countryName}%`;
+ }
+ 
+@@ -160,6 +226,9 @@ export function matchCountryWithStrictFallback(
+   if (targetCode === "MX") {
+     return loc.includes("mexico") && !loc.includes("new mexico");
+   }
++  if (targetCode === "GE") {
++    return loc.includes("georgia") && !loc.includes("usa") && !loc.includes("united states");
++  }
+   return loc.includes(countryName);
+ }
+ 
