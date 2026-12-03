@@ -1,0 +1,51 @@
+From dc229071522ad2404ee19499da7c6eb2bed7fa37 Mon Sep 17 00:00:00 2001
+From: w <a@b.c>
+Date: Thu, 3 Dec 2026 15:20:18 +0530
+Subject: [PATCH] scheduled: careers-page vendor finds (Mirendil, Reflex
+ Aerospace, Tamara, Formic)
+
+---
+ scripts/config/companies-scheduled.json | 28 +++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 9dcb8c02..d94df410 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8695,5 +8695,33 @@
+     "type": "successfactors",
+     "target": "careers.swissre.com",
+     "enabled": true
++  },
++  {
++    "id": "ashby-mirendil",
++    "name": "Mirendil",
++    "type": "ashby",
++    "target": "mirendil",
++    "enabled": true
++  },
++  {
++    "id": "personio-reflex-aerospace-gmbh",
++    "name": "Reflex Aerospace",
++    "type": "personio",
++    "target": "reflex-aerospace-gmbh",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-formic",
++    "name": "Formic Technologies",
++    "type": "greenhouse",
++    "target": "formic",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-tamara",
++    "name": "Tamara",
++    "type": "greenhouse",
++    "target": "tamara",
++    "enabled": true
+   }
+ ]
+-- 
+2.34.1
+
