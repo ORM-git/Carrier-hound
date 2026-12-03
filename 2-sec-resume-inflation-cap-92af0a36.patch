@@ -1,0 +1,184 @@
+From 1bb7b1481fea092863841ceed31969663f06cd34 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 19:53:38 +0530
+Subject: [PATCH] fix(security): cap and compare inflated DOCX entry sizes
+ before mammoth/jszip on the client path
+
+---
+ .../__tests__/resumeUploadHardening.test.ts   | 42 ++++++++++++++
+ src/lib/__tests__/resumeZipTestUtil.ts        | 22 ++++++++
+ src/lib/onboarding/step2Resume.ts             | 55 +++++++++++++++++++
+ src/lib/resume/parser.ts                      |  4 +-
+ 4 files changed, 121 insertions(+), 2 deletions(-)
+
+diff --git a/src/lib/__tests__/resumeUploadHardening.test.ts b/src/lib/__tests__/resumeUploadHardening.test.ts
+index 9d523a06..a9befd5c 100644
+--- a/src/lib/__tests__/resumeUploadHardening.test.ts
++++ b/src/lib/__tests__/resumeUploadHardening.test.ts
+@@ -112,3 +112,45 @@ describe("extraction guards", () => {
+     expect((await extractDocxText(fake)).failure).toBe("parse_error");
+   });
+ });
++
++import { verifyDocxInflation } from "@/lib/onboarding/step2Resume";
++import { buildDeflatedZip } from "./resumeZipTestUtil";
++
++describe("inflation check before mammoth/jszip (client DOCX path)", () => {
++  const xml = enc("<w:document><w:p>Jane Doe</w:p></w:document>");
++
++  it("accepts an honest deflated DOCX and a stored one", async () => {
++    expect(await verifyDocxInflation(buildDeflatedZip([{ name: "word/document.xml", data: xml }]))).toBe(true);
++    expect(await verifyDocxInflation(MINIMAL_DOCX())).toBe(true);
++  });
++
++  it("rejects a small bomb: ~200 declared bytes that inflate to 60 MB, without inflating it all", async () => {
++    const bomb = buildDeflatedZip([{ name: "word/document.xml", data: new Uint8Array(60 * 1024 * 1024), declaredSize: 200 }]);
++    expect(bomb.length).toBeLessThan(200_000);
++    expect(isValidDocxZip(bomb)).toBe(true); // structure alone cannot see the lie
++    const t0 = Date.now();
++    expect(await verifyDocxInflation(bomb)).toBe(false);
++    expect(Date.now() - t0).toBeLessThan(3000);
++  });
++
++  it("rejects a bomb hidden in a second entry, a declared size that is too small or too large, and stored size lies", async () => {
++    const hidden = buildDeflatedZip([{ name: "word/document.xml", data: xml }, { name: "word/media/x.bin", data: new Uint8Array(40 * 1024 * 1024), declaredSize: 10 }]);
++    expect(await verifyDocxInflation(hidden)).toBe(false);
++    expect(await verifyDocxInflation(buildDeflatedZip([{ name: "word/document.xml", data: xml, declaredSize: xml.length + 5 }]))).toBe(false);
++    expect(await verifyDocxInflation(buildDeflatedZip([{ name: "word/document.xml", data: xml, declaredSize: xml.length - 1 }]))).toBe(false);
++  });
++
++  it("rejects an honest entry over the 20 MB cap and a total over 50 MB", async () => {
++    const over = buildDeflatedZip([{ name: "word/document.xml", data: new Uint8Array(21 * 1024 * 1024) }]);
++    expect(await verifyDocxInflation(over)).toBe(false);
++    const total = buildDeflatedZip([{ name: "word/document.xml", data: xml }, ...[1, 2, 3].map((i) => ({ name: `m${i}`, data: new Uint8Array(19 * 1024 * 1024) }))]);
++    expect(await verifyDocxInflation(total)).toBe(false);
++  });
++
++  it("extractTextFromFile refuses the bomb before mammoth sees it", async () => {
++    const { extractTextFromFile } = await import("@/lib/resume/parser");
++    const bomb = buildDeflatedZip([{ name: "word/document.xml", data: new Uint8Array(60 * 1024 * 1024), declaredSize: 200 }]);
++    const file = new File([bomb as unknown as BlobPart], "cv.docx", { type: RESUME_MIME.docx });
++    await expect(extractTextFromFile(file)).rejects.toThrow(/don't match a DOCX/);
++  });
++});
+diff --git a/src/lib/__tests__/resumeZipTestUtil.ts b/src/lib/__tests__/resumeZipTestUtil.ts
+index a60f28b1..7e6ae47f 100644
+--- a/src/lib/__tests__/resumeZipTestUtil.ts
++++ b/src/lib/__tests__/resumeZipTestUtil.ts
+@@ -20,3 +20,25 @@ export function buildStoredZip(files: { name: string; data: string }[], opts: {
+ }
+ 
+ export const MINIMAL_DOCX = () => buildStoredZip([{ name: "[Content_Types].xml", data: "<Types/>" }, { name: "word/document.xml", data: "<w:document><w:p>Jane</w:p></w:document>" }]);
++
++/** Test-only: a ZIP whose entries are raw-deflated, with the declared uncompressed size overridable (to model a bomb). */
++export function buildDeflatedZip(files: { name: string; data: Uint8Array; declaredSize?: number }[]): Uint8Array {
++  // eslint-disable-next-line @typescript-eslint/no-require-imports
++  const { deflateRawSync } = require("node:zlib") as typeof import("node:zlib");
++  const out: number[] = [];
++  const cd: number[] = [];
++  const push = (a: number[], b: ArrayLike<number>) => { for (let i = 0; i < b.length; i++) a.push(b[i]); };
++  for (const f of files) {
++    const name = Array.from(enc(f.name));
++    const comp = deflateRawSync(f.data);
++    const declared = f.declaredSize ?? f.data.length;
++    const offset = out.length;
++    push(out, [...le32(0x04034b50), ...le16(20), ...le16(0), ...le16(8), ...le16(0), ...le16(0), ...le32(0), ...le32(comp.length), ...le32(declared), ...le16(name.length), ...le16(0), ...name]);
++    push(out, comp);
++    push(cd, [...le32(0x02014b50), ...le16(20), ...le16(20), ...le16(0), ...le16(8), ...le16(0), ...le16(0), ...le32(0), ...le32(comp.length), ...le32(declared), ...le16(name.length), ...le16(0), ...le16(0), ...le16(0), ...le16(0), ...le32(0), ...le32(offset), ...name]);
++  }
++  const cdOffset = out.length;
++  push(out, cd);
++  push(out, [...le32(0x06054b50), ...le16(0), ...le16(0), ...le16(files.length), ...le16(files.length), ...le32(cd.length), ...le32(cdOffset), ...le16(0)]);
++  return new Uint8Array(out);
++}
+diff --git a/src/lib/onboarding/step2Resume.ts b/src/lib/onboarding/step2Resume.ts
+index 1ca5c00c..6552315e 100644
+--- a/src/lib/onboarding/step2Resume.ts
++++ b/src/lib/onboarding/step2Resume.ts
+@@ -141,6 +141,61 @@ export function isValidDocxZip(bytes: Uint8Array): boolean {
+   return sawDocument;
+ }
+ 
++/**
++ * Inflates every entry of an already structure-checked DOCX with a hard output cap and compares the real inflated size to
++ * the size the directory declares. A header that claims 200 bytes but inflates to hundreds of MB (a zip bomb) fails here,
++ * before any library (mammoth/jszip) inflates the whole archive. Stored entries must have compressed size == declared size.
++ * Output is counted, never buffered, and the stream is cancelled the moment it passes the declared size or the per-entry cap.
++ */
++export async function verifyDocxInflation(bytes: Uint8Array): Promise<boolean> {
++  if (!isValidDocxZip(bytes)) return false;
++  const dir = readZipDirectory(bytes)!;
++  let total = 0;
++  for (const e of dir.entries) {
++    if ((e.flags & 1) !== 0) return false; // encrypted entry: not a resume
++    const lh = e.localOffset;
++    const start = lh + 30 + u16(bytes, lh + 26) + u16(bytes, lh + 28);
++    const end = start + e.compSize;
++    if (end > dir.cdOffset) return false;
++    const cap = Math.min(e.size, MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES);
++    if (e.method === 0) {
++      if (e.compSize !== e.size) return false;
++      total += e.size;
++    } else if (e.method === 8) {
++      const actual = await inflatedLength(bytes.subarray(start, end), cap);
++      if (actual !== e.size) return false; // over the declared size (cancelled early), under it, or invalid
++      total += actual;
++    } else {
++      return false;
++    }
++    if (total > MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES) return false;
++  }
++  return true;
++}
++
++/** Length of the raw-deflate output, or -1 if it exceeds `cap` (stream cancelled) or is invalid. */
++async function inflatedLength(data: Uint8Array, cap: number): Promise<number> {
++  try {
++    const ds = new DecompressionStream("deflate-raw");
++    const writer = ds.writable.getWriter();
++    const reader = ds.readable.getReader();
++    writer.write(data as unknown as BufferSource).catch(() => {});
++    writer.close().catch(() => {});
++    let n = 0;
++    for (;;) {
++      const { done, value } = await reader.read();
++      if (done) return n;
++      n += value.byteLength;
++      if (n > cap) {
++        await reader.cancel().catch(() => {});
++        return -1;
++      }
++    }
++  } catch {
++    return -1;
++  }
++}
++
+ /**
+  * True when the file ends in a ZIP end record whose central directory really sits just before it (a PDF/ZIP polyglot).
+  * Looser than readZipDirectory on purpose: a ZIP appended to a PDF has shifted offsets, and unzip tools accept that.
+diff --git a/src/lib/resume/parser.ts b/src/lib/resume/parser.ts
+index 048da2ea..946deb90 100644
+--- a/src/lib/resume/parser.ts
++++ b/src/lib/resume/parser.ts
+@@ -5,7 +5,7 @@ import {
+   stripHtmlAndExecutableMarkup,
+ } from "../security/xss";
+ 
+-import { hasUnsafeFileNameChars, isValidDocxZip, sniffResumeKind } from "@/lib/onboarding/step2Resume";
++import { hasUnsafeFileNameChars, sniffResumeKind, verifyDocxInflation } from "@/lib/onboarding/step2Resume";
+ import { createLogger } from "@/lib/observability/logger";
+ 
+ const log = createLogger({ context: { module: "resume/parser" } });
+@@ -128,7 +128,7 @@ export async function extractTextFromFile(file: File): Promise<string> {
+   // Same byte checks as the onboarding upload: a real DOCX ZIP directory, a PDF that is not also a ZIP/PE polyglot.
+   if (extension === "docx" || extension === "pdf") {
+     const head = new Uint8Array(await file.arrayBuffer());
+-    const ok = extension === "docx" ? isValidDocxZip(head) : sniffResumeKind(head) === "pdf";
++    const ok = extension === "docx" ? await verifyDocxInflation(head) : sniffResumeKind(head) === "pdf";
+     if (!ok) throw new Error(`That file's contents don't match a ${extension.toUpperCase()}.`);
+   }
+ 
+-- 
+2.34.1
+

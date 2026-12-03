@@ -1,0 +1,65 @@
+From 8242c043e6fdb702481a7e9dcaccde92fa6c02e7 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 19:54:28 +0530
+Subject: [PATCH] fix(security): verify DOCX inflated sizes on the server
+ onboarding resume route
+
+---
+ src/app/api/onboarding/resume/route.ts          |  5 +++++
+ .../onboardingResumeParseRoute.test.ts          | 17 +++++++++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/src/app/api/onboarding/resume/route.ts b/src/app/api/onboarding/resume/route.ts
+index b282a979..c2a6b3e1 100644
+--- a/src/app/api/onboarding/resume/route.ts
++++ b/src/app/api/onboarding/resume/route.ts
+@@ -12,6 +12,7 @@ import {
+   sanitizeResumeFileName,
+   validateResumeFile,
+   hasUnsafeFileNameChars,
++  verifyDocxInflation,
+ } from "@/lib/onboarding/step2Resume";
+ import { parseOnboardingResume, saveResumeProfile, summarizeOutcome } from "@/lib/onboarding/resumeParse";
+ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
+@@ -177,6 +178,10 @@ export async function POST(req: Request) {
+       return json({ error: check.error || "Please upload a PDF or DOCX file." }, 400);
+     }
+     const kind = check.kind;
++    // Declared sizes in a ZIP can lie: count the real inflated bytes (capped, never buffered) before any parser sees it.
++    if (kind === "docx" && !(await verifyDocxInflation(bytes))) {
++      return json({ error: "That file's contents don't match a PDF or DOCX." }, 400);
++    }
+ 
+     // Read the current pointer first so we know which object to retire on success.
+     const { data: previous, error: readError } = await supabaseAdmin
+diff --git a/src/lib/__tests__/onboardingResumeParseRoute.test.ts b/src/lib/__tests__/onboardingResumeParseRoute.test.ts
+index 84b0260c..d69efb01 100644
+--- a/src/lib/__tests__/onboardingResumeParseRoute.test.ts
++++ b/src/lib/__tests__/onboardingResumeParseRoute.test.ts
+@@ -139,6 +139,23 @@ describe("POST /api/onboarding/resume parses the upload for ranking", () => {
+     expect(state.admin.tables.onboarding_resume_profiles.get(USER_ID).profile.skills).toContain("Storybook");
+   });
+ 
++  it("rejects a DOCX zip bomb (declared 200 bytes, inflates to 60 MB) with 400 and stores nothing", async () => {
++    const { buildDeflatedZip } = await import("./resumeZipTestUtil");
++    const bomb = buildDeflatedZip([{ name: "word/document.xml", data: new Uint8Array(60 * 1024 * 1024), declaredSize: 200 }]);
++    const res = await POST(uploadRequest(bomb, "cv.docx", RESUME_MIME.docx));
++    expect(res.status).toBe(400);
++    expect(state.executeAiCore).not.toHaveBeenCalled();
++    expect(state.admin.tables.onboarding_resume_profiles.get(USER_ID)).toBeUndefined();
++  });
++
++  it("rejects a file name with a NUL byte or a bidi override with 400", async () => {
++    for (const name of ["a.exe\0.pdf", "cv\u202Efdp.pdf"]) {
++      const res = await POST(uploadRequest(fixture("linkedin-style.pdf"), name, RESUME_MIME.pdf));
++      expect(res.status, name).toBe(400);
++    }
++    expect(state.executeAiCore).not.toHaveBeenCalled();
++  });
++
+   it("scanned PDF: upload still succeeds (200), failure saved with reason, AI never called", async () => {
+     const res = await POST(uploadRequest(fixture("scanned.pdf"), "scan.pdf", RESUME_MIME.pdf));
+     expect(res.status).toBe(200);
+-- 
+2.34.1
+

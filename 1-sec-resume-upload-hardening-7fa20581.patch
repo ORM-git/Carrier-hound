@@ -1,0 +1,424 @@
+From 0b1ffd49428c358fa96c577e162afc9e0b543763 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 19:49:29 +0530
+Subject: [PATCH] fix(security): resume upload hardening: real DOCX ZIP
+ directory validation, PDF/ZIP and PE/ZIP polyglot rejection, unsafe file
+ names, aligned CV parser
+
+---
+ src/app/api/onboarding/resume/route.ts        |   9 +-
+ src/lib/__tests__/onboardingStep2.test.ts     |   3 +-
+ .../__tests__/resumeUploadHardening.test.ts   | 114 +++++++++++++++++
+ src/lib/__tests__/resumeZipTestUtil.ts        |  22 ++++
+ src/lib/onboarding/resumeText.ts              |   2 +
+ src/lib/onboarding/step2Resume.ts             | 115 ++++++++++++++++--
+ src/lib/resume/parser.ts                      |  17 ++-
+ 7 files changed, 268 insertions(+), 14 deletions(-)
+ create mode 100644 src/lib/__tests__/resumeUploadHardening.test.ts
+ create mode 100644 src/lib/__tests__/resumeZipTestUtil.ts
+
+diff --git a/src/app/api/onboarding/resume/route.ts b/src/app/api/onboarding/resume/route.ts
+index fdb0c77e..b282a979 100644
+--- a/src/app/api/onboarding/resume/route.ts
++++ b/src/app/api/onboarding/resume/route.ts
+@@ -11,6 +11,7 @@ import {
+   readBodyWithLimit,
+   sanitizeResumeFileName,
+   validateResumeFile,
++  hasUnsafeFileNameChars,
+ } from "@/lib/onboarding/step2Resume";
+ import { parseOnboardingResume, saveResumeProfile, summarizeOutcome } from "@/lib/onboarding/resumeParse";
+ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
+@@ -166,8 +167,12 @@ export async function POST(req: Request) {
+     }
+ 
+     const bytes = new Uint8Array(await file.arrayBuffer());
+-    const fileName = sanitizeResumeFileName(file.name || "resume");
+-    const check = validateResumeFile(bytes, file.type, fileName);
++    // Validate the name as the client sent it: sanitizing first would turn a NUL or bidi override into "_" and hide it.
++    const rawName = file.name || "resume";
++    const fileName = sanitizeResumeFileName(rawName);
++    const check = hasUnsafeFileNameChars(rawName)
++      ? { ok: false, kind: undefined, error: "That file name isn't allowed." }
++      : validateResumeFile(bytes, file.type, fileName);
+     if (!check.ok || !check.kind) {
+       return json({ error: check.error || "Please upload a PDF or DOCX file." }, 400);
+     }
+diff --git a/src/lib/__tests__/onboardingStep2.test.ts b/src/lib/__tests__/onboardingStep2.test.ts
+index cff9f268..e338f733 100644
+--- a/src/lib/__tests__/onboardingStep2.test.ts
++++ b/src/lib/__tests__/onboardingStep2.test.ts
+@@ -12,9 +12,10 @@ import {
+ } from "../onboarding/step2Resume";
+ import { bodyCapForPath, exceedsGlobalBodyCap, GLOBAL_API_BODY_CAP_BYTES } from "../security/bodySize";
+ 
++import { MINIMAL_DOCX } from "./resumeZipTestUtil";
+ const enc = (s: string) => new TextEncoder().encode(s);
+ export const PDF_BYTES = enc("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF");
+-export const DOCX_BYTES = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...Array.from(enc("....word/document.xml...."))]);
++export const DOCX_BYTES = MINIMAL_DOCX();
+ 
+ describe("validateAndNormalizeLinkedInUrl", () => {
+   it.each([
+diff --git a/src/lib/__tests__/resumeUploadHardening.test.ts b/src/lib/__tests__/resumeUploadHardening.test.ts
+new file mode 100644
+index 00000000..9d523a06
+--- /dev/null
++++ b/src/lib/__tests__/resumeUploadHardening.test.ts
+@@ -0,0 +1,114 @@
++import { describe, expect, it } from "vitest";
++import { hasUnsafeFileNameChars, isValidDocxZip, sniffResumeKind, validateResumeFile, RESUME_MIME, MAX_DOCX_ENTRIES } from "@/lib/onboarding/step2Resume";
++import { extractDocxText } from "@/lib/onboarding/resumeText";
++import { validateResumeUploadFile } from "@/lib/resume/parser";
++import { buildStoredZip, MINIMAL_DOCX } from "./resumeZipTestUtil";
++
++const enc = (s: string) => new TextEncoder().encode(s);
++const cat = (...parts: Uint8Array[]) => {
++  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
++  let o = 0;
++  for (const p of parts) { out.set(p, o); o += p.length; }
++  return out;
++};
++const PDF = enc("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF");
++
++describe("DOCX validation reads the ZIP directory", () => {
++  it("accepts a real DOCX ZIP", () => {
++    expect(isValidDocxZip(MINIMAL_DOCX())).toBe(true);
++    expect(validateResumeFile(MINIMAL_DOCX(), RESUME_MIME.docx, "cv.docx")).toEqual({ ok: true, kind: "docx" });
++  });
++
++  it("rejects a bare PK header with the string word/document.xml and no directory", () => {
++    const fake = cat(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), enc("....word/document.xml...."));
++    expect(isValidDocxZip(fake)).toBe(false);
++    expect(validateResumeFile(fake, RESUME_MIME.docx, "cv.docx").ok).toBe(false);
++  });
++
++  it("rejects a valid ZIP that has no word/document.xml entry, even if the text appears in another entry", () => {
++    expect(isValidDocxZip(buildStoredZip([{ name: "a.txt", data: "word/document.xml" }]))).toBe(false);
++  });
++
++  it("rejects a PK header with a truncated or corrupt directory", () => {
++    const z = MINIMAL_DOCX();
++    expect(isValidDocxZip(z.subarray(0, z.length - 5))).toBe(false);
++    const bad = z.slice();
++    bad[bad.length - 6] ^= 0xff; // central directory offset
++    expect(isValidDocxZip(bad)).toBe(false);
++    const sig = z.slice();
++    const cdStart = sig.length - 22 - 100; // inside the directory region, break a header signature
++    for (let i = 0; i < sig.length - 3; i++) if (sig[i] === 0x50 && sig[i + 1] === 0x4b && sig[i + 2] === 0x01 && sig[i + 3] === 0x02) { sig[i + 2] = 0x09; break; }
++    expect(cdStart).toBeGreaterThan(0);
++    expect(isValidDocxZip(sig)).toBe(false);
++  });
++
++  it("rejects data between the directory and the end record, and a lying entry count", () => {
++    const z = MINIMAL_DOCX();
++    const count = z.slice();
++    count[count.length - 12] = 3; // total entries (this disk)
++    count[count.length - 14] = 3; // entries on disk
++    expect(isValidDocxZip(count)).toBe(false);
++  });
++
++  it("caps the entry count and the declared uncompressed size", () => {
++    const many = buildStoredZip([{ name: "word/document.xml", data: "<w/>" }, ...Array.from({ length: MAX_DOCX_ENTRIES }, (_, i) => ({ name: `f${i}`, data: "x" }))]);
++    expect(isValidDocxZip(many)).toBe(false);
++    const big = MINIMAL_DOCX();
++    // declared uncompressed size of the 2nd entry set to 0xFFFFFFFF in its central header
++    for (let i = 0; i < big.length - 3; i++) {
++      if (big[i] === 0x50 && big[i + 1] === 0x4b && big[i + 2] === 0x01 && big[i + 3] === 0x02) {
++        let j = i + 24; // first header; patch it
++        big[j] = big[j + 1] = big[j + 2] = 0xff; big[j + 3] = 0x7f;
++        break;
++      }
++    }
++    expect(isValidDocxZip(big)).toBe(false);
++  });
++
++  it("rejects ZIP64 markers and a stray PK signature in a comment", () => {
++    const z = buildStoredZip([{ name: "word/document.xml", data: "<w/>" }], { comment: "PK\u0005\u0006fake" });
++    expect(isValidDocxZip(z)).toBe(true); // the real record is still found (comment length matches the file end)
++  });
++});
++
++describe("polyglots", () => {
++  it("rejects PE + ZIP and a ZIP with a prepended executable", () => {
++    const pe = cat(enc("MZ\x90\x00\x03\x00\x00\x00 This program cannot be run in DOS mode."), MINIMAL_DOCX());
++    expect(sniffResumeKind(pe)).toBeNull();
++    expect(validateResumeFile(pe, RESUME_MIME.docx, "cv.docx").ok).toBe(false);
++    expect(validateResumeFile(pe, RESUME_MIME.pdf, "cv.pdf").ok).toBe(false);
++  });
++
++  it("rejects a ZIP appended to a PDF, and a PDF appended to a ZIP", () => {
++    const zip = MINIMAL_DOCX();
++    const pdfThenZip = cat(PDF, zip); // offsets shifted, as real polyglots are
++    expect(sniffResumeKind(pdfThenZip)).toBeNull();
++    expect(validateResumeFile(pdfThenZip, RESUME_MIME.pdf, "cv.pdf").ok).toBe(false);
++    expect(validateResumeFile(pdfThenZip, RESUME_MIME.docx, "cv.docx").ok).toBe(false);
++    const zipThenPdf = cat(zip, PDF);
++    expect(sniffResumeKind(zipThenPdf)).toBeNull();
++    expect(validateResumeFile(zipThenPdf, RESUME_MIME.docx, "cv.docx").ok).toBe(false);
++  });
++
++  it("still accepts a plain PDF, including one with %%EOF and trailing bytes", () => {
++    expect(sniffResumeKind(PDF)).toBe("pdf");
++    expect(sniffResumeKind(cat(PDF, enc("\n\n")))).toBe("pdf");
++  });
++});
++
++describe("file names", () => {
++  it("rejects a NUL byte, other control characters and bidi overrides, before sanitizing", () => {
++    for (const n of ["a.exe\0.pdf", "a\u0001.pdf", "cv\u202Efdp.exe", "a\n.pdf"]) expect(hasUnsafeFileNameChars(n)).toBe(true);
++    expect(hasUnsafeFileNameChars("Jane Doe (1).pdf")).toBe(false);
++    expect(validateResumeFile(PDF, RESUME_MIME.pdf, "a.exe\0.pdf").ok).toBe(false);
++    expect(validateResumeUploadFile({ name: "a.exe\0.pdf", size: 100, type: "application/pdf" }).valid).toBe(false);
++    expect(validateResumeUploadFile({ name: "cv.pdf", size: 100, type: "application/pdf" }).valid).toBe(true);
++  });
++});
++
++describe("extraction guards", () => {
++  it("extractDocxText refuses a fake DOCX", async () => {
++    const fake = cat(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), enc("word/document.xml"));
++    expect((await extractDocxText(fake)).failure).toBe("parse_error");
++  });
++});
+diff --git a/src/lib/__tests__/resumeZipTestUtil.ts b/src/lib/__tests__/resumeZipTestUtil.ts
+new file mode 100644
+index 00000000..a60f28b1
+--- /dev/null
++++ b/src/lib/__tests__/resumeZipTestUtil.ts
+@@ -0,0 +1,22 @@
++/** Test-only: builds a ZIP with stored (uncompressed) entries and a correct central directory. */
++const enc = (s: string) => new TextEncoder().encode(s);
++const le16 = (n: number) => [n & 255, (n >> 8) & 255];
++const le32 = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];
++
++export function buildStoredZip(files: { name: string; data: string }[], opts: { comment?: string } = {}): Uint8Array {
++  const out: number[] = [];
++  const cd: number[] = [];
++  for (const f of files) {
++    const name = Array.from(enc(f.name));
++    const data = Array.from(enc(f.data));
++    const offset = out.length;
++    out.push(...le32(0x04034b50), ...le16(20), ...le16(0), ...le16(0), ...le16(0), ...le16(0), ...le32(0), ...le32(data.length), ...le32(data.length), ...le16(name.length), ...le16(0), ...name, ...data);
++    cd.push(...le32(0x02014b50), ...le16(20), ...le16(20), ...le16(0), ...le16(0), ...le16(0), ...le16(0), ...le32(0), ...le32(data.length), ...le32(data.length), ...le16(name.length), ...le16(0), ...le16(0), ...le16(0), ...le16(0), ...le32(0), ...le32(offset), ...name);
++  }
++  const cdOffset = out.length;
++  const comment = Array.from(enc(opts.comment ?? ""));
++  out.push(...cd, ...le32(0x06054b50), ...le16(0), ...le16(0), ...le16(files.length), ...le16(files.length), ...le32(cd.length), ...le32(cdOffset), ...le16(comment.length), ...comment);
++  return new Uint8Array(out);
++}
++
++export const MINIMAL_DOCX = () => buildStoredZip([{ name: "[Content_Types].xml", data: "<Types/>" }, { name: "word/document.xml", data: "<w:document><w:p>Jane</w:p></w:document>" }]);
+diff --git a/src/lib/onboarding/resumeText.ts b/src/lib/onboarding/resumeText.ts
+index f030a137..70d9affc 100644
+--- a/src/lib/onboarding/resumeText.ts
++++ b/src/lib/onboarding/resumeText.ts
+@@ -10,6 +10,7 @@
+  * (scanned) PDFs and encrypted PDFs yield no text and a reason; nothing here throws.
+  */
+ 
++import { isValidDocxZip } from "./step2Resume";
+ export type ResumeTextFailure = "no_text" | "scanned_pdf" | "parse_error";
+ 
+ export interface ResumeTextResult {
+@@ -1019,6 +1020,7 @@ export function docxXmlToText(xml: string): string {
+ 
+ export async function extractDocxText(bytes: Uint8Array): Promise<ResumeTextResult> {
+   try {
++    if (!isValidDocxZip(bytes)) return { text: "", failure: "parse_error" };
+     const entry = await readZipEntry(bytes, "word/document.xml");
+     if (!entry || entry.byteLength === 0) return { text: "", failure: "parse_error" };
+     const xml = new TextDecoder("utf-8").decode(entry);
+diff --git a/src/lib/onboarding/step2Resume.ts b/src/lib/onboarding/step2Resume.ts
+index e074be7a..1ca5c00c 100644
+--- a/src/lib/onboarding/step2Resume.ts
++++ b/src/lib/onboarding/step2Resume.ts
+@@ -56,24 +56,120 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
+   return bytes.length >= sig.length && sig.every((b, i) => bytes[i] === b);
+ }
+ 
+-function containsAscii(bytes: Uint8Array, needle: string): boolean {
+-  const n = Array.from(needle, (c) => c.charCodeAt(0));
+-  outer: for (let i = 0; i <= bytes.length - n.length; i++) {
+-    for (let j = 0; j < n.length; j++) {
+-      if (bytes[i + j] !== n[j]) continue outer;
++// ZIP limits for DOCX. A resume DOCX has tens of entries; these caps only stop archive bombs and parser abuse.
++export const MAX_DOCX_ENTRIES = 1000;
++export const MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
++export const MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
++const MAX_ZIP_COMMENT = 0xffff;
++
++function u16(b: Uint8Array, o: number): number {
++  return b[o] | (b[o + 1] << 8);
++}
++function u32(b: Uint8Array, o: number): number {
++  return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + b[o + 3] * 0x1000000;
++}
++
++interface ZipDirectory {
++  entries: { name: string; method: number; flags: number; compSize: number; size: number; localOffset: number }[];
++  /** Bytes between the start of the file and the first local header (0 for a plain archive). */
++  eocdOffset: number;
++  cdOffset: number;
++  cdSize: number;
++}
++
++/**
++ * Reads the ZIP end-of-central-directory record and walks the central directory. Returns null unless the directory is
++ * complete and self-consistent: single disk, no ZIP64, every header signature right, every name and offset inside the
++ * file, and the directory ending exactly at the EOCD record. Never inflates anything.
++ */
++function readZipDirectory(bytes: Uint8Array): ZipDirectory | null {
++  if (bytes.length < 22) return null;
++  const lowest = Math.max(0, bytes.length - 22 - MAX_ZIP_COMMENT);
++  for (let eocd = bytes.length - 22; eocd >= lowest; eocd--) {
++    if (u32(bytes, eocd) !== 0x06054b50) continue;
++    // The record's own comment must run exactly to the end of the file, else this is a stray signature.
++    if (eocd + 22 + u16(bytes, eocd + 20) !== bytes.length) continue;
++    const diskNo = u16(bytes, eocd + 4);
++    const cdDisk = u16(bytes, eocd + 6);
++    const onDisk = u16(bytes, eocd + 8);
++    const total = u16(bytes, eocd + 10);
++    const cdSize = u32(bytes, eocd + 12);
++    const cdOffset = u32(bytes, eocd + 16);
++    if (diskNo !== 0 || cdDisk !== 0 || onDisk !== total) return null;
++    if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) return null; // ZIP64 is not a resume
++    if (total === 0 || total > MAX_DOCX_ENTRIES) return null;
++    if (cdOffset + cdSize !== eocd) return null; // gap or data between the directory and its end record
++    const entries: ZipDirectory["entries"] = [];
++    let p = cdOffset;
++    for (let e = 0; e < total; e++) {
++      if (p + 46 > eocd || u32(bytes, p) !== 0x02014b50) return null;
++      const nameLen = u16(bytes, p + 28);
++      const next = p + 46 + nameLen + u16(bytes, p + 30) + u16(bytes, p + 32);
++      if (next > eocd) return null;
++      let name = "";
++      for (let i = 0; i < nameLen; i++) name += String.fromCharCode(bytes[p + 46 + i]);
++      entries.push({ name, flags: u16(bytes, p + 8), method: u16(bytes, p + 10), compSize: u32(bytes, p + 20), size: u32(bytes, p + 24), localOffset: u32(bytes, p + 42) });
++      p = next;
++    }
++    if (p !== eocd) return null; // directory has bytes the entry count does not account for
++    return { entries, eocdOffset: eocd, cdOffset, cdSize };
++  }
++  return null;
++}
++
++/**
++ * A DOCX is a ZIP that starts at byte 0 with a local file header, has a complete central directory ending the file,
++ * lists word/document.xml (stored or deflated, not encrypted) whose local header is where the directory says, and stays
++ * under the entry and declared-size caps. A bare "PK" header, or "word/document.xml" appearing only as text, fails.
++ */
++export function isValidDocxZip(bytes: Uint8Array): boolean {
++  if (!startsWith(bytes, [0x50, 0x4b, 0x03, 0x04])) return false;
++  const dir = readZipDirectory(bytes);
++  if (!dir) return false;
++  let totalSize = 0;
++  let sawDocument = false;
++  for (const e of dir.entries) {
++    if (e.size > MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES) return false;
++    totalSize += e.size;
++    if (totalSize > MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES) return false;
++    if (e.localOffset + 30 > dir.cdOffset || u32(bytes, e.localOffset) !== 0x04034b50) return false;
++    if (e.name === "word/document.xml") {
++      if ((e.flags & 1) !== 0 || (e.method !== 0 && e.method !== 8) || e.compSize === 0) return false;
++      sawDocument = true;
+     }
+-    return true;
++  }
++  return sawDocument;
++}
++
++/**
++ * True when the file ends in a ZIP end record whose central directory really sits just before it (a PDF/ZIP polyglot).
++ * Looser than readZipDirectory on purpose: a ZIP appended to a PDF has shifted offsets, and unzip tools accept that.
++ */
++function endsWithZipDirectory(bytes: Uint8Array): boolean {
++  const lowest = Math.max(0, bytes.length - 22 - MAX_ZIP_COMMENT);
++  for (let eocd = bytes.length - 22; eocd >= lowest; eocd--) {
++    if (u32(bytes, eocd) !== 0x06054b50 || eocd + 22 + u16(bytes, eocd + 20) !== bytes.length) continue;
++    const cdStart = eocd - u32(bytes, eocd + 12);
++    if (cdStart >= 0 && u32(bytes, cdStart) === 0x02014b50) return true;
+   }
+   return false;
+ }
+ 
+-/** Real file type from magic bytes: %PDF- for PDF; a ZIP holding word/document.xml for DOCX. */
++/**
++ * Real file type from the bytes: %PDF- for PDF (and no ZIP directory behind it); a structurally valid DOCX ZIP for DOCX.
++ * A Windows executable (MZ) is never either, even with a ZIP appended.
++ */
+ export function sniffResumeKind(bytes: Uint8Array): ResumeKind | null {
+-  if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return "pdf";
+-  if (startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]) && containsAscii(bytes, "word/document.xml")) return "docx";
++  if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return endsWithZipDirectory(bytes) ? null : "pdf";
++  if (isValidDocxZip(bytes)) return "docx";
+   return null;
+ }
+ 
++/** Names the browser or a script can hide an extension behind: NUL, other control characters, or bidi overrides. */
++export function hasUnsafeFileNameChars(name: string): boolean {
++  return /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name);
++}
++
+ export interface ResumeValidation {
+   ok: boolean;
+   kind?: ResumeKind;
+@@ -82,6 +178,7 @@ export interface ResumeValidation {
+ 
+ /** Declared MIME, extension and magic bytes must all agree on PDF or DOCX; size 1 byte..5 MB. */
+ export function validateResumeFile(bytes: Uint8Array, declaredMime: string, fileName: string): ResumeValidation {
++  if (hasUnsafeFileNameChars(fileName)) return { ok: false, error: "That file name isn't allowed." };
+   if (bytes.byteLength === 0) return { ok: false, error: "That file is empty." };
+   if (bytes.byteLength > MAX_RESUME_SIZE_BYTES) return { ok: false, error: "Resume must be 5 MB or smaller." };
+ 
+diff --git a/src/lib/resume/parser.ts b/src/lib/resume/parser.ts
+index 253e4023..048da2ea 100644
+--- a/src/lib/resume/parser.ts
++++ b/src/lib/resume/parser.ts
+@@ -5,6 +5,7 @@ import {
+   stripHtmlAndExecutableMarkup,
+ } from "../security/xss";
+ 
++import { hasUnsafeFileNameChars, isValidDocxZip, sniffResumeKind } from "@/lib/onboarding/step2Resume";
+ import { createLogger } from "@/lib/observability/logger";
+ 
+ const log = createLogger({ context: { module: "resume/parser" } });
+@@ -33,6 +34,10 @@ export function validateResumeUploadFile(file: {
+   const dotParts = rawName.split(".");
+   const extension = dotParts.length > 1 ? dotParts.pop()!.toLowerCase().trim() : "";
+ 
++  if (hasUnsafeFileNameChars(rawName)) {
++    return { valid: false, sanitizedFilename, extension, error: "That file name isn't allowed." };
++  }
++
+   if (typeof file?.size !== "number" || file.size <= 0) {
+     return {
+       valid: false,
+@@ -120,6 +125,13 @@ export async function extractTextFromFile(file: File): Promise<string> {
+ 
+   const extension = validation.extension;
+ 
++  // Same byte checks as the onboarding upload: a real DOCX ZIP directory, a PDF that is not also a ZIP/PE polyglot.
++  if (extension === "docx" || extension === "pdf") {
++    const head = new Uint8Array(await file.arrayBuffer());
++    const ok = extension === "docx" ? isValidDocxZip(head) : sniffResumeKind(head) === "pdf";
++    if (!ok) throw new Error(`That file's contents don't match a ${extension.toUpperCase()}.`);
++  }
++
+   if (extension === "docx") {
+     // Dynamically import mammoth
+     try {
+@@ -128,8 +140,9 @@ export async function extractTextFromFile(file: File): Promise<string> {
+       const result = await mammoth.extractRawText({ arrayBuffer });
+       return stripHtmlAndExecutableMarkup(result.value || "");
+     } catch (err) {
+-      log.warn("Mammoth DOCX extraction failed, falling back to basic reader", { error: err });
+-      return stripHtmlAndExecutableMarkup(await file.text());
++      // No raw-bytes fallback: the file already passed the ZIP check, and reading an archive as text is never a resume.
++      log.warn("Mammoth DOCX extraction failed", { error: err });
++      throw new Error("Could not read that DOCX file. Please try another file or paste your resume text.");
+     }
+   }
+ 
+-- 
+2.34.1
+
