@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -28,6 +29,7 @@ from .fetchers import (
 )
 from .persistence import db_error_diagnostic, is_duplicate_apply_url, prevalidate_jobs, rejection, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
+from .fetch_evidence import build_source_run_evidence, persist_fetch_evidence
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
 DEFAULT_SEEDS_PATH = Path(__file__).resolve().parent / "company_seeds.json"
@@ -971,6 +973,26 @@ async def run_ingestion(
 
     all_jobs: list[dict[str, Any]] = []
     errors: list[str] = []
+    source_runs: list[dict[str, Any]] = []  # row 78: per-source run outcomes for fetch evidence
+
+    async def _timed_fetch(source_id: str, source_type: str, coro_factory: Any) -> dict[str, Any]:
+        # Row 78: capture this source's outcome without changing error semantics -
+        # a failed source still lands in errors and vetoes every write.
+        started_at = datetime.now(timezone.utc).isoformat()
+        try:
+            jobs = await coro_factory()
+            return {
+                "source_id": source_id, "source_type": source_type, "started_at": started_at,
+                "finished_at": datetime.now(timezone.utc).isoformat(), "ok": True,
+                "fetched": len(jobs) if isinstance(jobs, list) else 0,
+                "jobs": jobs if isinstance(jobs, list) else [], "error": None,
+            }
+        except Exception as exc:
+            return {
+                "source_id": source_id, "source_type": source_type, "started_at": started_at,
+                "finished_at": datetime.now(timezone.utc).isoformat(), "ok": False,
+                "fetched": 0, "jobs": [], "error": redact_sensitive_params(str(exc)),
+            }
 
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(25.0),
@@ -978,27 +1000,35 @@ async def run_ingestion(
         transport=transport,
         headers={"User-Agent": "CareerHound-HighVolumeIngest/1.0"},
     ) as client:
-        tasks: list[asyncio.Task[list[dict[str, Any]]]] = []
+        tasks: list[asyncio.Task[dict[str, Any]]] = []
         for s in layer1_seeds:
-            tasks.append(asyncio.create_task(fetch_layer1_seed(client, limiter, s)))
+            ats = (s.get("ats") or "").lower()
+            sid = f"{ats}:{s.get('token') or s.get('slug')}"
+            tasks.append(asyncio.create_task(_timed_fetch(sid, ats, lambda s=s: fetch_layer1_seed(client, limiter, s))))
         for wd in workday_seeds:
-            tasks.append(asyncio.create_task(fetch_workday_cxs(client, limiter, wd, max_pages=1)))
+            sid = f"workday:{wd.get('tenant') or wd.get('slug')}:{wd.get('site')}"
+            tasks.append(asyncio.create_task(_timed_fetch(sid, "workday", lambda wd=wd: fetch_workday_cxs(client, limiter, wd, max_pages=1))))
         if "amazon" in layer2_cfg:
-            tasks.append(asyncio.create_task(fetch_amazon_jobs(client, limiter, layer2_cfg["amazon"], max_pages=1)))
+            tasks.append(asyncio.create_task(_timed_fetch("amazon", "amazon", lambda: fetch_amazon_jobs(client, limiter, layer2_cfg["amazon"], max_pages=1))))
         if "microsoft" in layer2_cfg:
-            tasks.append(asyncio.create_task(fetch_microsoft_jobs(client, limiter, layer2_cfg["microsoft"], max_pages=1)))
+            tasks.append(asyncio.create_task(_timed_fetch("microsoft", "microsoft", lambda: fetch_microsoft_jobs(client, limiter, layer2_cfg["microsoft"], max_pages=1))))
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for res in results:
-            if isinstance(res, Exception):
+            if isinstance(res, Exception):  # defensive: _timed_fetch already isolates
                 errors.append(redact_sensitive_params(str(res)))
-            elif isinstance(res, list):
-                all_jobs.extend(res)
+                continue
+            source_runs.append(res)
+            if not res["ok"]:
+                errors.append(res["error"])
+            else:
+                all_jobs.extend(res["jobs"])
 
         fetched_count = len(all_jobs)
         all_jobs, sanitized = sanitize_salaries(all_jobs)
         all_jobs, rejected = prevalidate_jobs(all_jobs)  # before dedupe: dedupe ranks on int(source_priority)
         validated_count = len(all_jobs)
+        mapped_by_source = Counter(j.get("source_id") for j in all_jobs)  # row 78: jobs that survived mapping, per board
         unique_jobs = select_unique_jobs(all_jobs, None)
         all_jobs = unique_jobs if max_rows is None else unique_jobs[:max_rows]
         selected_count = len(all_jobs)
@@ -1051,6 +1081,40 @@ async def run_ingestion(
             else:
                 db_stats = await writer.sync_jobs_set_diff(client, all_jobs, company_map)
 
+        # Row 78: persist per-source fetch evidence under the same gate as the writes above:
+        # engine's veto is absolute (any source error withholds every write, evidence included),
+        # and an unhealthy database (persistence_failed) gets no extra writes. Missing evidence
+        # reads as incomplete under guarded expiry, so vetoed boards stay shielded. Build and
+        # persist failures are non-fatal; a missing rpc disables evidence for the rest of the run.
+        evidence_persisted = 0
+        evidence_disabled = False
+        if credentials is not None and not errors and not db_stats["persistence_failed"]:
+            for run in source_runs:
+                if evidence_disabled:
+                    break
+                sid = run["source_id"]
+                try:
+                    evidence = build_source_run_evidence(
+                        source=run["source_type"],
+                        board=sid.split(":", 1)[1] if ":" in sid else sid,
+                        started_at=run["started_at"],
+                        finished_at=run["finished_at"],
+                        fetched=run["fetched"],
+                        mapped=mapped_by_source.get(sid, 0),
+                        ok=run["ok"],
+                    )
+                except Exception as exc:
+                    print(f"   [Fetch Evidence] build failed for {sid} (non-fatal): {type(exc).__name__}: {exc}")
+                    continue
+                ev_ok, ev_err = await persist_fetch_evidence(client, credentials, evidence)
+                if ev_ok:
+                    evidence_persisted += 1
+                else:
+                    print(f"   [Fetch Evidence] persist failed for {sid} (non-fatal): {ev_err}")
+                    if ev_err and ("PGRST202" in ev_err or "42883" in ev_err or "HTTP 404" in ev_err):
+                        evidence_disabled = True
+                        print("   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run")
+
     return {
         "dry_run": dry_run,
         "fetched": fetched_count,
@@ -1065,6 +1129,7 @@ async def run_ingestion(
         "unique_after_dedupe": db_stats["inserted"] + db_stats["updated"] + db_stats["skipped_unchanged"],
         "db": db_stats,
         "enrichment_warnings": enrichment_warnings,
+        "fetch_evidence_persisted": evidence_persisted,
         "errors": errors,
         "validated": validated_count,
         "rejected": rejected + list(db_stats.get("rejected") or []),
