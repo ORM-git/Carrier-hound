@@ -1,0 +1,17 @@
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 97a142bc..6024a23d 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8328,12 +8328,5 @@
+     "type": "pinpoint",
+     "target": "cfra",
+     "enabled": true
+-  },
+-  {
+-    "id": "pinpoint-infor",
+-    "name": "Infor",
+-    "type": "pinpoint",
+-    "target": "infor",
+-    "enabled": true
+   }
+ ]
