@@ -35,6 +35,8 @@ export const AGGREGATOR_DOMAINS = [
 /** Board hosts in the documented shape <host>/<token>/... (scripts/test-board-discovery.ts fixtures). */
 const ATS_BOARD_HOSTS: Record<string, string> = {
   "boards.greenhouse.io": "greenhouse",
+  // Greenhouse's current board host; same <host>/<token>/... shape as boards.greenhouse.io.
+  "job-boards.greenhouse.io": "greenhouse",
   "jobs.lever.co": "lever",
   "jobs.ashbyhq.com": "ashby",
 };
