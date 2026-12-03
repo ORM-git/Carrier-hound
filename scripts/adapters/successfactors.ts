@@ -1,0 +1,143 @@
+import { SourceAdapter, FetchContext } from './types';
+import { NormalizedJob, SourceConfig } from '../types';
+import { politeFetchText } from '../utils/polite-fetch';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
+import {
+  cleanText,
+  detectRemote,
+  detectCategory,
+  detectSeniority,
+  detectCountryCode,
+  detectRemoteEligibility,
+} from '../utils/sanitizer';
+
+// DRAFT, flag OFF, no board rows. SAP SuccessFactors "Career Site Builder" public search page (server-rendered HTML), on the
+// employer's OWN domain (jobs.atos.net, jobs.heromotocorp.com, careers.payu.in, ...), NOT on successfactors.com:
+//   GET https://{host}/search/?q=&startrow={n}   -> <tr class="data-row"> rows with jobTitle-link, jobLocation, jobDate, optional department/facility,
+//   and the stated total in "Results <b>1 - 50</b> of <b>422</b>". Page size is set by the site (10, 25, 50 and 100 seen) so the walk advances by rows returned.
+// Shape confirmed live 2026-12-02 on jobs.atos.net (422), jobs.heromotocorp.com (91), jobs.mahindracareers.com (578), careers.payu.in (150), jobs.volvogroup.com (359).
+// No description on the list and no pay. posted_at comes from the stated jobDate only (formats "Dec 2, 2026" and "2 Dec 2026"); absent stays null.
+// The same engine can also render client-side (zalaris, careerswith-us, tatapower, commscope returned no rows): that is a failure, never "0 jobs".
+// robots.txt is read from the tenant's own host (politeFetch ROBOTS_OWN_HOSTS). SourceConfig.target is the bare host, e.g. "jobs.atos.net".
+const MAX_PAGES = 200;
+const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+const decode = (s: string) =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&amp;/g, '&');
+const text = (s: string) => decode(s.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+export function parseSfDate(raw: string): string | null {
+  const s = raw.trim();
+  let m = s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}), (\d{4})$/);
+  let mon: number | undefined, day = 0, year = 0;
+  if (m) { mon = MONTHS[m[1].toLowerCase()]; day = Number(m[2]); year = Number(m[3]); }
+  else if ((m = s.match(/^(\d{1,2}) ([A-Za-z]{3})[a-z]*\.? (\d{4})$/))) { mon = MONTHS[m[2].toLowerCase()]; day = Number(m[1]); year = Number(m[3]); }
+  if (mon === undefined || !day) return null;
+  return new Date(Date.UTC(year, mon, day)).toISOString();
+}
+
+export interface SfRow {
+  id: string;
+  title: string;
+  href: string;
+  location: string;
+  date: string;
+  department: string;
+  facility: string;
+}
+
+export function parseSfRows(html: string): SfRow[] {
+  const rows: SfRow[] = [];
+  for (const raw of html.split('<tr class="data-row">').slice(1)) {
+    const block = raw.split('</tr>')[0];
+    const a = block.match(/<a[^>]*class="jobTitle-link"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) || block.match(/<a[^>]*href="([^"]+)"[^>]*class="jobTitle-link"[^>]*>([\s\S]*?)<\/a>/);
+    if (!a) continue;
+    const id = a[1].match(/\/(\d+)\/?(?:[?#].*)?$/);
+    if (!id) continue;
+    const cell = (cls: string) => {
+      const m = block.match(new RegExp(`<td class="col${cls}[^"]*"[^>]*>([\\s\\S]*?)</td>`));
+      return m ? text(m[1]) : '';
+    };
+    rows.push({ id: id[1], title: text(a[2]), href: decode(a[1]), location: cell('Location'), date: cell('Date'), department: cell('Department'), facility: cell('Facility') });
+  }
+  return rows;
+}
+
+export function parseSfTotal(html: string): number | null {
+  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/);
+  return m ? Number(m[1].replace(/,/g, '')) : null;
+}
+
+export class SuccessFactorsAdapter implements SourceAdapter {
+  readonly type = 'successfactors';
+
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const host = source.target.trim().toLowerCase();
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw new Error('successfactors: target must be a bare host like "jobs.example.com"');
+    const all: SfRow[] = [];
+    const seen = new Set<string>();
+    let total: number | null = null;
+    let startrow = 0;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const html = await politeFetchText(`https://${host}/search/?q=&startrow=${startrow}`);
+      const rows = parseSfRows(html);
+      if (page === 0) {
+        total = parseSfTotal(html);
+        // No rows and no stated total on the first page: client-side render, blocked page or markup change. Not "0 jobs".
+        if (rows.length === 0) throw new Error('successfactors: first page has no job rows (not treated as 0 jobs)');
+      }
+      const fresh = rows.filter((r) => !seen.has(r.id));
+      ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: fresh.length });
+      for (const r of fresh) { seen.add(r.id); all.push(r); }
+      startrow += rows.length;
+      if (rows.length === 0 || fresh.length === 0 || (total !== null && startrow >= total)) break;
+    }
+    if (total !== null && ctx?.report) ctx.report.reportedTotal = total;
+    if (total !== null && all.length < total) {
+      throw new Error(`successfactors: ${host} stated ${total} jobs but only ${all.length} rows were read`);
+    }
+
+    const companyName = source.name.replace(/\s*\(SuccessFactors\)$/i, '').trim();
+    const slug = host.replace(/\./g, '-');
+    const nowIso = new Date().toISOString();
+    return all.map((j): NormalizedJob => {
+      const location = cleanText(j.location || 'Unspecified');
+      const remote = detectRemote(j.title, location);
+      const url = new URL(j.href, `https://${host}`).toString();
+      return {
+        source: 'successfactors',
+        source_type: 'ats',
+        source_job_id: `${slug}-${j.id}`,
+        title: cleanText(j.title),
+        company: companyName,
+        company_slug: slug,
+        location,
+        country_code: detectCountryCode(location),
+        remote,
+        remote_scope: remote ? 'remote' : 'onsite',
+        remote_eligibility: detectRemoteEligibility(location, remote),
+        job_type: sourceEmploymentType(j.title, undefined),
+        seniority: detectSeniority(j.title),
+        description: '',
+        apply_url: url,
+        source_url: url,
+        salary_text: null,
+        salary_min: null,
+        salary_max: null,
+        category: source.category || detectCategory(j.title, [j.department || '']),
+        posted_at: parseSfDate(j.date),
+        discovered_at: nowIso,
+        last_seen_at: nowIso,
+        verified: true,
+        verified_at: nowIso,
+        is_active: true,
+      };
+    });
+  }
+}

@@ -17,6 +17,7 @@ import { ZohoRecruitAdapter } from './zohorecruit';
 import { JazzHRAdapter } from './jazzhr';
 import { RipplingAdapter } from './rippling';
 import { IcimsAdapter } from './icims';
+import { SuccessFactorsAdapter } from './successfactors';
 import { EightfoldAdapter } from './eightfold';
 import { OracleCloudAdapter } from './oracle';
 import { PinpointAdapter } from './pinpoint';
@@ -47,6 +48,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   oracle: new OracleCloudAdapter(),
   pinpoint: new PinpointAdapter(),
   icims: new IcimsAdapter(),
+  successfactors: new SuccessFactorsAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -79,6 +81,7 @@ export {
   OracleCloudAdapter,
   PinpointAdapter,
   IcimsAdapter,
+  SuccessFactorsAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,

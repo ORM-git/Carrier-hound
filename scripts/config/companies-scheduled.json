@@ -8517,5 +8517,33 @@
     "type": "icims",
     "target": "externalsp-spplus",
     "enabled": true
+  },
+  {
+    "id": "successfactors-jobs-atos-net",
+    "name": "Atos",
+    "type": "successfactors",
+    "target": "jobs.atos.net",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-jobs-heromotocorp-com",
+    "name": "Hero MotoCorp",
+    "type": "successfactors",
+    "target": "jobs.heromotocorp.com",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-payu-in",
+    "name": "PayU",
+    "type": "successfactors",
+    "target": "careers.payu.in",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-jobs-volvogroup-com",
+    "name": "Volvo Group",
+    "type": "successfactors",
+    "target": "jobs.volvogroup.com",
+    "enabled": true
   }
 ]
