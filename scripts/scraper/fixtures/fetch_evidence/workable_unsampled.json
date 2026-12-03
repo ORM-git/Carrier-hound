@@ -1,0 +1,21 @@
+{
+  "provider": "workable",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://apply.workable.com/acme",
+    "sourceRow": "company_seeds.json#workable:acme"
+  },
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": {
+        "jobs": [
+          {
+            "shortcode": "W1"
+          }
+        ]
+      }
+    }
+  ]
+}

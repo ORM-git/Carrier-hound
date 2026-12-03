@@ -48,6 +48,9 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
+  // Set when /auth/callback sent the user here because their confirmation link was unusable:
+  // they already signed up, so offer an email-only resend instead of a second signup.
+  const [linkRecovery, setLinkRecovery] = useState(false);
 
   // Read search params via window.location (safe for static export)
   useEffect(() => {
@@ -55,6 +58,7 @@ export default function SignupPage() {
       const params = new URLSearchParams(window.location.search);
       const rawNext = params.get("returnTo") || params.get("return_to") || params.get("next");
       setNext(getValidReturnUrl(rawNext, "/onboarding"));
+      if (params.get("reason") === "link_unusable") setLinkRecovery(true);
       const queryError = params.get("error");
       if (queryError) {
         setError(queryError);
@@ -172,6 +176,38 @@ export default function SignupPage() {
     }
   };
 
+  // Recovery state: email-only resend, no password re-entry. Sends only on the user's click.
+  const handleRecoveryResend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim();
+    const validationError = validateEmail(cleanEmail);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const supabase = createClient();
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: cleanEmail,
+        options: { emailRedirectTo: verifyRedirectUrl() },
+      });
+      if (resendError) {
+        setError(friendlyAuthError(resendError, "signup"));
+        return;
+      }
+      setLinkRecovery(false);
+      setEmailSent(true);
+      setResendTimer(30);
+    } catch {
+      setError(friendlyAuthError(null, "signup"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Real Supabase Google OAuth
   const handleGoogle = async () => {
     setGoogleLoading(true);
@@ -223,7 +259,7 @@ export default function SignupPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-title"
-          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto z-[71] w-full max-w-full sm:max-w-[488px] m-0 sm:mx-auto bg-white rounded-t-[20px] rounded-b-none sm:rounded-[24px] border border-[#E5E7EB] border-b-0 sm:border-b pt-8 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[48px] sm:px-[32px] sm:pb-[32px] my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh-32px)] overflow-y-auto space-y-5 animate-auth-modal"
+          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto z-[71] w-full max-w-full sm:max-w-[488px] m-0 sm:mx-auto bg-white rounded-t-[20px] rounded-b-none sm:rounded-[24px] border border-[#E5E7EB] border-b-0 sm:border-b pt-8 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[48px] sm:px-[32px] sm:pb-[32px] my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))] overflow-y-auto space-y-5 animate-auth-modal"
         >
           {/* Top-right dark circular close control */}
           <Link
@@ -295,6 +331,40 @@ export default function SignupPage() {
             </div>
           ) : (
             <div className="space-y-4">
+              {linkRecovery && (
+                <form
+                  data-testid="link-recovery-resend"
+                  onSubmit={handleRecoveryResend}
+                  className="space-y-3 rounded-[12px] border border-[#E5E7EB] bg-[#F8FAFC] p-4"
+                  noValidate
+                >
+                  <p className="text-[13px] text-[#374151]">
+                    Already signed up? Enter your email and we will send a new verification link. No password needed.
+                  </p>
+                  <label htmlFor="recovery-email" className="sr-only">
+                    Email for a new verification link
+                  </label>
+                  <input
+                    id="recovery-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError("");
+                    }}
+                    placeholder="Email"
+                    autoComplete="email"
+                    className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-white px-4 text-[14px] text-[#0F172A] placeholder-[#9CA3AF] focus:border-[#2563EB] focus:ring-2 focus:ring-[#93C5FD] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading || googleLoading}
+                    className="w-full h-[48px] min-h-[48px] rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    {loading ? "Sending…" : "Resend verification link"}
+                  </button>
+                </form>
+              )}
               {/* Google button: full width, 48px high, white, 1px #E5E7EB border, 8px radius */}
               <button
                 type="button"

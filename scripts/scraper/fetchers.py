@@ -24,6 +24,7 @@ from .enrichment import (
     strip_html,
 )
 from .persistence import normalize_salary_period
+from .conditional_state import BoardUnchanged, BoardView
 from .rate_limiter import RequestHTTPError, PerHostRateLimiter, parse_retry_after, redact_sensitive_params, request_with_backoff
 
 COUNTRY_NAMES = {
@@ -183,10 +184,14 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
     currency_raw = chosen.get("currency_type")
     currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
     context = f"{chosen.get('title') or ''} {chosen.get('blurb') or ''}"
-    period = "hourly" if currency == "USD" and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
+    # An hour word anywhere in a blurb ("hourly employees", "bonus per hour worked") is not enough: the amount itself must be
+    # plausible hourly pay (same bounds as the TS scale check: 10..600), else a yearly range is mislabelled "/hr".
+    hour_amounts = [a for a in (salary_min, salary_max) if a is not None]
+    plausible_hourly = bool(hour_amounts) and min(hour_amounts) >= 10 and max(hour_amounts) <= 600
+    period = "hourly" if currency == "USD" and plausible_hourly and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
     format_currency = currency or "USD"
     prefix = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "CAD": "CA$", "AUD": "AU$", "SGD": "SG$", "CHF": "CHF "}.get(format_currency, f"{format_currency} ")
-    suffix = " /hr" if period == "hourly" else " /yr"
+    suffix = " /hr" if period == "hourly" else ""  # unknown period: no suffix, never a guessed "/yr"
     number = lambda amount: f"{amount:,}"
     if salary_min is not None and salary_max is not None and salary_min != salary_max:
         salary_text = f"{prefix}{number(salary_min)} - {prefix}{number(salary_max)}{suffix}"
@@ -362,11 +367,14 @@ async def fetch_greenhouse(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     seed: dict[str, Any],
-) -> list[dict[str, Any]]:
+    conditional: BoardView | None = None,
+) -> list[dict[str, Any]] | BoardUnchanged:
     """Greenhouse: GET https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"""
     token = seed["token"]
     url = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true&pay_transparency=true"
-    resp = await request_with_backoff(client, limiter, "GET", url)
+    resp = await request_with_backoff(client, limiter, "GET", url) if conditional is None else await conditional.get(client, limiter, url)
+    if isinstance(resp, BoardUnchanged):
+        return resp
     payload = resp.json()
     jobs_raw = payload.get("jobs") or []
     results: list[dict[str, Any]] = []
@@ -415,6 +423,8 @@ async def fetch_greenhouse(
                 source_priority=1,
             )
         )
+    if conditional is not None:
+        conditional.capture(url, resp.headers, str(resp.url), complete=isinstance(payload, dict) and isinstance(payload.get("jobs"), list) and len(results) == len(jobs_raw))
     return results
 
 
@@ -483,11 +493,14 @@ async def fetch_lever(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     seed: dict[str, Any],
-) -> list[dict[str, Any]]:
+    conditional: BoardView | None = None,
+) -> list[dict[str, Any]] | BoardUnchanged:
     """Lever: GET https://api.lever.co/v0/postings/{token}?mode=json"""
     token = seed["token"]
     url = f"https://api.lever.co/v0/postings/{token}?mode=json"
-    resp = await request_with_backoff(client, limiter, "GET", url)
+    resp = await request_with_backoff(client, limiter, "GET", url) if conditional is None else await conditional.get(client, limiter, url)
+    if isinstance(resp, BoardUnchanged):
+        return resp
     postings = resp.json()
     if not isinstance(postings, list):
         return []
@@ -539,6 +552,8 @@ async def fetch_lever(
                 source_priority=1,
             )
         )
+    if conditional is not None:
+        conditional.capture(url, resp.headers, str(resp.url), complete=len(results) == len(postings))
     return results
 
 
@@ -546,11 +561,14 @@ async def fetch_ashby(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     seed: dict[str, Any],
-) -> list[dict[str, Any]]:
+    conditional: BoardView | None = None,
+) -> list[dict[str, Any]] | BoardUnchanged:
     """Ashby: GET https://api.ashbyhq.com/posting-api/job-board/{token}?includeCompensation=true"""
     token = seed["token"]
     url = f"https://api.ashbyhq.com/posting-api/job-board/{token}?includeCompensation=true"
-    resp = await request_with_backoff(client, limiter, "GET", url)
+    resp = await request_with_backoff(client, limiter, "GET", url) if conditional is None else await conditional.get(client, limiter, url)
+    if isinstance(resp, BoardUnchanged):
+        return resp
     payload = resp.json()
     jobs_raw = payload.get("jobs") or []
     results: list[dict[str, Any]] = []
@@ -589,6 +607,8 @@ async def fetch_ashby(
                 source_priority=1,
             )
         )
+    if conditional is not None:
+        conditional.capture(url, resp.headers, str(resp.url), complete=isinstance(payload, dict) and isinstance(payload.get("jobs"), list) and len(results) == len(jobs_raw))
     return results
 
 

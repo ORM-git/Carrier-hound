@@ -1,3 +1,7 @@
+import { trackFeedImpression } from "@/lib/analytics/userEvents";
+import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
+import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
+import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { appendExcludedSkillParams, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
@@ -6,7 +10,7 @@ import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequire
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
 import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, clampMatchScore } from "../matcher/scoring";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { getCountryFilterClause } from "@/lib/countries";
@@ -55,7 +59,15 @@ export interface LiveJob {
   type: string;
   directSource: boolean;
   applyUrl: string;
+  /** Initial URL hint only, never employer ownership or final redirect verification. */
+  applyDestination?: ApplyDestination;
   description?: string;
+  /** Pro list row served without its description (see leanList.ts): the full record comes from getLiveJobById on open. Never true on a detail. */
+  lean?: boolean;
+  /** Experience buckets this row matches, derived server-side from the full text; only on lean rows. */
+  experienceBuckets?: string[];
+  /** Lean rows: extractSkillsFromJob of the FULL row, derived server-side (card fit diagnostics / ranking input). Replaces the raw skills on lean rows. */
+  evidencedSkills?: string[];
   skills?: string[];
   postedAt?: string;
   /** CM arrival: jobs.first_seen_at (DB default now() on insert, never written by ingestion). Not the employer date. */
@@ -142,9 +154,17 @@ export interface GetJobsOptions {
   currency?: string;
 }
 
+/** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+  if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
+  return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
+}
+
 export interface GetJobsResult {
   jobs: LiveJob[];
   totalCount: number;
+  /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
+  totalCountScope?: "matched" | "unfiltered_estimate";
   nextCursor?: string | null;
   hasNextPage?: boolean;
   isDegraded?: boolean;
@@ -270,23 +290,6 @@ export function isEarlyApplicant(job: {
   return ageHours < 6;
 }
 
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
-
 export function isGenuineInternshipJob(title: string, jobType?: string): boolean {
   if (!title) return false;
   const clean = title.replace(/\b(international|internal|internals)\b/gi, "");
@@ -370,6 +373,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const log = createLogger({ context: { module: "jobs/service" } });
 export { capJobsPerCompany };
@@ -565,8 +569,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const json = await recRes.json();
         const count = json.totalCount ?? (json.jobs?.length || 0);
+        trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
         return {
-          jobs: json.jobs || [],
+          jobs: (json.jobs || []).map(normalizeLeanWireRow),
           totalCount: count,
           nextCursor: null,
           hasNextPage: (page * pageSize) < count,
@@ -625,9 +630,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
       if (res.ok) {
         const json = await res.json();
+        trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
-          jobs: json.jobs || [],
-          totalCount: json.totalCount ?? (json.jobs?.length || 0),
+          jobs: (json.jobs || []).map(normalizeLeanWireRow),
+          ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
           isDegraded: Boolean(json.degraded),
@@ -967,7 +973,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           companyId: row.company_id || row.companyId || null,
           company_id: row.company_id || row.companyId || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at || row.created_at),
           salary: "",
           category: row.category || "engineering",
           role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
@@ -980,6 +986,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           type: wireJobType(row.job_type),
           directSource: Boolean(row.verified),
           applyUrl: "",
+          applyDestination: classifyApplyDestination(""),
           description: "",
           skills: [],
           postedAt: row.posted_at || row.created_at,
@@ -1007,7 +1014,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                   "Content-Type": "application/json",
                   Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id) }),
+                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id), lean: true }),
               });
             } catch (netErr: any) {
               log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
@@ -1031,13 +1038,33 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                       if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                       if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
                       if (u.salary_text || u.salary_min != null) {
-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalary(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
+                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
                         job.salary_display = u.salary_display || null;
                         job.salary_original = u.salary_original || null;
                       }
                       if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
-                      if (u.description) job.description = stripHtmlAndExecutableMarkup(u.description);
-                      if (u.skills) job.skills = u.skills;
+                      job.applyDestination = classifyApplyDestination(job.applyUrl);
+                      // Lean batch (requested above): the server omits the description and sends the Experience buckets.
+                      // An older server that still sends it is handled the same way: buckets derived here, description dropped.
+                      if (u.lean === true && Array.isArray(u.experienceBuckets)) {
+                        job.experienceBuckets = u.experienceBuckets;
+                        if (Array.isArray(u.evidencedSkills)) {
+                          job.evidencedSkills = u.evidencedSkills;
+                        } else {
+                          // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
+                          // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
+                          job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
+                        }
+                        job.lean = true;
+                        job.description = "";
+                      } else if (u.description || u.skills) {
+                        job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
+                        job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
+                        job.lean = true;
+                        job.description = "";
+                      }
+                      // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
+                      if (u.skills && !job.lean) job.skills = u.skills;
                       if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
                         job.top_keywords = u.top_keywords.slice(0, 8);
                       } else if (u.description || u.skills) {
@@ -1125,7 +1152,21 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   };
 }
 
+const detailInFlight = new Map<string, Promise<LiveJob | null>>();
+
+/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
 export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+  const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
+  let pending = detailInFlight.get(key);
+  if (!pending) {
+    pending = loadLiveJobById(jobId, isPro).finally(() => { detailInFlight.delete(key); });
+    detailInFlight.set(key, pending);
+  }
+  const job = await pending;
+  return job ? { ...job } : job;
+}
+
+async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
   if (!jobId || !jobId.trim()) return null;
@@ -1162,8 +1203,8 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
                 location: stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
-                date: formatDate(job.posted_at || job.first_seen_at || job.created_at),
-                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalary(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
+                date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
+                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
                 salary_display: job.salary_display || null,
                 salary_original: job.salary_original || null,
                 category: stripHtmlAndExecutableMarkup(job.category || "engineering"),
@@ -1179,6 +1220,7 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
                 type: wireJobType(job.job_type),
                 directSource: Boolean(job.verified ?? true),
                 applyUrl: isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || ""),
+                applyDestination: classifyApplyDestination(isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || "")),
                 description: stripHtmlAndExecutableMarkup(job.description || ""),
                 skills: job.skills || [],
                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
@@ -1291,7 +1333,7 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
         title: row.title || "Untitled Position",
         company: "Verified Employer",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at || row.created_at),
         salary: "",
         category: row.category || "engineering",
         remote: Boolean(row.remote),
@@ -1301,6 +1343,7 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt),
@@ -1379,7 +1422,7 @@ async function loadAllActiveJobs(): Promise<LiveJob[]> {
         title: row.title || "Untitled Position",
         company: "Verified Employer",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at || row.created_at),
         salary: "",
         category: row.category || "engineering",
         remote: Boolean(row.remote),
@@ -1389,6 +1432,7 @@ async function loadAllActiveJobs(): Promise<LiveJob[]> {
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         postedAt: row.posted_at || row.created_at,
@@ -1470,6 +1514,8 @@ export async function getTopRankedJobsForCandidate(
         remote_scope: job.remoteScope || (job.remote ? "worldwide" : undefined),
         category: job.category,
         skills: job.skills,
+        evidencedSkills: job.evidencedSkills,
+        lean: job.lean,
         salary_text: job.salary,
         description: job.description,
       });

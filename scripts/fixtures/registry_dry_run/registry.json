@@ -1,0 +1,46 @@
+[
+  {
+    "id": "greenhouse-existingco",
+    "name": "Existing Co",
+    "company": "Existing Co",
+    "ats": "greenhouse",
+    "type": "greenhouse",
+    "token": "existingco",
+    "target": "existingco",
+    "country_hint": "global",
+    "enabled": true
+  },
+  {
+    "id": "lever-boltlabs",
+    "name": "Bolt Industries",
+    "company": "Bolt Industries",
+    "ats": "lever",
+    "type": "lever",
+    "token": "boltlabs",
+    "target": "boltlabs",
+    "country_hint": "global",
+    "enabled": true
+  },
+  {
+    "id": "ashby-cobalt",
+    "name": "Cobalt Systems",
+    "company": "Cobalt Systems",
+    "ats": "ashby",
+    "type": "ashby",
+    "token": "cobalt",
+    "target": "cobalt",
+    "country_hint": "global",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-hotel",
+    "name": "Hotel",
+    "company": "Hotel",
+    "ats": "greenhouse",
+    "type": "greenhouse",
+    "token": "hotel",
+    "target": "hotel-old",
+    "country_hint": "global",
+    "enabled": true
+  }
+]

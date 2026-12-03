@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { FETCH_EVIDENCE_VERSION, buildFetchEvidence, evaluateBoardCompleteness, type PageAttempt } from "../fetchEvidence";
+
+const ok = (index: number, jobs: number): PageAttempt => ({ index, status: "ok", httpStatus: 200, jobsReturned: jobs });
+const base = { source: "greenhouse", board: "acme", pipeline: "ts" as const, schemaMappingVersion: "gh-v3", startedAt: "2026-11-30T10:00:00.000Z", finishedAt: "2026-11-30T10:00:02.000Z" };
+
+describe("row 78 fetch evidence (offline contract, unwired)", () => {
+  it("is versioned", () => {
+    expect(FETCH_EVIDENCE_VERSION).toBe("fetch-evidence-v1");
+    expect(buildFetchEvidence({ ...base, pages: [ok(0, 3)], reportedTotal: 3, mappedJobs: 3 }).version).toBe(FETCH_EVIDENCE_VERSION);
+  });
+
+  it("single-response board with a matching reported total is complete", () => {
+    const e = buildFetchEvidence({ ...base, pages: [ok(0, 3)], reportedTotal: 3, mappedJobs: 3 });
+    expect(e.completeness).toEqual({ complete: true, reason: "all_pages_ok_total_matches" });
+  });
+
+  it("multi-page board is complete only when pages are contiguous and the total matches", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 20), ok(1, 20), ok(2, 5)], reportedTotal: 45, mappedJobs: 45 }).complete).toBe(true);
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 20), ok(2, 5)], reportedTotal: 25, mappedJobs: 25 })).toEqual({ complete: false, reason: "page_gap" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 20), ok(1, 20)], reportedTotal: 45, mappedJobs: 40 })).toEqual({ complete: false, reason: "total_mismatch" });
+  });
+
+  it("any failed, rate-limited or timed-out page makes it incomplete with that reason", () => {
+    for (const status of ["error", "rate_limited", "timeout"] as const) {
+      const r = evaluateBoardCompleteness({ pages: [ok(0, 20), { index: 1, status, httpStatus: status === "rate_limited" ? 429 : null, jobsReturned: 0 }], reportedTotal: 40, mappedJobs: 20 });
+      expect(r).toEqual({ complete: false, reason: `page_${status}` });
+    }
+  });
+
+  it("a zero-job response is never proof of an empty board unless the source reported total 0", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 0)], reportedTotal: null, mappedJobs: 0 })).toEqual({ complete: false, reason: "empty_without_reported_total" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 0)], reportedTotal: 0, mappedJobs: 0 })).toEqual({ complete: true, reason: "all_pages_ok_total_matches" });
+  });
+
+  it("no reported total: complete only for a source declared single-response", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 7)], reportedTotal: null, mappedJobs: 7 })).toEqual({ complete: false, reason: "total_unknown" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 7)], reportedTotal: null, mappedJobs: 7, singleResponseSource: true })).toEqual({ complete: true, reason: "single_response_source" });
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 7), ok(1, 1)], reportedTotal: null, mappedJobs: 8, singleResponseSource: true }).complete).toBe(false);
+  });
+
+  it("a page cap or run cap hit is incomplete even when every page was ok", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 20)], reportedTotal: 20, mappedJobs: 20, capped: true })).toEqual({ complete: false, reason: "capped" });
+  });
+
+  it("jobs dropped by mapping make the board incomplete (no silent shrink)", () => {
+    expect(evaluateBoardCompleteness({ pages: [ok(0, 10)], reportedTotal: 10, mappedJobs: 8 })).toEqual({ complete: false, reason: "total_mismatch" });
+  });
+
+  it("no pages recorded is incomplete", () => {
+    expect(evaluateBoardCompleteness({ pages: [], reportedTotal: 0, mappedJobs: 0 })).toEqual({ complete: false, reason: "no_pages" });
+  });
+
+  it("evidence keeps pipeline, schema mapping version and timestamps verbatim; invalid timestamps are rejected", () => {
+    const e = buildFetchEvidence({ ...base, pipeline: "python", pages: [ok(0, 1)], reportedTotal: 1, mappedJobs: 1 });
+    expect(e).toMatchObject({ pipeline: "python", schemaMappingVersion: "gh-v3", startedAt: base.startedAt, finishedAt: base.finishedAt, source: "greenhouse", board: "acme" });
+    expect(() => buildFetchEvidence({ ...base, startedAt: "nope", pages: [ok(0, 1)], reportedTotal: 1, mappedJobs: 1 })).toThrow(/startedAt/);
+    expect(() => buildFetchEvidence({ ...base, finishedAt: "2026-11-30T09:00:00.000Z", pages: [ok(0, 1)], reportedTotal: 1, mappedJobs: 1 })).toThrow(/before/);
+    expect(() => buildFetchEvidence({ ...base, schemaMappingVersion: "", pages: [ok(0, 1)], reportedTotal: 1, mappedJobs: 1 })).toThrow(/schemaMappingVersion/);
+  });
+
+  it("does not mutate its input", () => {
+    const pages = [ok(1, 5), ok(0, 20)];
+    const copy = JSON.parse(JSON.stringify(pages));
+    evaluateBoardCompleteness({ pages, reportedTotal: 25, mappedJobs: 25 });
+    expect(pages).toEqual(copy);
+  });
+});

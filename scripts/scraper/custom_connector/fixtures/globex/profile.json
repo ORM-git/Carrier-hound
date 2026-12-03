@@ -1,0 +1,30 @@
+{
+  "contractVersion": "custom-connector-v1",
+  "provider": "custom",
+  "board": "globex",
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "company": {
+    "name": "Globex",
+    "slug": "globex",
+    "canonical_domain": "globex.example"
+  },
+  "origin": "https://jobs.globex.example",
+  "startUrls": [
+    "https://jobs.globex.example/careers"
+  ],
+  "strategies": [
+    "sitemap"
+  ],
+  "sitemap": {
+    "url": "https://jobs.globex.example/sitemap.xml",
+    "jobPathPrefixes": [
+      "/careers/positions/"
+    ],
+    "fields": {
+      "title": "h1.title",
+      "location": "div.location",
+      "description": "div.desc",
+      "posted_at": "meta[name=posted]@content"
+    }
+  }
+}

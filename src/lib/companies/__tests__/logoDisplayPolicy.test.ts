@@ -40,4 +40,10 @@ describe("logo hide policy (#44)", () => {
     expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: true, totalCount: 584, loaded: 25 })).toBeNull();
     expect(welcomeRecommendedCount({ isDegraded: true, logoHidAny: false, totalCount: 584, loaded: 25 })).toBeNull();
   });
+  it("welcome count: an unfiltered-estimate total is never shown and the loaded subset is not claimed as a total", async () => {
+    const { welcomeRecommendedCount } = await import("../logoDisplayPolicy");
+    expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 0, loaded: 25, totalCountScope: "unfiltered_estimate" })).toBeNull();
+    expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 584, loaded: 25, totalCountScope: "unfiltered_estimate" })).toBeNull();
+    expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 584, loaded: 25, totalCountScope: "matched" })).toBe(30);
+  });
 });

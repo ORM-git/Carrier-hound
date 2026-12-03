@@ -139,6 +139,23 @@ describe("POST /api/onboarding/resume parses the upload for ranking", () => {
     expect(state.admin.tables.onboarding_resume_profiles.get(USER_ID).profile.skills).toContain("Storybook");
   });
 
+  it("rejects a DOCX zip bomb (declared 200 bytes, inflates to 60 MB) with 400 and stores nothing", async () => {
+    const { buildDeflatedZip } = await import("./resumeZipTestUtil");
+    const bomb = buildDeflatedZip([{ name: "word/document.xml", data: new Uint8Array(60 * 1024 * 1024), declaredSize: 200 }]);
+    const res = await POST(uploadRequest(bomb, "cv.docx", RESUME_MIME.docx));
+    expect(res.status).toBe(400);
+    expect(state.executeAiCore).not.toHaveBeenCalled();
+    expect(state.admin.tables.onboarding_resume_profiles.get(USER_ID)).toBeUndefined();
+  });
+
+  it("rejects a file name with a NUL byte or a bidi override with 400", async () => {
+    for (const name of ["a.exe\0.pdf", "cv\u202Efdp.pdf"]) {
+      const res = await POST(uploadRequest(fixture("linkedin-style.pdf"), name, RESUME_MIME.pdf));
+      expect(res.status, name).toBe(400);
+    }
+    expect(state.executeAiCore).not.toHaveBeenCalled();
+  });
+
   it("scanned PDF: upload still succeeds (200), failure saved with reason, AI never called", async () => {
     const res = await POST(uploadRequest(fixture("scanned.pdf"), "scan.pdf", RESUME_MIME.pdf));
     expect(res.status).toBe(200);

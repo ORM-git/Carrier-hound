@@ -112,7 +112,7 @@ const OPTIONAL_CUE = /\boptional\b/i;
 const NO_NOUN_NEGATION = /^\s*(?:(?:but|and|though|although|while|whereas)\s+)?no\s+(?:\w+\s+){1,3}(?:required|needed|necessary)\b/i;
 
 type Cue = "required" | "preferred" | "negated" | "optional";
-const CUES = [["negated", NEGATION], ["optional", OPTIONAL_CUE], ["preferred", PREFERRED_CUE], ["required", REQUIRED_CUE]] as const;
+export const CUES = [["negated", NEGATION], ["optional", OPTIONAL_CUE], ["preferred", PREFERRED_CUE], ["required", REQUIRED_CUE]] as const;
 const cueOf = (text: string): { cue: Cue; at: number } | null => {
   for (const [cue, re] of CUES) {
     const m = re.exec(text);

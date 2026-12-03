@@ -13,6 +13,7 @@ import {
 } from "@/lib/auth/session";
 import { UserPreferences } from "@/lib/auth/types";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { phCapture } from "@/lib/analytics/posthog";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
@@ -275,6 +276,7 @@ function OnboardingPageInner() {
       if (!isEditMode) {
         setFirstJobsMarker(userId);
         trackFunnelEvent("onboarding_completed", { path: "/onboarding" });
+        phCapture("onboarding_completed");
       }
 
       toast.success(

@@ -12,9 +12,10 @@ import {
 } from "../onboarding/step2Resume";
 import { bodyCapForPath, exceedsGlobalBodyCap, GLOBAL_API_BODY_CAP_BYTES } from "../security/bodySize";
 
+import { MINIMAL_DOCX } from "./resumeZipTestUtil";
 const enc = (s: string) => new TextEncoder().encode(s);
 export const PDF_BYTES = enc("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF");
-export const DOCX_BYTES = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...Array.from(enc("....word/document.xml...."))]);
+export const DOCX_BYTES = MINIMAL_DOCX();
 
 describe("validateAndNormalizeLinkedInUrl", () => {
   it.each([

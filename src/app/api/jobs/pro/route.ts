@@ -1,9 +1,11 @@
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getCountryFilterClause } from "@/lib/countries";
 import { sanitizeSearchQuery } from "@/lib/api/jobs";
@@ -243,13 +245,14 @@ export async function GET(req: Request) {
         const profileMap = await loadCompanyProfiles(supabaseAdmin, rawJobs);
 
         const formattedJobs = rawJobs.map((j: any) => {
-          const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+          const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
           const displaySalary = preferredCurrency
-            ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+            ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
             : originalSalary;
           const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
           return {
             ...j,
+            applyDestination: classifyApplyDestination(j.apply_url),
             companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
             description: resolvedDesc,
             scoreRevision: scoreInputRevision(j, true, scoredAt),
@@ -287,9 +290,9 @@ export async function GET(req: Request) {
     const profileMap = await loadCompanyProfiles(supabaseAdmin, [job], job.id);
 
     const row: any = job;
-    const originalSalary = formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
+    const originalSalary = formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
     const displaySalary = preferredCurrency
-      ? (formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
+      ? (formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
       : originalSalary;
     const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
     const resolvedSingleDesc = resolveDescription(job.description, descMap.get(job.id));
@@ -313,6 +316,7 @@ export async function GET(req: Request) {
       is_expired: isInactive,
       status: isInactive ? "expired" : (row.status || "active"),
       apply_url: isInactive ? "" : job.apply_url,
+      applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
     };
 
     return NextResponse.json({ job: formattedJob, isPro: true });
@@ -345,6 +349,9 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => ({}));
     const { ids, currency: bodyCurrency } = body;
+    // Lean batch (list feeds): leave the description out of each row and send the derived Experience buckets instead.
+    // Default stays the full record. Single-job GET is always full.
+    const leanBatch = body?.lean === true;
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return NextResponse.json(
@@ -390,15 +397,18 @@ export async function POST(req: Request) {
     const profileMap = await loadCompanyProfiles(supabaseAdmin, rawJobs);
 
     const formattedJobs = rawJobs.map((j: any) => {
-      const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+        ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
         : originalSalary;
       const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
       return {
         ...j,
+        applyDestination: classifyApplyDestination(j.apply_url),
       companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
-        description: resolvedDesc,
+        ...(leanBatch
+          ? leanProListFields({ title: j.title, description: resolvedDesc, skills: j.skills, category: j.category })
+          : { description: resolvedDesc }),
         scoreRevision: scoreInputRevision(j, true, scoredAt),
             matchScore: sharedDisplayScore(j, displayAnswers, true, scoredAt),
         role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),

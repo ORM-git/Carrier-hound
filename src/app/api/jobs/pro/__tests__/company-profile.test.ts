@@ -11,7 +11,7 @@ vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({ auth: { getUser
 vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: banMock }));
 
-import { GET } from "../route";
+import { GET, POST } from "../route";
 
 describe("Pro company profile endpoint gate", () => {
   beforeEach(() => {
@@ -56,5 +56,32 @@ describe("Pro company profile endpoint gate", () => {
     expect(response.status).toBe(403);
     expect(entitlementMock).not.toHaveBeenCalled();
     expect(fromMock).not.toHaveBeenCalled();
+  });
+
+  describe("batch POST uses the same gate (no profile or job table read before it passes)", () => {
+    const post = (headers: Record<string, string> = {}) =>
+      POST(new Request("https://careermonke.test/api/jobs/pro", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ ids: ["job-1"] }) }));
+    it("guest gets 401 and no table is read", async () => {
+      getUserMock.mockResolvedValue({ data: { user: null }, error: new Error("no session") });
+      const r = await post();
+      expect(r.status).toBe(401);
+      expect(fromMock).not.toHaveBeenCalled();
+      expect(await r.json()).not.toHaveProperty("jobs");
+    });
+    it("free account gets 403 and no table is read", async () => {
+      getUserMock.mockResolvedValue({ data: { user: { id: "free-user", user_metadata: {} } }, error: null });
+      const r = await post({ authorization: "Bearer test-session" });
+      expect(r.status).toBe(403);
+      expect(fromMock).not.toHaveBeenCalled();
+      expect(await r.json()).not.toHaveProperty("jobs");
+    });
+    it("banned account never reaches the entitlement or table reads", async () => {
+      getUserMock.mockResolvedValue({ data: { user: { id: "banned-user", user_metadata: {} } }, error: null });
+      banMock.mockResolvedValueOnce({ isBlocked: true, error: "Account suspended" });
+      const r = await post({ authorization: "Bearer test-session" });
+      expect(r.status).toBe(403);
+      expect(entitlementMock).not.toHaveBeenCalled();
+      expect(fromMock).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { normalizeDateWithProvenance } from '@/lib/jobs/dateProvenance';
 /**
  * Text and metadata sanitization & normalization utilities
  */
@@ -1149,7 +1150,7 @@ export function detectJobType(title: string = '', rawType: string = ''): 'job' |
   return 'internship';
 }
 
-export { parseSalary, formatSalary } from '../../src/lib/salary/parser';
+export { parseSalary, formatSalary, formatSalaryUnlessUnknown, detectStatedPayPeriod } from '../../src/lib/salary/parser';
 export type { ParsedSalary, ParseSalaryOptions, SalaryPeriod } from '../../src/lib/salary/parser';
 export {
   COMPANY_CATEGORIES,
@@ -1168,14 +1169,22 @@ export type { CompanyCategory, RoleCategory } from '../../src/lib/jobs/highVolum
  * Normalizes a supplied source date. Missing or invalid dates stay null, never ingestion time.
  */
 export function normalizeDate(input: string | number | Date | null | undefined): string | null {
-  if (input == null || (typeof input === 'string' && !input.trim())) return null;
-  try {
-    const parsed = new Date(input);
-    if (!isNaN(parsed.getTime())) {
-      return parsed.toISOString();
+  // Row 38: deterministic parsing with explicit timezone provenance (same rule as the
+  // Python fetchers' _normalize_iso_date): a naive ISO datetime is assumed UTC, never
+  // the runner's local timezone.
+  const r = normalizeDateWithProvenance(input);
+  if (r.iso !== null) return r.iso;
+  if (r.tzProvenance === 'unsupported-format' && typeof input === 'string') {
+    // Legacy fallback for non-ISO formats (US-style, month names): keep the pre-contract
+    // behavior so no currently-accepted source date silently becomes unknown.
+    try {
+      const parsed = new Date(input);
+      if (!isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    } catch {
+      // Invalid source dates are unknown, not the time this adapter ran.
     }
-  } catch {
-    // Invalid source dates are unknown, not the time this adapter ran.
   }
   return null;
 }

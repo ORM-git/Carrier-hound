@@ -11,8 +11,8 @@ export type ExtendedDescriptionSections = DescriptionSections & {
   education: string[];
   languages: string[];
 };
-type Section = keyof ExtendedDescriptionSections;
-const headings: Record<Section, RegExp> = {
+export type Section = keyof ExtendedDescriptionSections;
+export const headings: Record<Section, RegExp> = {
   responsibilities: /^(?:(?:(?:key|your|main) )?(?:responsibilities|duties)|what you(?:'|’)ll do)$/i,
   requirements: /^(?:(?:required|minimum|basic|essential) )?(?:qualifications|requirements)$/i,
   preferred: /^(?:preferred|desired|nice.to.have) (?:qualifications|requirements|skills)$/i,
@@ -20,7 +20,7 @@ const headings: Record<Section, RegExp> = {
   education: /^(?:education(?: requirements)?|educational qualifications)$/i,
   languages: /^(?:languages|language requirements)$/i,
 };
-const bullet = /^\s*(?:[-*•●▪◦]|\d+[.)])\s+(.+)$/;
+export const bullet = /^\s*(?:[-*•●▪◦]|\d+[.)])\s+(.+)$/;
 
 /** Only lift explicit headed bullet lists. All original description text remains available. */
 export function descriptionSections(description?: string | null): DescriptionSections {

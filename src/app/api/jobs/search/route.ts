@@ -1,18 +1,20 @@
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
+import { leanProListFields } from "@/lib/jobs/leanList";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { getCountryFilterClause } from "@/lib/countries";
-import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
+import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
 import {
@@ -22,35 +24,20 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
 export const runtime = "edge";
 
 
-
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -66,7 +53,8 @@ function sanitizeSearchQuery(input: string): string {
  * Safe server search endpoint for jobs corpus.
  * Searches title, company, location, category, and description across live active jobs.
  * Enforces server-level Pro gating:
- * - Guests and Free users receive preview-safe data (masked company, masked applyUrl, masked salary).
+ * - Guests receive preview-safe data (masked company, masked applyUrl, masked salary).
+ * - Signed-in Free users additionally see salary (owner, 24 Nov); company/applyUrl/description/skills stay Pro-only.
  * - Pro subscribers receive full unlocked job attributes.
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
@@ -221,7 +209,7 @@ async function getHandler(req: Request) {
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
 
       const { data: rawJobRow, error: singleError } = await (supabaseAdmin
@@ -261,9 +249,9 @@ async function getHandler(req: Request) {
 
       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
-      const originalSalary = formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
+        ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
         : originalSalary;
 
       // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
@@ -319,9 +307,10 @@ async function getHandler(req: Request) {
         type: wireJobType(jobRow.job_type),
         directSource: Boolean(jobRow.verified),
         applyUrl: isInactive || !isPro ? "" : (jobRow.apply_url || ""),
-        salary: isInactive || !isPro ? "" : (displaySalary || originalSalary || ""),
-        salary_display: isInactive || !isPro ? null : displaySalary,
-        salary_original: isInactive || !isPro ? null : originalSalary,
+        applyDestination: classifyApplyDestination(isInactive || !isPro ? "" : (jobRow.apply_url || "")),
+        salary: isInactive || (!isPro && !userId) ? "" : (displaySalary || originalSalary || ""),
+        salary_display: isInactive || (!isPro && !userId) ? null : displaySalary,
+        salary_original: isInactive || (!isPro && !userId) ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
@@ -402,12 +391,17 @@ async function getHandler(req: Request) {
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
     const isEligibilityFilterActive = Boolean(isEligibilityActive && normalizedUserCountries.codes.length > 0);
-    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive) ? "exact" : "estimated";
+    // A keyword search ORs unindexed substring branches, so an exact count scans every row and runs into the
+    // 15s statement timeout (then re-runs). Keyword searches take the planner estimate; the page itself is still exact.
+    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive && !cleanQuery) ? "exact" : "estimated";
     const fetchLimit = pageSize + 1; // fetch 1 extra to determine hasNextPage
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
     const sortByParam = searchParams.get("sortBy") || "match";
+    // Only the match sort leads with verified, so only its cursor carries that key.
+    const cursorKeyOpts = (r: { verified?: boolean | null }) => (sortByParam === "match" ? { verified: r.verified ?? null } : undefined);
 
+    let ftsDisabled = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -564,7 +558,11 @@ async function getHandler(req: Request) {
     if (cleanQuery) {
       const parts = cleanQuery.split(" ").filter((p) => p.length >= 2);
       if (hasServiceKey) {
-        if (parts.length > 1) {
+        if (shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
+          // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
+          // (zero recall regression). One-shot legacy fallback below if the column is absent.
+          query = query.or(ftsOrClause(cleanQuery));
+        } else if (parts.length > 1) {
           for (const p of parts) {
             query = query.or(
               `title.ilike.%${p}%,company.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%,description.ilike.%${p}%`
@@ -598,14 +596,10 @@ async function getHandler(req: Request) {
     if (isMultiWord) {
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
-      // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows)
-      if (winCursor.posted_at) {
-        query = query.or(
-          `posted_at.lt.${winCursor.posted_at},and(posted_at.eq.${winCursor.posted_at},id.lt.${winCursor.id}),posted_at.is.null`
-        );
-      } else {
-        query = query.is("posted_at", null).lt("id", winCursor.id);
-      }
+      // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
+      // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
+      const kc = { ...winCursor, id: String(winCursor.id) };
+      query = query.or(keysetAfterFilter(sortByParam === "match" ? kc : { ...kc, verified: undefined }));
       if (sortByParam === "match") {
         query = query.order("verified", { ascending: false });
       }
@@ -632,6 +626,7 @@ async function getHandler(req: Request) {
     let nextCursor: string | null = null;
     let appliedEligibility: { countries: string[]; filteredOut: number } | null = null;
     let approximateTotalCount = 0;
+    let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
     if (isEligibilityFilterActive && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
@@ -643,13 +638,21 @@ async function getHandler(req: Request) {
       let rawHasMore = false;
       let estimatedCountVal: number | null = null;
 
+      // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
+      // A small page after many ineligible rows no longer comes back empty.
+      const scanSize = Math.max(pageSize, 100);
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         windowCount++;
         const isFirst = windowCount === 1;
         const countMode = isFirst ? initialCountMode : null;
-        const winLimit = pageSize + 1; // +1 to determine if raw rows have more
+        const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
         let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+          log.warn("search_vector FTS unavailable; falling back to substring matching");
+          ftsDisabled = true;
+          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        }
         if (
           isFirst &&
           queryResult.error &&
@@ -682,8 +685,8 @@ async function getHandler(req: Request) {
           break;
         }
 
-        const hasMoreInBatch = rawBatch.length > pageSize;
-        const candidateRows = hasMoreInBatch ? rawBatch.slice(0, pageSize) : rawBatch;
+        const hasMoreInBatch = rawBatch.length > scanSize;
+        const candidateRows = hasMoreInBatch ? rawBatch.slice(0, scanSize) : rawBatch;
         rawHasMore = hasMoreInBatch;
 
         // Filter candidate rows for eligibility
@@ -702,6 +705,7 @@ async function getHandler(req: Request) {
           curCursor = {
             posted_at: lastRawItem.posted_at || null,
             id: lastRawItem.id,
+            verified: lastRawItem.verified ?? null,
           };
           curFrom += candidateRows.length;
         }
@@ -716,13 +720,13 @@ async function getHandler(req: Request) {
         hasNextPage = true;
         rows = accumulatedEligible.slice(0, pageSize);
         const lastEligible = rows[rows.length - 1];
-        nextCursor = lastEligible ? encodeCursor(lastEligible.posted_at, lastEligible.id) : null;
+        nextCursor = lastEligible ? encodeCursor(lastEligible.posted_at, lastEligible.id, cursorKeyOpts(lastEligible)) : null;
       } else {
         rows = accumulatedEligible;
         // Compute hasNextPage from raw fetched rows, not post-filter rows
         hasNextPage = rawHasMore;
         if (hasNextPage && curCursor) {
-          nextCursor = encodeCursor(curCursor.posted_at, curCursor.id);
+          nextCursor = encodeCursor(curCursor.posted_at, curCursor.id, cursorKeyOpts(curCursor));
         }
       }
 
@@ -733,8 +737,15 @@ async function getHandler(req: Request) {
 
       // Never show an exact total when filtered; use estimated count from PostgreSQL
       approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
+      totalCountScope = "unfiltered_estimate";
     } else {
       let queryResult = await buildSearchQuery(initialCountMode);
+      if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+        log.warn("search_vector FTS unavailable; falling back to substring matching");
+        ftsDisabled = true;
+        queryResult = await buildSearchQuery(initialCountMode);
+      }
 
       if (
         queryResult.error &&
@@ -800,8 +811,8 @@ async function getHandler(req: Request) {
           return timeB - timeA;
         });
 
-        rows = rows.slice(from, to + 1);
-
+        // Filter eligibility on the whole candidate set BEFORE paging, so a page is never short
+        // just because its slice happened to contain ineligible rows.
         if (isEligibilityFilterActive) {
           const eligibilityResult = applyEligibilityFilter(rows, normalizedUserCountries.codes, { filterEnabled: true });
           rows = eligibilityResult.eligibleJobs;
@@ -809,7 +820,10 @@ async function getHandler(req: Request) {
             countries: normalizedUserCountries.names,
             filteredOut: eligibilityResult.filteredOut,
           };
+          totalCountScope = "unfiltered_estimate";
         }
+
+        rows = rows.slice(from, to + 1);
       }
 
       if (!isMultiWord) {
@@ -818,7 +832,7 @@ async function getHandler(req: Request) {
           rows = rows.slice(0, pageSize);
           const lastItem = rows[rows.length - 1] as any;
           if (lastItem) {
-            nextCursor = encodeCursor(lastItem.posted_at, lastItem.id);
+            nextCursor = encodeCursor(lastItem.posted_at, lastItem.id, cursorKeyOpts(lastItem));
           }
         } else if (page > 1 && !cursorParam) {
           hasNextPage = (count ? from + rows.length < count : false);
@@ -849,9 +863,9 @@ async function getHandler(req: Request) {
     const formattedJobs = rows.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
       const resolvedRoleCategory =
         row.role_category || detectRoleCategory(row.title, row.category, isPro && hasServiceKey ? row.skills : null);
@@ -886,7 +900,7 @@ async function getHandler(req: Request) {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at || row.created_at),
           salary: displaySalary || originalSalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -905,8 +919,9 @@ async function getHandler(req: Request) {
           type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
           applyUrl: row.apply_url || "",
-          description: row.description || "",
-          skills: row.skills || [],
+          applyDestination: classifyApplyDestination(row.apply_url || ""),
+          // Lean list row: description stays server-side; the single-job branch above stays complete.
+          ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
@@ -925,10 +940,10 @@ async function getHandler(req: Request) {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
-        salary: "",
-        salary_display: null,
-        salary_original: null,
+        date: formatPostedDate(row.posted_at || row.created_at),
+        salary: userId ? (displaySalary || originalSalary || "") : "",
+        salary_display: userId ? displaySalary : null,
+        salary_original: userId ? originalSalary : null,
         category: row.category || "engineering",
         role_category: resolvedRoleCategory,
         company_category: null,
@@ -941,6 +956,7 @@ async function getHandler(req: Request) {
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt),
@@ -956,6 +972,7 @@ async function getHandler(req: Request) {
     return NextResponse.json({
       jobs: formattedJobs,
       totalCount: approximateTotalCount,
+      totalCountScope,
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
