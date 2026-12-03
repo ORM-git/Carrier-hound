@@ -1,0 +1,48 @@
+From 7c984c54d31dfc6f6661d8146f399402ad99cc3d Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 19:56:09 +0530
+Subject: [PATCH] fix(security): lower DOCX total uncompressed cap to 20 MB
+ (edge CPU)
+
+---
+ src/lib/__tests__/resumeUploadHardening.test.ts | 8 +++++---
+ src/lib/onboarding/step2Resume.ts               | 2 +-
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/lib/__tests__/resumeUploadHardening.test.ts b/src/lib/__tests__/resumeUploadHardening.test.ts
+index a9befd5c..16af7a42 100644
+--- a/src/lib/__tests__/resumeUploadHardening.test.ts
++++ b/src/lib/__tests__/resumeUploadHardening.test.ts
+@@ -140,11 +140,13 @@ describe("inflation check before mammoth/jszip (client DOCX path)", () => {
+     expect(await verifyDocxInflation(buildDeflatedZip([{ name: "word/document.xml", data: xml, declaredSize: xml.length - 1 }]))).toBe(false);
+   });
+ 
+-  it("rejects an honest entry over the 20 MB cap and a total over 50 MB", async () => {
++  it("rejects an honest entry over the 20 MB cap and a total over 20 MB", async () => {
+     const over = buildDeflatedZip([{ name: "word/document.xml", data: new Uint8Array(21 * 1024 * 1024) }]);
+     expect(await verifyDocxInflation(over)).toBe(false);
+-    const total = buildDeflatedZip([{ name: "word/document.xml", data: xml }, ...[1, 2, 3].map((i) => ({ name: `m${i}`, data: new Uint8Array(19 * 1024 * 1024) }))]);
+-    expect(await verifyDocxInflation(total)).toBe(false);
++    const total = buildDeflatedZip([{ name: "word/document.xml", data: xml }, ...[1, 2, 3].map((i) => ({ name: `m${i}`, data: new Uint8Array(8 * 1024 * 1024) }))]);
++    expect(await verifyDocxInflation(total)).toBe(false); // 24 MB, each entry under the cap
++    const under = buildDeflatedZip([{ name: "word/document.xml", data: xml }, ...[1, 2].map((i) => ({ name: `m${i}`, data: new Uint8Array(9 * 1024 * 1024) }))]);
++    expect(await verifyDocxInflation(under)).toBe(true); // 18 MB total
+   });
+ 
+   it("extractTextFromFile refuses the bomb before mammoth sees it", async () => {
+diff --git a/src/lib/onboarding/step2Resume.ts b/src/lib/onboarding/step2Resume.ts
+index 6552315e..7c227d8c 100644
+--- a/src/lib/onboarding/step2Resume.ts
++++ b/src/lib/onboarding/step2Resume.ts
+@@ -59,7 +59,7 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
+ // ZIP limits for DOCX. A resume DOCX has tens of entries; these caps only stop archive bombs and parser abuse.
+ export const MAX_DOCX_ENTRIES = 1000;
+ export const MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+-export const MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
++export const MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES = 20 * 1024 * 1024;
+ const MAX_ZIP_COMMENT = 0xffff;
+ 
+ function u16(b: Uint8Array, o: number): number {
+-- 
+2.34.1
+
