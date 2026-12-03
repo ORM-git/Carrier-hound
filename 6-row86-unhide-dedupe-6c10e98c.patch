@@ -1,0 +1,235 @@
+diff --git a/src/app/jobs/__tests__/jobsUnhideHiddenJobs.test.tsx b/src/app/jobs/__tests__/jobsUnhideHiddenJobs.test.tsx
+new file mode 100644
+index 00000000..f23cf7f6
+--- /dev/null
++++ b/src/app/jobs/__tests__/jobsUnhideHiddenJobs.test.tsx
+@@ -0,0 +1,82 @@
++// @vitest-environment jsdom
++// Row 86: the Hidden Jobs view promises "you can unhide them anytime" but shipped no unhide
++// control (the hidden card's own button re-hid the job and pushed a duplicate id, so the
++// count badge counted entries, not jobs). These tests pin the fix: a per-card Unhide in the
++// hidden view and a deduped Hide. Desktop only: phones have no Hidden Jobs view at all.
++import React from "react";
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
++
++vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
++vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
++vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
++vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
++vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
++vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
++vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
++vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
++vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
++
++import JobsPage from "@/app/jobs/page";
++
++const USER = { id: "fx-user", email: "fixture@example.invalid" };
++const KEY = `cm_hidden_jobs_${USER.id}`;
++const storedHidden = () => JSON.parse(localStorage.getItem(KEY) || "[]");
++const titles = () =>
++  Array.from(new Set(screen.queryAllByRole("heading", { level: 2 }).map((e) => e.textContent?.trim()).filter((t) => t?.startsWith("Fixture"))));
++
++async function mount(url: string) {
++  window.history.replaceState(null, "", url);
++  render(<JobsPage />);
++  await flush();
++}
++
++beforeAll(installBrowserStandIns);
++beforeEach(() => {
++  resetHarness();
++  localStorage.clear();
++  h.user = USER;
++  h.isPro = true;
++  h.desktop = true;
++  h.router.replace.mockImplementation((u: string) => window.history.replaceState(null, "", u));
++  const jobs = [fixtureJob(1), fixtureJob(2), fixtureJob(3)];
++  h.transport = async () => page(jobs, false, 3);
++  localStorage.setItem(KEY, JSON.stringify([jobs[0].id]));
++});
++afterEach(() => {
++  cleanup();
++  window.history.replaceState(null, "", "/jobs");
++});
++
++describe("desktop Hidden Jobs view: unhide (row 86)", () => {
++  it("a hidden card offers Unhide, not Hide, and clicking it empties the hidden list", async () => {
++    await mount("/jobs?hidden=true");
++    expect(titles()).toHaveLength(1);
++    expect(screen.queryByRole("button", { name: "Hide position" })).toBeNull();
++    fireEvent.click(screen.getByRole("button", { name: "Unhide position" }));
++    await flush();
++    expect(storedHidden()).toHaveLength(0);
++    expect(screen.getByText("No hidden positions")).toBeTruthy();
++  });
++
++  it("the card menu's Remove From List also unhides in the hidden view", async () => {
++    await mount("/jobs?hidden=true");
++    fireEvent.click(screen.getAllByRole("button", { name: "More options for this job" })[0]);
++    await flush();
++    fireEvent.click(screen.getByRole("menuitem", { name: "Remove From List" }));
++    await flush();
++    expect(storedHidden()).toHaveLength(0);
++  });
++
++  it("hiding two jobs from the feed stores each id once, in order", async () => {
++    await mount("/jobs");
++    fireEvent.click(screen.getAllByRole("button", { name: "Hide position" })[0]);
++    await flush();
++    fireEvent.click(screen.getAllByRole("button", { name: "Hide position" })[0]);
++    await flush();
++    const stored = storedHidden();
++    expect(stored).toHaveLength(3); // the pre-seeded id plus two newly hidden ones
++    expect(new Set(stored).size).toBe(stored.length);
++  });
++});
+diff --git a/src/app/jobs/page.tsx b/src/app/jobs/page.tsx
+index 31fc3f04..05be6a5e 100644
+--- a/src/app/jobs/page.tsx
++++ b/src/app/jobs/page.tsx
+@@ -1956,6 +1956,8 @@ function JobsPageInner() {
+ 
+   const handleHideJob = (e: React.MouseEvent, jobId: string) => {
+     e.stopPropagation();
++    // Already hidden: a repeat tap must not push a duplicate id (the count badge counts entries).
++    if (hiddenJobIds.includes(jobId)) return;
+     const updated = [...hiddenJobIds, jobId];
+     setHiddenJobIds(updated);
+     try {
+@@ -1968,6 +1970,21 @@ function JobsPageInner() {
+     );
+   };
+ 
++  const handleUnhideJob = (e: React.MouseEvent, jobId: string) => {
++    e.stopPropagation();
++    if (!hiddenJobIds.includes(jobId)) return;
++    const updated = hiddenJobIds.filter((id) => id !== jobId);
++    setHiddenJobIds(updated);
++    try {
++      const storageKey = getScopedHiddenJobsKey(user?.id);
++      localStorage.setItem(storageKey, JSON.stringify(updated));
++    } catch {}
++    toast.info(
++      "Job restored to feed",
++      { autoClose: 3000 }
++    );
++  };
++
+   const handleLockedAction = (e?: React.MouseEvent) => {
+     if (e) {
+       e.preventDefault();
+@@ -2611,6 +2628,8 @@ function JobsPageInner() {
+                               getTagColorClass={getTagColorClass}
+                               formatRelativeTime={formatRelativeTime}
+                               handleHideJob={handleHideJob}
++                              isHidden={hiddenJobIds.includes(job.id)}
++                              handleUnhideJob={handleUnhideJob}
+                               handleToggleApplied={handleToggleApplied}
+                               handleSaveJob={handleSaveJob}
+                               handleSelectJob={handleSelectJob}
+diff --git a/src/components/jobs/JobCardContent.tsx b/src/components/jobs/JobCardContent.tsx
+index fff1d225..b72bfceb 100644
+--- a/src/components/jobs/JobCardContent.tsx
++++ b/src/components/jobs/JobCardContent.tsx
+@@ -3,7 +3,7 @@
+ import { applyDestinationLabel } from "@/lib/jobs/applyDestination";
+ import React, { useId } from "react";
+ import Link from "next/link";
+-import { ArrowRight, Briefcase, Clock, DollarSign, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
++import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
+ import CompanyLogo from "@/components/CompanyLogo";
+ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
+ import type { LiveJob } from "@/lib/jobs/service";
+@@ -37,6 +37,10 @@ export interface JobCardContentProps {
+   getTagColorClass: (text: string) => string;
+   formatRelativeTime: (date?: string) => string;
+   handleHideJob: (event: React.MouseEvent, id: string) => void;
++  /** True when this card is rendered inside the Hidden Jobs view; swaps Hide for Unhide. */
++  isHidden?: boolean;
++  /** Hidden Jobs view only: removes the id from the hidden list so the job returns to the feed. */
++  handleUnhideJob?: (event: React.MouseEvent, id: string) => void;
+   handleToggleApplied: (job: LiveJob) => void;
+   handleSaveJob: (job: LiveJob) => void;
+   handleSelectJob: (job: LiveJob) => void;
+@@ -58,7 +62,7 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
+ }
+ 
+ /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
+-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
++export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+   const mode = workModelLabel(job);
+   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
+   const canSeeLocation = locationVisible ?? isPro;
+@@ -210,25 +214,40 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                 {/* Horizontal divider 2: thin 1px light gray line */}
+                                 <div className="border-b border-[#E2E8F0]" />
+ 
+-                                {/* Footer with action buttons (Hide, Save, Apply) */}
++                                {/* Footer with action buttons (Hide/Save/Apply; Unhide in the Hidden Jobs view) */}
+                                 {footerActions || <div className="flex items-center justify-end gap-2">
+-                                  <button
+-                                    type="button"
+-                                    onClick={(e) => {
+-                                      e.stopPropagation();
+-                                      handleHideJob(e, job.id);
+-                                    }}
+-                                    aria-label="Hide position"
+-                                    title="Hide position"
+-                                    className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+-                                  >
+-                                    <EyeOff className="w-4 h-4" />
+-                                  </button>
++                                  {isHidden && handleUnhideJob ? (
++                                    <button
++                                      type="button"
++                                      onClick={(e) => {
++                                        e.stopPropagation();
++                                        handleUnhideJob(e, job.id);
++                                      }}
++                                      aria-label="Unhide position"
++                                      title="Unhide position"
++                                      className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
++                                    >
++                                      <Eye className="w-4 h-4" />
++                                    </button>
++                                  ) : (
++                                    <button
++                                      type="button"
++                                      onClick={(e) => {
++                                        e.stopPropagation();
++                                        handleHideJob(e, job.id);
++                                      }}
++                                      aria-label="Hide position"
++                                      title="Hide position"
++                                      className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
++                                    >
++                                      <EyeOff className="w-4 h-4" />
++                                    </button>
++                                  )}
+ 
+                                       <JobCardMenu
+                                         job={job}
+                                         locked={!isPro}
+-                                        onRemoveFromList={() => handleHideJob({ stopPropagation: () => {} } as any, job.id)}
++                                        onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
+                                         onAlreadyApplied={() => handleToggleApplied(job)}
+                                       />
+                                   <button
+@@ -455,12 +474,12 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                   {footerText || (arrivalAt ? formatRelativeTime(arrivalAt) : null)}
+                                 </span>
+ 
+-                                {/* Hide lives in the card menu (Remove From List); no standalone ban icon on mobile */}
++                                {/* Hide lives in the card menu (Remove From List, which unhides in the Hidden Jobs view); no standalone ban icon on mobile */}
+                                 {footerActions || <div className="flex items-center gap-1.5">
+                                   <JobCardMenu
+                                     job={job}
+                                     locked={!isPro}
+-                                    onRemoveFromList={() => handleHideJob({ stopPropagation: () => {} } as any, job.id)}
++                                    onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
+                                     onAlreadyApplied={() => handleToggleApplied(job)}
+                                   />
+                                   <button
