@@ -1,0 +1,169 @@
+From 2c2ef7cd3b7f281cb1834dd6aa8840bc2b46b1e9 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 09:41:00 +0530
+Subject: [PATCH] s19 oracle boards
+
+---
+ scripts/config/companies-scheduled.json | 72 +++++++++++++++++++++++++
+ scripts/test-ingest-board-scale.ts      | 19 +++++--
+ scripts/utils/polite-fetch.ts           | 10 ++++
+ 3 files changed, 98 insertions(+), 3 deletions(-)
+
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 8dec44ad..dc6722d9 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8545,5 +8545,77 @@
+     "type": "successfactors",
+     "target": "jobs.volvogroup.com",
+     "enabled": true
++  },
++  {
++    "id": "oracle-ebwg-fa-us2-oraclecloud-com-cx",
++    "name": "ACI Worldwide",
++    "type": "oracle",
++    "target": "ebwg.fa.us2.oraclecloud.com:CX",
++    "enabled": true
++  },
++  {
++    "id": "oracle-egug-fa-us2-oraclecloud-com-cx-1",
++    "name": "American Express",
++    "type": "oracle",
++    "target": "egug.fa.us2.oraclecloud.com:CX_1",
++    "enabled": true
++  },
++  {
++    "id": "oracle-eofd-fa-us6-oraclecloud-com-cx-1001",
++    "name": "Albertsons Companies",
++    "type": "oracle",
++    "target": "eofd.fa.us6.oraclecloud.com:CX_1001",
++    "enabled": true,
++    "timeoutMs": 240000
++  },
++  {
++    "id": "oracle-eofe-fa-us2-oraclecloud-com-cx-3001",
++    "name": "BNY",
++    "type": "oracle",
++    "target": "eofe.fa.us2.oraclecloud.com:CX_3001",
++    "enabled": true
++  },
++  {
++    "id": "oracle-fa-escq-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
++    "name": "Nayara Energy",
++    "type": "oracle",
++    "target": "fa-escq-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
++    "enabled": true
++  },
++  {
++    "id": "oracle-fa-etvl-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
++    "name": "Zensar",
++    "type": "oracle",
++    "target": "fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
++    "enabled": true
++  },
++  {
++    "id": "oracle-fa-ewjt-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
++    "name": "EXL",
++    "type": "oracle",
++    "target": "fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
++    "enabled": true,
++    "timeoutMs": 120000
++  },
++  {
++    "id": "oracle-iabgcp-fa-ocs-oraclecloud-com-cx-1",
++    "name": "Havells",
++    "type": "oracle",
++    "target": "iabgcp.fa.ocs.oraclecloud.com:CX_1",
++    "enabled": true
++  },
++  {
++    "id": "oracle-iablcp-fa-ocs-oraclecloud-com-cx-1",
++    "name": "Tejas Networks",
++    "type": "oracle",
++    "target": "iablcp.fa.ocs.oraclecloud.com:CX_1",
++    "enabled": true
++  },
++  {
++    "id": "oracle-ibqbjb-fa-ocs-oraclecloud-com-cx-1",
++    "name": "Honeywell",
++    "type": "oracle",
++    "target": "ibqbjb.fa.ocs.oraclecloud.com:CX_1",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-ingest-board-scale.ts b/scripts/test-ingest-board-scale.ts
+index 448e1149..7bfd90e4 100644
+--- a/scripts/test-ingest-board-scale.ts
++++ b/scripts/test-ingest-board-scale.ts
+@@ -36,13 +36,15 @@ interface ScheduledBoard {
+   enabled: boolean;
+ }
+ 
+-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors']);
++const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle']);
+ const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
+ // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
+ const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
+ const TEAMTAILOR_REGION_RE = /^[a-z0-9-]+\.[a-z]{2,3}$/;
+ // successfactors Career Site Builder targets are the employer's own bare host (jobs.example.com); no other vendor may carry a dot besides zoho_recruit, teamtailor and eightfold.
+ const SF_HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
++// oracle targets are "{tenant}.oraclecloud.com host:{siteNumber}", e.g. ebwg.fa.us2.oraclecloud.com:CX; only oracle may carry a colon here.
++const ORACLE_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.oraclecloud\.com:CX(_[0-9]+)?$/;
+ const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters']);
+ 
+ export interface ValidationReport {
+@@ -106,10 +108,11 @@ export function validateBoardList(
+       const isZohoHost = (ats === 'zoho_recruit' && ZOHO_HOST_RE.test(target)) || (ats === 'teamtailor' && TEAMTAILOR_REGION_RE.test(target));
+       const isEightfoldTarget = ats === 'eightfold' && EIGHTFOLD_TARGET_RE.test(target);
+       const isSfHost = ats === 'successfactors' && SF_HOST_RE.test(target) && !target.includes('..');
+-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
++      const isOracleTarget = ats === 'oracle' && ORACLE_TARGET_RE.test(target);
++      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
+         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
+       }
+-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !/^[a-z0-9_-]+$/i.test(target)) {
++      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !/^[a-z0-9_-]+$/i.test(target)) {
+         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
+       }
+ 
+@@ -274,6 +277,16 @@ function runSuite() {
+   }
+   check('dotted host is still rejected for greenhouse', sfErrors('greenhouse', 'jobs.example.com').length > 0);
+ 
++  // 2d. oracle host:site exception stays narrow
++  const orErrors = (type: string, target: string): string[] =>
++    validateBoardList([{ id: 'probe-x', name: 'Probe', type, target, enabled: true }], { minBoards: 1 }).errors.filter(e => e.includes('probe-x'));
++  check('oracle host:site target is accepted', orErrors('oracle', 'ebwg.fa.us2.oraclecloud.com:CX').length === 0, orErrors('oracle', 'ebwg.fa.us2.oraclecloud.com:CX').join('; '));
++  check('oracle CX_1001 site is accepted', orErrors('oracle', 'x.fa.ocs.oraclecloud.com:CX_1001').length === 0);
++  for (const bad of ['https://x.fa.us2.oraclecloud.com:CX', 'x.fa.us2.oraclecloud.com:CX/job', 'evil.example.com:CX', 'x.fa.us2.oraclecloud.com.evil.com:CX', 'x.fa.us2.oraclecloud.com', 'x.fa.us2.oraclecloud.com:..']) {
++    check(`oracle rejects target "${bad}"`, orErrors('oracle', bad).length > 0);
++  }
++  check('colon host target is still rejected for greenhouse', orErrors('greenhouse', 'x.fa.us2.oraclecloud.com:CX').length > 0);
++
+   // 3. Provider breakdown verification
+   const greenhouseCount = boards.filter(b => b.type === 'greenhouse').length;
+   const ashbyCount = boards.filter(b => b.type === 'ashby').length;
+diff --git a/scripts/utils/polite-fetch.ts b/scripts/utils/polite-fetch.ts
+index f96a457d..c9c1a6ea 100644
+--- a/scripts/utils/polite-fetch.ts
++++ b/scripts/utils/polite-fetch.ts
+@@ -134,6 +134,16 @@ const ROBOTS_OWN_HOSTS = new Set([
+   'jobs.heromotocorp.com',
+   'careers.payu.in',
+   'jobs.volvogroup.com',
++  'ebwg.fa.us2.oraclecloud.com',
++  'egug.fa.us2.oraclecloud.com',
++  'eofd.fa.us6.oraclecloud.com',
++  'eofe.fa.us2.oraclecloud.com',
++  'fa-escq-saasfaprod1.fa.ocs.oraclecloud.com',
++  'fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com',
++  'fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com',
++  'iabgcp.fa.ocs.oraclecloud.com',
++  'iablcp.fa.ocs.oraclecloud.com',
++  'ibqbjb.fa.ocs.oraclecloud.com',
+ ]);
+ 
+ /**
+-- 
+2.34.1
+
