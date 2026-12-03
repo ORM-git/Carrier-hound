@@ -1,0 +1,19 @@
+name = "carrier-hound-ingest-ts-trigger"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+
+[triggers]
+# Every 30 minutes. The worker only dispatches when the last real ingest.yml run is older than STALE_MINUTES
+# and nothing is queued or running, so frequent ticks are harmless.
+crons = ["7,37 * * * *"]
+
+[vars]
+REPO_OWNER = "ORM-git"
+REPO_NAME = "Carrier-hound"
+WORKFLOW_FILE = "ingest.yml"
+TARGET_BRANCH = "main"
+STALE_MINUTES = "270"
+
+# Secret (set with: npx wrangler secret put GITHUB_TOKEN). Never put it in this file.
+# - GITHUB_TOKEN: fine-grained personal access token, repository access = ONLY ORM-git/Carrier-hound,
+#   permission "Actions: Read and write" (nothing else; Metadata read is added automatically).
