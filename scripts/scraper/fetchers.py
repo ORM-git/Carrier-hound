@@ -191,7 +191,7 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
     period = "hourly" if currency == "USD" and plausible_hourly and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
     format_currency = currency or "USD"
     prefix = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "CAD": "CA$", "AUD": "AU$", "SGD": "SG$", "CHF": "CHF "}.get(format_currency, f"{format_currency} ")
-    suffix = " /hr" if period == "hourly" else " /yr"
+    suffix = " /hr" if period == "hourly" else ""  # unknown period: no suffix, never a guessed "/yr"
     number = lambda amount: f"{amount:,}"
     if salary_min is not None and salary_max is not None and salary_min != salary_max:
         salary_text = f"{prefix}{number(salary_min)} - {prefix}{number(salary_max)}{suffix}"
