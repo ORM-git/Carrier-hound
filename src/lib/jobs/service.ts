@@ -1,8 +1,16 @@
+import { trackFeedImpression } from "@/lib/analytics/userEvents";
+import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
+import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
+import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
-import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted } from "@/lib/preferences/feedConstraints";
+import { wireJobType } from "@/lib/jobs/formatJobType";
+import { appendExcludedSkillParams, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { normalizeSkillList } from "./skillKey";
+import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
+import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
-import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision } from "../matcher/scoring";
-import { formatSalary } from "@/lib/salary/parser";
+import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, clampMatchScore } from "../matcher/scoring";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { getCountryFilterClause } from "@/lib/countries";
@@ -16,12 +24,14 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import {
   rankJobsByRecommendation,
+  scoreJobRecommendation,
   hasOnboardingAnswers,
   buildRelevancePrefilter,
   answersFromCandidate,
 } from "./recommendations";
 import {
   applyExperienceLevelQuery,
+  resolveEffectiveLevel,
   formatExperienceLevels,
   parseExperienceLevels,
   EARLY_CAREER_OR_CLAUSE,
@@ -49,9 +59,19 @@ export interface LiveJob {
   type: string;
   directSource: boolean;
   applyUrl: string;
+  /** Initial URL hint only, never employer ownership or final redirect verification. */
+  applyDestination?: ApplyDestination;
   description?: string;
+  /** Pro list row served without its description (see leanList.ts): the full record comes from getLiveJobById on open. Never true on a detail. */
+  lean?: boolean;
+  /** Experience buckets this row matches, derived server-side from the full text; only on lean rows. */
+  experienceBuckets?: string[];
+  /** Lean rows: extractSkillsFromJob of the FULL row, derived server-side (card fit diagnostics / ranking input). Replaces the raw skills on lean rows. */
+  evidencedSkills?: string[];
   skills?: string[];
   postedAt?: string;
+  /** CM arrival: jobs.first_seen_at (DB default now() on insert, never written by ingestion). Not the employer date. */
+  firstSeenAt?: string | null;
   trackerNotes?: string;
   proUnlockError?: ProUnlockError;
   applicantCount?: number;
@@ -123,14 +143,28 @@ export interface GetJobsOptions {
   salaryMin?: number | string | null;
   sourceType?: string | null;
   company?: string | null;
+  /** Transient repeatable list filters; sent only when savedFeedConstraintsEnforced() (owner flag). */
+  excludedTitles?: string[];
+  includedCompanies?: string[];
+  excludedCompanies?: string[];
+  /** Explicit required-years choice from the filters drawer: inherit (saved applies) | any (clears saved) | range. */
+  requiredYears?: ExplicitYears;
   cursor?: string | null;
   eligibility?: "on" | "off" | string;
   currency?: string;
 }
 
+/** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+  if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
+  return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
+}
+
 export interface GetJobsResult {
   jobs: LiveJob[];
   totalCount: number;
+  /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
+  totalCountScope?: "matched" | "unfiltered_estimate";
   nextCursor?: string | null;
   hasNextPage?: boolean;
   isDegraded?: boolean;
@@ -256,23 +290,6 @@ export function isEarlyApplicant(job: {
   return ageHours < 6;
 }
 
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
-
 export function isGenuineInternshipJob(title: string, jobType?: string): boolean {
   if (!title) return false;
   const clean = title.replace(/\b(international|internal|internals)\b/gi, "");
@@ -350,12 +367,13 @@ export function extractCandidateRelevanceTerms(
 }
 
 const PUBLIC_SELECT_COLUMNS =
-  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at";
+  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at";
 
 import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const log = createLogger({ context: { module: "jobs/service" } });
 export { capJobsPerCompany };
@@ -368,6 +386,34 @@ const DEGRADED_JOBS_RESULT: GetJobsResult = {
   isDegraded: true,
   error: "degraded",
 };
+
+/**
+ * Saved constraints AND transient sheet lists. Exclusions add up; two inclusion lists intersect. An empty
+ * intersection must match nothing, so it becomes include {saved} + exclude {saved} (empty by contract).
+ */
+export function mergeFeedConstraints(
+  saved: { excludedTitles?: string[]; includedCompanies?: string[]; excludedCompanies?: string[]; datePosted?: string | null } | null | undefined,
+  transient: { excludedTitles?: string[]; includedCompanies?: string[]; excludedCompanies?: string[] }
+): SavedFeedConstraints {
+  const s = normalizeFeedConstraints(saved);
+  const t = normalizeFeedConstraints(transient);
+  let included = s.includedCompanies.length ? s.includedCompanies : t.includedCompanies;
+  let excluded = [...s.excludedCompanies, ...t.excludedCompanies];
+  if (s.includedCompanies.length && t.includedCompanies.length) {
+    const wanted = new Set(t.includedCompanies.map((n) => n.toLowerCase()));
+    included = s.includedCompanies.filter((n) => wanted.has(n.toLowerCase()));
+    if (!included.length) {
+      included = s.includedCompanies;
+      excluded = [...excluded, ...s.includedCompanies];
+    }
+  }
+  return normalizeFeedConstraints({
+    excludedTitles: [...s.excludedTitles, ...t.excludedTitles],
+    includedCompanies: included,
+    excludedCompanies: excluded,
+    datePosted: s.datePosted,
+  });
+}
 
 /**
  * Fetches live active jobs from Supabase with strict server/payload-level Pro gating.
@@ -401,6 +447,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     salaryMin,
     sourceType,
     company,
+    excludedTitles,
+    includedCompanies,
+    excludedCompanies,
+    requiredYears: explicitYears,
     cursor,
   } = options;
 
@@ -417,11 +467,28 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // enabled nothing saved narrows the feed. When enabled they travel only with the personalized feed's
   // preferences (Recommended tab / match sort); the saved date window AND the browsing one: the narrower
   // wins. Company predicates need the server (jobs_public has no company column).
-  const feedConstraints = normalizeFeedConstraints(savedFeedConstraintsEnforced() ? preferences : null);
+  // Transient list filters from the Jobs filter sheet ride the same owner gate and are AND-ed with the saved ones.
+  const feedConstraints = savedFeedConstraintsEnforced()
+    ? mergeFeedConstraints(preferences, { excludedTitles, includedCompanies, excludedCompanies })
+    : normalizeFeedConstraints(null);
+  // Saved level: same owner gate and personalized-feed scope as the other saved constraints. An explicit
+  // browse level overrides it (no intersection). Unknown job titles follow the existing level predicate.
+  const effectiveLevelRaw = resolveEffectiveLevel(level, preferences?.experienceLevel, { enforced: savedFeedConstraintsEnforced(), personalized: isMatchSort });
+  const effectiveLevel = Array.isArray(effectiveLevelRaw) ? effectiveLevelRaw.join(",") : effectiveLevelRaw;
+  // Saved required-years range: same owner gate and personalized-feed scope; storage must exist.
+  const savedYears = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
+    ? normalizeRequiredYearsRange({ min: preferences?.requiredYearsMin, max: preferences?.requiredYearsMax })
+    : normalizeRequiredYearsRange(null);
+  // An explicit drawer choice overrides the saved range (inherit keeps it, any clears it) and rides the same owner gate.
+  const requiredYears = savedFeedConstraintsEnforced() ? resolveRequiredYears(explicitYears, savedYears) : savedYears;
+  // Saved excluded skills: same gate and scope (Free and Pro alike); decided by the server before paging.
+  const excludedSkills = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
+    ? normalizeSkillList(preferences?.excludedSkills)
+    : [];
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
-  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
+  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
   const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
   if (shouldUseServer) {
     try {
@@ -457,8 +524,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (category && category !== "all") recParams.set("category", category);
         if (remoteOnly) recParams.set("remoteOnly", "true");
         if (location && location !== "all") recParams.set("location", location);
-        if (level && level !== "all") {
-          const normLevel = formatExperienceLevels(parseExperienceLevels(level));
+        if (effectiveLevel && effectiveLevel !== "all") {
+          const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
           if (normLevel) recParams.set("level", normLevel);
         }
         if (jobType && jobType !== "all") recParams.set("jobType", jobType);
@@ -466,6 +533,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (countryCode && countryCode !== "all") recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
+        appendRequiredYearsParams(recParams, requiredYears);
+        appendExcludedSkillParams(recParams, excludedSkills);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
@@ -500,8 +569,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const json = await recRes.json();
         const count = json.totalCount ?? (json.jobs?.length || 0);
+        trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
         return {
-          jobs: json.jobs || [],
+          jobs: (json.jobs || []).map(normalizeLeanWireRow),
           totalCount: count,
           nextCursor: null,
           hasNextPage: (page * pageSize) < count,
@@ -517,14 +587,16 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (category && category !== "all") params.set("category", category);
       if (remoteOnly) params.set("remoteOnly", "true");
       if (location && location !== "all") params.set("location", location);
-      if (level && level !== "all") {
-        const normLevel = formatExperienceLevels(parseExperienceLevels(level));
+      if (effectiveLevel && effectiveLevel !== "all") {
+        const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
         if (normLevel) params.set("level", normLevel);
       }
       if (jobType && jobType !== "all") params.set("jobType", jobType);
       if (workModel && workModel !== "all") params.set("workModel", workModel);
       if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
       appendFeedConstraintParams(params, feedConstraints);
+      appendRequiredYearsParams(params, requiredYears);
+      appendExcludedSkillParams(params, excludedSkills);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
       if (salaryMin) params.set("salaryMin", String(salaryMin));
@@ -558,9 +630,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
       if (res.ok) {
         const json = await res.json();
+        trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
-          jobs: json.jobs || [],
-          totalCount: json.totalCount ?? (json.jobs?.length || 0),
+          jobs: (json.jobs || []).map(normalizeLeanWireRow),
+          ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
           isDegraded: Boolean(json.degraded),
@@ -575,9 +648,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     }
   }
 
-  // The direct jobs_public query cannot express saved title/company constraints: a retryable error,
-  // never a silently broadened personalized feed.
-  if (feedConstraints.excludedTitles.length || companyConstraintsActive(feedConstraints)) {
+  // The direct jobs_public query cannot express saved title/company constraints or a required-years range
+  // (the view may lack the columns): a retryable error, never a silently broadened personalized feed.
+  if (feedConstraints.excludedTitles.length || companyConstraintsActive(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0) {
     return DEGRADED_JOBS_RESULT;
   }
 
@@ -655,8 +728,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const jobTypeClause = jobTypeOrClause(jobType);
     if (jobTypeClause) query = query.or(jobTypeClause);
 
-    if (level && level.trim() && level.toLowerCase() !== "all") {
-      query = applyExperienceLevelQuery(query, level);
+    if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
+      query = applyExperienceLevelQuery(query, effectiveLevel);
     }
 
     if (experience && experience.trim() && experience.toLowerCase() !== "all" && experience.toLowerCase() !== "all experience") {
@@ -757,8 +830,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         if (jobTypeClause) catQuery = catQuery.or(jobTypeClause);
         if (workModelClause) catQuery = catQuery.or(workModelClause);
-        if (level && level.trim() && level.toLowerCase() !== "all") {
-          catQuery = applyExperienceLevelQuery(catQuery, level);
+        if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
+          catQuery = applyExperienceLevelQuery(catQuery, effectiveLevel);
         }
 
         if (experience && experience.trim() && experience.toLowerCase() !== "all" && experience.toLowerCase() !== "all experience") {
@@ -869,13 +942,28 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           hasNextPage: false,
         };
       }
+      // Browser-ranked scores, applied only to rows the server unlocks as Pro (below).
+      const rankedScores = new Map<string, number>(data.filter((r: any) => typeof (r.matchScore ?? r._matchScore) === "number").map((r: any) => [r.id, Math.max(10, Math.min(99, Math.round(r.matchScore ?? r._matchScore)))]));
+      // Free score needs a real signed-in session; a guest (or a client-only claim) never gets one.
+      let signedInSession = false;
+      if (!isPro) {
+        try { signedInSession = Boolean((await supabase.auth.getSession())?.data?.session?.access_token); } catch { signedInSession = false; }
+      }
+      const freeCardScore = (row: any): number | null => {
+        if (!signedInSession) return null;
+        const ranked = rankedScores.get(row.id);
+        if (typeof ranked === "number") return ranked;
+        if (!preferences || !hasOnboardingAnswers(preferences as any)) return null;
+        const masked = { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
+        const r = scoreJobRecommendation(masked, preferences as any, scoredAt);
+        return typeof r?.score === "number" && Number.isFinite(r.score) ? clampMatchScore(r.score) : null;
+      };
       const mappedJobs: LiveJob[] = data.map((row: any) => {
         const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
           ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
           : null;
-        const resolvedKeywords = Array.isArray(row.top_keywords) && row.top_keywords.length > 0
-          ? row.top_keywords.slice(0, 8)
-          : extractTopKeywords(row.title, null, Array.isArray(row.skills) ? row.skills : null, 8);
+        // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
+        const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
         return {
           id: row.id,
           title: row.title || "Untitled Position",
@@ -885,7 +973,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           companyId: row.company_id || row.companyId || null,
           company_id: row.company_id || row.companyId || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at || row.created_at),
           salary: "",
           category: row.category || "engineering",
           role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
@@ -895,16 +983,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
           country: row.country_code || row.country || "",
-          type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
+          type: wireJobType(row.job_type),
           directSource: Boolean(row.verified),
           applyUrl: "",
+          applyDestination: classifyApplyDestination(""),
           description: "",
           skills: [],
           postedAt: row.posted_at || row.created_at,
+          firstSeenAt: row.first_seen_at ?? null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
           scoreRevision: scoreInputRevision(row, isPro, scoredAt),
-          matchScore: typeof row.matchScore === "number" ? Math.max(10, Math.min(99, Math.round(row.matchScore))) : (typeof row._matchScore === "number" ? Math.max(10, Math.min(99, Math.round(row._matchScore))) : null),
+          // Pro: set by the server unlock below. Free (owner, 28 Nov): the onboarding/filter score from the same shared scorer
+          // on these masked rows (no description, skills or salary), clamped like the server. Never a browser fit/resume score.
+          matchScore: isPro ? null : freeCardScore(row),
         };
       });
 
@@ -922,7 +1014,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                   "Content-Type": "application/json",
                   Authorization: `Bearer ${token}`,
                 },
-                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id) }),
+                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id), lean: true }),
               });
             } catch (netErr: any) {
               log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
@@ -941,18 +1033,38 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                   mappedJobs.forEach((job) => {
                     const u = unlockedMap.get(job.id);
                     if (u) {
-                      if (typeof u.matchScore === "number") job.matchScore = u.matchScore;
+                      job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores.get(job.id) ?? null;
                       if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
                       if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                       if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
                       if (u.salary_text || u.salary_min != null) {
-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalary(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
+                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
                         job.salary_display = u.salary_display || null;
                         job.salary_original = u.salary_original || null;
                       }
                       if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
-                      if (u.description) job.description = stripHtmlAndExecutableMarkup(u.description);
-                      if (u.skills) job.skills = u.skills;
+                      job.applyDestination = classifyApplyDestination(job.applyUrl);
+                      // Lean batch (requested above): the server omits the description and sends the Experience buckets.
+                      // An older server that still sends it is handled the same way: buckets derived here, description dropped.
+                      if (u.lean === true && Array.isArray(u.experienceBuckets)) {
+                        job.experienceBuckets = u.experienceBuckets;
+                        if (Array.isArray(u.evidencedSkills)) {
+                          job.evidencedSkills = u.evidencedSkills;
+                        } else {
+                          // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
+                          // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
+                          job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
+                        }
+                        job.lean = true;
+                        job.description = "";
+                      } else if (u.description || u.skills) {
+                        job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
+                        job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
+                        job.lean = true;
+                        job.description = "";
+                      }
+                      // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
+                      if (u.skills && !job.lean) job.skills = u.skills;
                       if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
                         job.top_keywords = u.top_keywords.slice(0, 8);
                       } else if (u.description || u.skills) {
@@ -1040,7 +1152,21 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   };
 }
 
+const detailInFlight = new Map<string, Promise<LiveJob | null>>();
+
+/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
 export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+  const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
+  let pending = detailInFlight.get(key);
+  if (!pending) {
+    pending = loadLiveJobById(jobId, isPro).finally(() => { detailInFlight.delete(key); });
+    detailInFlight.set(key, pending);
+  }
+  const job = await pending;
+  return job ? { ...job } : job;
+}
+
+async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
   if (!jobId || !jobId.trim()) return null;
@@ -1077,8 +1203,8 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
                 location: stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
-                date: formatDate(job.posted_at || job.first_seen_at || job.created_at),
-                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalary(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
+                date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
+                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
                 salary_display: job.salary_display || null,
                 salary_original: job.salary_original || null,
                 category: stripHtmlAndExecutableMarkup(job.category || "engineering"),
@@ -1091,12 +1217,14 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
                 remoteScope: job.remote_scope || undefined,
                 remoteEligibility: job.remote_eligibility || undefined,
                 country: job.country || job.country_code || "",
-                type: job.job_type === "internship" ? "Internship" : "Full-time",
+                type: wireJobType(job.job_type),
                 directSource: Boolean(job.verified ?? true),
                 applyUrl: isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || ""),
+                applyDestination: classifyApplyDestination(isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || "")),
                 description: stripHtmlAndExecutableMarkup(job.description || ""),
                 skills: job.skills || [],
                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
+                firstSeenAt: job.first_seen_at ?? null,
                 isExpired: isInactive,
                 status: isInactive ? "expired" : (job.status || "active"),
                 // Same employer logo / domain resolution as the Pro listing (search route): job logo, then companies.*.
@@ -1205,20 +1333,22 @@ export async function getLiveJobById(jobId: string, isPro: boolean = false): Pro
         title: row.title || "Untitled Position",
         company: "Verified Employer",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at || row.created_at),
         salary: "",
         category: row.category || "engineering",
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
         country: row.country_code || row.country || "",
-        type: row.job_type === "internship" ? "Internship" : "Full-time",
+        type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         postedAt: row.posted_at || row.created_at,
+        firstSeenAt: row.first_seen_at ?? null,
         isExpired: expired,
         status: expired ? "expired" : (row.status || "active"),
         proUnlockError,
@@ -1292,19 +1422,21 @@ async function loadAllActiveJobs(): Promise<LiveJob[]> {
         title: row.title || "Untitled Position",
         company: "Verified Employer",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at || row.created_at),
         salary: "",
         category: row.category || "engineering",
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
         country: row.country_code || row.country || "",
-        type: row.job_type === "internship" ? "Internship" : "Full-time",
+        type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         postedAt: row.posted_at || row.created_at,
+        firstSeenAt: row.first_seen_at ?? null,
       }));
 
       cachedAllActiveJobs = mapped;
@@ -1382,6 +1514,8 @@ export async function getTopRankedJobsForCandidate(
         remote_scope: job.remoteScope || (job.remote ? "worldwide" : undefined),
         category: job.category,
         skills: job.skills,
+        evidencedSkills: job.evidencedSkills,
+        lean: job.lean,
         salary_text: job.salary,
         description: job.description,
       });

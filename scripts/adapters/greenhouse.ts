@@ -1,4 +1,4 @@
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -13,6 +13,7 @@ import {
   normalizeDate,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 
 export interface GreenhousePayInputRange {
@@ -38,18 +39,26 @@ export interface GreenhouseJob {
 
 export interface GreenhouseResponse {
   jobs?: GreenhouseJob[];
+  meta?: { total?: number };
 }
 
 export class GreenhouseAdapter implements SourceAdapter {
   readonly type = 'greenhouse';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true`;
     const data = await politeFetchJson<GreenhouseResponse>(url);
 
     if (!data || !Array.isArray(data.jobs)) {
       return [];
+    }
+
+    // Row 78: the boards API returns the whole board in one response with meta.total. Report it only when
+    // it is a positive integer. A missing/zero/odd total reports nothing, so the run stays "incomplete".
+    const total = data.meta?.total;
+    if (ctx && typeof total === 'number' && Number.isInteger(total) && total > 0) {
+      ctx.report = { pages: [{ index: 0, status: 'ok', httpStatus: null, jobsReturned: data.jobs.length }], reportedTotal: total };
     }
 
     const companyName = source.name.replace(/\s*\(Greenhouse\)$/i, '').trim();
@@ -70,6 +79,7 @@ export class GreenhouseAdapter implements SourceAdapter {
         let salaryMax: number | null = null;
         let currency: string | undefined = undefined;
         let salaryPeriod: 'yearly' | 'monthly' | 'hourly' | undefined = undefined;
+        let salaryPeriodStated = false;
 
         const validRange = Array.isArray(j.pay_input_ranges)
           ? j.pay_input_ranges.find(
@@ -107,14 +117,15 @@ export class GreenhouseAdapter implements SourceAdapter {
           // Infer only when currency is USD and text explicitly says hour.
           // Otherwise leave period unset (undefined).
           const context = `${validRange.title || ''} ${validRange.blurb || ''}`;
-          if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context)) {
+          if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context) && plausibleHourlyUsd(salaryMin, salaryMax)) {
             salaryPeriod = 'hourly';
+            salaryPeriodStated = true; // the pay range's own title/blurb says hour: source salary text
           } else {
             salaryPeriod = undefined;
           }
 
           if (salaryMin != null || salaryMax != null) {
-            salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
           }
         }
 
@@ -127,6 +138,7 @@ export class GreenhouseAdapter implements SourceAdapter {
             salaryMax = fallback.salary_max;
             currency = fallback.currency;
             salaryPeriod = fallback.salary_period;
+            salaryPeriodStated = fallback.salary_period_stated;
           }
         }
 
@@ -158,6 +170,7 @@ export class GreenhouseAdapter implements SourceAdapter {
           salary_max: salaryMax,
           currency: (salaryMin != null || salaryMax != null) ? currency : undefined,
           salary_period: (salaryMin != null || salaryMax != null) ? salaryPeriod : undefined,
+          salary_period_stated: (salaryMin != null || salaryMax != null) && salaryPeriodStated,
           category,
           posted_at: postedAt,
           discovered_at: nowIso,
@@ -168,4 +181,10 @@ export class GreenhouseAdapter implements SourceAdapter {
         };
       });
   }
+}
+
+// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
+function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
+  const v = [min, max].filter((n): n is number => typeof n === 'number');
+  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
 }

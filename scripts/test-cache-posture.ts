@@ -160,6 +160,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/admin/users/detail/route.ts": {
+    filePath: "src/app/api/admin/users/detail/route.ts",
+    authRequirement: "Admin Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
   "src/app/api/admin/users/block/route.ts": {
     filePath: "src/app/api/admin/users/block/route.ts",
     authRequirement: "Admin Auth (Bearer)",
@@ -209,6 +218,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/billing/razorpay/receipt/route.ts": {
+    filePath: "src/app/api/billing/razorpay/receipt/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
   "src/app/api/billing/razorpay/subscription/route.ts": {
     filePath: "src/app/api/billing/razorpay/subscription/route.ts",
     authRequirement: "User Auth (Bearer)",
@@ -256,6 +274,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     hasCacheControl: true,
     directiveProvidesNoStore: true,
     expectedHeaderSnippet: "no-store, no-cache, must-revalidate",
+    needsRemediation: false,
+  },
+  "src/app/api/jobs/capabilities/route.ts": {
+    filePath: "src/app/api/jobs/capabilities/route.ts",
+    authRequirement: "Public (booleans only)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "no-store",
     needsRemediation: false,
   },
   "src/app/api/jobs/pro/route.ts": {
@@ -366,6 +393,13 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippets: ["public, s-maxage=60, stale-while-revalidate=300", '"no-store"'],
     needsRemediation: false,
   },
+  "src/app/api/events/route.ts": {
+    filePath: "src/app/api/events/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "intentionally uncached",
+    hasCacheControl: false,
+    needsRemediation: false,
+  },
   "src/app/api/track/route.ts": {
     filePath: "src/app/api/track/route.ts",
     authRequirement: "Public / Optional Bearer",
@@ -397,6 +431,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     hasCacheControl: false,
     directiveProvidesNoStore: false,
     needsRemediation: true,
+  },
+  "netlify/functions/billing-razorpay-receipt.ts": {
+    filePath: "netlify/functions/billing-razorpay-receipt.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
   },
   "netlify/functions/billing-razorpay-subscription.ts": {
     filePath: "netlify/functions/billing-razorpay-subscription.ts",
@@ -649,8 +692,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 52 total files (49 endpoints + 3 helpers)", entries.length === 52 && routableEndpoints.length === 49);
-check("catalog records exact header presence counts (17 with Cache-Control, 32 none set)", sendingCacheControl.length === 17 && sendingNoneSet.length === 32);
+check("catalog contains 57 total files (54 endpoints + 3 helpers)", entries.length === 57 && routableEndpoints.length === 54);
+check("catalog records exact header presence counts (21 with Cache-Control, 33 none set)", sendingCacheControl.length === 21 && sendingNoneSet.length === 33);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)

@@ -1,10 +1,21 @@
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
+import { wireJobType } from "@/lib/jobs/formatJobType";
+import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { leanProListFields } from "@/lib/jobs/leanList";
+import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import { scoreInputRevision } from "@/lib/matcher/scoring";
+import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
+import { getRedis } from "@/lib/cache/redis";
+import {
+  buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
+  CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
+} from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -18,12 +29,16 @@ import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUS
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+/** Row 73 ranked-list TTL; matches the existing 5-minute in-process pool cache in jobs/service.ts. */
+const RANKED_LIST_TTL_SECONDS = 300;
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -33,33 +48,16 @@ function sanitizeSearchQuery(input: string): string {
     .trim();
 }
 
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
-
 /**
  * GET /api/jobs/recommended
  *
  * Personalized Recommended Jobs endpoint using onboarding answers, plus the parsed onboarding
  * resume / LinkedIn PDF (soft boost, Step 2 flag on) when the user has one.
  * Enforces server-level Pro gating:
- * - Free users see the recommended list in the same masked listing format
- *   (company "Verified Employer", no salary, applyUrl "", description "", skills []).
+ * - Free users see the recommended list in the masked listing format with salary shown
+ *   (owner, 24 Nov): company "Verified Employer", applyUrl "", description "", skills [].
  * - Pro users receive full unmasked job details.
- * - Detail, company, salary, and apply stay Pro only.
+ * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
 export async function GET(req: Request) {
@@ -132,6 +130,8 @@ export async function GET(req: Request) {
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
+    let isSignedIn = false;
+    let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
 
@@ -141,6 +141,8 @@ export async function GET(req: Request) {
       try {
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
         if (user) {
+          isSignedIn = true;
+          signedInUserId = user.id;
           const entitlement = await getServerEntitlement(user.id);
           isPro = Boolean(entitlement.isPro);
           displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv);
@@ -172,6 +174,10 @@ export async function GET(req: Request) {
           if (isOnboardingStep2EnabledServer(cfEnv)) {
             dbAnswers.resumeProfile = await loadResumeProfileForRanking(supabaseAdmin, user.id);
           }
+          // Preferred skills: ranking only. ONE read per request (the display answers above), reused for ordering so a
+          // transient second-read failure cannot split rank from display. Free: skills are a paid scoring input, so
+          // no boost (and nothing derived from hidden skills reorders the feed).
+          dbAnswers.preferredSkills = isPro ? (displayAnswers?.preferredSkills ?? []) : [];
         }
       } catch (authErr) {
         log.warn("Auth check failed in /api/jobs/recommended", { error: authErr });
@@ -204,6 +210,7 @@ export async function GET(req: Request) {
       country: queryCountry || dbAnswers.country || null,
       countryCode: queryCountryCode || dbAnswers.countryCode || null,
       resumeProfile: dbAnswers.resumeProfile ?? null,
+      preferredSkills: dbAnswers.preferredSkills ?? [],
     };
 
     const isPersonalized = hasOnboardingAnswers(answers);
@@ -230,13 +237,39 @@ export async function GET(req: Request) {
     const hasResume = hasResumeSignals(answers.resumeProfile);
     const selectCols = hasServiceKey
       ? "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code" +
-        (hasResume ? ", description, skills" : "") // resume matching reads them
+        (hasResume ? ", description, skills" : isPro && (answers.preferredSkills?.length ?? 0) > 0 ? ", skills" : "") // resume matching (and Pro preferred skills) read them
       : "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code";
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
-    let query = supabaseAdmin
-      .from(targetTable)
+    // Excluded skills: decided in the database (RPC) before paging. Needs the service key, the applied RPC and the
+    // owner readiness flag; otherwise fail rather than silently broaden a personalized feed.
+    const excludedParse = parseExcludedSkillParams(searchParams);
+    if (!excludedParse.ok) {
+      return respond({ error: "Invalid excluded skills", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const excludedSkillKeys = excludedParse.keys;
+    if (excludedSkillKeys.length && (!hasServiceKey || !excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)))) {
+      return respond({ error: "Skill preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+    }
+    // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
+    // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
+    const feedConstraints = feedConstraintsFromParams(searchParams);
+    if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
+      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+    }
+    // Required years: needs the jobs min/max_experience_years columns (not on jobs_public): fail rather than broaden.
+    const requiredYears = requiredYearsFromParams(searchParams);
+    if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
+      return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+    }
+
+    // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
+    // copies, which only change the saved-country superset (step 3) and the relevance pre-filter (step 14).
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers) => {
+    let query = (excludedSkillKeys.length
+      ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
+      : supabaseAdmin.from(targetTable))
       .select(selectCols).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
@@ -300,7 +333,7 @@ export async function GET(req: Request) {
       // (those countries + remote/worldwide roles). isJobEligible in ranking then drops remote roles
       // restricted to other countries, so restricted jobs are never widened in.
       const savedCodes = normalizeEligibleCountries(
-        [...(answers.locations || []), answers.country || "", answers.countryCode || ""].filter(Boolean)
+        [...(tierAnswers.locations || []), tierAnswers.country || "", tierAnswers.countryCode || ""].filter(Boolean)
       ).codes;
       const countryClauses = savedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean);
       if (countryClauses.length > 0) {
@@ -366,12 +399,9 @@ export async function GET(req: Request) {
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
 
     // 9b. Saved feed constraints (Preferences sheet), AND-ed with everything else, before the pool range.
-    // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
-    const feedConstraints = feedConstraintsFromParams(searchParams);
-    if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
-      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
-    }
+    // Availability was checked above, before the query was built.
     query = applyFeedConstraints(query, feedConstraints);
+    query = applyRequiredYears(query, requiredYears);
 
     // 10. Company hard filter (server-side, jobs table only)
     if (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
@@ -424,10 +454,19 @@ export async function GET(req: Request) {
     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
-    const relevancePrefilter = buildRelevancePrefilter(answers);
+    const relevancePrefilter = buildRelevancePrefilter(tierAnswers);
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter.orClause);
     }
+
+    // Use a fixed candidate set per request (fixed pool size, not growing with page)
+    // with deterministic tie-breaks (score desc, posted_at desc, id).
+    // Bounded candidate pool ensures zero duplicates and zero skips between adjacent pages.
+    return query
+      .order("posted_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false })
+      .range(0, RECOMMENDED_POOL_SIZE - 1);
+    };
 
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
@@ -435,16 +474,48 @@ export async function GET(req: Request) {
     let paginatedJobs: any[] = [];
     let totalCount = 0;
 
-    // Use a fixed candidate set per request (fixed pool size, not growing with page)
-    // with deterministic tie-breaks (score desc, posted_at desc, id).
-    // Bounded candidate pool ensures zero duplicates and zero skips between adjacent pages.
-    query = query
-      .order("posted_at", { ascending: false, nullsFirst: false })
-      .order("id", { ascending: false })
-      .range(0, RECOMMENDED_POOL_SIZE - 1);
+    // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
+    // a signed-in user and RANKING_POOL_VERSION (absent by default = no cache). Bypassed with tier continuation on:
+    // the #978 value carries no tier provenance. Without Upstash credentials getRedis() is the no-op adapter.
+    let cacheKeyInput: RankedListKeyInput | null = null;
+    let cachedIds: string[] | null = null;
+    const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
+    if (getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
+      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true") {
+      const filters: Record<string, string | string[]> = {};
+      for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
+        if (k === "page" || k === "pageSize") continue;
+        const all = searchParams.getAll(k);
+        filters[k] = all.length > 1 ? all : all[0];
+      }
+      try {
+        cacheKeyInput = {
+          userId: signedInUserId, profileVersion: fnv1aHex(JSON.stringify(answers)), filters, poolVersion: rankingPoolVersion,
+          scoreRevision: `${MATCH_SCORE_VERSION}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
+        };
+        const decoded = decodeRankedListValue(await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }).get(buildRankedListKey(cacheKeyInput)));
+        if (decoded.state === "present" && valueMatchesKey(cacheKeyInput, decoded.value!).state === "present"
+          && entryFreshness({ computedAt: decoded.value!.scoredAt, ttlSeconds: decoded.value!.ttlSeconds }, new Date().toISOString()).state === "present") {
+          cachedIds = decoded.value!.jobIds;
+        }
+      } catch (cacheErr: any) {
+        // An unusable key part (e.g. a pool version with ':') means no cache for this request, never an error.
+        log.warn("Ranked-list cache skipped", { error: cacheErr?.message || cacheErr });
+        cacheKeyInput = null;
+      }
+    }
+    // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
+    const fetchCachedPage = async (ids: string[]) => {
+      if (ids.length === 0) return { data: [] as any[], error: null };
+      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      if (hasServiceKey) q = q.eq("is_active", true);
+      const { data, error: pageError } = await q.in("id", ids);
+      const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
+      return { data: ids.filter((id) => byId.has(id)).map((id) => byId.get(id)), error: pageError };
+    };
 
     timing.begin("db");
-    const { data: rawJobs, error } = await query;
+    const { data: rawJobs, error } = cachedIds ? await fetchCachedPage(cachedIds.slice(from, to + 1)) : await buildPoolQuery(answers);
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {
@@ -458,20 +529,93 @@ export async function GET(req: Request) {
     timing.begin("scoring");
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
-    const candidateJobs = rawJobs || [];
-    const rankedJobs = isPersonalized || hasResume
-      ? rankJobsByRecommendation(candidateJobs, answers, scoredAt)
-      : rankJobsByRecommendation(candidateJobs, null, scoredAt);
+    const rankPool = (candidateJobs: any[], tierAnswers: OnboardingAnswers) => {
+      const rankedJobs = isPersonalized || hasResume
+        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt)
+        : rankJobsByRecommendation(candidateJobs, null, scoredAt);
 
-    // Drop rows with matchScore <= 0 (ineligible under saved preferences or not relevant to the user's role).
-    // A saved "remote" preference is additive and is handled in ranking.
-    const qualifyingJobs = isPersonalized
-      ? rankedJobs.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
-      : rankedJobs;
+      // Drop rows with matchScore <= 0 (ineligible under saved preferences or not relevant to the user's role).
+      // A saved "remote" preference is additive and is handled in ranking. A fully relaxed tier can be left with
+      // no answers; ranking then returns its unscored latest-jobs fallback, which this filter must not empty.
+      // For the strict pool hasOnboardingAnswers(answers) === isPersonalized, so this is unchanged there.
+      const qualifyingJobs = isPersonalized && hasOnboardingAnswers(tierAnswers)
+        ? rankedJobs.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
+        : rankedJobs;
 
-    const cappedJobs = capJobsPerCompany(qualifyingJobs, 3, 30);
-    totalCount = cappedJobs.length; // Honestly reports the bounded pool total after exclusions
-    paginatedJobs = cappedJobs.slice(from, to + 1);
+      return capJobsPerCompany(qualifyingJobs, 3, 30);
+    };
+    let cappedJobs = cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
+
+    // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
+    // requirements pass unchanged). Default off. Widened tiers rank with relaxed inputs; displayed scores below
+    // still use the user's real answers, so a job's score never depends on the tier it came from.
+    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true") {
+      const relax: Record<Relaxation, (a: OnboardingAnswers) => OnboardingAnswers> = {
+        geography: (a) => ({ ...a, locations: [], country: null, countryCode: null }),
+        occupation: (a) => ({
+          ...a, roles: [], categories: [],
+          resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
+        }),
+      };
+      const personal = isPersonalized || hasResume;
+      // Explicit filter-bar geography stays hard: only saved country preferences widen.
+      const geographyWidens = personal && !countryCodeParam && !locationParam && !remoteOnly
+        && ((answers.locations?.length ?? 0) > 0 || Boolean(answers.country) || Boolean(answers.countryCode));
+      const declaredOrder: Relaxation[] = [];
+      if (geographyWidens) declaredOrder.push("geography");
+      if (personal && buildRelevancePrefilter(answers)) declaredOrder.push("occupation");
+
+      const tierAnswers = [answers];
+      declaredOrder.forEach((r, i) => tierAnswers.push(relax[r](tierAnswers[i])));
+      const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
+      const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
+      let widenedOk = true;
+      for (let t = 1; t < tierAnswers.length && widenedOk; t++) {
+        const { data: tierRows, error: tierError } = await buildPoolQuery(tierAnswers[t]);
+        if (tierError) {
+          // A failed widening never takes the strict feed down: serve the strict list.
+          log.warn("Tier continuation query failed; serving the strict pool", { tier: t, error: tierError.message || tierError });
+          widenedOk = false;
+          break;
+        }
+        const ranked = rankPool(tierRows || [], tierAnswers[t]);
+        ranked.forEach((j: any) => { if (!rowsById.has(j.id)) rowsById.set(j.id, j); });
+        pools.push({ tier: t, freshness: "fresh" as const, jobs: ranked.map((j: any) => ({ canonicalJobId: j.id })) });
+      }
+      const usedPools = widenedOk ? pools : pools.slice(0, 1);
+      const usedOrder = widenedOk ? declaredOrder : [];
+      const continued = continueAcrossTiers({
+        plan: { declaredOrder: usedOrder, tiers: [{ tier: 0, relaxes: null }, ...usedOrder.map((r, i) => ({ tier: i + 1, relaxes: r }))] },
+        pools: usedPools,
+        cursor: null,
+        pageSize: Math.max(1, usedPools.reduce((n, p) => n + p.jobs.length, 0)),
+        shownIds: [],
+      });
+      if (continued.state === "rejected") {
+        log.error("Tier continuation plan rejected; serving the strict pool", { reason: continued.reason });
+      } else {
+        cappedJobs = continued.jobs.map((j) => rowsById.get(j.canonicalJobId));
+        tierProvenance = new Map(continued.jobs.map((j) => [j.canonicalJobId, { tier: j.tier, relaxations: j.relaxations }]));
+      }
+      if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
+    }
+    totalCount = cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
+    paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+
+    // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
+    if (cacheKeyInput && !cachedIds) {
+      try {
+        const value = encodeRankedListValue({
+          contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,
+          revisions: { profileVersion: cacheKeyInput.profileVersion, filterSignature: filterSignature(cacheKeyInput.filters), poolVersion: cacheKeyInput.poolVersion, scoreRevision: cacheKeyInput.scoreRevision, salaryAudience: cacheKeyInput.salaryAudience },
+        });
+        await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) })
+          .set(buildRankedListKey(cacheKeyInput), value, { exSeconds: RANKED_LIST_TTL_SECONDS });
+      } catch (cacheErr: any) {
+        log.warn("Ranked-list cache write skipped", { error: cacheErr?.message || cacheErr });
+      }
+    }
 
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
     if (isPro && hasServiceKey && paginatedJobs.length > 0) {
@@ -519,7 +663,7 @@ export async function GET(req: Request) {
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     const formattedJobs = paginatedJobs.map((row: any) => {
-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
@@ -530,7 +674,7 @@ export async function GET(req: Request) {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
+          date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
           salary: displaySalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -539,18 +683,26 @@ export async function GET(req: Request) {
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
           country: row.country_code || row.country || "",
-          type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
+          type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
           applyUrl: row.apply_url || "",
-          description: row.description || "",
-          skills: row.skills || [],
+          applyDestination: classifyApplyDestination(row.apply_url || ""),
+          // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).
+          role_category: row.role_category || detectRoleCategory(row.title || "Untitled Position", row.category || "engineering", row.skills),
+          top_keywords: Array.isArray(row.top_keywords) && row.top_keywords.length > 0
+            ? row.top_keywords.slice(0, 8)
+            : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
+          // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
+          ...leanProListFields(row),
           postedAt: row.posted_at || row.created_at,
+          firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
           matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
+          ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         };
       }
 
@@ -561,25 +713,30 @@ export async function GET(req: Request) {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
-        salary: "",
-        salary_display: null,
-        salary_original: null,
+        date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+        salary: isSignedIn ? (displaySalary || "") : "",
+        salary_display: isSignedIn ? displaySalary : null,
+        salary_original: isSignedIn ? originalSalary : null,
         category: row.category || "engineering",
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
         country: row.country_code || row.country || "",
-        type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
+        type: wireJobType(row.job_type),
         directSource: Boolean(row.verified ?? true),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         postedAt: row.posted_at || row.created_at,
+        firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
-        matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
+        // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
+        // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
+        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
+        ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       };
     });
 

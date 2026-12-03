@@ -101,6 +101,14 @@ def test_selected_greenhouse_jobs_fetch_detail_pay_transparency():
     assert job["salary_period"] is None
 
 
+def test_greenhouse_hourly_title_with_plausible_hourly_amount_stays_hourly():
+    salary = _greenhouse_salary({"pay_input_ranges": [{"min_cents": 4500, "max_cents": 6500, "currency_type": "usd", "title": "Hourly rate"}]})
+    assert (salary["salary_min"], salary["salary_max"]) == (45, 65)
+    assert salary["salary_period"] == "hourly"
+    assert salary["salary_period_stated"] is True
+    assert salary["salary_text"] == "$45 - $65 /hr"
+
+
 def test_greenhouse_canary_normalizes_recorded_payload_without_inference_or_truncation():
     payload = json.loads(FIXTURE.read_text(encoding="utf-8-sig"))
     requested: list[str] = []
@@ -128,8 +136,11 @@ def test_greenhouse_canary_normalizes_recorded_payload_without_inference_or_trun
     assert hourly["source_id"] == "greenhouse:stripe"
     assert (hourly["salary_min"], hourly["salary_max"]) == (160000, 210000)
     assert hourly["currency"] == "USD"
-    assert hourly["salary_period"] == "hourly"
-    assert hourly["salary_text"] == "$160,000 - $210,000 /hr"
+    # The pay range is titled "Hourly rate" but the amounts are yearly-sized (160k-210k): an hour word alone must not set
+    # hourly, so the period stays unknown and the text carries no period suffix (never "/hr", never a guessed "/yr").
+    assert hourly["salary_period"] is None
+    assert hourly["salary_period_stated"] is False
+    assert hourly["salary_text"] == "$160,000 - $210,000"
     assert hourly["posted_at"] == "2026-10-20T10:30:00+00:00"
     assert hourly["last_seen_at"] != hourly["posted_at"]
     assert len(hourly["description"]) > 4000

@@ -7,6 +7,7 @@
  * version + saved preferences); any snapshot change drops every entry together. No revision => never cached.
  */
 import { MATCH_SCORE_VERSION, fnv1aHex } from "./scoring";
+import { withFeedScore } from "@/lib/jobs/recommendations";
 
 const KEY = "cm_match_scores";
 const MAX_ENTRIES = 500;
@@ -79,13 +80,34 @@ export function recallMatchScore(snap: string | null, job: JobLike): number | nu
 
 /**
  * When a detail fetch shows a newer score-input revision than the feed row for the same job, the feed's score is
- * stale: replace that row with the fetched job and drop its score, so card, detail and insights all fall back to
- * the same computation from the same data. Returns the same array when nothing is stale.
+ * stale: replace that row with the fetched job. Keep a finite authoritative detail score when supplied;
+ * otherwise drop the old score so every surface falls back from the same data.
+ * Returns the same array when nothing is stale.
  */
 export function reconcileFeedWithDetail<T extends JobLike & { matchScore?: number | null }>(feed: T[], detail: T): T[] {
   const i = feed.findIndex((j) => j.id === detail.id);
   if (i < 0 || !detail.scoreRevision || feed[i].scoreRevision === detail.scoreRevision) return feed;
   const next = [...feed];
-  next[i] = { ...detail, matchScore: null };
+  next[i] = { ...detail, matchScore: typeof detail.matchScore === "number" && Number.isFinite(detail.matchScore) ? detail.matchScore : null };
   return next;
+}
+
+/**
+ * Detail job for the current entitlement. Paid-only score (owner, 24 Nov): Free, guest or downgraded sessions never get a
+ * stale Pro detail score, the feed score or a remembered score. Pro: feed score, else remembered score, else unchanged.
+ */
+export function detailJobForEntitlement<T extends { id: string; matchScore?: number | null; scoreRevision?: string | null }>(
+  selected: T | null,
+  feed: readonly { id: string; matchScore?: number | null; scoreRevision?: string | null }[],
+  isPro: boolean,
+  snap: string | null,
+  recall: (snap: string | null, job: T) => number | null = recallMatchScore as any,
+): T | null {
+  if (!selected) return null;
+  // Free/guest/downgraded: keep only the server's Free-tier number (revision ".f.", non-paid inputs); drop any Pro, feed-remembered or unversioned score.
+  if (!isPro) return selected.matchScore == null || (typeof selected.scoreRevision === "string" && selected.scoreRevision.includes(".f.")) ? selected : { ...selected, matchScore: null };
+  const job = withFeedScore(selected, feed);
+  if (typeof job.matchScore === "number") return job;
+  const remembered = recall(snap, job);
+  return remembered === null ? job : { ...job, matchScore: remembered };
 }

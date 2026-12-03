@@ -1,0 +1,553 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "alert-routing-dry-run-v1",
+  "clock": "2026-11-30T12:00:00Z",
+  "versions": {
+    "routing": "alert-routing-dry-run-v1",
+    "policy": "alert-routing-policy-v1",
+    "state": "alert-routing-state-v1",
+    "source_health": "alert-routing-source-health-v1",
+    "simulation": "ingest-rollout-simulation-v1"
+  },
+  "previous_state": "missing_treated_as_all_new",
+  "wave_id": "rdw-001-cae3443d01",
+  "rollout_fingerprint": "48ea3ff24fcc7bc4d881948af6f199baaafb4a8a3fd0cac58cade955ae8f6192",
+  "records": [
+    {
+      "fingerprint": "336f69be6809fa008360cd670e07e29a8e15f8a0d48b759714a5f17e89e21196",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "coverage_gap_country",
+      "input_severity": "info",
+      "severity": "digest",
+      "escalated": false,
+      "target_label": "weekly_report",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": null,
+      "board_key": null,
+      "shard_id": null,
+      "provider": null,
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-ffdaf0c1813c",
+          "kind": "coverage_gap_country",
+          "severity": "info",
+          "reason": "no arrivals for expected country GB",
+          "source_identity": null,
+          "evidence_hash": null,
+          "event_evidence_hash": null,
+          "value": "GB",
+          "threshold": null,
+          "would_notify": {
+            "target_type": "weekly_report"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    },
+    {
+      "fingerprint": "3844198281a658b37fcf9899a07e7a3e09b811bc4fbf2ae8e017bfaa37690b5f",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "coverage_gap_occupation",
+      "input_severity": "info",
+      "severity": "digest",
+      "escalated": false,
+      "target_label": "weekly_report",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": null,
+      "board_key": null,
+      "shard_id": null,
+      "provider": null,
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-8a53d4cf225b",
+          "kind": "coverage_gap_occupation",
+          "severity": "info",
+          "reason": "no arrivals for expected occupation data",
+          "source_identity": null,
+          "evidence_hash": null,
+          "event_evidence_hash": null,
+          "value": "data",
+          "threshold": null,
+          "would_notify": {
+            "target_type": "weekly_report"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    },
+    {
+      "fingerprint": "5dc57aaa672f43d6f00ac2da39cc6f2635718337d3128797eef6c86b6304530d",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "coverage_gap_occupation",
+      "input_severity": "info",
+      "severity": "digest",
+      "escalated": false,
+      "target_label": "weekly_report",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": null,
+      "board_key": null,
+      "shard_id": null,
+      "provider": null,
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-508dc573ee30",
+          "kind": "coverage_gap_occupation",
+          "severity": "info",
+          "reason": "no arrivals for expected occupation design",
+          "source_identity": null,
+          "evidence_hash": null,
+          "event_evidence_hash": null,
+          "value": "design",
+          "threshold": null,
+          "would_notify": {
+            "target_type": "weekly_report"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    },
+    {
+      "fingerprint": "baea9f0ce48cf0b684e315c4ecd409af2ac509d44342e2e66ff1bea85428f556",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "coverage_gap_country",
+      "input_severity": "info",
+      "severity": "digest",
+      "escalated": false,
+      "target_label": "weekly_report",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": null,
+      "board_key": null,
+      "shard_id": null,
+      "provider": null,
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-0cd49efaabee",
+          "kind": "coverage_gap_country",
+          "severity": "info",
+          "reason": "no arrivals for expected country DE",
+          "source_identity": null,
+          "evidence_hash": null,
+          "event_evidence_hash": null,
+          "value": "DE",
+          "threshold": null,
+          "would_notify": {
+            "target_type": "weekly_report"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    },
+    {
+      "fingerprint": "d5900d5fa382e9ee37e2e841a5a4dcea47a7930792a126d2bd2ac9731d4d515a",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "incomplete_board",
+      "input_severity": "warning",
+      "severity": "ticket",
+      "escalated": false,
+      "target_label": "ops_channel",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": {
+        "board_key": "ashby:societedemo",
+        "provider": "ashby",
+        "token": "societedemo",
+        "shard_id": "ashby-001-0c6be205bb",
+        "source_row": 5
+      },
+      "board_key": "ashby:societedemo",
+      "shard_id": "ashby-001-0c6be205bb",
+      "provider": "ashby",
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-85a6e866f8d2",
+          "kind": "incomplete_board",
+          "severity": "warning",
+          "reason": "partial_board",
+          "source_identity": {
+            "board_key": "ashby:societedemo",
+            "provider": "ashby",
+            "token": "societedemo",
+            "shard_id": "ashby-001-0c6be205bb",
+            "source_row": 5
+          },
+          "evidence_hash": "b152f75cdea99861baccbd9c868e3ca7bd5c11daac493d5ae248db1d60397b1d",
+          "event_evidence_hash": "31a69e99f3355197d9c04442baf9f1d9c0a73aa50bcc04b8d21c128f913aab3f",
+          "value": null,
+          "threshold": null,
+          "would_notify": {
+            "target_type": "ops_channel"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    },
+    {
+      "fingerprint": "e70ccc0a63bc157ae6d1f053d4e9fe4e8b92b19f4479a246ab3b67be429094ef",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "coverage_gap_country",
+      "input_severity": "info",
+      "severity": "digest",
+      "escalated": false,
+      "target_label": "weekly_report",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": null,
+      "board_key": null,
+      "shard_id": null,
+      "provider": null,
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-4d2fa9af51a1",
+          "kind": "coverage_gap_country",
+          "severity": "info",
+          "reason": "no arrivals for expected country US",
+          "source_identity": null,
+          "evidence_hash": null,
+          "event_evidence_hash": null,
+          "value": "US",
+          "threshold": null,
+          "would_notify": {
+            "target_type": "weekly_report"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    },
+    {
+      "fingerprint": "feba864b2533661d1efe18dc999669c9188d9f49fe7b9d164041fbf612a55324",
+      "class": "new",
+      "reason": "no_open_alert_with_this_fingerprint",
+      "kind": "duplicate_repost_rate",
+      "input_severity": "warning",
+      "severity": "ticket",
+      "escalated": false,
+      "target_label": "ops_channel",
+      "wave_id": "rdw-001-cae3443d01",
+      "source_identity": {
+        "board_key": "greenhouse:acmerobotics",
+        "provider": "greenhouse",
+        "token": "acmerobotics",
+        "shard_id": "greenhouse-001-b5818514ef",
+        "source_row": 2
+      },
+      "board_key": "greenhouse:acmerobotics",
+      "shard_id": "greenhouse-001-b5818514ef",
+      "provider": "greenhouse",
+      "first_seen": "2026-11-30T12:00:00Z",
+      "last_seen": "2026-11-30T12:00:00Z",
+      "evidence": [
+        {
+          "alert_id": "ra-0b0a9e4ae3a9",
+          "kind": "duplicate_repost_rate",
+          "severity": "warning",
+          "reason": "duplicate_repost_rate 0.3571 > 0.3",
+          "source_identity": {
+            "board_key": "greenhouse:acmerobotics",
+            "provider": "greenhouse",
+            "token": "acmerobotics",
+            "shard_id": "greenhouse-001-b5818514ef",
+            "source_row": 2
+          },
+          "evidence_hash": "9add78200b20868382e739d51fcad09725814bf0d390b189c484377c5fcba180",
+          "event_evidence_hash": "2a9a312e601ee7481309e94324789b3bbd81237b71c9ac0b30b9fb266740ab22",
+          "value": 0.3571,
+          "threshold": 0.3,
+          "would_notify": {
+            "target_type": "ops_channel"
+          },
+          "sent": false
+        }
+      ],
+      "cleanup_action": null
+    }
+  ],
+  "groups": [
+    {
+      "group_id": "ag-33a7ca38ef34",
+      "by": [
+        "wave_id",
+        "shard_id",
+        "kind"
+      ],
+      "key": [
+        "rdw-001-cae3443d01",
+        "ashby-001-0c6be205bb",
+        "incomplete_board"
+      ],
+      "class": "new",
+      "fingerprints": [
+        "d5900d5fa382e9ee37e2e841a5a4dcea47a7930792a126d2bd2ac9731d4d515a"
+      ],
+      "members": [
+        {
+          "fingerprint": "d5900d5fa382e9ee37e2e841a5a4dcea47a7930792a126d2bd2ac9731d4d515a",
+          "board_key": "ashby:societedemo",
+          "kind": "incomplete_board",
+          "evidence": [
+            {
+              "alert_id": "ra-85a6e866f8d2",
+              "kind": "incomplete_board",
+              "severity": "warning",
+              "reason": "partial_board",
+              "source_identity": {
+                "board_key": "ashby:societedemo",
+                "provider": "ashby",
+                "token": "societedemo",
+                "shard_id": "ashby-001-0c6be205bb",
+                "source_row": 5
+              },
+              "evidence_hash": "b152f75cdea99861baccbd9c868e3ca7bd5c11daac493d5ae248db1d60397b1d",
+              "event_evidence_hash": "31a69e99f3355197d9c04442baf9f1d9c0a73aa50bcc04b8d21c128f913aab3f",
+              "value": null,
+              "threshold": null,
+              "would_notify": {
+                "target_type": "ops_channel"
+              },
+              "sent": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "ag-0dd96e61c6ff",
+      "by": [
+        "wave_id",
+        "shard_id",
+        "kind"
+      ],
+      "key": [
+        "rdw-001-cae3443d01",
+        "greenhouse-001-b5818514ef",
+        "duplicate_repost_rate"
+      ],
+      "class": "new",
+      "fingerprints": [
+        "feba864b2533661d1efe18dc999669c9188d9f49fe7b9d164041fbf612a55324"
+      ],
+      "members": [
+        {
+          "fingerprint": "feba864b2533661d1efe18dc999669c9188d9f49fe7b9d164041fbf612a55324",
+          "board_key": "greenhouse:acmerobotics",
+          "kind": "duplicate_repost_rate",
+          "evidence": [
+            {
+              "alert_id": "ra-0b0a9e4ae3a9",
+              "kind": "duplicate_repost_rate",
+              "severity": "warning",
+              "reason": "duplicate_repost_rate 0.3571 > 0.3",
+              "source_identity": {
+                "board_key": "greenhouse:acmerobotics",
+                "provider": "greenhouse",
+                "token": "acmerobotics",
+                "shard_id": "greenhouse-001-b5818514ef",
+                "source_row": 2
+              },
+              "evidence_hash": "9add78200b20868382e739d51fcad09725814bf0d390b189c484377c5fcba180",
+              "event_evidence_hash": "2a9a312e601ee7481309e94324789b3bbd81237b71c9ac0b30b9fb266740ab22",
+              "value": 0.3571,
+              "threshold": 0.3,
+              "would_notify": {
+                "target_type": "ops_channel"
+              },
+              "sent": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "ag-8274c552f848",
+      "by": [
+        "wave_id",
+        "shard_id",
+        "kind"
+      ],
+      "key": [
+        "rdw-001-cae3443d01",
+        "None",
+        "coverage_gap_country"
+      ],
+      "class": "new",
+      "fingerprints": [
+        "336f69be6809fa008360cd670e07e29a8e15f8a0d48b759714a5f17e89e21196",
+        "baea9f0ce48cf0b684e315c4ecd409af2ac509d44342e2e66ff1bea85428f556",
+        "e70ccc0a63bc157ae6d1f053d4e9fe4e8b92b19f4479a246ab3b67be429094ef"
+      ],
+      "members": [
+        {
+          "fingerprint": "336f69be6809fa008360cd670e07e29a8e15f8a0d48b759714a5f17e89e21196",
+          "board_key": null,
+          "kind": "coverage_gap_country",
+          "evidence": [
+            {
+              "alert_id": "ra-ffdaf0c1813c",
+              "kind": "coverage_gap_country",
+              "severity": "info",
+              "reason": "no arrivals for expected country GB",
+              "source_identity": null,
+              "evidence_hash": null,
+              "event_evidence_hash": null,
+              "value": "GB",
+              "threshold": null,
+              "would_notify": {
+                "target_type": "weekly_report"
+              },
+              "sent": false
+            }
+          ]
+        },
+        {
+          "fingerprint": "baea9f0ce48cf0b684e315c4ecd409af2ac509d44342e2e66ff1bea85428f556",
+          "board_key": null,
+          "kind": "coverage_gap_country",
+          "evidence": [
+            {
+              "alert_id": "ra-0cd49efaabee",
+              "kind": "coverage_gap_country",
+              "severity": "info",
+              "reason": "no arrivals for expected country DE",
+              "source_identity": null,
+              "evidence_hash": null,
+              "event_evidence_hash": null,
+              "value": "DE",
+              "threshold": null,
+              "would_notify": {
+                "target_type": "weekly_report"
+              },
+              "sent": false
+            }
+          ]
+        },
+        {
+          "fingerprint": "e70ccc0a63bc157ae6d1f053d4e9fe4e8b92b19f4479a246ab3b67be429094ef",
+          "board_key": null,
+          "kind": "coverage_gap_country",
+          "evidence": [
+            {
+              "alert_id": "ra-4d2fa9af51a1",
+              "kind": "coverage_gap_country",
+              "severity": "info",
+              "reason": "no arrivals for expected country US",
+              "source_identity": null,
+              "evidence_hash": null,
+              "event_evidence_hash": null,
+              "value": "US",
+              "threshold": null,
+              "would_notify": {
+                "target_type": "weekly_report"
+              },
+              "sent": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "group_id": "ag-69f1da914d0a",
+      "by": [
+        "wave_id",
+        "shard_id",
+        "kind"
+      ],
+      "key": [
+        "rdw-001-cae3443d01",
+        "None",
+        "coverage_gap_occupation"
+      ],
+      "class": "new",
+      "fingerprints": [
+        "3844198281a658b37fcf9899a07e7a3e09b811bc4fbf2ae8e017bfaa37690b5f",
+        "5dc57aaa672f43d6f00ac2da39cc6f2635718337d3128797eef6c86b6304530d"
+      ],
+      "members": [
+        {
+          "fingerprint": "3844198281a658b37fcf9899a07e7a3e09b811bc4fbf2ae8e017bfaa37690b5f",
+          "board_key": null,
+          "kind": "coverage_gap_occupation",
+          "evidence": [
+            {
+              "alert_id": "ra-8a53d4cf225b",
+              "kind": "coverage_gap_occupation",
+              "severity": "info",
+              "reason": "no arrivals for expected occupation data",
+              "source_identity": null,
+              "evidence_hash": null,
+              "event_evidence_hash": null,
+              "value": "data",
+              "threshold": null,
+              "would_notify": {
+                "target_type": "weekly_report"
+              },
+              "sent": false
+            }
+          ]
+        },
+        {
+          "fingerprint": "5dc57aaa672f43d6f00ac2da39cc6f2635718337d3128797eef6c86b6304530d",
+          "board_key": null,
+          "kind": "coverage_gap_occupation",
+          "evidence": [
+            {
+              "alert_id": "ra-508dc573ee30",
+              "kind": "coverage_gap_occupation",
+              "severity": "info",
+              "reason": "no arrivals for expected occupation design",
+              "source_identity": null,
+              "evidence_hash": null,
+              "event_evidence_hash": null,
+              "value": "design",
+              "threshold": null,
+              "would_notify": {
+                "target_type": "weekly_report"
+              },
+              "sent": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "counts": {
+      "new": 7,
+      "ongoing": 0,
+      "resolved": 0,
+      "suppressed_cooldown": 0,
+      "suppressed_duplicate": 0,
+      "blocked": 0,
+      "conflicting": 0
+    },
+    "suppressed": 0,
+    "groups": 4,
+    "payload_drafts": 4,
+    "escalations": 0,
+    "runbook_entries": 7,
+    "cleanup_actions": [],
+    "alerts_sent": false,
+    "approved": false,
+    "live_claim": false
+  }
+}

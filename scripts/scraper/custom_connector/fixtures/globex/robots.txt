@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /careers/positions/internal/
+Allow: /careers/positions/internal/public-
+Crawl-delay: 2

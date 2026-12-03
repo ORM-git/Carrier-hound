@@ -1,0 +1,45 @@
+{
+  "configVersion": "SYNTHETIC-current-cadence-v1",
+  "note": "Supplied fixture config. Current intervals are SYNTHETIC, not production schedules.",
+  "sources": {
+    "ashby:acme": {
+      "intervalMinutes": 360
+    },
+    "greenhouse:acme": {
+      "intervalMinutes": 360
+    },
+    "greenhouse:atcap": {
+      "intervalMinutes": 1440
+    },
+    "greenhouse:broken": {
+      "intervalMinutes": 360
+    },
+    "greenhouse:short": {
+      "intervalMinutes": 360
+    },
+    "greenhouse:stable": {
+      "intervalMinutes": 360
+    },
+    "greenhouse:stale": {
+      "intervalMinutes": 120
+    },
+    "greenhouse:warned": {
+      "intervalMinutes": 360
+    },
+    "lever:acme": {
+      "intervalMinutes": 360
+    },
+    "smartrecruiters:acme": {
+      "intervalMinutes": 360
+    },
+    "smartrecruiters:churn": {
+      "intervalMinutes": 90
+    },
+    "smartrecruiters:mixed": {
+      "intervalMinutes": 360
+    },
+    "workable:acme": {
+      "intervalMinutes": 360
+    }
+  }
+}

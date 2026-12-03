@@ -11,6 +11,16 @@ import { TeamtailorAdapter } from './teamtailor';
 import { PersonioAdapter } from './personio';
 import { BambooHRAdapter } from './bamboohr';
 import { JoinAdapter } from './join';
+import { GemAdapter } from './gem';
+import { KekaAdapter } from './keka';
+import { ZohoRecruitAdapter } from './zohorecruit';
+import { JazzHRAdapter } from './jazzhr';
+import { RipplingAdapter } from './rippling';
+import { IcimsAdapter } from './icims';
+import { SuccessFactorsAdapter } from './successfactors';
+import { EightfoldAdapter } from './eightfold';
+import { OracleCloudAdapter } from './oracle';
+import { PinpointAdapter } from './pinpoint';
 import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
@@ -29,6 +39,16 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   personio: new PersonioAdapter(),
   bamboohr: new BambooHRAdapter(),
   join: new JoinAdapter(),
+  gem: new GemAdapter(),
+  keka: new KekaAdapter(),
+  zoho_recruit: new ZohoRecruitAdapter(),
+  jazzhr: new JazzHRAdapter(),
+  rippling: new RipplingAdapter(),
+  eightfold: new EightfoldAdapter(),
+  oracle: new OracleCloudAdapter(),
+  pinpoint: new PinpointAdapter(),
+  icims: new IcimsAdapter(),
+  successfactors: new SuccessFactorsAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -52,6 +72,16 @@ export {
   PersonioAdapter,
   BambooHRAdapter,
   JoinAdapter,
+  GemAdapter,
+  KekaAdapter,
+  ZohoRecruitAdapter,
+  JazzHRAdapter,
+  RipplingAdapter,
+  EightfoldAdapter,
+  OracleCloudAdapter,
+  PinpointAdapter,
+  IcimsAdapter,
+  SuccessFactorsAdapter,
   AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,

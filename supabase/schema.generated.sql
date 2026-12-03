@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-11-25
--- Migrations Count: 95
+-- Freshness Header: Generated on 2026-12-03
+-- Migrations Count: 105
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -13897,6 +13897,224 @@ grant all on table public.error_events to service_role;
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261122_company_logo_contract.sql
+-- ------------------------------------------------------------------------------
+-- =============================================================================
+-- Migration: 20261122_company_logo_contract.sql   (NOT APPLIED - apply only after owner approval)
+--
+-- Purpose: durable, race-free company-logo repair loop shared by the TS ingest, the Python ingest
+-- and the scheduled sweep. Additive only: no existing column, row, object or policy is changed.
+--
+--   1. companies.logo_* state columns (status, source, reason, attempts, backoff, content hash,
+--      claim lease) + indexes.
+--   2. company_logo_eligible(url, origin) - THE eligibility rule in SQL, identical to
+--      src/lib/companies/logoEligibility.ts: this project's origin + public company-logos bucket +
+--      id-scoped raster key (<company_id>.<ext> or <company_id>/<sha256>.<ext>). Callers pass their
+--      own project origin (NEXT_PUBLIC_SUPABASE_URL), so a foreign project/host never counts.
+--   3. enqueue_company_logos(ids, origin) - ingest paths mark new / ineligible companies pending.
+--   4. claim_company_logo_batch(limit, origin, ...) - FOR UPDATE SKIP LOCKED + lease; explicit cap
+--      1..200, never unlimited. One writer per company at a time. Pending rows (incl. hosted logos the
+--      sweep verified broken) are always claimable and are repaired, never re-blessed by URL shape.
+--   5. company_logo_runs - per-run summary history (stall / no-progress / backlog alerts).
+--   6. company_logo_coverage(origin) - counts for every ingest/sweep summary; a hosted URL counts as
+--      healthy only when it is eligible AND not pending (verified-broken assets are pending).
+-- All functions are SECURITY INVOKER and executable by service_role only.
+-- =============================================================================
+
+ALTER TABLE public.companies
+  ADD COLUMN IF NOT EXISTS logo_status          text,
+  ADD COLUMN IF NOT EXISTS logo_source          text,
+  ADD COLUMN IF NOT EXISTS logo_failure_reason  text,
+  ADD COLUMN IF NOT EXISTS logo_attempts        integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS logo_last_attempt_at timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_next_attempt_at timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_verified_at     timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_hash            text,
+  ADD COLUMN IF NOT EXISTS logo_claimed_until   timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_claim_token     uuid;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'companies_logo_status_check') THEN
+    ALTER TABLE public.companies
+      ADD CONSTRAINT companies_logo_status_check
+      CHECK (logo_status IS NULL OR logo_status IN ('pending', 'hosted', 'missing', 'failed'));
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS companies_logo_queue_idx ON public.companies (logo_status, logo_next_attempt_at);
+CREATE INDEX IF NOT EXISTS companies_logo_hash_idx ON public.companies (logo_hash) WHERE logo_hash IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.company_logo_runs (
+  id                         bigserial PRIMARY KEY,
+  trigger                    text NOT NULL CHECK (trigger IN ('ingest-ts', 'ingest-python', 'sweep', 'backfill')),
+  started_at                 timestamptz NOT NULL DEFAULT now(),
+  finished_at                timestamptz,
+  ok                         boolean,
+  cap                        integer NOT NULL CHECK (cap BETWEEN 1 AND 200),
+  companies_with_active_jobs integer,
+  eligible_hosted            integer,
+  missing_or_ineligible      integer,
+  failed                     integer,
+  repaired                   integer,
+  queued_retries             integer,
+  orphan_links               integer,
+  details                    jsonb
+);
+ALTER TABLE public.company_logo_runs ENABLE ROW LEVEL SECURITY;  -- no policies: service_role only
+
+CREATE OR REPLACE FUNCTION public.company_logo_eligible(p_url text, p_origin text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT p_url IS NOT NULL
+     AND p_origin ~ '^https://[^/?#]+$'
+     AND left(p_url, length(p_origin) + 40) = p_origin || '/storage/v1/object/public/company-logos/'
+     AND substr(p_url, length(p_origin) + 41)
+         ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.(png|jpe?g|webp|gif)|/[0-9a-f]{64}\.(png|jpe?g|webp|gif))$';
+$$;
+
+-- Ingest paths: mark companies whose logo is not eligible as pending, without resetting an active
+-- backoff (failed/missing rows keep their next_attempt_at) and without touching hosted rows.
+CREATE OR REPLACE FUNCTION public.enqueue_company_logos(p_ids uuid[], p_origin text)
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH upd AS (
+    UPDATE public.companies c
+       SET logo_status = 'pending',
+           logo_next_attempt_at = COALESCE(c.logo_next_attempt_at, now())
+     WHERE c.id = ANY (COALESCE(p_ids, '{}'::uuid[]))
+       AND NOT public.company_logo_eligible(c.logo_url, p_origin)
+       AND (c.logo_status IS NULL OR c.logo_status = 'hosted')
+    RETURNING 1
+  )
+  SELECT count(*)::integer FROM upd;
+$$;
+
+-- Workers: lease up to p_limit due companies, highest active-job count first. Rows already leased
+-- by another worker are skipped (SKIP LOCKED + unexpired lease), so TS ingest, Python ingest and the
+-- sweep can never process the same company concurrently. p_ids restricts to a reviewed manifest.
+CREATE OR REPLACE FUNCTION public.claim_company_logo_batch(
+  p_limit integer,
+  p_origin text,
+  p_lease_seconds integer DEFAULT 600,
+  p_ids uuid[] DEFAULT NULL
+)
+RETURNS TABLE (
+  id uuid, name text, slug text, domain text, careers_url text, ats_type text,
+  logo_url text, logo_status text, logo_attempts integer, logo_hash text, claim_token uuid
+)
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 200 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_limit must be between 1 and 200 (got %)', p_limit;
+  END IF;
+  IF p_lease_seconds IS NULL OR p_lease_seconds < 30 OR p_lease_seconds > 3600 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_lease_seconds must be between 30 and 3600 (got %)', p_lease_seconds;
+  END IF;
+  IF p_origin IS NULL OR p_origin !~ '^https://[^/?#]+$' THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_origin must be the project origin (got %)', p_origin;
+  END IF;
+
+  RETURN QUERY
+  WITH due AS (
+    SELECT c.id
+      FROM public.companies c
+     WHERE (c.logo_claimed_until IS NULL OR c.logo_claimed_until < now())
+       AND (
+             (p_ids IS NOT NULL AND c.id = ANY (p_ids))
+          OR (p_ids IS NULL AND (
+                c.logo_status = 'pending'
+             OR (c.logo_status IN ('failed', 'missing') AND c.logo_next_attempt_at <= now())
+             OR (c.logo_status IS NULL AND NOT public.company_logo_eligible(c.logo_url, p_origin))
+             ))
+           )
+     ORDER BY (SELECT count(*) FROM public.jobs j
+                WHERE j.company_id = c.id AND j.status = 'active' AND j.is_active = true) DESC,
+              c.logo_next_attempt_at NULLS FIRST, c.id
+     LIMIT p_limit
+       FOR UPDATE OF c SKIP LOCKED
+  )
+  UPDATE public.companies c
+     SET logo_claimed_until = now() + make_interval(secs => p_lease_seconds),
+         logo_claim_token = gen_random_uuid()
+    FROM due
+   WHERE c.id = due.id
+  RETURNING c.id, c.name, c.slug, c.domain, c.careers_url, c.ats_type,
+            c.logo_url, c.logo_status, c.logo_attempts, c.logo_hash, c.logo_claim_token;
+END;
+$$;
+
+-- Counts for run summaries (one round trip, same eligibility rule; pending = queued or verified-broken).
+CREATE OR REPLACE FUNCTION public.company_logo_coverage(p_origin text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH live AS (
+    SELECT j.company_id, count(*) AS n
+      FROM public.jobs j
+     WHERE j.status = 'active' AND j.is_active = true AND j.company_id IS NOT NULL
+     GROUP BY j.company_id
+  ), lc AS (
+    SELECT c.*, public.company_logo_eligible(c.logo_url, p_origin)
+                AND c.logo_status IS DISTINCT FROM 'pending' AS healthy
+      FROM public.companies c JOIN live ON live.company_id = c.id
+  )
+  SELECT jsonb_build_object(
+    'companies_with_active_jobs', (SELECT count(*) FROM lc),
+    'eligible_hosted', (SELECT count(*) FROM lc WHERE healthy),
+    'missing_or_ineligible', (SELECT count(*) FROM lc WHERE NOT healthy),
+    'pending', (SELECT count(*) FROM lc WHERE logo_status = 'pending'),
+    'failed', (SELECT count(*) FROM lc WHERE logo_status = 'failed'),
+    'missing', (SELECT count(*) FROM lc WHERE logo_status = 'missing'),
+    'queued_retries', (SELECT count(*) FROM lc WHERE logo_status IN ('failed', 'missing') AND logo_next_attempt_at IS NOT NULL),
+    'orphan_links', (SELECT count(*) FROM public.jobs j
+                      WHERE j.status = 'active' AND j.is_active = true
+                        AND (j.company_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.companies c WHERE c.id = j.company_id)))
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.company_logo_eligible(text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enqueue_company_logos(uuid[], text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.company_logo_coverage(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.company_logo_eligible(text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.enqueue_company_logos(uuid[], text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public.company_logo_coverage(text) TO service_role;
+
+-- ============================================================================
+-- ROLLBACK (manual, after disabling LOGO_REPAIR_ENABLED). Drops only what this migration added;
+-- companies.logo_url values and storage objects are untouched:
+--   DROP FUNCTION IF EXISTS public.company_logo_coverage(text);
+--   DROP FUNCTION IF EXISTS public.claim_company_logo_batch(integer, text, integer, uuid[]);
+--   DROP FUNCTION IF EXISTS public.enqueue_company_logos(uuid[], text);
+--   DROP FUNCTION IF EXISTS public.company_logo_eligible(text, text);
+--   DROP TABLE IF EXISTS public.company_logo_runs;
+--   DROP INDEX IF EXISTS public.companies_logo_hash_idx;
+--   DROP INDEX IF EXISTS public.companies_logo_queue_idx;
+--   ALTER TABLE public.companies DROP CONSTRAINT IF EXISTS companies_logo_status_check;
+--   ALTER TABLE public.companies
+--     DROP COLUMN IF EXISTS logo_claim_token, DROP COLUMN IF EXISTS logo_claimed_until,
+--     DROP COLUMN IF EXISTS logo_hash, DROP COLUMN IF EXISTS logo_verified_at,
+--     DROP COLUMN IF EXISTS logo_next_attempt_at, DROP COLUMN IF EXISTS logo_last_attempt_at,
+--     DROP COLUMN IF EXISTS logo_attempts, DROP COLUMN IF EXISTS logo_failure_reason,
+--     DROP COLUMN IF EXISTS logo_source, DROP COLUMN IF EXISTS logo_status;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261122a_company_profile_data.sql
 -- ------------------------------------------------------------------------------
 -- Company profile storage for the Company tab. Additive; do not apply automatically.
@@ -14012,6 +14230,379 @@ COMMIT;
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261123_company_logo_review_state.sql
+-- ------------------------------------------------------------------------------
+-- =============================================================================
+-- Migration: 20261123_company_logo_review_state.sql   (NOT APPLIED - owner applies after approval)
+-- Requires:  20261122_company_logo_contract.sql (applied first; this file does not modify it)
+--
+-- Persistent owner review state for company logos, honoured by EVERY automatic path:
+--   1. company_logo_reviews        - per company (stable id): 'hold' (do not touch), 'initials'
+--                                    (deliberately keep initials), 'approved' (owner approved automatic
+--                                    repair). No row = unreviewed: automatic repair may run, but it is
+--                                    never reported as an owner approval.
+--   2. company_logo_rejected_hashes - per company image fingerprints (sha256) the owner rejected, with a
+--                                    reason. The worker never re-selects them, whatever source returns them.
+--   Rows are never deleted: clearing sets cleared_at/cleared_by/cleared_note, so history is the audit trail.
+--   Clearing or changing a decision is only possible through set_company_logo_review /
+--   set_company_logo_hash_rejection (explicit reviewer + reason), executable by service_role only.
+--   3. companies_logo_review_guard trigger - any UPDATE that changes logo_url / logo_hash / logo_status of
+--      a held or initials company, or points it at a rejected image, is refused. This backstops the TS
+--      worker, the verification pass, both ingest paths and any future writer (a lease race included).
+--   4. enqueue_company_logos / claim_company_logo_batch / company_logo_coverage re-created with the SAME
+--      signatures: held and initials companies are never enqueued or claimed (manifest claims included),
+--      and coverage reports held / intentional_initials / approved separately from the repair backlog.
+--   5. Seeds the reviewed #698 exclusions (Appen, Glossier) as holds + rejected hashes. Ids, hashes and
+--      reasons come from the review records (evidence commits 5f61f24b and 4be15678); a hold that was later
+--      cleared is NOT re-created when this file is re-run.
+-- Idempotent: safe to run twice. Rollback: docs/company-logo-auto-repair-rollout.md.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.company_logo_reviews (
+  id                bigserial PRIMARY KEY,
+  company_id        uuid NOT NULL REFERENCES public.companies (id) ON DELETE CASCADE,
+  decision          text NOT NULL CHECK (decision IN ('hold', 'initials', 'approved')),
+  reason            text NOT NULL CHECK (btrim(reason) <> ''),
+  reviewed_by       text NOT NULL CHECK (btrim(reviewed_by) <> ''),
+  reviewed_at       timestamptz NOT NULL DEFAULT now(),
+  previous_logo_url text,
+  cleared_at        timestamptz,
+  cleared_by        text,
+  cleared_note      text,
+  CHECK ((cleared_at IS NULL) = (cleared_by IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS company_logo_reviews_active_uniq ON public.company_logo_reviews (company_id) WHERE cleared_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.company_logo_rejected_hashes (
+  id           bigserial PRIMARY KEY,
+  company_id   uuid NOT NULL REFERENCES public.companies (id) ON DELETE CASCADE,
+  sha256       text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  reason       text NOT NULL CHECK (btrim(reason) <> ''),
+  rejected_by  text NOT NULL CHECK (btrim(rejected_by) <> ''),
+  rejected_at  timestamptz NOT NULL DEFAULT now(),
+  cleared_at   timestamptz,
+  cleared_by   text,
+  cleared_note text,
+  CHECK ((cleared_at IS NULL) = (cleared_by IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS company_logo_rejected_hashes_active_uniq ON public.company_logo_rejected_hashes (company_id, sha256) WHERE cleared_at IS NULL;
+
+-- Service-only: no client role can read or write; service_role may only READ (mutations go through the
+-- reviewed functions below, so a hold/rejection can't be dropped by a stray UPDATE/DELETE).
+ALTER TABLE public.company_logo_reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_logo_rejected_hashes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.company_logo_reviews, public.company_logo_rejected_hashes FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON SEQUENCE public.company_logo_reviews_id_seq, public.company_logo_rejected_hashes_id_seq FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.company_logo_reviews, public.company_logo_rejected_hashes TO service_role;
+
+-- SECURITY DEFINER so the guard sees review rows whatever role runs the UPDATE.
+CREATE OR REPLACE FUNCTION public.company_logo_blocked(p_company_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.company_logo_reviews r
+     WHERE r.company_id = p_company_id AND r.cleared_at IS NULL AND r.decision IN ('hold', 'initials')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.company_logo_hash_rejected(p_company_id uuid, p_sha256 text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.company_logo_rejected_hashes h
+     WHERE h.company_id = p_company_id AND h.sha256 = lower(p_sha256) AND h.cleared_at IS NULL
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.companies_logo_review_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_sha text;
+BEGIN
+  IF public.company_logo_blocked(NEW.id) THEN
+    RAISE EXCEPTION 'company % logo is under owner review (hold/initials); change it only via set_company_logo_review', NEW.id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.logo_url IS NOT NULL AND (NEW.logo_url IS DISTINCT FROM OLD.logo_url OR NEW.logo_hash IS DISTINCT FROM OLD.logo_hash) THEN
+    -- versioned keys carry the content hash; legacy <id>.<ext> keys rely on logo_hash
+    v_sha := COALESCE(substring(NEW.logo_url FROM '/([0-9a-fA-F]{64})\.[A-Za-z]+$'), NEW.logo_hash);
+    IF v_sha IS NOT NULL AND public.company_logo_hash_rejected(NEW.id, v_sha) THEN
+      RAISE EXCEPTION 'company % logo image % was rejected by owner review', NEW.id, lower(v_sha)
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS companies_logo_review_guard ON public.companies;
+CREATE TRIGGER companies_logo_review_guard
+  BEFORE UPDATE OF logo_url, logo_hash, logo_status ON public.companies
+  FOR EACH ROW
+  WHEN (OLD.logo_url IS DISTINCT FROM NEW.logo_url OR OLD.logo_hash IS DISTINCT FROM NEW.logo_hash OR OLD.logo_status IS DISTINCT FROM NEW.logo_status)
+  EXECUTE FUNCTION public.companies_logo_review_guard();
+
+-- Reviewed operation: p_decision 'hold' | 'initials' | 'approved' | 'clear'. Any previous active decision is
+-- cleared (kept as history). 'initials' clears logo_url (previous value kept in the review row for rollback);
+-- every decision releases an in-flight lease so a running worker's conditional commit can't land.
+CREATE OR REPLACE FUNCTION public.set_company_logo_review(p_company_id uuid, p_decision text, p_reason text, p_reviewed_by text)
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_prev text;
+  v_id bigint;
+BEGIN
+  IF p_decision IS NULL OR p_decision NOT IN ('hold', 'initials', 'approved', 'clear') THEN
+    RAISE EXCEPTION 'set_company_logo_review: decision must be hold|initials|approved|clear (got %)', p_decision;
+  END IF;
+  IF coalesce(btrim(p_reason), '') = '' OR coalesce(btrim(p_reviewed_by), '') = '' THEN
+    RAISE EXCEPTION 'set_company_logo_review: a reason and a reviewer are required';
+  END IF;
+  SELECT logo_url INTO v_prev FROM public.companies WHERE id = p_company_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'set_company_logo_review: unknown company %', p_company_id;
+  END IF;
+
+  UPDATE public.company_logo_reviews
+     SET cleared_at = now(), cleared_by = p_reviewed_by, cleared_note = p_reason
+   WHERE company_id = p_company_id AND cleared_at IS NULL;
+  UPDATE public.companies SET logo_claimed_until = NULL, logo_claim_token = NULL WHERE id = p_company_id;
+  IF p_decision = 'clear' THEN
+    RETURN NULL;
+  END IF;
+  IF p_decision = 'initials' THEN
+    UPDATE public.companies
+       SET logo_url = NULL, logo_status = 'missing', logo_failure_reason = 'owner review: keep initials', logo_next_attempt_at = NULL
+     WHERE id = p_company_id;
+  END IF;
+  INSERT INTO public.company_logo_reviews (company_id, decision, reason, reviewed_by, previous_logo_url)
+  VALUES (p_company_id, p_decision, p_reason, p_reviewed_by, v_prev)
+  RETURNING id INTO v_id;
+  RETURN v_id;
+END;
+$$;
+
+-- Reviewed operation: p_action 'reject' | 'clear' for one image fingerprint of one company.
+CREATE OR REPLACE FUNCTION public.set_company_logo_hash_rejection(p_company_id uuid, p_sha256 text, p_action text, p_reason text, p_reviewed_by text)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_n integer;
+BEGIN
+  IF p_action IS NULL OR p_action NOT IN ('reject', 'clear') THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: action must be reject|clear (got %)', p_action;
+  END IF;
+  IF p_sha256 IS NULL OR lower(p_sha256) !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: sha256 must be 64 hex characters';
+  END IF;
+  IF coalesce(btrim(p_reason), '') = '' OR coalesce(btrim(p_reviewed_by), '') = '' THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: a reason and a reviewer are required';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.companies WHERE id = p_company_id) THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: unknown company %', p_company_id;
+  END IF;
+  IF p_action = 'clear' THEN
+    UPDATE public.company_logo_rejected_hashes
+       SET cleared_at = now(), cleared_by = p_reviewed_by, cleared_note = p_reason
+     WHERE company_id = p_company_id AND sha256 = lower(p_sha256) AND cleared_at IS NULL;
+  ELSE
+    INSERT INTO public.company_logo_rejected_hashes (company_id, sha256, reason, rejected_by)
+    SELECT p_company_id, lower(p_sha256), p_reason, p_reviewed_by
+     WHERE NOT public.company_logo_hash_rejected(p_company_id, p_sha256);
+  END IF;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RETURN v_n;
+END;
+$$;
+
+-- Same signatures and behaviour as 20261122, plus: held / initials companies are never enqueued.
+CREATE OR REPLACE FUNCTION public.enqueue_company_logos(p_ids uuid[], p_origin text)
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH upd AS (
+    UPDATE public.companies c
+       SET logo_status = 'pending',
+           logo_next_attempt_at = COALESCE(c.logo_next_attempt_at, now())
+     WHERE c.id = ANY (COALESCE(p_ids, '{}'::uuid[]))
+       AND NOT public.company_logo_eligible(c.logo_url, p_origin)
+       AND (c.logo_status IS NULL OR c.logo_status = 'hosted')
+       AND NOT public.company_logo_blocked(c.id)
+    RETURNING 1
+  )
+  SELECT count(*)::integer FROM upd;
+$$;
+
+-- ... and never claimed, including through a manifest's p_ids.
+CREATE OR REPLACE FUNCTION public.claim_company_logo_batch(
+  p_limit integer,
+  p_origin text,
+  p_lease_seconds integer DEFAULT 600,
+  p_ids uuid[] DEFAULT NULL
+)
+RETURNS TABLE (
+  id uuid, name text, slug text, domain text, careers_url text, ats_type text,
+  logo_url text, logo_status text, logo_attempts integer, logo_hash text, claim_token uuid
+)
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 200 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_limit must be between 1 and 200 (got %)', p_limit;
+  END IF;
+  IF p_lease_seconds IS NULL OR p_lease_seconds < 30 OR p_lease_seconds > 3600 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_lease_seconds must be between 30 and 3600 (got %)', p_lease_seconds;
+  END IF;
+  IF p_origin IS NULL OR p_origin !~ '^https://[^/?#]+$' THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_origin must be the project origin (got %)', p_origin;
+  END IF;
+
+  RETURN QUERY
+  WITH due AS (
+    SELECT c.id
+      FROM public.companies c
+     WHERE (c.logo_claimed_until IS NULL OR c.logo_claimed_until < now())
+       AND NOT public.company_logo_blocked(c.id)
+       AND (
+             (p_ids IS NOT NULL AND c.id = ANY (p_ids))
+          OR (p_ids IS NULL AND (
+                c.logo_status = 'pending'
+             OR (c.logo_status IN ('failed', 'missing') AND c.logo_next_attempt_at <= now())
+             OR (c.logo_status IS NULL AND NOT public.company_logo_eligible(c.logo_url, p_origin))
+             ))
+           )
+     ORDER BY (SELECT count(*) FROM public.jobs j
+                WHERE j.company_id = c.id AND j.status = 'active' AND j.is_active = true) DESC,
+              c.logo_next_attempt_at NULLS FIRST, c.id
+     LIMIT p_limit
+       FOR UPDATE OF c SKIP LOCKED
+  )
+  UPDATE public.companies c
+     SET logo_claimed_until = now() + make_interval(secs => p_lease_seconds),
+         logo_claim_token = gen_random_uuid()
+    FROM due
+   WHERE c.id = due.id
+  RETURNING c.id, c.name, c.slug, c.domain, c.careers_url, c.ats_type,
+            c.logo_url, c.logo_status, c.logo_attempts, c.logo_hash, c.logo_claim_token;
+END;
+$$;
+
+-- Separate counts: hosted/readable, intentional initials, held, approved, pending, failed. Held and
+-- initials companies are owner decisions, so they are not part of the repair backlog (missing_or_ineligible).
+CREATE OR REPLACE FUNCTION public.company_logo_coverage(p_origin text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH live AS (
+    SELECT j.company_id, count(*) AS n
+      FROM public.jobs j
+     WHERE j.status = 'active' AND j.is_active = true AND j.company_id IS NOT NULL
+     GROUP BY j.company_id
+  ), lc AS (
+    SELECT c.*, r.decision,
+           public.company_logo_eligible(c.logo_url, p_origin) AND c.logo_status IS DISTINCT FROM 'pending' AS healthy,
+           COALESCE(r.decision IN ('hold', 'initials'), false) AS blocked
+      FROM public.companies c
+      JOIN live ON live.company_id = c.id
+      LEFT JOIN public.company_logo_reviews r ON r.company_id = c.id AND r.cleared_at IS NULL
+  )
+  SELECT jsonb_build_object(
+    'companies_with_active_jobs', (SELECT count(*) FROM lc),
+    'eligible_hosted', (SELECT count(*) FROM lc WHERE healthy),
+    'missing_or_ineligible', (SELECT count(*) FROM lc WHERE NOT healthy AND NOT blocked),
+    'held', (SELECT count(*) FROM lc WHERE decision = 'hold'),
+    'intentional_initials', (SELECT count(*) FROM lc WHERE decision = 'initials'),
+    'approved', (SELECT count(*) FROM lc WHERE decision = 'approved'),
+    'pending', (SELECT count(*) FROM lc WHERE logo_status = 'pending' AND NOT blocked),
+    'failed', (SELECT count(*) FROM lc WHERE logo_status = 'failed' AND NOT blocked),
+    'missing', (SELECT count(*) FROM lc WHERE logo_status = 'missing' AND NOT blocked),
+    'queued_retries', (SELECT count(*) FROM lc WHERE logo_status IN ('failed', 'missing') AND logo_next_attempt_at IS NOT NULL AND NOT blocked),
+    'orphan_links', (SELECT count(*) FROM public.jobs j
+                      WHERE j.status = 'active' AND j.is_active = true
+                        AND (j.company_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.companies c WHERE c.id = j.company_id)))
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.company_logo_blocked(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.company_logo_hash_rejected(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.companies_logo_review_guard() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.set_company_logo_review(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.set_company_logo_hash_rejection(uuid, text, text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enqueue_company_logos(uuid[], text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.company_logo_coverage(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.company_logo_blocked(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.company_logo_hash_rejected(uuid, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.set_company_logo_review(uuid, text, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.set_company_logo_hash_rejection(uuid, text, text, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.enqueue_company_logos(uuid[], text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public.company_logo_coverage(text) TO service_role;
+
+-- Reviewed #698 exclusions (removed from the reviewed manifest; left untouched by that backfill).
+-- Only seeded for companies that exist, and never re-created once a reviewer cleared them.
+INSERT INTO public.company_logo_reviews (company_id, decision, reason, reviewed_by, previous_logo_url)
+SELECT c.id, 'hold', v.reason, 'owner review of #698 (' || v.evidence || ')', c.logo_url
+  FROM (VALUES
+    ('c89af545-4a0d-463d-bcad-f15e796bdfe8'::uuid, 'white mark invisible on light tile', 'evidence 5f61f24b'),
+    ('44f03f3c-899b-488c-a589-cb20c4081cf7'::uuid, 'faint white logo on light tile', 'evidence 4be15678')
+  ) AS v (id, reason, evidence)
+  JOIN public.companies c ON c.id = v.id
+ WHERE NOT EXISTS (SELECT 1 FROM public.company_logo_reviews r WHERE r.company_id = v.id AND r.reviewed_by LIKE 'owner review of #698 %');
+
+INSERT INTO public.company_logo_rejected_hashes (company_id, sha256, reason, rejected_by)
+SELECT c.id, v.sha256, v.reason, 'owner review of #698 (' || v.evidence || ')'
+  FROM (VALUES
+    ('c89af545-4a0d-463d-bcad-f15e796bdfe8'::uuid, '57677de07919ebf8437ed532471f09c1573fc872787665eb5cd97f4a4fefb821', 'white mark invisible on light tile (homepage-icon, review-d90fe55c)', 'evidence 5f61f24b'),
+    ('44f03f3c-899b-488c-a589-cb20c4081cf7'::uuid, '186020c47f9bb6aa6cbd8b18ee7824d1644342a8366fe84456bc147aa76c6cca', 'faint white logo on light tile (homepage-icon, review-d4f688b7)', 'evidence 4be15678')
+  ) AS v (id, sha256, reason, evidence)
+  JOIN public.companies c ON c.id = v.id
+ WHERE NOT EXISTS (SELECT 1 FROM public.company_logo_rejected_hashes h WHERE h.company_id = v.id AND h.sha256 = v.sha256);
+
+-- ============================================================================
+-- ROLLBACK (manual; LOGO_REPAIR_ENABLED must already be off). companies.logo_url values and storage objects
+-- are untouched. Keep the review history first as evidence, e.g.
+--   SELECT * FROM public.company_logo_reviews;  SELECT * FROM public.company_logo_rejected_hashes;
+-- Step 1: re-run 20261122_company_logo_contract.sql (idempotent): its CREATE OR REPLACE restores
+--         enqueue_company_logos / claim_company_logo_batch / company_logo_coverage without review checks.
+-- Step 2:
+--   DROP TRIGGER IF EXISTS companies_logo_review_guard ON public.companies;
+--   DROP FUNCTION IF EXISTS public.companies_logo_review_guard();
+--   DROP FUNCTION IF EXISTS public.set_company_logo_hash_rejection(uuid, text, text, text, text);
+--   DROP FUNCTION IF EXISTS public.set_company_logo_review(uuid, text, text, text);
+--   DROP FUNCTION IF EXISTS public.company_logo_hash_rejected(uuid, text);
+--   DROP FUNCTION IF EXISTS public.company_logo_blocked(uuid);
+--   DROP TABLE IF EXISTS public.company_logo_rejected_hashes;
+--   DROP TABLE IF EXISTS public.company_logo_reviews;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261123a_grant_tombstone_delete_to_service_role.sql
 -- ------------------------------------------------------------------------------
 -- ============================================================================
@@ -14034,6 +14625,80 @@ GRANT DELETE ON public.deleted_account_tombstones TO service_role;
 -- ROLLBACK (run manually as one autocommit statement, never in a transaction):
 --   REVOKE DELETE ON public.deleted_account_tombstones FROM service_role;
 -- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261124a_company_profile_wikidata.sql
+-- ------------------------------------------------------------------------------
+-- 20261124a: company_profile_facts allowlists gain source_kind 'wikidata' and fact_key 'funding_stage' (Step D). OWNER-RUN; the agent never applies migrations.
+-- Only widens the company_profile_facts allowlists: source_kind 'wikidata' and fact_key 'funding_stage'.
+-- Owner decisions 2026-11-24: News dropped (Google News robots.txt disallows /rss), H-1B skipped, Wikidata API allowed.
+-- Leaders need no change: their source_url (https://www.wikidata.org/wiki/Q...) and retrieved_at already carry provenance.
+-- The three single-column CHECK constraints are replaced with the same values plus the new ones; nothing else changes.
+
+BEGIN;
+
+-- Optional, look first:
+-- SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+--  WHERE conrelid = 'public.company_profile_facts'::regclass AND contype = 'c';
+
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.conname
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+     WHERE c.conrelid = 'public.company_profile_facts'::regclass
+       AND c.contype = 'c'
+       AND array_length(c.conkey, 1) = 1
+       AND a.attname IN ('fact_key', 'source_kind', 'conflict_source_kind')
+  LOOP
+    EXECUTE format('ALTER TABLE public.company_profile_facts DROP CONSTRAINT %I', r.conname);
+  END LOOP;
+END $$;
+
+ALTER TABLE public.company_profile_facts
+  ADD CONSTRAINT company_profile_facts_fact_key_check CHECK (fact_key IN (
+    'overview','website','headquarters','founded_year','employee_count_range','linkedin_url','twitter_url','funding_stage')),
+  ADD CONSTRAINT company_profile_facts_source_kind_check CHECK (source_kind IN (
+    'official_site','official_report','official_announcement','wikidata')),
+  ADD CONSTRAINT company_profile_facts_conflict_source_kind_check CHECK (conflict_source_kind IS NULL OR conflict_source_kind IN (
+    'official_site','official_report','official_announcement','wikidata'));
+
+-- Read-only preflight the canary runs before any plan or row write: it refuses unless every CHECK listed here
+-- allows 'funding_stage' / 'wikidata'. Catalog reads only; service_role only.
+CREATE OR REPLACE FUNCTION public.company_profile_fact_allowlists()
+RETURNS TABLE(column_name text, definition text)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $$
+  SELECT a.attname::text, pg_get_constraintdef(c.oid)
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+   WHERE c.conrelid = 'public.company_profile_facts'::regclass
+     AND c.contype = 'c'
+     AND array_length(c.conkey, 1) = 1
+     AND a.attname IN ('fact_key', 'source_kind', 'conflict_source_kind')
+$$;
+REVOKE ALL ON FUNCTION public.company_profile_fact_allowlists() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.company_profile_fact_allowlists() TO service_role;
+
+COMMIT;
+
+-- Verify afterwards (read-only):
+-- SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+--  WHERE conrelid = 'public.company_profile_facts'::regclass AND contype = 'c' ORDER BY conname;
+
+-- ROLLBACK (run manually, only after the Wikidata rows are gone, e.g. via the canary's journaled --rollback;
+-- the original allowlists refuse any remaining 'wikidata' or 'funding_stage' row):
+-- BEGIN;
+-- DROP FUNCTION public.company_profile_fact_allowlists();
+-- ALTER TABLE public.company_profile_facts DROP CONSTRAINT company_profile_facts_fact_key_check;
+-- ALTER TABLE public.company_profile_facts DROP CONSTRAINT company_profile_facts_source_kind_check;
+-- ALTER TABLE public.company_profile_facts DROP CONSTRAINT company_profile_facts_conflict_source_kind_check;
+-- ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_fact_key_check CHECK (fact_key IN ('overview','website','headquarters','founded_year','employee_count_range','linkedin_url','twitter_url'));
+-- ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_source_kind_check CHECK (source_kind IN ('official_site','official_report','official_announcement'));
+-- ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_conflict_source_kind_check CHECK (conflict_source_kind IS NULL OR conflict_source_kind IN ('official_site','official_report','official_announcement'));
+-- COMMIT;
 
 
 -- ------------------------------------------------------------------------------
@@ -14093,5 +14758,451 @@ END $$;
 --   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS excluded_titles;
 --   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS date_posted;
 --   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS work_models;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261130a_raw_source_snapshots.sql
+-- ------------------------------------------------------------------------------
+-- =============================================================================
+-- Migration: 20261130a_raw_source_snapshots.sql   (NOT APPLIED - owner applies after approval)
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261130a_raw_source_snapshots
+--
+-- Checklist row 25 (first slice): immutable raw source snapshots, so parser / dedupe changes can be
+-- replayed from the exact bytes a source returned.
+--
+-- Why a new table and not internal_ingestion.job_source_records (20261116b, also NOT APPLIED):
+--   job_source_records is a mutable staging record: UNIQUE (source_id, external_job_id) keeps one row
+--   per job (a changed payload cannot become a new version), status/processed_at/error_message are
+--   meant to change, raw_payload is jsonb (re-ordered keys, no HTML, not byte-faithful), there is no
+--   hash, byte cap or retention, and source_id is a uuid FK to a registry that is not live (the live
+--   board key is text, e.g. 'greenhouse:stripe'). internal_ingestion is also hidden from PostgREST,
+--   while both ingestion writers (supabase-js, Python httpx) go through PostgREST with the service
+--   role. This table therefore lives in public, with every client role revoked.
+--
+-- Contract:
+--   public.raw_source_snapshots   one row per distinct payload per (source_key, external_job_id).
+--     * Immutable: a BEFORE UPDATE trigger refuses every UPDATE; no role is granted UPDATE/DELETE.
+--     * Idempotent: identical bytes for the same source/job return the existing row (unique index).
+--     * Versioned: changed bytes are a new row; the old row is never touched.
+--     * Bounded: payload_bytes <= 1048576 (1 MiB). Writers skip larger payloads; nothing is truncated.
+--     * Byte-faithful: payload bytea with sha256 + length CHECKs computed from the bytes themselves.
+--     * No request material: there is no headers/cookies column; source_url may not carry userinfo or
+--       credential-looking query parameters (CHECK); writers strip them first.
+--     * Retention: retention_expires_at = fetched_at + p_retention_days. PROPOSED default 30 days
+--       (bounded 1..180), not owner policy. Change the DEFAULT below before applying if the owner wants
+--       another window; writers may also pass RAW_SOURCE_SNAPSHOT_RETENTION_DAYS.
+--   record_raw_source_snapshot(...)  service_role only; the only write path.
+--   purge_raw_source_snapshots(dry_run default true, batch_size default 1000)  service_role only;
+--     deletes ONLY expired rows of this table, bounded per call.
+--   anon / authenticated: no table or function privileges; RLS enabled with no policies.
+--
+-- Idempotent: safe to run twice. Rollback at the end of this file (drops all snapshots).
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.raw_source_snapshots (
+  id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_key           text NOT NULL CHECK (char_length(source_key) BETWEEN 1 AND 200),
+  external_job_id      text CHECK (external_job_id IS NULL OR char_length(external_job_id) BETWEEN 1 AND 200),
+  ingestion_run_id     text CHECK (ingestion_run_id IS NULL OR char_length(ingestion_run_id) BETWEEN 1 AND 200),
+  source_url           text NOT NULL,
+  content_type         text NOT NULL,
+  fetched_at           timestamptz NOT NULL,
+  mapping_version      text NOT NULL CHECK (char_length(mapping_version) BETWEEN 1 AND 64),
+  payload_sha256       text NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}$'),
+  payload_bytes        integer NOT NULL CHECK (payload_bytes BETWEEN 1 AND 1048576),
+  payload              bytea NOT NULL,
+  retention_expires_at timestamptz NOT NULL,
+  created_at           timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT raw_source_snapshots_bytes_match CHECK (octet_length(payload) = payload_bytes),
+  CONSTRAINT raw_source_snapshots_hash_match CHECK (payload_sha256 = encode(sha256(payload), 'hex')),
+  CONSTRAINT raw_source_snapshots_retention_window
+    CHECK (retention_expires_at > fetched_at AND retention_expires_at <= fetched_at + interval '180 days'),
+  -- http(s) only, no userinfo, no credential-looking query parameters
+  CONSTRAINT raw_source_snapshots_url_safe CHECK (
+    char_length(source_url) <= 2048
+    AND source_url ~* '^https?://[^/@[:space:]]+(/|$)'
+    AND source_url !~* '[?&][^=&]*(key|token|secret|sig|auth|pass|session|cookie|credential|app_id)[^=&]*='
+  ),
+  CONSTRAINT raw_source_snapshots_content_type_safe CHECK (
+    char_length(content_type) <= 200 AND content_type ~* '^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+'
+  )
+);
+
+-- Idempotency key: same bytes for the same source/job are one snapshot. A board-level payload has no
+-- external_job_id and is keyed on the empty string.
+CREATE UNIQUE INDEX IF NOT EXISTS raw_source_snapshots_identity
+  ON public.raw_source_snapshots (source_key, (coalesce(external_job_id, '')), payload_sha256);
+CREATE INDEX IF NOT EXISTS raw_source_snapshots_retention
+  ON public.raw_source_snapshots (retention_expires_at);
+CREATE INDEX IF NOT EXISTS raw_source_snapshots_source_fetched
+  ON public.raw_source_snapshots (source_key, fetched_at DESC);
+
+CREATE OR REPLACE FUNCTION public.raw_source_snapshots_immutable()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'raw_source_snapshots rows are immutable; insert a new snapshot instead'
+    USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS raw_source_snapshots_no_update ON public.raw_source_snapshots;
+CREATE TRIGGER raw_source_snapshots_no_update
+  BEFORE UPDATE ON public.raw_source_snapshots
+  FOR EACH ROW EXECUTE FUNCTION public.raw_source_snapshots_immutable();
+
+ALTER TABLE public.raw_source_snapshots ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.raw_source_snapshots FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.raw_source_snapshots TO service_role; -- replay reads only
+
+-- The only write path. Hash and length are computed here from the bytes, never trusted from the caller.
+CREATE OR REPLACE FUNCTION public.record_raw_source_snapshot(
+  p_source_key      text,
+  p_source_url      text,
+  p_content_type    text,
+  p_fetched_at      timestamptz,
+  p_mapping_version text,
+  p_payload         bytea,
+  p_external_job_id text DEFAULT NULL,
+  p_ingestion_run_id text DEFAULT NULL,
+  p_retention_days  integer DEFAULT 30   -- PROPOSED default, not owner policy (bounded 1..180)
+)
+RETURNS TABLE (snapshot_id uuid, sha256_hex text, payload_size integer, created boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  v_sha text;
+  v_id  uuid;
+BEGIN
+  IF p_retention_days IS NULL OR p_retention_days < 1 OR p_retention_days > 180 THEN
+    RAISE EXCEPTION 'p_retention_days must be between 1 and 180' USING ERRCODE = '22023';
+  END IF;
+  IF p_payload IS NULL OR octet_length(p_payload) < 1 OR octet_length(p_payload) > 1048576 THEN
+    RAISE EXCEPTION 'p_payload must be 1..1048576 bytes' USING ERRCODE = '22023';
+  END IF;
+  v_sha := encode(sha256(p_payload), 'hex');
+
+  INSERT INTO public.raw_source_snapshots AS s (
+    source_key, external_job_id, ingestion_run_id, source_url, content_type, fetched_at,
+    mapping_version, payload_sha256, payload_bytes, payload, retention_expires_at
+  ) VALUES (
+    p_source_key, p_external_job_id, p_ingestion_run_id, p_source_url, p_content_type, p_fetched_at,
+    p_mapping_version, v_sha, octet_length(p_payload), p_payload,
+    p_fetched_at + make_interval(days => p_retention_days)
+  )
+  ON CONFLICT (source_key, (coalesce(external_job_id, '')), payload_sha256) DO NOTHING
+  RETURNING s.id INTO v_id;
+
+  IF v_id IS NOT NULL THEN
+    RETURN QUERY SELECT v_id, v_sha, octet_length(p_payload), true;
+    RETURN;
+  END IF;
+  RETURN QUERY
+    SELECT s.id, s.payload_sha256, s.payload_bytes, false
+    FROM public.raw_source_snapshots s
+    WHERE s.source_key = p_source_key
+      AND coalesce(s.external_job_id, '') = coalesce(p_external_job_id, '')
+      AND s.payload_sha256 = v_sha;
+END;
+$$;
+
+-- Deletes ONLY expired rows of public.raw_source_snapshots, at most batch_size per call.
+-- dry_run defaults to true (and NULL is treated as dry run), matching purge_operational_logs.
+CREATE OR REPLACE FUNCTION public.purge_raw_source_snapshots(dry_run boolean DEFAULT true, batch_size integer DEFAULT 1000)
+RETURNS TABLE (cutoff timestamptz, rows_matched bigint, rows_deleted bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  v_now     timestamptz := now();
+  v_matched bigint;
+  v_deleted bigint := 0;
+BEGIN
+  IF batch_size IS NULL OR batch_size < 1 OR batch_size > 5000 THEN
+    RAISE EXCEPTION 'batch_size must be between 1 and 5000' USING ERRCODE = '22023';
+  END IF;
+  SELECT count(*) INTO v_matched FROM public.raw_source_snapshots WHERE retention_expires_at <= v_now;
+  IF NOT coalesce(dry_run, true) THEN
+    WITH doomed AS (
+      SELECT id FROM public.raw_source_snapshots
+      WHERE retention_expires_at <= v_now
+      ORDER BY retention_expires_at
+      LIMIT batch_size
+    )
+    DELETE FROM public.raw_source_snapshots s USING doomed WHERE s.id = doomed.id;
+    GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  END IF;
+  RETURN QUERY SELECT v_now, v_matched, v_deleted;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.raw_source_snapshots_immutable() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.record_raw_source_snapshot(text, text, text, timestamptz, text, bytea, text, text, integer)
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.purge_raw_source_snapshots(boolean, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_raw_source_snapshot(text, text, text, timestamptz, text, bytea, text, text, integer)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION public.purge_raw_source_snapshots(boolean, integer) TO service_role;
+
+COMMENT ON TABLE public.raw_source_snapshots IS
+  'Row 25: immutable raw source payloads for parser/dedupe replay. Service role only. Proposed retention 30 days (not owner policy). See docs/raw-source-snapshots.md.';
+
+-- =============================================================================
+-- ROLLBACK (owner, manual). Irreversible: drops every stored snapshot.
+--   DROP FUNCTION IF EXISTS public.purge_raw_source_snapshots(boolean, integer);
+--   DROP FUNCTION IF EXISTS public.record_raw_source_snapshot(text, text, text, timestamptz, text, bytea, text, text, integer);
+--   DROP TABLE IF EXISTS public.raw_source_snapshots;   -- also drops its trigger and indexes
+--   DROP FUNCTION IF EXISTS public.raw_source_snapshots_immutable();
+-- =============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202a_user_events.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202a_user_events.sql
+-- Purpose:   Per-user behaviour events for the admin user record: jobs shown per page (impressions), logins, filter and
+--            search choices, job clicks. Written only by POST /api/events for SIGNED-IN users after cookie consent.
+-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
+--            node scripts/record-migration.cjs 20261202a_user_events
+-- Notes:     Additive: a new table only. Service role only (RLS on, no policies, no grants to anon/authenticated).
+--            Until applied, the API insert fails silently (fail-open) and the admin page shows the section as unavailable.
+--            Deleting an auth user deletes their events.
+-- Rollback:  DROP TABLE IF EXISTS public.user_events;
+-- ============================================================================
+
+create table if not exists public.user_events (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  event_type  text not null check (event_type in ('feed_impression', 'login', 'job_click', 'filter_change', 'search')),
+  path        text,
+  session_id  text,
+  properties  jsonb not null default '{}'::jsonb,
+  client_ts   timestamptz,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists idx_user_events_user_created on public.user_events (user_id, created_at desc);
+create index if not exists idx_user_events_type_created on public.user_events (event_type, created_at desc);
+
+alter table public.user_events enable row level security;
+revoke all on public.user_events from anon, authenticated;
+grant select, insert, delete on public.user_events to service_role;
+
+-- Optional retention (keeps the table bounded; 180 days):
+-- delete from public.user_events where created_at < now() - interval '180 days';
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202b_revoke_anon_rate_limit_fns.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202b_revoke_anon_rate_limit_fns.sql
+-- Purpose:   check_rate_limit was granted to anon/authenticated (20261020_rate_limits.sql:87), so any visitor could
+--            call it with arbitrary keys and exhaust another user's or IP's bucket. The app only calls it through the
+--            service-role client (src/lib/api/sharedRateLimit.ts:35-39). cleanup_expired_rate_limits is
+--            SECURITY DEFINER with default PUBLIC execute. touch_job_last_seen is handled in 20261202c.
+-- Status:    check_rate_limit and cleanup_expired_rate_limits already showed no anon/authenticated execute in the 2 Dec audit; this makes the repo match. Idempotent.
+-- Effect:    Additive hardening. Service role keeps execute. Triggers are unaffected (they run as the table owner).
+-- Rollback:  GRANT EXECUTE ON FUNCTION public.check_rate_limit(text, integer, integer) TO anon, authenticated;
+-- ============================================================================
+do $$
+begin
+  if to_regprocedure('public.check_rate_limit(text,integer,integer)') is not null then
+    revoke all on function public.check_rate_limit(text, integer, integer) from public, anon, authenticated;
+    grant execute on function public.check_rate_limit(text, integer, integer) to service_role;
+  end if;
+  if to_regprocedure('public.cleanup_expired_rate_limits()') is not null then
+    revoke all on function public.cleanup_expired_rate_limits() from public, anon, authenticated;
+    grant execute on function public.cleanup_expired_rate_limits() to service_role;
+  end if;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202c_revoke_trigger_fns_execute.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202c_revoke_trigger_fns_execute.sql
+-- Purpose:   touch_job_last_seen and merge_job_by_dedupe_priority are trigger functions that anon and authenticated
+--            could execute directly (2 Dec 2026 audit, block C). Trigger functions cannot be called as RPC, so the
+--            exposure was low, but nothing needs the grant.
+-- Status:    ALREADY APPLIED on prod by the owner on 2 Dec 2026 (same statement). Idempotent: re-running changes nothing.
+-- Effect:    Postgres checks EXECUTE only when a trigger is created, not when it fires, so writes to public.jobs keep
+--            working. Only functions that RETURN trigger are touched.
+-- Rollback:  GRANT EXECUTE ON FUNCTION public.touch_job_last_seen() TO PUBLIC, anon, authenticated;
+-- ============================================================================
+do $$
+declare r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('merge_job_by_dedupe_priority', 'touch_job_last_seen')
+      and p.prorettype = 'trigger'::regtype
+  loop
+    execute format('revoke all on function %s from public, anon, authenticated', r.sig);
+  end loop;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202d_lockdown_backup_and_progress_tables.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202d_lockdown_backup_and_progress_tables.sql
+-- Purpose:   2 Dec 2026 audit (block A): ad hoc backup and map tables and the backfill progress tables had anon and
+--            authenticated table grants. repair_645_backfill_progress and canonical_dedupe_hash_backfill_progress were
+--            created without ENABLE ROW LEVEL SECURITY. user_events is service-role only by design; make sure the
+--            default Supabase privileges do not leave anon/authenticated grants on it.
+-- Status:    The backup/map tables and repair_645_backfill_progress were ALREADY locked down on prod by the owner on
+--            2 Dec 2026 (same predicate). Idempotent. Tables that do not exist are skipped.
+-- Effect:    ENABLE ROW LEVEL SECURITY and REVOKE ALL from PUBLIC, anon, authenticated. service_role and the table
+--            owner keep access. No data change. No app or client code reads these tables (checked 2 Dec).
+-- Rollback:  GRANT ALL ON TABLE public.<table> TO anon, authenticated;  (not recommended)
+-- ============================================================================
+do $$
+declare r record;
+begin
+  for r in
+    select c.oid::regclass as tbl
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p')
+      and ( c.relname in ('repair_645_backfill_progress', 'canonical_dedupe_hash_backfill_progress', 'user_events')
+         or c.relname ~ '(^|_)backup(_|$)'
+         or c.relname ~ '^(country_iso3_map|country_name_map|jobs_country_backfill2?)_20261202$' )
+  loop
+    execute format('alter table %s enable row level security', r.tbl);
+    execute format('revoke all on table %s from public, anon, authenticated', r.tbl);
+  end loop;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261203a_jobs_public_signed_in_salary.sql
+-- ------------------------------------------------------------------------------
+-- ==============================================================================
+-- Migration: jobs_public serves salary to signed-in users only (row 9, #1037 finding F4)
+-- Date: 2026-12-03
+-- Policy: owner 24 Nov salary decision (signed-in Free and Pro see salary when present,
+--         "Not disclosed" when absent; guests masked). Owner chose a view change on 3 Dec.
+--
+-- Why: jobs_public hard-coded NULL salary_text, so signed-in Free users reading the view
+-- (client fallbacks, globe drawer, search without a service key) saw "Not disclosed" for jobs
+-- that have a salary.
+--
+-- What changes: salary_text is returned only when the request carries a real (non-anonymous)
+-- signed-in JWT; salary_min, salary_max, currency, salary_period are appended with the same gate.
+-- Requests with the anon key alone (guests) still get NULL in every salary column.
+-- Nothing else changes: company, description, apply_url, skills stay masked constants.
+--
+-- PRE-CHECK (owner, before running): SELECT pg_get_viewdef('public.jobs_public'::regclass, true);
+-- must list exactly the columns below up to is_remote, in this order. If production differs,
+-- stop: CREATE OR REPLACE VIEW would fail (it cannot reorder or drop columns) and nothing changes.
+-- Preserves view owner, grants, and column order. NEVER DROP VIEW.
+-- ==============================================================================
+
+BEGIN;
+
+CREATE OR REPLACE VIEW public.jobs_public AS
+SELECT
+  id,
+  title,
+  location,
+  remote,
+  remote_scope,
+  remote_eligibility,
+  job_type,
+  category,
+  country,
+  country_code,
+  seniority,
+  verified,
+  source_type,
+  first_seen_at,
+  last_seen_at,
+  discovered_at,
+  posted_at,
+  created_at,
+  status,
+  is_active,
+  -- Locked fields: Strictly masked from anon and authenticated non-Pro users
+  'Verified Employer'::text AS company,
+  -- Salary: signed-in users only. (select ...) is evaluated once per query, not per row.
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_text END::text AS salary_text,
+  NULL::text AS description,
+  NULL::text AS apply_url,
+  '{}'::text[] AS skills,
+  -- Appended Phase 3 high-volume fields (non-breaking column order)
+  role_category,
+  COALESCE(top_keywords, '{}'::text[]) AS top_keywords,
+  COALESCE(is_remote, remote, false) AS is_remote,
+  -- Appended 2026-12-03: structured salary, same signed-in gate as salary_text
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_min END AS salary_min,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_max END AS salary_max,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN currency END AS currency,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_period END AS salary_period
+FROM public.jobs
+WHERE is_active = true OR status = 'active';
+
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+
+COMMIT;
+
+-- ==============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+-- CREATE OR REPLACE VIEW cannot drop the four appended columns, so the rollback keeps them
+-- and returns NULL in all five salary columns (the previous behavior for every caller):
+--
+-- BEGIN;
+-- CREATE OR REPLACE VIEW public.jobs_public AS
+-- SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, category, country,
+--   country_code, seniority, verified, source_type, first_seen_at, last_seen_at, discovered_at, posted_at,
+--   created_at, status, is_active, 'Verified Employer'::text AS company, NULL::text AS salary_text,
+--   NULL::text AS description, NULL::text AS apply_url, '{}'::text[] AS skills, role_category,
+--   COALESCE(top_keywords, '{}'::text[]) AS top_keywords, COALESCE(is_remote, remote, false) AS is_remote,
+--   -- CASE WHEN false keeps each column's exact type (numeric(12,2) etc.), which REPLACE requires
+--   CASE WHEN false THEN salary_min END AS salary_min, CASE WHEN false THEN salary_max END AS salary_max,
+--   CASE WHEN false THEN currency END AS currency, CASE WHEN false THEN salary_period END AS salary_period
+-- FROM public.jobs
+-- WHERE is_active = true OR status = 'active';
+-- GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+-- COMMIT;
+-- ==============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261203b_lockdown_company_boards.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261203b_lockdown_company_boards.sql
+-- Purpose:   3 Dec 2026 security finding: public.company_boards (ATS type, board slug, company_id, last_job_count,
+--            health) was readable by the anon key through PostgREST, via the policy "company_boards_public_read"
+--            (20261001) and default table grants. That bypasses company masking.
+-- Check:     No src/ route, page or browser client reads company_boards. Only service-role code does:
+--            scripts/ingest.ts, scripts/discovery.ts, scripts/enrich-company-profiles.ts,
+--            scripts/inventory-company-profiles.ts (src/lib/company-profile/inventoryStore.ts, called only from
+--            that script with the service key). Python scraper and workflows do not touch it.
+-- Effect:    Drop the anon-readable policy, keep RLS enabled, REVOKE ALL from PUBLIC, anon, authenticated.
+--            service_role keeps access (it bypasses RLS and keeps its grants). No data change.
+-- Idempotent.
+-- ============================================================================
+do $$
+begin
+  if to_regclass('public.company_boards') is not null then
+    alter table public.company_boards enable row level security;
+    drop policy if exists "company_boards_public_read" on public.company_boards;
+    revoke all on table public.company_boards from public, anon, authenticated;
+  end if;
+end $$;
+
+-- ============================================================================
+-- ROLLBACK (not recommended; it re-exposes the table to the anon key):
+-- GRANT SELECT ON public.company_boards TO anon, authenticated;
+-- CREATE POLICY "company_boards_public_read" ON public.company_boards FOR SELECT USING (enabled = true);
 -- ============================================================================
 

@@ -16,6 +16,15 @@ logged to `cron_run_logs` as job_type `retention_purge`.
 | User profile / resume data | User data | Until account deletion | Deleted with the account (`/api/account/delete`); no separate retention. |
 | `jobs` / `job_descriptions` | Public reference data | Lifecycle-managed by ingestion (`is_active`) | Not user data; expired listings inactive for 90+ days move to `jobs_archive` via `archive_expired_jobs()` (20261106l, weekly retention cron). |
 
+## Per-row expiry (own purge function, not `purge_operational_logs`)
+
+- `raw_source_snapshots` (internal ingestion evidence, row 25): `retention_expires_at` is set per row at insert.
+  - **Window:** PROPOSED default of 30 days after `fetched_at`, bounded 1-180. This is not owner policy.
+  - **Enforcement:** `purge_raw_source_snapshots` (20261130a, NOT APPLIED) deletes only expired snapshot rows,
+    is a dry run by default, and removes at most 1000 rows per call.
+  - **Schedule:** run by `retention-cron.ts` only when `RAW_SOURCE_SNAPSHOTS_ENABLED=true`.
+  - See `docs/raw-source-snapshots.md`.
+
 Notes:
 - This schedule is the DPDP "storage limitation" baseline. User-facing
   privacy policy text updates are an owner decision.

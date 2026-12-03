@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
+import { extractSkillsFromJob } from "@/lib/matcher/scoring";
+import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 const state = vi.hoisted(() => ({
@@ -540,8 +542,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           expect(job.companyId).toBeUndefined();
           expect(typeof job.companyGroupId).toBe("string");
           expect(job.companyGroupId.length).toBeGreaterThan(0);
-          expect(job.salary).toBe("");
-          expect(job.salary_display).toBeNull();
+          expect(job.salary).not.toBe("");
+          expect(job.salary_display).not.toBeNull();
           expect(job.applyUrl).toBe("");
           expect(job.skills).toEqual([]);
           expect(job.logoUrl).toBeNull();
@@ -608,7 +610,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(res.totalCount).toBeGreaterThanOrEqual(300);
       expect(res.hasNextPage).toBe(true);
 
-      // Verify masked for Free user
+      // Verify masked: this getLiveJobs call carries no session, so the handler sees a guest
+      // and salary stays masked (signed-in Free salary is covered by the handler-level tests).
       expect(res.jobs[0].company).toBe("Verified Employer");
       expect(res.jobs[0].salary).toBe("");
       expect(res.jobs[0].applyUrl).toBe("");
@@ -677,13 +680,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(json.jobs).toBeDefined();
       expect(json.jobs.length).toBeGreaterThan(0);
 
-      // Assert no returned row has remote=false or matchScore=0
+      // Assert no returned row has remote=false; a signed-in Free row carries the onboarding/filter score from non-paid inputs
       for (const job of json.jobs) {
         expect(job.remote).not.toBe(false);
         expect(job.remote).toBe(true);
-        expect(job.matchScore).toBeDefined();
-        expect(job.matchScore).not.toBe(0);
-        expect(job.matchScore).toBeGreaterThan(0);
+        expect(typeof job.matchScore).toBe("number");
       }
 
       // Negative assertions: assert incompatible jobs in fixture were strictly excluded
@@ -748,7 +749,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const body = await res.json();
       expect(body.personalized).toBe(true);
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111");
-      expect(body.jobs[0].matchScore).toBeGreaterThan(60);
+      expect(typeof body.jobs[0].matchScore).toBe("number"); // signed-in Free: filter-based score from non-paid inputs
     });
 
     it("Handler-level test: job salary 12000 USD period 'year' with minSalary 100000 USD must return empty", async () => {
@@ -1023,10 +1024,11 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     for (const j of Object.values(EXCLUDED)) expect(got.has(j.id), `leaked ${j.id}`).toBe(false);
     expect(jobs.some((j) => String(j.id).startsWith("us-ae-"))).toBe(false);
     for (const j of jobs) {
-      // Server-side masking for Free: no company, salary, apply link, description or skills
+      // Server-side masking for Free: no company, apply link, description or skills.
+      // Salary stays visible to signed-in users (owner, 24 Nov); every fixture here is salary-bearing.
       expect(j.company).toBe("Verified Employer");
       expect(j.applyUrl).toBe("");
-      expect(j.salary).toBe("");
+      expect(j.salary).not.toBe("");
       expect(j.description).toBe("");
       expect(j.skills).toEqual([]);
       expect(j.logoUrl).toBeNull();
@@ -1266,7 +1268,9 @@ describe('item 18 real recommended, detail and reload route agreement', () => {
     expect(feedResponse.status).toBe(200);
     const feed = await feedResponse.json();
     const row = feed.jobs[0];
+    // Owner 28 Nov: signed-in Free and Pro both get a number on feed, detail and reload; Free's uses non-paid inputs only (".f." revision).
     expect(typeof row.matchScore).toBe('number');
+    expect(row.scoreRevision).toContain(token === 'tok-pro-with-answers' ? '.p.' : '.f.');
     const url = `http://localhost/api/jobs/search?id=${row.id}`;
     const first = await searchRoute(req(url, token));
     expect(first.status).toBe(200);
@@ -1282,6 +1286,32 @@ describe('item 18 real recommended, detail and reload route agreement', () => {
       expect((await response.json()).job.matchScore).toBe(row.matchScore);
     }
 
+  });
+});
+
+describe('numeric score: signed-in Free and Pro get numbers on every server path; guests and paid fields stay locked', () => {
+  it('Free with saved answers gets numbers (non-paid inputs, no paid fields) on recommended, search list and search detail; Pro gets numbers; guest gets null', async () => {
+    const searchRoute = (await import('@/app/api/jobs/search/route')).GET;
+    for (const [token, paid] of [['tok-free-with-answers', false], ['tok-pro-with-answers', true]] as const) {
+      const feed = (await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25', token))).json()).jobs;
+      const list = (await (await searchRoute(req('http://localhost/api/jobs/search?pageSize=25', token))).json()).jobs;
+      const detail = (await (await searchRoute(req(`http://localhost/api/jobs/search?id=${feed[0].id}`, token))).json()).jobs;
+      const scores = [...feed, ...list, ...detail].map((j: any) => j.matchScore);
+      expect(scores.length).toBeGreaterThan(2);
+      expect(scores.some((x) => typeof x === 'number')).toBe(true);
+      if (!paid) {
+        for (const j of [...feed, ...list, ...detail]) {
+          expect(j.description).toBe('');
+          expect(j.skills).toEqual([]);
+          expect(String(j.scoreRevision)).toContain('.f.');
+        }
+        // Salary stays visible to signed-in Free (owner, 24 Nov); these fixtures are salary-bearing.
+        expect([...feed, ...list, ...detail].some((j: any) => typeof j.salary === 'string' && j.salary.length > 0)).toBe(true);
+      }
+    }
+    const guestFeed = (await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25'))).json()).jobs;
+    const guestList = (await (await searchRoute(req('http://localhost/api/jobs/search?pageSize=25'))).json()).jobs;
+    expect([...guestFeed, ...guestList].every((j: any) => j.matchScore === null)).toBe(true);
   });
 });
 
@@ -1302,7 +1332,8 @@ describe('item 18 saved profile revision lifecycle', () => {
     expect(matching).toBeTruthy();
     expect(matching.matchScore).toBe(detail.jobs[0].matchScore);
     const oldJobReload=await (await searchRoute(req(`http://localhost/api/jobs/search?id=${id}`,token))).json();
-    expect(oldJobReload.jobs[0].matchScore).not.toBe(oldFeed.jobs[0].matchScore);
+    if (token === 'tok-pro-with-answers') expect(oldJobReload.jobs[0].matchScore).not.toBe(oldFeed.jobs[0].matchScore);
+    else expect([oldJobReload.jobs[0].matchScore, matching.matchScore, detail.jobs[0].matchScore].every((x:any)=>typeof x==='number')).toBe(true);
   });
 });
 
@@ -1356,7 +1387,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(state.queries[0].cols).not.toMatch(WIDE);
     expect(body.jobs).toHaveLength(25);
     for (const j of body.jobs) {
-      expect(j).toMatchObject({ company: "Verified Employer", salary: "", salary_display: null, applyUrl: "", description: "", skills: [], logoUrl: null });
+      expect(j).toMatchObject({ company: "Verified Employer", applyUrl: "", description: "", skills: [], logoUrl: null });
+      // Signed-in Free keeps salary (owner, 24 Nov); these fixtures are salary-bearing.
+      expect(j.salary).not.toBe("");
+      expect(j.salary_display).not.toBeNull();
       expect(j.companyId).toBeUndefined();
       expect(j.companyGroupId).toMatch(/^[a-f0-9]{12}$/);
     }
@@ -1382,7 +1416,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const displayAnswers = await loadDisplayScoreAnswers((await import("@supabase/supabase-js")).createClient("x", "y") as any, "u_pro_answers");
     for (const j of body.jobs) {
       const row = fullRow(j.id);
-      expect(j).toMatchObject({ company: row.company, companyId: row.company_id, applyUrl: row.apply_url, description: row.description, skills: row.skills, logoUrl: row.logo_url, companyDomain: row.companies.domain });
+      expect(j).toMatchObject({ company: row.company, companyId: row.company_id, applyUrl: row.apply_url, description: "", lean: true, skills: [], evidencedSkills: extractSkillsFromJob({ title: row.title, description: row.description, skills: row.skills, category: row.category } as any), logoUrl: row.logo_url, companyDomain: row.companies.domain });
       expect(j.scoreRevision).toBe(scoreInputRevision(row, true, now));
       expect(j.matchScore).toBe(sharedDisplayScore(row, displayAnswers, true, now));
     }
@@ -1477,7 +1511,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     }) as any;
     const after = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     expect(after.jobs.map((j: any) => j.id)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => id !== victim));
-    expect(after.jobs.every((j: any) => j.description && j.applyUrl)).toBe(true);
+    expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl)).toBe(true);
   });
 
   // Each way a ranked job can become ineligible between the candidate query and hydration.
@@ -1508,7 +1542,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const after = await res.json();
     expect(changed).toBe(true);
     expect(after.jobs.map((j: any) => j.id)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => !victims.includes(id)));
-    expect(after.jobs.every((j: any) => j.description && j.applyUrl && j.company !== "Verified Employer")).toBe(true);
+    expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl && j.company !== "Verified Employer")).toBe(true);
     // The candidate query did see them: only hydration's recheck removed them.
     const candidate = state.queries.find((q: any) => !isHydrate(q))!;
     expect(victims.every((id) => candidate.ids.includes(id))).toBe(true);
@@ -1525,5 +1559,176 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const body = await res.json();
     expect(body.error).toBeTruthy();
     expect(body.jobs).toEqual([]);
+  });
+});
+
+// CM arrival (jobs.first_seen_at) travels as firstSeenAt from both feed routes, through getLiveJobs, to the card.
+// postedAt is unchanged; a missing or invalid arrival renders no age (never the posting date).
+describe("firstSeenAt: search + recommended routes → service → card", () => {
+  const ARRIVED = "2026-11-20T08:00:00.000Z";
+  const J1 = "11111111-1111-4111-8111-111111111111";
+  const J2 = "22222222-2222-4222-8222-222222222222";
+  const J4 = "44444444-4444-4444-8444-444444444444";
+  let searchRoute: (r: Request) => Promise<Response>;
+  beforeAll(async () => {
+    searchRoute = (await import("@/app/api/jobs/search/route")).GET;
+  }, 30000);
+  beforeEach(() => {
+    const byId = (id: string) => state.tables.jobs.find((j: any) => j.id === id);
+    byId(J1).first_seen_at = ARRIVED;
+    byId(J2).first_seen_at = null;
+    byId(J4).first_seen_at = "not-a-date";
+    const dispatch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.includes("/api/jobs/search")) return searchRoute(new Request(urlStr, init));
+      return dispatch(input, init);
+    }) as any;
+  });
+  const pick = (body: any, id: string) => body.jobs.find((j: any) => j.id === id);
+  const posted = (id: string) => {
+    const r = state.tables.jobs.find((j: any) => j.id === id);
+    return r.posted_at || r.created_at;
+  };
+
+  for (const token of [undefined, "tok-free-with-answers", "tok-pro-with-answers"]) {
+    it(`recommended (${token ?? "guest"}): firstSeenAt from first_seen_at; null when missing; postedAt unchanged`, async () => {
+      const body = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=50", token))).json();
+      expect(pick(body, J1).firstSeenAt).toBe(ARRIVED);
+      expect(pick(body, J1).postedAt).toBe(posted(J1));
+      const missing = body.jobs.find((j: any) => j.id !== J1 && j.id !== J4);
+      expect(missing.firstSeenAt).toBeNull();
+      expect(missing.postedAt).toBe(posted(missing.id));
+    });
+    it(`search (${token ?? "guest"}): selects first_seen_at and returns firstSeenAt; null when missing; postedAt unchanged`, async () => {
+      state.queries = [];
+      const res = await searchRoute(req("http://localhost/api/jobs/search?q=Frontend&page=1&pageSize=25", token));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(state.queries.filter((q) => q.table.startsWith("jobs")).every((q) => q.cols.includes("first_seen_at") || q.cols.startsWith("*") || !q.cols.includes("posted_at"))).toBe(true);
+      expect(pick(body, J1).firstSeenAt).toBe(ARRIVED);
+      expect(pick(body, J1).postedAt).toBe(posted(J1));
+      expect(body.jobs.find((j: any) => j.id !== J1 && j.id !== J4).firstSeenAt).toBeNull();
+    });
+  }
+
+  it("service → card: arrival age from firstSeenAt; missing or invalid shows nothing, never postedAt", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { default: JobCardContent } = await import("@/components/jobs/JobCardContent");
+    const noop = () => {};
+    const footer = (job: any) => {
+      const html = renderToStaticMarkup(
+        React.createElement(JobCardContent, { job, index: 0, isPro: true, isSaved: false, matchScore: null, cardZeroSkills: false, isRecent: false, postedRelative: null, companyPills: [], locInfo: { primary: "", extraCount: 0, all: [] }, jobLevel: "", formattedJobType: null, getTagColorClass: () => "", formatRelativeTime: (d?: string) => `AGE<${d}>`, handleHideJob: noop, handleToggleApplied: noop, handleSaveJob: noop, handleSelectJob: noop, handleLockedAction: noop } as any)
+      );
+      return html.match(/data-testid="cm-arrival-age"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/)?.[1] ?? null;
+    };
+    for (const [label, opts] of [
+      ["recommended", { baseUrl: "http://localhost", sortBy: "match" as const, pageSize: 50 }],
+      ["search", { baseUrl: "http://localhost", sortBy: "newest" as const, search: "Frontend", pageSize: 25 }],
+    ] as const) {
+      const res = await getLiveJobs(opts as any);
+      expect(res.error, label).toBeUndefined();
+      const j1 = res.jobs.find((j) => j.id === J1)!;
+      const j2 = res.jobs.find((j) => j.id !== J1 && j.id !== J4)!;
+      expect(j1.firstSeenAt, label).toBe(ARRIVED);
+      expect(footer(j1), label).toBe(`AGE&lt;${ARRIVED}&gt;`);
+      expect(footer(j2), label).toBe("");
+      expect(footer({ ...j2, firstSeenAt: "not-a-date" }), label).toBe("");
+      expect(footer({ ...j1, firstSeenAt: undefined }), label).toBe("");
+    }
+  });
+});
+
+describe("row 72: lean Pro list rows (description stays server-side, detail on demand)", () => {
+  const longDescription = (i: number) =>
+    `About the role #${i}. ` +
+    (i % 3 === 0 ? "We need a senior engineer with 5+ years of experience. " : i % 3 === 1 ? "Entry level, junior friendly, 1-3 years. " : "Mid level role, 3-5 years. ") +
+    "You will build and operate production services, work with product and design, review code, mentor teammates and own delivery end to end. ".repeat(18);
+
+  const fullTextById = () => new Map<string, { title: string; description: string; skills: string[] }>(
+    state.tables.jobs.map((r: any) => [r.id, { title: r.title, description: r.description, skills: r.skills }]),
+  );
+
+  beforeEach(() => {
+    state.tables.jobs.forEach((r: any, i: number) => { r.description = longDescription(i); });
+  });
+
+  it("Pro page: description empty, lean flag, card facts kept, score + revision present, bytes drop (same page before/after)", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const body = JSON.parse(text);
+    expect(body.jobs.length).toBe(25);
+    const full = fullTextById();
+    // The previous serialization of this very page: same rows, description and raw skills restored, ALL new fields removed
+    // (lean, experienceBuckets, evidencedSkills, and role_category/top_keywords which the client used to derive itself).
+    const before = body.jobs.map((j: any) => {
+      const { lean, experienceBuckets, evidencedSkills, role_category, top_keywords, ...rest } = j;
+      void lean; void experienceBuckets; void evidencedSkills; void role_category; void top_keywords;
+      return { ...rest, description: full.get(j.id)!.description, skills: full.get(j.id)!.skills };
+    });
+    const beforeBytes = new TextEncoder().encode(JSON.stringify({ ...body, jobs: before })).length;
+    const afterBytes = new TextEncoder().encode(text).length;
+    console.log(`row72 Pro recommended page bytes: before=${beforeBytes} after=${afterBytes} saved=${(100 * (1 - afterBytes / beforeBytes)).toFixed(1)}%`);
+    expect(afterBytes).toBeLessThan(beforeBytes * 0.5);
+    for (const job of body.jobs) {
+      expect(job.description).toBe("");
+      expect(job.lean).toBe(true);
+      expect(Array.isArray(job.experienceBuckets)).toBe(true);
+      const f = full.get(job.id)!;
+      expect(job.skills).toEqual([]);   // raw skills stay server-side on lean rows
+      expect(job.evidencedSkills).toEqual(extractSkillsFromJob({ title: f.title, description: f.description, skills: f.skills, category: job.category } as any));
+      // role_category / top_keywords: exactly what the client derived from the FULL row before the lean strip
+      expect(job.role_category).toBe(detectRoleCategory(job.title, job.category, f.skills));
+      expect(job.top_keywords).toEqual(extractTopKeywords(job.title, f.description, f.skills, 8));
+      expect(job.applyUrl.length).toBeGreaterThan(0);
+      expect(typeof job.matchScore).toBe("number");
+      expect(typeof job.scoreRevision).toBe("string");
+      expect(job.company).not.toBe("Verified Employer");
+    }
+  });
+
+  it("the Experience filter result is identical to filtering the full text, for every bucket and row", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"));
+    const body = await res.json();
+    const full = fullTextById();
+    const { jobMatchesExperience } = await import("@/lib/jobs/leanList");
+    let kept = 0;
+    for (const job of body.jobs) {
+      for (const bucket of ["1-3 Years", "3-5 Years", "5+ Years", "8+ Years"]) {
+        const f = full.get(job.id)!;
+        const expected = jobMatchesExperience({ title: f.title, description: f.description, skills: f.skills }, bucket);
+        expect(jobMatchesExperience(job, bucket), `${job.id} ${bucket}`).toBe(expected);
+        if (expected) kept++;
+      }
+    }
+    expect(kept).toBeGreaterThan(0);
+  });
+
+  it("scoring still reads the description server-side: a changed description changes scoreRevision, and lean never hides it", async () => {
+    const a = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"))).json();
+    const target = a.jobs[0].id;
+    state.tables.jobs.find((r: any) => r.id === target).description = "A completely different description about a staff role with 8+ years.";
+    const b = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"))).json();
+    const before = a.jobs.find((j: any) => j.id === target);
+    const after = b.jobs.find((j: any) => j.id === target);
+    expect(after.scoreRevision).not.toBe(before.scoreRevision);
+    expect(after.description).toBe("");
+    expect(after.experienceBuckets).toContain("8+ Years");
+  });
+
+  it("Free/guest rows are unchanged: no lean fields, empty description and skills, masked company", async () => {
+    for (const token of ["tok-free-with-answers", undefined]) {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", token));
+      const body = await res.json();
+      for (const job of body.jobs) {
+        expect(job.lean).toBeUndefined();
+        expect(job.experienceBuckets).toBeUndefined();
+        expect(job.description).toBe("");
+        expect(job.skills).toEqual([]);
+        expect(job.company).toBe("Verified Employer");
+      }
+    }
   });
 });

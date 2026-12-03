@@ -29,6 +29,7 @@
  *   No new tables/columns, do NOT depend on consecutive_misses migration. Skip closed-job logic in live-write.
  */
 
+import { enqueueBoardCompanyLogo } from '../src/lib/companies/logoQueue';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -47,6 +48,7 @@ import {
   detectCategory,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from './utils/sanitizer';
 import {
   addRoleSource,
@@ -584,11 +586,11 @@ export function normalizeAtsJob(
         currency = String(validRange.currency_type).trim().toUpperCase();
       }
       const context = `${validRange.title || ''} ${validRange.blurb || ''}`;
-      if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context)) {
+      if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context) && plausibleHourlyUsd(salaryMin, salaryMax)) {
         salaryPeriod = 'hourly';
       }
       if (salaryMin != null || salaryMax != null) {
-        salaryText = formatSalary(salaryMin, salaryMax, currency, salaryPeriod);
+        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency, salaryPeriod);
       }
     }
 
@@ -692,7 +694,7 @@ export function normalizeAtsJob(
         if (interval.includes('hour')) salaryPeriod = 'hourly';
         else if (interval.includes('month')) salaryPeriod = 'monthly';
         else if (interval.includes('year') || interval.includes('annu')) salaryPeriod = 'yearly';
-        salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
       }
     }
 
@@ -812,7 +814,7 @@ export function normalizeAtsJob(
         if (interval.includes('hour')) salaryPeriod = 'hourly';
         else if (interval.includes('month')) salaryPeriod = 'monthly';
         else if (interval.includes('year')) salaryPeriod = 'yearly';
-        salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
       } else if (comp.scrapeableCompensationSalarySummary) {
         const parsed = parseSalary(comp.scrapeableCompensationSalarySummary, { title, location, isExplicitSalaryField: true });
         if (parsed.salary_min != null || parsed.salary_max != null) {
@@ -1278,6 +1280,11 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
 
       if (fetchSucceeded) {
         stats.companiesSucceeded++;
+        // Shared queue only, never a second image writer. Do not enqueue fixtures or planning runs.
+        if (supabase && isActualLiveWrite && !dryRun && !fixtureMode) {
+          const logoQueue = await enqueueBoardCompanyLogo(supabase, target);
+          console.log(`Company logo queue: ${logoQueue.status}`);
+        }
         if (isDeltaActive && shouldPersistWatermarks) {
           updateBoardWatermark(watermarks, target.ats, target.token, new Date().toISOString(), acceptedForCompany.length);
           saveBoardWatermarks(watermarks, watermarksPath);
@@ -1715,4 +1722,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
       console.error('Fatal Ingestion Error:', err.message);
       process.exit(1);
     });
+}
+
+// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
+function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
+  const v = [min, max].filter((n): n is number => typeof n === 'number');
+  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
 }

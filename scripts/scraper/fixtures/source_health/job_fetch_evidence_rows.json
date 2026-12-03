@@ -1,0 +1,373 @@
+{
+  "note": "SYNTHETIC job_fetch_evidence rows with the 20261201d columns (docs/proposed/executable/20261201d_job_fetch_evidence.sql). Not production data.",
+  "rows": [
+    {
+      "id": "98027daf-50b6-4089-828e-0b06f2eade68",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "fresh",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-30T23:59:00Z",
+      "finished_at": "2026-12-01T00:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "0d4f4327-1d40-4236-8026-02c6326d76d3",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "fresh",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T04:59:00Z",
+      "finished_at": "2026-12-01T05:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "error",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": false,
+      "completeness_reason": "page_error",
+      "created_at": "2026-12-01T05:00:00Z"
+    },
+    {
+      "id": "47c8eee8-56a4-417f-8bc8-51163cb32faa",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "edge",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-28T05:59:00Z",
+      "finished_at": "2026-11-28T06:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-11-28T06:00:00Z"
+    },
+    {
+      "id": "24d75da4-a4a4-4a35-8c6c-03854a1cc39d",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "Old",
+      "pipeline": "ts",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-26T23:59:00Z",
+      "finished_at": "2026-11-27T00:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-11-27T00:00:00Z"
+    },
+    {
+      "id": "2c84ca72-81d5-4583-819a-f5a026e9ff07",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "old2",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-28T05:58:00Z",
+      "finished_at": "2026-11-28T05:59:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-11-28T05:59:00Z"
+    },
+    {
+      "id": "c3fb6407-f72e-46f1-8078-29d676b2e606",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "old2",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-29T23:59:00Z",
+      "finished_at": "2026-11-30T00:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "error",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": false,
+      "completeness_reason": "page_gap",
+      "created_at": "2026-11-30T00:00:00Z"
+    },
+    {
+      "id": "dd221ae7-5c88-46bb-878d-96a82b9c571d",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "never",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-29T23:59:00Z",
+      "finished_at": "2026-11-30T00:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 2
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 2,
+      "complete": false,
+      "completeness_reason": "total_mismatch",
+      "created_at": "2026-11-30T00:00:00Z"
+    },
+    {
+      "id": "0e63f5ec-4947-47af-833f-2987fc7a765e",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "never",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-11-30T23:59:00Z",
+      "finished_at": "2026-12-01T00:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "error",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": false,
+      "completeness_reason": "page_rate_limited",
+      "created_at": "2026-12-01T00:00:00Z"
+    },
+    {
+      "id": "15f6aaf3-e7a4-456f-86da-7c1ed2fdec9a",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "inconsistent",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T00:59:00Z",
+      "finished_at": "2026-12-01T01:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "total_mismatch",
+      "created_at": "2026-12-01T01:00:00Z"
+    },
+    {
+      "id": "7300cd44-e327-423b-85b7-542b11309f45",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "future",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T23:59:00Z",
+      "finished_at": "2026-12-02T00:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-12-02T00:00:00Z"
+    },
+    {
+      "id": "50a269c5-3d48-4f2b-82e2-d687e2c9b1a4",
+      "version": "fetch-evidence-v1",
+      "source": "ashby",
+      "board": "alpha",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T04:59:00Z",
+      "finished_at": "2026-12-01T05:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": null,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "single_response_source",
+      "created_at": "2026-12-01T05:00:00Z"
+    },
+    {
+      "id": "5cc70b37-bf70-4baf-86fc-de71f8852323",
+      "version": "fetch-evidence-v1",
+      "source": "workable",
+      "board": "acme",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T04:59:00Z",
+      "finished_at": "2026-12-01T05:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": null,
+      "mapped_jobs": 3,
+      "complete": false,
+      "completeness_reason": "total_unknown",
+      "created_at": "2026-12-01T05:00:00Z"
+    },
+    {
+      "id": "a9081533-8767-4903-89f2-03fd83164d38",
+      "version": "fetch-evidence-v1",
+      "source": "smartrecruiters",
+      "board": "acme",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T05:29:00Z",
+      "finished_at": "2026-12-01T05:30:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-12-01T05:30:00Z"
+    },
+    {
+      "id": "e3d476ea-4bba-4306-87d2-05256930d88a",
+      "version": "fetch-evidence-v1",
+      "source": "lever",
+      "board": "gamma",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T04:59:00Z",
+      "finished_at": "2026-12-01T05:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": null,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "single_response_source",
+      "created_at": "2026-12-01T05:00:00Z"
+    },
+    {
+      "id": "3b9ecc6c-f984-42ea-8ed6-05dcea22f57b",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "greenhouse:acme",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T04:59:00Z",
+      "finished_at": "2026-12-01T05:00:00Z",
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-12-01T05:00:00Z"
+    },
+    {
+      "id": "c70db27f-d773-4c9f-85d0-012912d4cb63",
+      "version": "fetch-evidence-v1",
+      "source": "greenhouse",
+      "board": "acme",
+      "pipeline": "python",
+      "schema_mapping_version": "py-ingest-map-v1",
+      "started_at": "2026-12-01T04:59:00Z",
+      "finished_at": null,
+      "pages": [
+        {
+          "index": 0,
+          "status": "ok",
+          "httpStatus": 200,
+          "jobsReturned": 3
+        }
+      ],
+      "reported_total": 3,
+      "mapped_jobs": 3,
+      "complete": true,
+      "completeness_reason": "all_pages_ok_total_matches",
+      "created_at": "2026-12-01T05:00:00Z"
+    }
+  ]
+}

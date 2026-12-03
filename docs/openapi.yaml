@@ -157,6 +157,14 @@ paths:
       responses:
         "200": { description: Activity payload }
         "403": { description: Not an admin }
+  /api/admin/users/detail:
+    get:
+      tags: [admin]
+      summary: Full record of one user (profile, billing, activity, journey)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User record }
+        "403": { description: Not an admin }
   /api/admin/users/block:
     post:
       tags: [admin]
@@ -194,6 +202,56 @@ paths:
       description: Payments are disabled pre-launch (owner decision).
       responses:
         "200": { description: Order created }
+  /api/billing/razorpay/receipt:
+    get:
+      tags: [billing]
+      summary: Payment receipt for one of the caller's own paid orders
+      description: >-
+        Read-only. Confirms the order's single captured payment with Razorpay server-side
+        (amount and currency must match the order) before returning it. Never creates an
+        order, charges, refunds or writes. A payment receipt, not a GST or tax invoice.
+        Every response sends Cache-Control: no-store; errors are { error, code }.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Internal payment_orders.id (at most 64 characters).
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Receipt for a paid, provider-confirmed order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt]
+                properties:
+                  receipt:
+                    type: object
+                    required: [title, order_reference, provider_payment_id, item, amount_paise, currency, paid_at, mode, status]
+                    properties:
+                      title: { type: string, enum: [Payment receipt] }
+                      order_reference: { type: string, description: Razorpay order id }
+                      provider_payment_id: { type: string, description: Captured Razorpay payment id }
+                      item:
+                        type: object
+                        required: [type, code]
+                        properties:
+                          type: { type: string, enum: [plan, addon] }
+                          code: { type: string }
+                      amount_paise: { type: integer }
+                      currency: { type: string }
+                      paid_at: { type: string, format: date-time, nullable: true }
+                      mode: { type: string, enum: [test, live] }
+                      status: { type: string, enum: [paid] }
+        "400": { description: "INVALID_ORDER_ID, INVALID_PROVIDER or MODE_MISMATCH" }
+        "401": { description: "UNAUTHORIZED: missing, invalid or expired session" }
+        "404": { description: "ORDER_NOT_FOUND: no such order for this caller (including another user's order)" }
+        "409": { description: "ORDER_NOT_PAID, INVALID_ORDER_STATE, PAYMENT_NOT_CONFIRMED or PAYMENT_MISMATCH" }
+        "500": { description: "INTERNAL_ERROR" }
+        "502": { description: "PROVIDER_VERIFICATION_FAILED: Razorpay could not confirm the payment" }
+        "503": { description: "BILLING_DISABLED, BILLING_CONFIG_MISSING or RAZORPAY_NOT_CONFIGURED" }
   /api/billing/razorpay/subscription:
     post:
       tags: [billing]
@@ -246,6 +304,13 @@ paths:
       responses:
         "200": { description: Ready }
         "503": { description: Not ready }
+  /api/jobs/capabilities:
+    get:
+      tags: [jobs]
+      summary: Which saved-filter features the server applies right now
+      description: Returns booleans only (no env values, no account data). Edge route, no-store, never cached.
+      responses:
+        "200": { description: Capability flags }
   /api/jobs/pro:
     get:
       tags: [jobs]
@@ -347,6 +412,18 @@ paths:
       summary: Client analytics events (incl. Web Vitals)
       responses:
         "200": { description: Event recorded }
+  /api/events:
+    post:
+      tags: [analytics]
+      summary: Signed-in user behaviour events (impressions, logins, filters, searches, job clicks)
+      description: >-
+        Requires a Bearer session token; anonymous requests are dropped with 204.
+        The user id comes only from the token. Batches are capped and validated.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Events stored }
+        "204": { description: Nothing stored }
+        "429": { description: Rate limited }
 components:
   securitySchemes:
     bearerAuth:

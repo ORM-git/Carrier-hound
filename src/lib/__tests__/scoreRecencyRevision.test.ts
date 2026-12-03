@@ -153,7 +153,8 @@ describe("cached and feed scores across a boundary", () => {
     const feed = [live(at(23), true)];
     expect(withFeedScore(live(at(24)), feed).matchScore).toBe(45);
     expect(withFeedScore(live(at(24, 1)), feed).matchScore).toBeUndefined();
-    expect(reconcileFeedWithDetail(feed, live(at(25), true))[0].matchScore).toBeNull();
+    expect(reconcileFeedWithDetail(feed, live(at(25), true))[0].matchScore).toBe(43);
+    expect(reconcileFeedWithDetail(feed, live(at(25)))[0].matchScore).toBeNull();
     expect(reconcileFeedWithDetail(feed, live(at(20), true))).toBe(feed);
     expect(withFeedScore({ id: "j1", scoreRevision: null, matchScore: undefined }, feed).matchScore).toBeUndefined();
   });
@@ -179,7 +180,7 @@ describe("routes stamp score and revision from one reference instant", () => {
     const calls = lines.filter((l) => /\b(scoreInputRevision|sharedDisplayScore|rankJobsByRecommendation)\(/.test(l) && !/^\s*(import|\/\/|\*)/.test(l));
     expect(calls.some((l) => l.includes("scoreInputRevision("))).toBe(true);
     // Each call passes the response's one instant as its last argument
-    for (const l of calls) expect(l.trim(), l.trim()).toMatch(/,\s*scoredAt\)[,;]?$/);
+    for (const l of calls) expect(l.trim(), l.trim()).toMatch(/,\s*scoredAt\)( : null)?[,;]?$/);
     expect(lines.filter((l) => /const scoredAt = Date\.now\(\);/.test(l)).length).toBeGreaterThan(0);
   });
 });
