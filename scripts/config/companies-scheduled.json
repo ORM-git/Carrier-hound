@@ -8545,5 +8545,77 @@
     "type": "successfactors",
     "target": "jobs.volvogroup.com",
     "enabled": true
+  },
+  {
+    "id": "oracle-ebwg-fa-us2-oraclecloud-com-cx",
+    "name": "ACI Worldwide",
+    "type": "oracle",
+    "target": "ebwg.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egug-fa-us2-oraclecloud-com-cx-1",
+    "name": "American Express",
+    "type": "oracle",
+    "target": "egug.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eofd-fa-us6-oraclecloud-com-cx-1001",
+    "name": "Albertsons Companies",
+    "type": "oracle",
+    "target": "eofd.fa.us6.oraclecloud.com:CX_1001",
+    "enabled": true,
+    "timeoutMs": 240000
+  },
+  {
+    "id": "oracle-eofe-fa-us2-oraclecloud-com-cx-3001",
+    "name": "BNY",
+    "type": "oracle",
+    "target": "eofe.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-escq-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Nayara Energy",
+    "type": "oracle",
+    "target": "fa-escq-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etvl-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Zensar",
+    "type": "oracle",
+    "target": "fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewjt-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
+    "name": "EXL",
+    "type": "oracle",
+    "target": "fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true,
+    "timeoutMs": 120000
+  },
+  {
+    "id": "oracle-iabgcp-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Havells",
+    "type": "oracle",
+    "target": "iabgcp.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iablcp-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Tejas Networks",
+    "type": "oracle",
+    "target": "iablcp.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibqbjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Honeywell",
+    "type": "oracle",
+    "target": "ibqbjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
   }
 ]

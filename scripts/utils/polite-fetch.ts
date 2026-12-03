@@ -134,6 +134,16 @@ const ROBOTS_OWN_HOSTS = new Set([
   'jobs.heromotocorp.com',
   'careers.payu.in',
   'jobs.volvogroup.com',
+  'ebwg.fa.us2.oraclecloud.com',
+  'egug.fa.us2.oraclecloud.com',
+  'eofd.fa.us6.oraclecloud.com',
+  'eofe.fa.us2.oraclecloud.com',
+  'fa-escq-saasfaprod1.fa.ocs.oraclecloud.com',
+  'fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com',
+  'fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com',
+  'iabgcp.fa.ocs.oraclecloud.com',
+  'iablcp.fa.ocs.oraclecloud.com',
+  'ibqbjb.fa.ocs.oraclecloud.com',
 ]);
 
 /**
