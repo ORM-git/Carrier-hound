@@ -1,0 +1,28 @@
+From 81c7a653776faed5c33d95a128667e412a76a152 Mon Sep 17 00:00:00 2001
+From: workerB <b@x>
+Date: Thu, 3 Dec 2026 14:36:43 +0530
+Subject: [PATCH] ci: build the Cloudflare variant (CF_PAGES=1) in the Build
+ step; next 15 rejects dynamic GET routes under output: export
+
+---
+ .github/workflows/ci.yml | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 83d54cc7..ee4a1e11 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -68,6 +68,10 @@ jobs:
+ 
+       - name: Build Application
+         run: npm run build
++        env:
++          # Build the Cloudflare variant, as production does. Next 15 rejects any GET route handler in an
++          # `output: "export"` build unless it is force-static, and the 21 edge API routes are dynamic by design.
++          CF_PAGES: '1'
+ 
+       - name: Performance Budget (Lighthouse)
+         # Measures the static export in out/ against budgets/performance.json
+-- 
+2.34.1
+
