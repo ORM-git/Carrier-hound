@@ -8625,5 +8625,33 @@
     "target": "jobs.mahindracareers.com",
     "enabled": true,
     "timeoutMs": 180000
+  },
+  {
+    "id": "lever-achievers",
+    "name": "Achievers",
+    "type": "lever",
+    "target": "achievers",
+    "enabled": true
+  },
+  {
+    "id": "ashby-blockstream",
+    "name": "Blockstream",
+    "type": "ashby",
+    "target": "blockstream",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-map",
+    "name": "MAP",
+    "type": "greenhouse",
+    "target": "map",
+    "enabled": true
+  },
+  {
+    "id": "lever-xsolla",
+    "name": "Xsolla",
+    "type": "lever",
+    "target": "xsolla",
+    "enabled": true
   }
 ]
