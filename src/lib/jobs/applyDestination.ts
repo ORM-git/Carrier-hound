@@ -72,8 +72,11 @@ export function classifyApplyDestination(applyUrl: string | null | undefined): A
   return { kind: "unknown", domain: host };
 }
 
+/** The unknown-kind label. Owner (3 Dec): never rendered to users; renderers compare against this. */
+export const UNVERIFIED_APPLY_LABEL = "Unverified apply link";
+
 /** Honest display of the INITIAL URL only. Never proof of employer ownership or the final redirect. */
 export function applyDestinationLabel(applyUrl: string | null | undefined): string {
   const { kind } = classifyApplyDestination(applyUrl);
-  return kind === "employer_board" ? "Registered ATS link" : kind === "aggregator_platform" ? "Aggregator link" : "Unverified apply link";
+  return kind === "employer_board" ? "Registered ATS link" : kind === "aggregator_platform" ? "Aggregator link" : UNVERIFIED_APPLY_LABEL;
 }
