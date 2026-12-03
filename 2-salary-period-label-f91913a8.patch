@@ -1,0 +1,264 @@
+From db63bc5ff806705070bbdb085c5739ccc6651339 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 09:07:33 +0530
+Subject: [PATCH] fix(salary): never label an unknown pay period as /yr; add
+ explicit multilingual period detector
+
+---
+ scripts/adapters/ashby.ts                   |  3 +-
+ scripts/adapters/greenhouse.ts              |  3 +-
+ scripts/adapters/lever.ts                   |  3 +-
+ scripts/adapters/smartrecruiters.ts         |  3 +-
+ scripts/board-ingest.ts                     |  7 +++--
+ scripts/test-adapter-structured-salaries.ts |  4 +--
+ scripts/test-salary-parser.ts               | 30 ++++++++++++++++++--
+ scripts/utils/sanitizer.ts                  |  2 +-
+ src/lib/salary/parser.ts                    | 31 +++++++++++++++++++++
+ 9 files changed, 74 insertions(+), 12 deletions(-)
+
+diff --git a/scripts/adapters/ashby.ts b/scripts/adapters/ashby.ts
+index cfdd6dbc..54d9d067 100644
+--- a/scripts/adapters/ashby.ts
++++ b/scripts/adapters/ashby.ts
+@@ -14,6 +14,7 @@ import {
+   normalizeDate,
+   parseSalary,
+   formatSalary,
++  formatSalaryUnlessUnknown,
+ } from '../utils/sanitizer';
+ 
+ export interface AshbyCompensationComponent {
+@@ -207,7 +208,7 @@ export class AshbyAdapter implements SourceAdapter {
+             }
+ 
+             if (salaryMin != null || salaryMax != null) {
+-              salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
++              salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
+             }
+           }
+ 
+diff --git a/scripts/adapters/greenhouse.ts b/scripts/adapters/greenhouse.ts
+index f544d91a..3c243ac7 100644
+--- a/scripts/adapters/greenhouse.ts
++++ b/scripts/adapters/greenhouse.ts
+@@ -13,6 +13,7 @@ import {
+   normalizeDate,
+   parseSalary,
+   formatSalary,
++  formatSalaryUnlessUnknown,
+ } from '../utils/sanitizer';
+ 
+ export interface GreenhousePayInputRange {
+@@ -124,7 +125,7 @@ export class GreenhouseAdapter implements SourceAdapter {
+           }
+ 
+           if (salaryMin != null || salaryMax != null) {
+-            salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
++            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
+           }
+         }
+ 
+diff --git a/scripts/adapters/lever.ts b/scripts/adapters/lever.ts
+index 0c3e2f90..c5504677 100644
+--- a/scripts/adapters/lever.ts
++++ b/scripts/adapters/lever.ts
+@@ -14,6 +14,7 @@ import {
+   normalizeDate,
+   parseSalary,
+   formatSalary,
++  formatSalaryUnlessUnknown,
+ } from '../utils/sanitizer';
+ 
+ export interface LeverSalaryRange {
+@@ -203,7 +204,7 @@ export class LeverAdapter implements SourceAdapter {
+           }
+ 
+           if (salaryMin != null || salaryMax != null) {
+-            salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
++            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
+           }
+         }
+ 
+diff --git a/scripts/adapters/smartrecruiters.ts b/scripts/adapters/smartrecruiters.ts
+index 62445f5c..4f8bc4c0 100644
+--- a/scripts/adapters/smartrecruiters.ts
++++ b/scripts/adapters/smartrecruiters.ts
+@@ -13,6 +13,7 @@ import {
+   normalizeDate,
+   parseSalary,
+   formatSalary,
++  formatSalaryUnlessUnknown,
+ } from '../utils/sanitizer';
+ 
+ export interface SmartRecruitersJob {
+@@ -301,7 +302,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
+           salaryPeriodStated = salaryPeriod !== undefined; // native period field only
+ 
+           if (currency) {
+-            salaryText = formatSalary(salaryMin, salaryMax, currency, salaryPeriod || 'yearly');
++            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency, salaryPeriod);
+           }
+         }
+       }
+diff --git a/scripts/board-ingest.ts b/scripts/board-ingest.ts
+index 8ccce416..74dbff5f 100644
+--- a/scripts/board-ingest.ts
++++ b/scripts/board-ingest.ts
+@@ -48,6 +48,7 @@ import {
+   detectCategory,
+   parseSalary,
+   formatSalary,
++  formatSalaryUnlessUnknown,
+ } from './utils/sanitizer';
+ import {
+   addRoleSource,
+@@ -589,7 +590,7 @@ export function normalizeAtsJob(
+         salaryPeriod = 'hourly';
+       }
+       if (salaryMin != null || salaryMax != null) {
+-        salaryText = formatSalary(salaryMin, salaryMax, currency, salaryPeriod);
++        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency, salaryPeriod);
+       }
+     }
+ 
+@@ -693,7 +694,7 @@ export function normalizeAtsJob(
+         if (interval.includes('hour')) salaryPeriod = 'hourly';
+         else if (interval.includes('month')) salaryPeriod = 'monthly';
+         else if (interval.includes('year') || interval.includes('annu')) salaryPeriod = 'yearly';
+-        salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
++        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
+       }
+     }
+ 
+@@ -813,7 +814,7 @@ export function normalizeAtsJob(
+         if (interval.includes('hour')) salaryPeriod = 'hourly';
+         else if (interval.includes('month')) salaryPeriod = 'monthly';
+         else if (interval.includes('year')) salaryPeriod = 'yearly';
+-        salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
++        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
+       } else if (comp.scrapeableCompensationSalarySummary) {
+         const parsed = parseSalary(comp.scrapeableCompensationSalarySummary, { title, location, isExplicitSalaryField: true });
+         if (parsed.salary_min != null || parsed.salary_max != null) {
+diff --git a/scripts/test-adapter-structured-salaries.ts b/scripts/test-adapter-structured-salaries.ts
+index 55d8f186..2396b97e 100644
+--- a/scripts/test-adapter-structured-salaries.ts
++++ b/scripts/test-adapter-structured-salaries.ts
+@@ -497,7 +497,7 @@ async function run() {
+     if (!gh1 || gh1.salary_min !== expectedGhMin || gh1.salary_max !== 160000 || gh1.currency !== 'USD' || gh1.salary_period !== undefined) {
+       failures.push(`FAIL: Greenhouse Job 1 yearly salary parsed incorrectly: min=${gh1?.salary_min}, max=${gh1?.salary_max}, period=${gh1?.salary_period}`);
+     }
+-    if (!gh1?.salary_text?.includes('$120,000') || !gh1?.salary_text?.includes('$160,000') || !gh1?.salary_text?.includes('/yr')) {
++    if (!gh1?.salary_text?.includes('$120,000') || !gh1?.salary_text?.includes('$160,000') || gh1?.salary_text?.includes('/')) {
+       failures.push(`FAIL: Greenhouse Job 1 salary_text unexpected: "${gh1?.salary_text}"`);
+     }
+ 
+@@ -651,7 +651,7 @@ async function run() {
+     if (!levNoInterval || levNoInterval.salary_min !== 110000 || levNoInterval.salary_max !== 140000 || levNoInterval.salary_period !== undefined) {
+       failures.push(`FAIL: Lever missing interval should leave period unset: min=${levNoInterval?.salary_min}, period=${levNoInterval?.salary_period}`);
+     }
+-    if (!levNoInterval?.salary_text?.includes('$110,000 - $140,000') || !levNoInterval?.salary_text?.includes('/yr')) {
++    if (!levNoInterval?.salary_text?.includes('$110,000 - $140,000') || levNoInterval?.salary_text?.includes('/')) {
+       failures.push(`FAIL: Lever missing interval salary_text unexpected: "${levNoInterval?.salary_text}"`);
+     }
+ 
+diff --git a/scripts/test-salary-parser.ts b/scripts/test-salary-parser.ts
+index 4e415e98..9dd6276f 100644
+--- a/scripts/test-salary-parser.ts
++++ b/scripts/test-salary-parser.ts
+@@ -1,4 +1,4 @@
+-import { parseSalary, formatSalary } from '../src/lib/salary/parser';
++import { parseSalary, formatSalary, formatSalaryUnlessUnknown, detectStatedPayPeriod } from '../src/lib/salary/parser';
+ 
+ const testCases = [
+   // 1. Mangled cases that should be REJECTED (return null)
+@@ -179,5 +179,31 @@ for (const ft of formatTests) {
+   }
+ }
+ 
+-console.log(`\nResults: ${passed} passed, ${failed} failed out of ${testCases.length + formatTests.length} tests.`);
++const periodTests: Array<{ desc: string; actual: unknown; expected: unknown }> = [
++  { desc: 'stated period: per month', actual: detectStatedPayPeriod('EUR 2,455 - 3,069 per month'), expected: 'monthly' },
++  { desc: 'stated period: pro Monat', actual: detectStatedPayPeriod('2.455 - 3.069 EUR pro Monat'), expected: 'monthly' },
++  { desc: 'stated period: mensile', actual: detectStatedPayPeriod('2.455 - 3.069 EUR lordi mensile'), expected: 'monthly' },
++  { desc: 'stated period: par an', actual: detectStatedPayPeriod('45 000 - 55 000 EUR par an'), expected: 'yearly' },
++  { desc: 'stated period: Jahresgehalt', actual: detectStatedPayPeriod('Jahresgehalt 45.000 - 55.000 EUR'), expected: 'yearly' },
++  { desc: 'stated period: hourly', actual: detectStatedPayPeriod('EUR 18 - 24 per hour'), expected: 'hourly' },
++  { desc: 'no period stated -> null', actual: detectStatedPayPeriod('EUR 2,455 - 3,069'), expected: null },
++  { desc: 'experience years is not a period', actual: detectStatedPayPeriod('5 years of experience, EUR 2,455 - 3,069'), expected: null },
++  { desc: 'conflicting periods -> null', actual: detectStatedPayPeriod('monthly gross, about 36k per year'), expected: null },
++  { desc: 'unknown period prints no /yr', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined), expected: '€2,455 - €3,069' },
++  { desc: 'known monthly keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly'), expected: '€2,455 - €3,069 /mo' },
++  { desc: 'known yearly keeps /yr', actual: formatSalaryUnlessUnknown(65000, 85000, 'EUR', 'yearly'), expected: '€65,000 - €85,000 /yr' },
++  { desc: 'parseSalary: bare EUR monthly-sized range is not labelled yearly', actual: parseSalary('EUR 2,455 - 3,069', { isExplicitSalaryField: true }).salary_text, expected: null },
++  { desc: 'parseSalary: explicit monthly EUR range', actual: parseSalary('EUR 2,455 - 3,069 per month', { isExplicitSalaryField: true }).salary_period, expected: 'monthly' },
++];
++for (const pt of periodTests) {
++  if (JSON.stringify(pt.actual) === JSON.stringify(pt.expected)) {
++    console.log(`PASS: [${pt.desc}] -> ${JSON.stringify(pt.actual)}`);
++    passed++;
++  } else {
++    console.error(`FAIL: [${pt.desc}] -> Got ${JSON.stringify(pt.actual)}, expected ${JSON.stringify(pt.expected)}`);
++    failed++;
++  }
++}
++
++console.log(`\nResults: ${passed} passed, ${failed} failed out of ${testCases.length + formatTests.length + periodTests.length} tests.`);
+ if (failed > 0) process.exit(1);
+diff --git a/scripts/utils/sanitizer.ts b/scripts/utils/sanitizer.ts
+index c3a8323f..9d03398a 100644
+--- a/scripts/utils/sanitizer.ts
++++ b/scripts/utils/sanitizer.ts
+@@ -1150,7 +1150,7 @@ export function detectJobType(title: string = '', rawType: string = ''): 'job' |
+   return 'internship';
+ }
+ 
+-export { parseSalary, formatSalary } from '../../src/lib/salary/parser';
++export { parseSalary, formatSalary, formatSalaryUnlessUnknown, detectStatedPayPeriod } from '../../src/lib/salary/parser';
+ export type { ParsedSalary, ParseSalaryOptions, SalaryPeriod } from '../../src/lib/salary/parser';
+ export {
+   COMPANY_CATEGORIES,
+diff --git a/src/lib/salary/parser.ts b/src/lib/salary/parser.ts
+index d406132b..12855105 100644
+--- a/src/lib/salary/parser.ts
++++ b/src/lib/salary/parser.ts
+@@ -300,6 +300,37 @@ export function detectPayPeriod(text: string | null | undefined): SalaryPeriod |
+ 
+ export const normalizeSalaryPeriod = detectPayPeriod;
+ 
++/**
++ * Strict, explicit pay-period detector for free text such as a pay-range blurb (EN/DE/FR/ES/PT/NL/IT).
++ * Matches only phrases that state a period ("per month", "monthly", "pro Monat", "par an", "al mes") and never bare words
++ * like "year" ("5 years of experience") or "pm". Returns null when nothing is stated or when the text states
++ * more than one period (e.g. "monthly gross, about 36k per year"): the caller must then leave the period unknown.
++ */
++export function detectStatedPayPeriod(text: string | null | undefined): SalaryPeriod | null {
++  if (!text || typeof text !== 'string') return null;
++  const t = text.toLowerCase();
++  const found = new Set<SalaryPeriod>();
++  if (/\b(?:per|a|an|\/)\s*hour\b|\/\s*hr\b|\bhourly\b|\bpro\s+stunde\b|\/\s*std\b|\bstundenlohn\b|\bpar\s+heure\b|\bpor\s+hora\b|\bper\s+uur\b|\bper\s+ora\b/.test(t)) found.add('hourly');
++  if (/\bper\s+month\b|\ba\s+month\b|\/\s*month\b|\/\s*mo\b|\bmonthly\b|\bpro\s+monat\b|\/\s*monat\b|\bmonatlich\b|\bmonatsgehalt\b|\bmensuel(?:le)?s?\b|\bpar\s+mois\b|\/\s*mois\b|\bpor\s+mes\b|\bal\s+mes\b|\bmensal\b|\bpor\s+m[eê]s\b|\bper\s+maand\b|\bmaandelijks\b|\bal\s+mese\b|\bmensile\b|\bper\s+mese\b/.test(t)) found.add('monthly');
++  if (/\bper\s+year\b|\ba\s+year\b|\bper\s+annum\b|\/\s*year\b|\/\s*yr\b|\byearly\b|\bannual(?:ly)?\b|\bp\.a\.|\bpro\s+jahr\b|\/\s*jahr\b|\bj[äa]hrlich\b|\bjahresgehalt\b|\bjahresbrutto\b|\bpar\s+an\b|\bannuel(?:le)?s?\b|\bpor\s+a[nñ]o\b|\banual\b|\bper\s+jaar\b|\bjaarlijks\b|\bper\s+anno\b|\bannuale\b/.test(t)) found.add('yearly');
++  return found.size === 1 ? Array.from(found)[0] : null;
++}
++
++/**
++ * Formats a salary range for display. When the pay period is unknown it prints the numbers WITHOUT a period suffix:
++ * formatSalary alone would label them "/yr", which is wrong for monthly or hourly pay that the source did not label.
++ */
++export function formatSalaryUnlessUnknown(
++  min: number | null | undefined,
++  max: number | null | undefined,
++  currency: string = 'USD',
++  period?: SalaryPeriod | null
++): string | null {
++  return period
++    ? formatSalary(min, max, currency, period)
++    : formatSalary(min, max, currency, 'yearly', { omitSuffix: true });
++}
++
+ // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
+ export const DAILY_PERIOD = /(?:^|\b)(?:per\s+day|\/day|daily|a\s+day)(?:(?<=\w)\b|$|\s)/i;
+ export const WEEKLY_PERIOD = /(?:^|\b)(?:per\s+week|\/week|weekly|a\s+week)(?:(?<=\w)\b|$|\s)/i;
+-- 
+2.34.1
+
