@@ -1,0 +1,32 @@
+name: Payments offline tests
+
+# PR-scoped only: runs the offline Razorpay flow tests in tests/payments/** (not collected by the root
+# vitest config). No secrets, no network calls in the tests, no schedule.
+on:
+  pull_request:
+    paths:
+      - "tests/payments/**"
+
+permissions:
+  contents: read
+
+jobs:
+  payments-offline:
+    name: Payments offline tests (vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run tests/payments
+        run: npx vitest run --config tests/payments/vitest.config.ts --reporter=verbose
