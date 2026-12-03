@@ -1,0 +1,77 @@
+From 432467456b9d7c3b80a245b794f57e5e42a3ed95 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 10:05:32 +0530
+Subject: [PATCH] seed: 6 Workday tenants with verified robots allow
+
+---
+ scripts/scraper/company_seeds.json | 54 ++++++++++++++++++++++++++++++
+ 1 file changed, 54 insertions(+)
+
+diff --git a/scripts/scraper/company_seeds.json b/scripts/scraper/company_seeds.json
+index f9e5dc65..e4147276 100644
+--- a/scripts/scraper/company_seeds.json
++++ b/scripts/scraper/company_seeds.json
+@@ -303,6 +303,60 @@
+         "site": "Cisco_Careers",
+         "canonical_domain": "cisco.com",
+         "category": "MNC_BIGTECH"
++      },
++      {
++        "slug": "alcon",
++        "name": "Alcon",
++        "tenant": "alcon",
++        "wd_cluster": "wd5",
++        "site": "careers_alcon",
++        "canonical_domain": "alcon.com",
++        "category": "MNC_BIGTECH"
++      },
++      {
++        "slug": "alkami",
++        "name": "Alkami",
++        "tenant": "alkami",
++        "wd_cluster": "wd12",
++        "site": "alkami",
++        "canonical_domain": "alkami.com",
++        "category": "OTHER_STARTUPS"
++      },
++      {
++        "slug": "allegion",
++        "name": "Allegion",
++        "tenant": "allegion",
++        "wd_cluster": "wd5",
++        "site": "careers",
++        "canonical_domain": "allegion.com",
++        "category": "MNC_BIGTECH"
++      },
++      {
++        "slug": "woodmac",
++        "name": "Woodmac",
++        "tenant": "woodmac",
++        "wd_cluster": "wd3",
++        "site": "woodmaccareers",
++        "canonical_domain": "woodmac.com",
++        "category": "OTHER_STARTUPS"
++      },
++      {
++        "slug": "workday",
++        "name": "Workday",
++        "tenant": "workday",
++        "wd_cluster": "wd5",
++        "site": "workday",
++        "canonical_domain": "workday.com",
++        "category": "MNC_BIGTECH"
++      },
++      {
++        "slug": "zendesk",
++        "name": "Zendesk",
++        "tenant": "zendesk",
++        "wd_cluster": "wd1",
++        "site": "zendesk",
++        "canonical_domain": "zendesk.com",
++        "category": "OTHER_STARTUPS"
+       }
+     ],
+     "amazon": {
+-- 
+2.34.1
+
