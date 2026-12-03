@@ -1,0 +1,135 @@
+From 5f4facc164fd8e96961c77ef26756313a755b575 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 09:28:47 +0530
+Subject: [PATCH] fix(salary): greenhouse/lever hour word only sets hourly when
+ amount is plausible hourly
+
+---
+ scripts/adapters/greenhouse.ts               |  8 +++++++-
+ scripts/adapters/lever.ts                    |  8 +++++++-
+ scripts/board-ingest.ts                      |  8 +++++++-
+ scripts/scraper/fetchers.py                  |  6 +++++-
+ scripts/scraper/test_salary_normalization.py | 21 ++++++++++++++++++++
+ 5 files changed, 47 insertions(+), 4 deletions(-)
+
+diff --git a/scripts/adapters/greenhouse.ts b/scripts/adapters/greenhouse.ts
+index f544d91a..4b4db6c6 100644
+--- a/scripts/adapters/greenhouse.ts
++++ b/scripts/adapters/greenhouse.ts
+@@ -116,7 +116,7 @@ export class GreenhouseAdapter implements SourceAdapter {
+           // Infer only when currency is USD and text explicitly says hour.
+           // Otherwise leave period unset (undefined).
+           const context = `${validRange.title || ''} ${validRange.blurb || ''}`;
+-          if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context)) {
++          if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context) && plausibleHourlyUsd(salaryMin, salaryMax)) {
+             salaryPeriod = 'hourly';
+             salaryPeriodStated = true; // the pay range's own title/blurb says hour: source salary text
+           } else {
+@@ -181,3 +181,9 @@ export class GreenhouseAdapter implements SourceAdapter {
+       });
+   }
+ }
++
++// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
++function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
++  const v = [min, max].filter((n): n is number => typeof n === 'number');
++  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
++}
+diff --git a/scripts/adapters/lever.ts b/scripts/adapters/lever.ts
+index 0c3e2f90..67795878 100644
+--- a/scripts/adapters/lever.ts
++++ b/scripts/adapters/lever.ts
+@@ -195,7 +195,7 @@ export class LeverAdapter implements SourceAdapter {
+             salaryPeriodStated = false;
+             // Interval is missing: infer only if currency is USD and text says hour
+             const textContext = `${j.text || ''}`;
+-            if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(textContext)) {
++            if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(textContext) && plausibleHourlyUsd(salaryMin, salaryMax)) {
+               salaryPeriod = 'hourly';
+             } else {
+               salaryPeriod = undefined;
+@@ -262,3 +262,9 @@ export class LeverAdapter implements SourceAdapter {
+       });
+   }
+ }
++
++// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
++function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
++  const v = [min, max].filter((n): n is number => typeof n === 'number');
++  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
++}
+diff --git a/scripts/board-ingest.ts b/scripts/board-ingest.ts
+index 8ccce416..be39fdd0 100644
+--- a/scripts/board-ingest.ts
++++ b/scripts/board-ingest.ts
+@@ -585,7 +585,7 @@ export function normalizeAtsJob(
+         currency = String(validRange.currency_type).trim().toUpperCase();
+       }
+       const context = `${validRange.title || ''} ${validRange.blurb || ''}`;
+-      if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context)) {
++      if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context) && plausibleHourlyUsd(salaryMin, salaryMax)) {
+         salaryPeriod = 'hourly';
+       }
+       if (salaryMin != null || salaryMax != null) {
+@@ -1722,3 +1722,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
+       process.exit(1);
+     });
+ }
++
++// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
++function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
++  const v = [min, max].filter((n): n is number => typeof n === 'number');
++  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
++}
+diff --git a/scripts/scraper/fetchers.py b/scripts/scraper/fetchers.py
+index 6f7a9c53..0a2be174 100644
+--- a/scripts/scraper/fetchers.py
++++ b/scripts/scraper/fetchers.py
+@@ -184,7 +184,11 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
+     currency_raw = chosen.get("currency_type")
+     currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
+     context = f"{chosen.get('title') or ''} {chosen.get('blurb') or ''}"
+-    period = "hourly" if currency == "USD" and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
++    # An hour word anywhere in a blurb ("hourly employees", "bonus per hour worked") is not enough: the amount itself must be
++    # plausible hourly pay (same bounds as the TS scale check: 10..600), else a yearly range is mislabelled "/hr".
++    hour_amounts = [a for a in (salary_min, salary_max) if a is not None]
++    plausible_hourly = bool(hour_amounts) and min(hour_amounts) >= 10 and max(hour_amounts) <= 600
++    period = "hourly" if currency == "USD" and plausible_hourly and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
+     format_currency = currency or "USD"
+     prefix = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "CAD": "CA$", "AUD": "AU$", "SGD": "SG$", "CHF": "CHF "}.get(format_currency, f"{format_currency} ")
+     suffix = " /hr" if period == "hourly" else " /yr"
+diff --git a/scripts/scraper/test_salary_normalization.py b/scripts/scraper/test_salary_normalization.py
+index 08a30b20..af6b7d8f 100644
+--- a/scripts/scraper/test_salary_normalization.py
++++ b/scripts/scraper/test_salary_normalization.py
+@@ -33,6 +33,27 @@ class TestAnnualizationDrift(unittest.TestCase):
+             self.assertEqual(ts[period], rule, period)
+ 
+ 
++class TestGreenhouseHourlyPlausibility(unittest.TestCase):
++    def _range(self, lo, hi, blurb):
++        return _greenhouse_salary({"pay_input_ranges": [{"min_cents": lo * 100, "max_cents": hi * 100, "currency_type": "USD",
++                                                         "title": "Pay", "blurb": blurb}]})
++
++    def test_yearly_amount_with_hour_word_is_not_hourly(self) -> None:
++        for blurb in ("Applies to hourly employees", "overtime paid per hour worked", "40 hours per week"):
++            got = self._range(130600, 192000, blurb)
++            self.assertIsNone(got["salary_period"], blurb)
++            self.assertFalse(got["salary_period_stated"], blurb)
++            self.assertNotIn("/hr", got["salary_text"], blurb)
++
++    def test_plausible_hourly_amount_with_hour_word_is_hourly(self) -> None:
++        got = self._range(45, 65, "hourly rate")
++        self.assertEqual((got["salary_period"], got["salary_period_stated"]), ("hourly", True))
++        self.assertIn("/hr", got["salary_text"])
++
++    def test_hour_word_absent_stays_unset(self) -> None:
++        self.assertIsNone(self._range(45, 65, "annual pay")["salary_period"])
++
++
+ class TestStatedMatrix(unittest.TestCase):
+     def test_lever_native_interval(self) -> None:
+         cases = {"per-year-salary": "yearly", "per-month-salary": "monthly", "per-hour-wage": "hourly",
+-- 
+2.34.1
+
