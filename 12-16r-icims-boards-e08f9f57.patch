@@ -1,0 +1,51 @@
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 00152a2f..0af3ddb3 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8503,5 +8503,19 @@
+     "type": "teamtailor",
+     "target": "vincitoyj",
+     "enabled": true
++  },
++  {
++    "id": "icims-careers-here",
++    "name": "HERE Technologies",
++    "type": "icims",
++    "target": "careers-here",
++    "enabled": true
++  },
++  {
++    "id": "icims-externalsp-spplus",
++    "name": "Metropolis Technologies",
++    "type": "icims",
++    "target": "externalsp-spplus",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-ingest-board-scale.ts b/scripts/test-ingest-board-scale.ts
+index bd543890..05e64475 100644
+--- a/scripts/test-ingest-board-scale.ts
++++ b/scripts/test-ingest-board-scale.ts
+@@ -36,7 +36,7 @@ interface ScheduledBoard {
+   enabled: boolean;
+ }
+ 
+-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor']);
++const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims']);
+ const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
+ // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
+ const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
+diff --git a/scripts/utils/polite-fetch.ts b/scripts/utils/polite-fetch.ts
+index 389f16bb..8ee669f2 100644
+--- a/scripts/utils/polite-fetch.ts
++++ b/scripts/utils/polite-fetch.ts
+@@ -125,7 +125,8 @@ export function isForbiddenDomain(url: string): boolean {
+ 
+ // Hosts whose own robots.txt governs them. The registrable domain's robots.txt belongs to a
+ // different property (rippling.com marketing site disallows /api, ats.rippling.com does not).
+-const ROBOTS_OWN_HOSTS = new Set(['ats.rippling.com']);
++// iCIMS tenants: each tenant's own robots.txt governs (icims.com's root robots does not cover them; careers-gale disallows everything).
++const ROBOTS_OWN_HOSTS = new Set(['ats.rippling.com', 'careers-here.icims.com', 'externalsp-spplus.icims.com']);
+ 
+ /**
+  * Inspects registrable domain robots.txt for disallow rules matching User-Agent or *.

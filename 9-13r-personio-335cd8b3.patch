@@ -1,0 +1,72 @@
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index b567ea3e..75d3f5fe 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8419,5 +8419,54 @@
+     "type": "breezy",
+     "target": "zendar",
+     "enabled": true
++  },
++  {
++    "id": "personio-1komma5grad",
++    "name": "1Komma5°",
++    "type": "personio",
++    "target": "1komma5grad",
++    "enabled": true
++  },
++  {
++    "id": "personio-autarcenergy",
++    "name": "autarc",
++    "type": "personio",
++    "target": "autarcenergy",
++    "enabled": true
++  },
++  {
++    "id": "personio-cylib-gmbh",
++    "name": "Cylib",
++    "type": "personio",
++    "target": "cylib-gmbh",
++    "enabled": true
++  },
++  {
++    "id": "personio-demodesk-gmbh",
++    "name": "Demodesk",
++    "type": "personio",
++    "target": "demodesk-gmbh",
++    "enabled": true
++  },
++  {
++    "id": "personio-diamontech-ag",
++    "name": "DiaMonTech AG",
++    "type": "personio",
++    "target": "diamontech-ag",
++    "enabled": true
++  },
++  {
++    "id": "personio-planetafoods",
++    "name": "Planet A Foods",
++    "type": "personio",
++    "target": "planetafoods",
++    "enabled": true
++  },
++  {
++    "id": "personio-testbusters",
++    "name": "Testbusters",
++    "type": "personio",
++    "target": "testbusters",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-ingest-board-scale.ts b/scripts/test-ingest-board-scale.ts
+index 5a8a00f2..ed003c64 100644
+--- a/scripts/test-ingest-board-scale.ts
++++ b/scripts/test-ingest-board-scale.ts
+@@ -36,7 +36,7 @@ interface ScheduledBoard {
+   enabled: boolean;
+ }
+ 
+-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy']);
++const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio']);
+ const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
+ // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
+ const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
