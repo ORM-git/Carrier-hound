@@ -124,9 +124,17 @@ export function isForbiddenDomain(url: string): boolean {
 }
 
 // Hosts whose own robots.txt governs them. The registrable domain's robots.txt belongs to a
-// different property (rippling.com marketing site disallows /api, ats.rippling.com does not).
-// iCIMS tenants: each tenant's own robots.txt governs (icims.com's root robots does not cover them; careers-gale disallows everything).
-const ROBOTS_OWN_HOSTS = new Set(['ats.rippling.com', 'careers-here.icims.com', 'externalsp-spplus.icims.com']);
+// different property (rippling.com marketing site disallows /api, ats.rippling.com does not; customer career sites;
+// iCIMS tenants such as careers-gale disallow everything).
+const ROBOTS_OWN_HOSTS = new Set([
+  'ats.rippling.com',
+  'careers-here.icims.com',
+  'externalsp-spplus.icims.com',
+  'jobs.atos.net',
+  'jobs.heromotocorp.com',
+  'careers.payu.in',
+  'jobs.volvogroup.com',
+]);
 
 /**
  * Inspects registrable domain robots.txt for disallow rules matching User-Agent or *.

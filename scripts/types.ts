@@ -19,6 +19,7 @@ export type SourceType =
   | 'oracle'
   | 'pinpoint'
   | 'icims'
+  | 'successfactors'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'
