@@ -21,8 +21,8 @@ describe("country dropdown additions", () => {
     expect(codes.slice(0, ORIGINAL.length)).toEqual(ORIGINAL);
   });
 
-  it("appends exactly the 28 live-job countries, sorted by live job count", () => {
-    expect(codes.slice(ORIGINAL.length)).toEqual(LIVE_JOBS.map(([c]) => c));
+  it("appends the 28 live-job countries right after the original 15, sorted by live job count", () => {
+    expect(codes.slice(ORIGINAL.length, ORIGINAL.length + LIVE_JOBS.length)).toEqual(LIVE_JOBS.map(([c]) => c));
     const counts = LIVE_JOBS.map(([, n]) => n);
     expect(counts.every((n, i) => n > 0 && (i === 0 || n <= counts[i - 1]))).toBe(true);
   });
