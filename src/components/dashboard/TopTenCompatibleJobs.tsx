@@ -69,34 +69,46 @@ export default function TopTenCompatibleJobs({
   // employer logo has no source (no stored logo, no domain) is never shown; one whose logo then fails to load is
   // hidden until the shared failed-image TTL passes, so a transient failure is not a page-lifetime trap.
   const [logoHiddenUntil, setLogoHiddenUntil] = useState<ReadonlyMap<string, number>>(new Map());
-  const logoUnhideTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Expiry time per unresolved logo, drained by ONE sweep timer (kept in a ref and cleared on re-arm and unmount,
+  // the same pattern the jobs page uses for its unresolved-logo memory).
+  const logoExpiryRef = useRef<Map<string, number>>(new Map());
+  const logoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLogoSweep = useCallback((delayMs: number) => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = setTimeout(() => {
+      logoSweepTimerRef.current = null;
+      const now = Date.now();
+      const expired: string[] = [];
+      let nextAt = Infinity;
+      logoExpiryRef.current.forEach((at, id) => {
+        if (at <= now) expired.push(id);
+        else if (at < nextAt) nextAt = at;
+      });
+      expired.forEach((id) => logoExpiryRef.current.delete(id));
+      if (expired.length) {
+        setLogoHiddenUntil((prev) => {
+          const next = new Map(prev);
+          expired.forEach((id) => next.delete(id));
+          return next.size === prev.size ? prev : next;
+        });
+      }
+      if (nextAt !== Infinity) scheduleLogoSweep(Math.max(0, nextAt - now));
+    }, delayMs);
+  }, []);
   const markLogoUnresolved = useCallback((jobId: string) => {
+    if (logoExpiryRef.current.has(jobId)) return;
+    const at = Date.now() + FAILED_LOGO_TTL_MS;
+    logoExpiryRef.current.set(jobId, at);
     setLogoHiddenUntil((prev) => {
       const next = new Map(prev);
-      next.set(jobId, Date.now() + FAILED_LOGO_TTL_MS);
+      next.set(jobId, at);
       return next;
     });
-    if (!logoUnhideTimersRef.current.has(jobId)) {
-      logoUnhideTimersRef.current.set(
-        jobId,
-        setTimeout(() => {
-          logoUnhideTimersRef.current.delete(jobId);
-          setLogoHiddenUntil((prev) => {
-            if (!prev.has(jobId)) return prev;
-            const next = new Map(prev);
-            next.delete(jobId);
-            return next;
-          });
-        }, FAILED_LOGO_TTL_MS)
-      );
-    }
-  }, []);
-  useEffect(() => {
-    const timers = logoUnhideTimersRef.current;
-    return () => {
-      timers.forEach((t) => clearTimeout(t));
-      timers.clear();
-    };
+    if (logoSweepTimerRef.current === null) scheduleLogoSweep(FAILED_LOGO_TTL_MS);
+  }, [scheduleLogoSweep]);
+  useEffect(() => () => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = null;
   }, []);
 
   // Modals state
