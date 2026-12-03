@@ -65,7 +65,7 @@ class TestStatedMatrix(unittest.TestCase):
         self.assertEqual((_gh("$50 per hour")["salary_period"], _gh("$50 per hour")["salary_period_stated"]), ("hourly", True))
         for blurb in (None, "$400 per day", "paid weekly", "annual base"):  # annual: Python never reads yearly from text
             self.assertEqual((_gh(blurb)["salary_period"], _gh(blurb)["salary_period_stated"]), (None, False), blurb)
-        self.assertFalse(_gh()["salary_period_stated"])  
+        self.assertFalse(_gh()["salary_period_stated"])
         self.assertEqual(_gh()["salary_text"], "$50 - $60")  # unknown period: no "/yr" suffix
         self.assertEqual(_gh("EUR", )["salary_text"] if False else _gh(currency="EUR")["salary_text"], "\u20ac50 - \u20ac60")
         self.assertEqual(_greenhouse_salary({"pay_input_ranges": [{"min_cents": 5000, "max_cents": 5000, "currency_type": "USD"}]})["salary_text"], "$50")
