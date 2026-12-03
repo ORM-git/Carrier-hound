@@ -1,0 +1,30 @@
+From 9491f7c33990249da421167494444f290e595dac Mon Sep 17 00:00:00 2001
+From: w <a@b.c>
+Date: Thu, 3 Dec 2026 12:43:42 +0530
+Subject: [PATCH] scheduled: Swiss Re (successfactors, careers.swissre.com, 228
+ jobs)
+
+---
+ scripts/config/companies-scheduled.json | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 51a6dca4..9dcb8c02 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8688,5 +8688,12 @@
+     "type": "ashby",
+     "target": "sierra-jp",
+     "enabled": true
++  },
++  {
++    "id": "successfactors-careers-swissre-com",
++    "name": "Swiss Re",
++    "type": "successfactors",
++    "target": "careers.swissre.com",
++    "enabled": true
+   }
+ ]
+-- 
+2.34.1
+
