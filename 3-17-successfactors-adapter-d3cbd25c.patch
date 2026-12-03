@@ -1,0 +1,283 @@
+diff --git a/scripts/adapters/index.ts b/scripts/adapters/index.ts
+index 0ebfb9c2..1d011f01 100644
+--- a/scripts/adapters/index.ts
++++ b/scripts/adapters/index.ts
+@@ -17,6 +17,7 @@ import { ZohoRecruitAdapter } from './zohorecruit';
+ import { JazzHRAdapter } from './jazzhr';
+ import { RipplingAdapter } from './rippling';
+ import { IcimsAdapter } from './icims';
++import { SuccessFactorsAdapter } from './successfactors';
+ import { EightfoldAdapter } from './eightfold';
+ import { OracleCloudAdapter } from './oracle';
+ import { PinpointAdapter } from './pinpoint';
+@@ -47,6 +48,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
+   oracle: new OracleCloudAdapter(),
+   pinpoint: new PinpointAdapter(),
+   icims: new IcimsAdapter(),
++  successfactors: new SuccessFactorsAdapter(),
+   adzuna: new AdzunaAdapter(),
+   remotive: new RemotiveAdapter(),
+   arbeitnow: new ArbeitnowAdapter(),
+@@ -79,6 +81,7 @@ export {
+   OracleCloudAdapter,
+   PinpointAdapter,
+   IcimsAdapter,
++  SuccessFactorsAdapter,
+   AdzunaAdapter,
+   RemotiveAdapter,
+   ArbeitnowAdapter,
+diff --git a/scripts/adapters/successfactors.ts b/scripts/adapters/successfactors.ts
+new file mode 100644
+index 00000000..5ddde979
+--- /dev/null
++++ b/scripts/adapters/successfactors.ts
+@@ -0,0 +1,143 @@
++import { SourceAdapter, FetchContext } from './types';
++import { NormalizedJob, SourceConfig } from '../types';
++import { politeFetchText } from '../utils/polite-fetch';
++import { sourceEmploymentType } from '../utils/sourceEmploymentType';
++import {
++  cleanText,
++  detectRemote,
++  detectCategory,
++  detectSeniority,
++  detectCountryCode,
++  detectRemoteEligibility,
++} from '../utils/sanitizer';
++
++// DRAFT, flag OFF, no board rows. SAP SuccessFactors "Career Site Builder" public search page (server-rendered HTML), on the
++// employer's OWN domain (jobs.atos.net, jobs.heromotocorp.com, careers.payu.in, ...), NOT on successfactors.com:
++//   GET https://{host}/search/?q=&startrow={n}   -> <tr class="data-row"> rows with jobTitle-link, jobLocation, jobDate, optional department/facility,
++//   and the stated total in "Results <b>1 - 50</b> of <b>422</b>". Page size is set by the site (10, 25, 50 and 100 seen) so the walk advances by rows returned.
++// Shape confirmed live 2026-12-02 on jobs.atos.net (422), jobs.heromotocorp.com (91), jobs.mahindracareers.com (578), careers.payu.in (150), jobs.volvogroup.com (359).
++// No description on the list and no pay. posted_at comes from the stated jobDate only (formats "Dec 2, 2026" and "2 Dec 2026"); absent stays null.
++// The same engine can also render client-side (zalaris, careerswith-us, tatapower, commscope returned no rows): that is a failure, never "0 jobs".
++// robots.txt is read from the tenant's own host (politeFetch ROBOTS_OWN_HOSTS). SourceConfig.target is the bare host, e.g. "jobs.atos.net".
++const MAX_PAGES = 200;
++const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
++const decode = (s: string) =>
++  s
++    .replace(/&lt;/g, '<')
++    .replace(/&gt;/g, '>')
++    .replace(/&quot;/g, '"')
++    .replace(/&#39;|&apos;/g, "'")
++    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
++    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
++    .replace(/&amp;/g, '&');
++const text = (s: string) => decode(s.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
++
++export function parseSfDate(raw: string): string | null {
++  const s = raw.trim();
++  let m = s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}), (\d{4})$/);
++  let mon: number | undefined, day = 0, year = 0;
++  if (m) { mon = MONTHS[m[1].toLowerCase()]; day = Number(m[2]); year = Number(m[3]); }
++  else if ((m = s.match(/^(\d{1,2}) ([A-Za-z]{3})[a-z]*\.? (\d{4})$/))) { mon = MONTHS[m[2].toLowerCase()]; day = Number(m[1]); year = Number(m[3]); }
++  if (mon === undefined || !day) return null;
++  return new Date(Date.UTC(year, mon, day)).toISOString();
++}
++
++export interface SfRow {
++  id: string;
++  title: string;
++  href: string;
++  location: string;
++  date: string;
++  department: string;
++  facility: string;
++}
++
++export function parseSfRows(html: string): SfRow[] {
++  const rows: SfRow[] = [];
++  for (const raw of html.split('<tr class="data-row">').slice(1)) {
++    const block = raw.split('</tr>')[0];
++    const a = block.match(/<a[^>]*class="jobTitle-link"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) || block.match(/<a[^>]*href="([^"]+)"[^>]*class="jobTitle-link"[^>]*>([\s\S]*?)<\/a>/);
++    if (!a) continue;
++    const id = a[1].match(/\/(\d+)\/?(?:[?#].*)?$/);
++    if (!id) continue;
++    const cell = (cls: string) => {
++      const m = block.match(new RegExp(`<td class="col${cls}[^"]*"[^>]*>([\\s\\S]*?)</td>`));
++      return m ? text(m[1]) : '';
++    };
++    rows.push({ id: id[1], title: text(a[2]), href: decode(a[1]), location: cell('Location'), date: cell('Date'), department: cell('Department'), facility: cell('Facility') });
++  }
++  return rows;
++}
++
++export function parseSfTotal(html: string): number | null {
++  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/);
++  return m ? Number(m[1].replace(/,/g, '')) : null;
++}
++
++export class SuccessFactorsAdapter implements SourceAdapter {
++  readonly type = 'successfactors';
++
++  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
++    const host = source.target.trim().toLowerCase();
++    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw new Error('successfactors: target must be a bare host like "jobs.example.com"');
++    const all: SfRow[] = [];
++    const seen = new Set<string>();
++    let total: number | null = null;
++    let startrow = 0;
++    for (let page = 0; page < MAX_PAGES; page++) {
++      const html = await politeFetchText(`https://${host}/search/?q=&startrow=${startrow}`);
++      const rows = parseSfRows(html);
++      if (page === 0) {
++        total = parseSfTotal(html);
++        // No rows and no stated total on the first page: client-side render, blocked page or markup change. Not "0 jobs".
++        if (rows.length === 0) throw new Error('successfactors: first page has no job rows (not treated as 0 jobs)');
++      }
++      const fresh = rows.filter((r) => !seen.has(r.id));
++      ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: fresh.length });
++      for (const r of fresh) { seen.add(r.id); all.push(r); }
++      startrow += rows.length;
++      if (rows.length === 0 || fresh.length === 0 || (total !== null && startrow >= total)) break;
++    }
++    if (total !== null && ctx?.report) ctx.report.reportedTotal = total;
++    if (total !== null && all.length < total) {
++      throw new Error(`successfactors: ${host} stated ${total} jobs but only ${all.length} rows were read`);
++    }
++
++    const companyName = source.name.replace(/\s*\(SuccessFactors\)$/i, '').trim();
++    const slug = host.replace(/\./g, '-');
++    const nowIso = new Date().toISOString();
++    return all.map((j): NormalizedJob => {
++      const location = cleanText(j.location || 'Unspecified');
++      const remote = detectRemote(j.title, location);
++      const url = new URL(j.href, `https://${host}`).toString();
++      return {
++        source: 'successfactors',
++        source_type: 'ats',
++        source_job_id: `${slug}-${j.id}`,
++        title: cleanText(j.title),
++        company: companyName,
++        company_slug: slug,
++        location,
++        country_code: detectCountryCode(location),
++        remote,
++        remote_scope: remote ? 'remote' : 'onsite',
++        remote_eligibility: detectRemoteEligibility(location, remote),
++        job_type: sourceEmploymentType(j.title, undefined),
++        seniority: detectSeniority(j.title),
++        description: '',
++        apply_url: url,
++        source_url: url,
++        salary_text: null,
++        salary_min: null,
++        salary_max: null,
++        category: source.category || detectCategory(j.title, [j.department || '']),
++        posted_at: parseSfDate(j.date),
++        discovered_at: nowIso,
++        last_seen_at: nowIso,
++        verified: true,
++        verified_at: nowIso,
++        is_active: true,
++      };
++    });
++  }
++}
+diff --git a/scripts/test-successfactors-adapter.ts b/scripts/test-successfactors-adapter.ts
+new file mode 100644
+index 00000000..de815247
+--- /dev/null
++++ b/scripts/test-successfactors-adapter.ts
+@@ -0,0 +1,63 @@
++/**
++ * Offline test for the SuccessFactors Career Site Builder adapter. Fixtures are trimmed LIVE copies (jobs.atos.net and
++ * jobs.heromotocorp.com search pages, 2026-12-02). Run: npx tsx scripts/test-successfactors-adapter.ts
++ */
++import assert from "assert";
++import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTotal } from "./adapters/successfactors";
++
++const ATOS0 = "<html><body>Results <b>1 - 2</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\" class=\"jobTitle-link\">Tech Lead Java / Angular (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\">Tech Lead Java / Angular (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\" class=\"jobTitle-link\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
++const ATOS1 = "<html><body>Results <b>3 - 3</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\" class=\"jobTitle-link\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
++const HERO = "<html><body>Results <b>1 - 2</b> of <b>2</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Gurgaon-EXECUTIVE-HERO-CONNECT-HR-122015/1371177566/\" class=\"jobTitle-link\">EXECUTIVE-HERO CONNECT</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Gurgaon-EXECUTIVE-HERO-CONNECT-HR-122015/1371177566/\">EXECUTIVE-HERO CONNECT</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Gurgaon, HR, IN, 122015\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                                    <span class=\"jobDistance visible-phone\">0.00 km</span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDepartment hidden-phone\" headers=\"hdrDepartment\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDepartment\">DIGITAL &amp; INFORMATION TECHNOLOGIES</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Gurgaon, HR, IN, 122015\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t<td class=\"hidden-phone\"></td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Neemrana-Team-Manager-Functional-Quality-%28Frame%29-RJ-301705/1371173266/\" class=\"jobTitle-link\">Team Manager- Functional Quality (Frame)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Neemrana-Team-Manager-Functional-Quality-%28Frame%29-RJ-301705/1371173266/\">Team Manager- Functional Quality (Frame)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Neemrana, RJ, IN, 301705\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                                    <span class=\"jobDistance visible-phone\">0.00 km</span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDepartment hidden-phone\" headers=\"hdrDepartment\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDepartment\">PLANT OPERATIONS</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Neemrana, RJ, IN, 301705\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t<td class=\"hidden-phone\"></td>\n                            </tr></tbody></table></body></html>";
++let locOverride: string | null = null;
++let hero: "ok" | "blank" | "short" = "ok";
++const robotsCalls: string[] = [];
++const prev = globalThis.fetch;
++globalThis.fetch = (async (input: any) => {
++  const u = String(input);
++  if (u.endsWith("/robots.txt")) robotsCalls.push(u);
++  if (u.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /talentcommunity/\n", { status: 200 });
++  if (u === "https://jobs.atos.net/search/?q=&startrow=0") return new Response(ATOS0, { status: 200 });
++  if (u === "https://jobs.atos.net/search/?q=&startrow=2") return new Response(ATOS1, { status: 200 });
++  if (u === "https://jobs.heromotocorp.com/search/?q=&startrow=0") return new Response(locOverride ? HERO.replace(/(<span class="jobLocation">\s*)[^<\n]*?(\s*\n)/g, (_m, a, b) => a + locOverride + b) : hero === "ok" ? HERO : hero === "blank" ? "<html>rendered client side</html>" : HERO.replace("of <b>2</b>", "of <b>5</b>"), { status: 200 });
++  if (u === "https://jobs.heromotocorp.com/search/?q=&startrow=2") return new Response("<html><body>Results <b>3 - 3</b> of <b>5</b><table></table></body></html>", { status: 200 });
++  return new Response("not mocked", { status: 404 });
++}) as any;
++const src = (name: string, target: string) => ({ id: "x", name, type: "successfactors" as any, target, enabled: false });
++
++(async () => {
++  assert.equal(parseSfRows(ATOS0).length, 2);
++  assert.equal(parseSfTotal(ATOS0), 3);
++  assert.equal(parseSfDate("Dec 2, 2026"), "2026-12-02T00:00:00.000Z");
++  assert.equal(parseSfDate("2 Dec 2026"), "2026-12-02T00:00:00.000Z");
++  assert.equal(parseSfDate(""), null);
++  const rep = { pages: [] as any[], reportedTotal: null as number | null };
++  const jobs = await new SuccessFactorsAdapter().fetchJobs(src("Atos", "jobs.atos.net"), { report: rep });
++  assert.equal(jobs.length, 3, "walks two pages by rows returned");
++  assert.equal(rep.reportedTotal, 3);
++  assert.equal(jobs[0].company, "Atos");
++  assert.equal(jobs[0].country_code, "FR");
++  assert.ok(jobs[0].apply_url.startsWith("https://jobs.atos.net/job/"));
++  assert.ok(jobs[0].posted_at && jobs[0].description === "", "date from the page, no description invented");
++  assert.ok(jobs.every((j) => j.salary_min === null && j.salary_text === null));
++  assert.ok(robotsCalls.includes("https://jobs.atos.net/robots.txt") && !robotsCalls.includes("https://atos.net/robots.txt"), "robots.txt is read from the tenant host, not the registrable domain");
++  const h = await new SuccessFactorsAdapter().fetchJobs(src("Hero MotoCorp", "jobs.heromotocorp.com"));
++  assert.equal(h.length, 2);
++  console.log("hero country:", h[0].country_code);
++  // US/Indian region codes are not countries: no raw last-token guessing
++  for (const [loc, want] of [["Los Angeles, CA", null], ["Atlanta, GA", null], ["Chicago, IL", null], ["Indianapolis, IN", null], ["Mumbai, MH", null], ["Irving, TX", null], ["Paris, France", "FR"]] as const) {
++    locOverride = loc;
++    const r = await new SuccessFactorsAdapter().fetchJobs(src("Hero MotoCorp", "jobs.heromotocorp.com"));
++    const got = r[0].country_code;
++    assert.ok(got === want || (want === null && !["CA", "GA", "IL", "IN", "MH", "TX"].includes(got as string)), `${loc} -> ${got}`);
++  }
++  locOverride = null;
++  hero = "blank";
++  await assert.rejects(() => new SuccessFactorsAdapter().fetchJobs(src("Hero MotoCorp", "jobs.heromotocorp.com")), /no job rows/);
++  hero = "short";
++  await assert.rejects(() => new SuccessFactorsAdapter().fetchJobs(src("Hero MotoCorp", "jobs.heromotocorp.com")), /stated 5 jobs/);
++  for (const bad of ["https://jobs.atos.net", "jobs.atos.net/search", "", "localhost"]) {
++    await assert.rejects(() => new SuccessFactorsAdapter().fetchJobs(src("X", bad)), `rejects ${bad}`);
++  }
++  globalThis.fetch = prev;
++  console.log("successfactors adapter test: all passed");
++})().catch((e) => { console.error(e); process.exit(1); });
+diff --git a/scripts/types.ts b/scripts/types.ts
+index 211b14b4..ff902900 100644
+--- a/scripts/types.ts
++++ b/scripts/types.ts
+@@ -19,6 +19,7 @@ export type SourceType =
+   | 'oracle'
+   | 'pinpoint'
+   | 'icims'
++  | 'successfactors'
+   | 'adzuna'
+   | 'remotive'
+   | 'arbeitnow'
+diff --git a/scripts/utils/polite-fetch.ts b/scripts/utils/polite-fetch.ts
+index 8ee669f2..f96a457d 100644
+--- a/scripts/utils/polite-fetch.ts
++++ b/scripts/utils/polite-fetch.ts
+@@ -124,9 +124,17 @@ export function isForbiddenDomain(url: string): boolean {
+ }
+ 
+ // Hosts whose own robots.txt governs them. The registrable domain's robots.txt belongs to a
+-// different property (rippling.com marketing site disallows /api, ats.rippling.com does not).
+-// iCIMS tenants: each tenant's own robots.txt governs (icims.com's root robots does not cover them; careers-gale disallows everything).
+-const ROBOTS_OWN_HOSTS = new Set(['ats.rippling.com', 'careers-here.icims.com', 'externalsp-spplus.icims.com']);
++// different property (rippling.com marketing site disallows /api, ats.rippling.com does not; customer career sites;
++// iCIMS tenants such as careers-gale disallow everything).
++const ROBOTS_OWN_HOSTS = new Set([
++  'ats.rippling.com',
++  'careers-here.icims.com',
++  'externalsp-spplus.icims.com',
++  'jobs.atos.net',
++  'jobs.heromotocorp.com',
++  'careers.payu.in',
++  'jobs.volvogroup.com',
++]);
+ 
+ /**
+  * Inspects registrable domain robots.txt for disallow rules matching User-Agent or *.
