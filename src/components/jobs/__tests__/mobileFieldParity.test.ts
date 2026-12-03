@@ -16,7 +16,7 @@ function expectCanonicalMobileMode(source: string) {
 describe("mobile field parity (item 20)", () => {
   it("mobile card keeps location, type, work model, seniority, early-applicant, salary + original and CM arrival age", () => {
     expectCanonicalMobileMode(card);
-    for (const s of ["locInfo.primary", "formattedJobType", "{jobLevel}", "Early applicant", "{isPro ? job.salary", "({job.salary_original})", "formatRelativeTime(arrivalAt)", "job.category"]) {
+    for (const s of ["locInfo.primary", "formattedJobType", "{jobLevel}", "Early applicant", "{canSeeSalary ? job.salary", "({job.salary_original})", "formatRelativeTime(arrivalAt)", "job.category"]) {
       expect(mobileCard).toContain(s);
     }
     // The footer age is CM arrival (first_seen_at), never the employer posting time.

@@ -88,7 +88,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
       <aside
         data-testid="app-icon-rail"
         data-sidebar-mode={isExpanded ? "expanded" : "narrow"}
-        className={`fixed left-0 top-0 bottom-0 bg-white border-r border-[#E2E8F0] z-40 hidden md:flex flex-col justify-between select-none transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
+        className={`fixed left-0 top-0 bottom-[var(--cm-cookie-notice-height,0px)] bg-white border-r border-[#E2E8F0] z-40 hidden md:flex flex-col justify-between select-none transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
           isExpanded ? "w-[240px] py-3 px-3" : "w-[72px] py-3 items-center"
         }`}
       >

@@ -36,8 +36,27 @@ export default function AuthCallbackPage() {
       "/jobs"
     );
     const code = params.get("code");
+    // Email confirmation links can carry a token_hash instead of a PKCE code: that form
+    // verifies without the initiating browser's storage, so it works across browsers.
+    const tokenHash = params.get("token_hash");
+    const otpType = params.get("type");
 
     const supabase = createClient();
+
+    // Raw SDK errors (e.g. a missing PKCE verifier) are meaningless to users. The link is
+    // genuinely unusable, so fail closed with copy that explains why and where to recover.
+    const LINK_UNUSABLE_MESSAGE =
+      "This sign-in link has expired or was opened in a different browser than the one you signed up in. Please request a new verification link.";
+    const isLinkUnusable = (err: any) => {
+      const msg = String(err?.message || err || "");
+      return /code verifier/i.test(msg) || /expired|invalid/i.test(msg);
+    };
+    // The code branch also serves Google OAuth: only a verifier-specific failure means the
+    // signup confirmation link itself is unusable. Other exchange errors are not signup problems.
+    const isVerifierMissing = (err: any) => /code verifier/i.test(String(err?.message || err || ""));
+    // verifyOtp is accepted only for email-confirmation types this callback serves (signup
+    // confirmation and its resend); invite/recovery/magic-link flows keep their own paths.
+    const EMAIL_OTP_TYPES = new Set(["signup", "email"]);
 
     let deferTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -107,6 +126,35 @@ export default function AuthCallbackPage() {
     }, CALLBACK_DEADLINE_MS);
 
     const handleAuth = async () => {
+      // 1. token_hash confirmation (works from any browser; no stored verifier needed)
+      if (tokenHash && otpType) {
+        if (!EMAIL_OTP_TYPES.has(otpType)) {
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
+          return;
+        }
+        const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: otpType } as any);
+        if (cancelled || resolved) return;
+        if (!error && data?.session) {
+          trackFunnelEvent("signup_completed", { path: "/auth/callback", metadata: { method: "token_hash" } });
+          finishSignedIn(data.session.user?.id);
+          return;
+        }
+        if (!error) {
+          // verifyOtp succeeded but returned no session: fail closed, never route as signed in.
+          console.error("[Auth Callback] verifyOtp returned no session");
+          finish(`/login?error=${encodeURIComponent("Could not authenticate session. Please try again.")}`);
+          return;
+        }
+        // Never log the token_hash itself; only the error message.
+        console.error("[Auth Callback] verifyOtp error:", error.message || error);
+        if (isLinkUnusable(error)) {
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
+        } else {
+          finish(`/login?error=${encodeURIComponent(error.message || "Could not authenticate session. Please try again.")}`);
+        }
+        return;
+      }
+
       // 2. PKCE code exchange
       if (code) {
         const { data, error } = await supabase.auth.exchangeCodeForSession(code);
@@ -126,8 +174,14 @@ export default function AuthCallbackPage() {
           return;
         }
         console.error("[Auth Callback] exchangeCodeForSession error:", error.message || error);
-        const safeErrorMessage = error.message || "Could not authenticate session. Please try again.";
-        finish(`/login?error=${encodeURIComponent(safeErrorMessage)}`);
+        if (isVerifierMissing(error)) {
+          // Confirmation link opened without the initiating browser's verifier (different
+          // browser, or an older email after a resend): recover on /signup where resend lives.
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
+        } else {
+          const safeErrorMessage = error.message || "Could not authenticate session. Please try again.";
+          finish(`/login?error=${encodeURIComponent(safeErrorMessage)}`);
+        }
         return;
       }
 

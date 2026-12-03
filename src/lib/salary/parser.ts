@@ -52,14 +52,21 @@ export function formatSalary(
     ? { displayCurrency: optionsOrDisplayCurrency }
     : optionsOrDisplayCurrency;
 
-  const cleanPeriod = (period === 'monthly' || period === 'hourly' ? period : 'yearly') as SalaryPeriod;
+  // Daily and weekly are labelled as stated; they are never shown as "/yr".
+  const cleanPeriod = (
+    period === 'monthly' || period === 'hourly' || period === 'daily' || period === 'weekly' ? period : 'yearly'
+  ) as SalaryPeriod | 'daily' | 'weekly';
   const periodSuffix = options?.omitSuffix
     ? ''
     : cleanPeriod === 'hourly'
       ? ' /hr'
-      : cleanPeriod === 'monthly'
-        ? ' /mo'
-        : ' /yr';
+      : cleanPeriod === 'daily'
+        ? ' /day'
+        : cleanPeriod === 'weekly'
+          ? ' /wk'
+          : cleanPeriod === 'monthly'
+            ? ' /mo'
+            : ' /yr';
 
   const sourceCurr = (currency || 'USD').toUpperCase().trim();
   const targetCurr = (options?.displayCurrency || sourceCurr).toUpperCase().trim();
@@ -292,6 +299,40 @@ export function detectPayPeriod(text: string | null | undefined): SalaryPeriod |
 }
 
 export const normalizeSalaryPeriod = detectPayPeriod;
+
+/**
+ * Strict, explicit pay-period detector for free text such as a pay-range blurb (EN/DE/FR/ES/PT/NL/IT).
+ * Matches only phrases that state a period ("per month", "monthly", "pro Monat", "par an", "al mes") and never bare words
+ * like "year" ("5 years of experience") or "pm". Returns null when nothing is stated or when the text states
+ * more than one period (e.g. "monthly gross, about 36k per year"): the caller must then leave the period unknown.
+ */
+export function detectStatedPayPeriod(text: string | null | undefined): SalaryPeriod | null {
+  if (!text || typeof text !== 'string') return null;
+  const t = text.toLowerCase();
+  const found = new Set<SalaryPeriod>();
+  if (/\b(?:per|a|an|\/)\s*hour\b|\/\s*hr\b|\bhourly\b|\bpro\s+stunde\b|\/\s*std\b|\bstundenlohn\b|\bpar\s+heure\b|\bpor\s+hora\b|\bper\s+uur\b|\bper\s+ora\b/.test(t)) found.add('hourly');
+  if (/\bper\s+month\b|\ba\s+month\b|\/\s*month\b|\/\s*mo\b|\bmonthly\b|\bpro\s+monat\b|\/\s*monat\b|\bmonatlich\b|\bmonatsgehalt\b|\bmensuel(?:le)?s?\b|\bpar\s+mois\b|\/\s*mois\b|\bpor\s+mes\b|\bal\s+mes\b|\bmensal\b|\bpor\s+m[eê]s\b|\bper\s+maand\b|\bmaandelijks\b|\bal\s+mese\b|\bmensile\b|\bper\s+mese\b/.test(t)) found.add('monthly');
+  if (/\bper\s+year\b|\ba\s+year\b|\bper\s+annum\b|\/\s*year\b|\/\s*yr\b|\byearly\b|\bannual(?:ly)?\b|\bp\.a\.|\bpro\s+jahr\b|\/\s*jahr\b|\bj[äa]hrlich\b|\bjahresgehalt\b|\bjahresbrutto\b|\bpar\s+an\b|\bannuel(?:le)?s?\b|\bpor\s+a[nñ]o\b|\banual\b|\bper\s+jaar\b|\bjaarlijks\b|\bper\s+anno\b|\bannuale\b/.test(t)) found.add('yearly');
+  return found.size === 1 ? Array.from(found)[0] : null;
+}
+
+/**
+ * Formats a salary range for display. When the pay period is unknown it prints the numbers WITHOUT a period suffix:
+ * formatSalary alone would label them "/yr", which is wrong for monthly or hourly pay that the source did not label.
+ */
+export function formatSalaryUnlessUnknown(
+  min: number | null | undefined,
+  max: number | null | undefined,
+  currency: string = 'USD',
+  period?: SalaryPeriod | null,
+  optionsOrDisplayCurrency?: { omitSuffix?: boolean; displayCurrency?: string } | string
+): string | null {
+  if (period) return formatSalary(min, max, currency, period, optionsOrDisplayCurrency);
+  const opts = typeof optionsOrDisplayCurrency === 'string'
+    ? { omitSuffix: true, displayCurrency: optionsOrDisplayCurrency }
+    : { ...optionsOrDisplayCurrency, omitSuffix: true };
+  return formatSalary(min, max, currency, 'yearly', opts);
+}
 
 // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
 export const DAILY_PERIOD = /(?:^|\b)(?:per\s+day|\/day|daily|a\s+day)(?:(?<=\w)\b|$|\s)/i;

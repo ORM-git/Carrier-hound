@@ -22,6 +22,9 @@ export interface PlanPricingItem {
   duration_days: number;
   price_paise: number;
   price_inr: number;
+  /** Optional first-period intro price (manual re-purchase charges the regular price). */
+  intro_price_paise?: number;
+  intro_price_inr?: number;
 }
 
 /**

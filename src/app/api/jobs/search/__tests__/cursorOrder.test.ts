@@ -1,0 +1,217 @@
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { encodeCursor, decodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
+
+// Row 70: the match sort is verified desc (NULL first on DESC), then posted_at desc NULLS LAST, then id desc.
+// The keyset cursor must follow the same order, so walking pages yields every row exactly once, in order.
+// The fake below implements the ordering (incl. NULL placement) and the PostgREST or=/and=/or( ) keyset grammar.
+
+const state = vi.hoisted(() => ({
+  users: {} as Record<string, any>,
+  tables: {} as Record<string, any[]>,
+}));
+
+type Term = (r: any) => boolean;
+function parseOr(expr: string): Term {
+  const split = (s: string) => {
+    const out: string[] = []; let depth = 0, cur = "";
+    for (const ch of s) {
+      if (ch === "(") depth++; if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { out.push(cur); cur = ""; } else cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  const term = (t: string): Term => {
+    const g = /^(and|or)\((.*)\)$/.exec(t);
+    if (g) { const parts = split(g[2]).map(term); return g[1] === "and" ? (r) => parts.every((p) => p(r)) : (r) => parts.some((p) => p(r)); }
+    const m = /^([a-z_]+)\.(eq|lt|is)\.(.*)$/.exec(t)!;
+    const [, col, op, val] = m;
+    return (r) => {
+      const v = r[col];
+      if (op === "is") return val === "null" ? v === null || v === undefined : String(v) === val;
+      if (v === null || v === undefined) return false; // SQL: NULL never satisfies eq/lt
+      if (op === "eq") return String(v) === val;
+      return String(v) < val;
+    };
+  };
+  const parts = split(expr).map(term);
+  return (r) => parts.some((p) => p(r));
+}
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    let lim: number | null = null;
+    const ors: Term[] = [];
+    const orders: Array<{ col: string; asc: boolean; nullsFirst: boolean }> = [];
+    const filters: Array<[string, unknown]> = [];
+    const run = () => {
+      let data = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v) && ors.every((o) => o(r)));
+      const total = data.length;
+      data = [...data].sort((a, b) => {
+        for (const { col, asc, nullsFirst } of orders) {
+          const x = a[col] ?? null, y = b[col] ?? null;
+          if (x === y) continue;
+          if (x === null) return nullsFirst ? -1 : 1;
+          if (y === null) return nullsFirst ? 1 : -1;
+          const c = x < y ? -1 : 1;
+          return asc ? c : -c;
+        }
+        return 0;
+      });
+      if (lim !== null) data = data.slice(0, lim);
+      return { data, count: total, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
+        if (prop === "order") return (col: string, o?: { ascending?: boolean; nullsFirst?: boolean }) => {
+          const asc = o?.ascending !== false;
+          // Postgres default: NULLS LAST for ASC, NULLS FIRST for DESC, unless nullsFirst is given.
+          orders.push({ col, asc, nullsFirst: o?.nullsFirst !== undefined ? o.nullsFirst : !asc });
+          return b;
+        };
+        if (prop === "or") return (expr: string) => { if (/(^|,)(posted_at\.(lt|is)\.|and\(posted_at\.|verified\.|and\(verified)/.test(expr)) ors.push(parseOr(expr)); return b; };
+        if (prop === "limit") return (n: number) => ((lim = n), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async (token: string) => (state.users[token] ? { data: { user: state.users[token] }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const T0 = Date.parse("2026-06-01T00:00:00.000Z");
+const iso = (k: number) => new Date(T0 - k * 60000).toISOString();
+const uid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+const mk = (i: number, verified: boolean | null, k: number | null, country = "US") => ({
+  id: uid(i), title: `Engineer ${i}`, company: `Co ${i}`, location: country === "IN" ? "Bengaluru, India" : "Austin, United States",
+  category: "engineering", remote: false, remote_scope: null, remote_eligibility: null, country_code: country, job_type: "full-time",
+  verified, posted_at: k === null ? null : iso(k), created_at: iso(k ?? 999), apply_url: "", description: "", skills: [], top_keywords: [],
+  company_id: `co_${i}`, status: "active", is_active: true, companies: { name: `Co ${i}`, logo_url: null },
+});
+
+// Mixed set: verified null/false/true, shared posted_at (ties broken by id), and NULL posted_at in every verified class.
+function dataset() {
+  const rows: any[] = [];
+  const vs: Array<boolean | null> = [true, false, null];
+  let i = 1;
+  for (let n = 0; n < 36; n++) {
+    const v = vs[n % 3];
+    const k = n % 9 === 0 ? null : Math.floor(n / 2); // pairs share a timestamp, some NULL
+    rows.push(mk(i++, v, k, n % 2 === 0 ? "IN" : "US"));
+  }
+  return rows;
+}
+const rank = (v: boolean | null) => (v === null ? 0 : v ? 1 : 2);
+const expectedMatch = (rows: any[]) => [...rows].sort((a, b) => {
+  if (rank(a.verified) !== rank(b.verified)) return rank(a.verified) - rank(b.verified);
+  if (a.posted_at !== b.posted_at) { if (a.posted_at === null) return 1; if (b.posted_at === null) return -1; return a.posted_at < b.posted_at ? 1 : -1; }
+  return a.id < b.id ? 1 : -1;
+}).map((r) => r.id);
+
+const req = (qs: string, token?: string) => new Request(`http://localhost/api/jobs/search?${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+let search: (r: Request) => Promise<Response>;
+beforeAll(async () => {
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake", COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789", __CAREERMONKE_LEGACY_RATE_LIMIT: "true" });
+  search = (await import("@/app/api/jobs/search/route")).GET;
+}, 60000);
+beforeEach(() => {
+  const rows = dataset();
+  state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
+  state.tables = { jobs: rows, jobs_public: rows, user_preferences: [{ user_id: "u_in", locations: ["India"], eligibility_filter: true, salary_currency: null }], subscriptions: [] };
+});
+
+async function walk(base: string, token?: string, maxPages = 200) {
+  const ids: string[] = []; let cursor: string | null = null; let pages = 0;
+  do {
+    const qs: string = base + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+    const j: any = await (await search(req(qs, token))).json();
+    for (const r of j.jobs) ids.push(r.id);
+    cursor = j.hasNextPage ? j.nextCursor : null;
+    if (j.hasNextPage) expect(cursor).toBeTruthy();
+  } while (cursor && ++pages < maxPages);
+  expect(pages).toBeLessThan(maxPages);
+  return ids;
+}
+
+describe("cursor encode/decode", () => {
+  it("round-trips verified true/false/null and keeps legacy 2-part cursors decodable", () => {
+    for (const v of [true, false, null]) {
+      expect(decodeCursor(encodeCursor(iso(1), uid(1), { verified: v }))).toEqual({ posted_at: iso(1), id: uid(1), verified: v });
+    }
+    expect(decodeCursor(encodeCursor(iso(1), uid(1)))).toEqual({ posted_at: iso(1), id: uid(1) });
+    expect(decodeCursor(encodeCursor(null, uid(1), { verified: null }))).toEqual({ posted_at: null, id: uid(1), verified: null });
+  });
+});
+
+describe("match-sort pagination walks every row exactly once in query order", () => {
+  for (const size of [1, 3, 7, 25]) {
+    it(`guest, pageSize ${size}`, async () => {
+      const ids = await walk(`pageSize=${size}`);
+      expect(ids).toEqual(expectedMatch(state.tables.jobs));
+    });
+  }
+  for (const size of [1, 3, 7]) {
+    it(`India eligibility filter, pageSize ${size}`, async () => {
+      const ids = await walk(`pageSize=${size}`, "tok-in");
+      const eligible = state.tables.jobs.filter((r) => r.country_code === "IN");
+      expect(ids).toEqual(expectedMatch(eligible));
+    });
+  }
+  it("sortBy=newest keeps the 2-part cursor and walks posted_at desc NULLS LAST, id desc", async () => {
+    const ids = await walk("pageSize=5&sortBy=newest");
+    const exp = [...state.tables.jobs].sort((a, b) => (a.posted_at === b.posted_at ? (a.id < b.id ? 1 : -1) : a.posted_at === null ? 1 : b.posted_at === null ? -1 : a.posted_at < b.posted_at ? 1 : -1)).map((r) => r.id);
+    expect(ids).toEqual(exp);
+    const first: any = await (await search(req("pageSize=5&sortBy=newest"))).json();
+    expect(JSON.parse(Buffer.from(first.nextCursor, "base64url").toString())).toHaveLength(2);
+  });
+});
+
+describe("old (2-part) cursors", () => {
+  it("still continue without error under the match sort (legacy predicate)", async () => {
+    const legacy = encodeCursor(iso(3), uid(7));
+    const res = await search(req(`pageSize=5&cursor=${encodeURIComponent(legacy)}`));
+    expect(res.status).toBe(200);
+    const j: any = await res.json();
+    expect(j.jobs.length).toBeGreaterThan(0);
+    for (const r of j.jobs) expect(String(r.postedAt) <= iso(3)).toBe(true);
+  });
+  it("a malformed verified part is rejected like any bad cursor (treated as no cursor)", async () => {
+    const bad = Buffer.from(JSON.stringify([iso(3), uid(7), "yes"])).toString("base64url");
+    expect(decodeCursor(bad)).toBeNull();
+  });
+});
+
+describe("page boundary lands inside NULL-posted_at groups (null-cursor branch)", () => {
+  // 2 verified-NULL, 1 true, 3 false rows; every posted_at is NULL so every cursor after page 1 is a null-posted_at cursor.
+  const fixture = () => [
+    mk(1, null, null), mk(2, null, null), mk(3, true, null), mk(4, false, null), mk(5, false, null), mk(6, false, null),
+  ];
+  for (const size of [1, 2, 3, 5]) {
+    it(`all-NULL posted_at, pageSize ${size}: every row once, in id-desc order within each verified class`, async () => {
+      const rows = fixture();
+      state.tables.jobs = rows; state.tables.jobs_public = rows;
+      const ids = await walk(`pageSize=${size}`);
+      expect(ids).toEqual(expectedMatch(rows));
+      expect(new Set(ids).size).toBe(6);
+    });
+  }
+  it("mixed: boundary inside the verified-NULL group with one dated and NULL-dated rows", async () => {
+    const rows = [mk(1, null, 5), mk(2, null, null), mk(3, null, null), mk(4, true, null), mk(5, false, null), mk(6, false, 2), mk(7, false, null)];
+    state.tables.jobs = rows; state.tables.jobs_public = rows;
+    for (const size of [1, 2, 3, 5]) expect(await walk(`pageSize=${size}`)).toEqual(expectedMatch(rows));
+  });
+  it("null-posted_at cursor predicate only returns rows with smaller id in the same class", () => {
+    expect(keysetAfterFilter({ posted_at: null, id: uid(5), verified: false })).toBe(`and(verified.eq.false,or(and(posted_at.is.null,id.lt.${uid(5)})))`);
+    expect(keysetAfterFilter({ posted_at: null, id: uid(2), verified: null })).toBe(`verified.eq.true,verified.eq.false,and(verified.is.null,or(and(posted_at.is.null,id.lt.${uid(2)})))`);
+    expect(keysetAfterFilter({ posted_at: null, id: uid(2) })).toBe(`and(posted_at.is.null,id.lt.${uid(2)})`);
+  });
+});

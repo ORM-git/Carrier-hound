@@ -415,7 +415,7 @@ export default function OnboardingStep1({
         </aside>
 
         {/* 2. RIGHT FORM PANEL */}
-        <section className="flex-1 flex flex-col justify-between min-h-screen bg-white dark:bg-zinc-950 overflow-y-auto">
+        <section className="flex-1 flex flex-col justify-between min-h-screen bg-white dark:bg-zinc-950">
           <div>
             {/* Top Bar with Logout */}
             <div className="w-full flex items-center justify-between px-8 pt-6 pb-2">
@@ -435,7 +435,7 @@ export default function OnboardingStep1({
             </div>
 
             {/* Main Form Fields Container */}
-            <div className="max-w-xl w-full mx-auto px-8 py-6 space-y-7">
+            <div className="max-w-xl w-full mx-auto px-8 py-6 space-y-7 [@media(max-height:820px)]:py-3 [@media(max-height:820px)]:space-y-4">
               {/* 1. Job role (Required) */}
               <div className="space-y-2">
                 <div className="block text-sm font-bold text-zinc-900 dark:text-zinc-100">
@@ -668,7 +668,7 @@ export default function OnboardingStep1({
           </div>
 
           {/* 5. Bottom Navigation Bar with Progress & Next CTA */}
-          <div className="w-full bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md border-t border-zinc-100 dark:border-zinc-800 p-6 mt-6">
+          <div className="w-full bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md border-t border-zinc-100 dark:border-zinc-800 p-6 mt-6 lg:sticky lg:bottom-[var(--cm-cookie-notice-height,0px)] lg:z-30 [@media(max-height:820px)]:p-3 [@media(max-height:820px)]:mt-2">
             <div className="max-w-xl mx-auto space-y-3">
               {/* Progress Bar (Step 1 of 2 -> 50%) */}
               <div className="w-full bg-zinc-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">

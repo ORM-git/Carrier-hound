@@ -46,6 +46,9 @@ Only the owner runs SQL. Do not apply migrations automatically during deployment
       The write claims only the listed IDs. It skips any company whose `logo_url` changed since the review
       (manifest drift) or whose resolved image no longer matches the reviewed sha256, and it runs no
       verification pass outside the manifest.
+   - To preview specific companies that have a real source (instead of the queue head, which may be all no-source),
+     Run workflow with mode `dry-run`, verify `0`, and `company_ids` = up to 20 comma-separated company UUIDs.
+     This is a preview only; it never writes and is refused for any other mode.
    - **Do not use workflow mode `write` for a canary.** It passes no manifest: it claims whatever is at the
      top of the queue (`p_ids: null`), which need not be the companies or images you reviewed. A numeric
      limit is not the same as an exact, reviewed selection.

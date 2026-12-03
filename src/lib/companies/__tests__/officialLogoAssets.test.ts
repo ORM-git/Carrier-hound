@@ -25,6 +25,11 @@ describe("official ticker logo assets", () => {
     expect(officialLogoFor("SumUp")).toBe("/company-logos-static/sumup.png");
     expect(officialLogoFor("Tide")).toBe("/company-logos-static/tide.png");
     expect(officialLogoFor("Canonical")).toBe("/company-logos-static/canonical.png");
+    expect(officialLogoFor("Mistral AI")).toBe("/company-logos-static/mistral.png");
+    expect(officialLogoFor("Gusto")).toBe("/company-logos-static/gusto.png");
+    expect(officialLogoFor("Gusto, Inc.")).toBe("/company-logos-static/gusto.png");
+    expect(officialLogoFor("Buildkite")).toBe("/company-logos-static/buildkite.png");
+    expect(officialLogoFor("Mistral")).toBeNull();
     expect(officialLogoFor("Truelogic Labs")).toBeNull();
     expect(officialLogoFor("Monzo Bank Ltd")).toBeNull();
     expect(officialLogoFor("Canonical UK Ltd")).toBeNull();

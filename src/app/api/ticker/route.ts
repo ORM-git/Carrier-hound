@@ -91,6 +91,9 @@ function sanitizeLogoUrl(rawLogoUrl: string | null | undefined, supabaseUrl?: st
  * Public read-only endpoint returning max 20 rows of recent active jobs:
  * strictly company + title + posted_at + logo_url only.
  * No ids, emails, or apply links.
+ * Only companies with a real logo appear: rows whose company has no hosted,
+ * job-level project, or bundled official logo are excluded, and the scan
+ * pages deeper (up to the candidate cap) to fill the target with logoed rows.
  * Cache 60s, no-store and 503 on error.
  * Drops rows without posted_at or created_at.
  * Clamps future-dated timestamps within 5 minutes; drops rows further in the future.
@@ -140,19 +143,147 @@ async function getHandler(req: Request) {
     const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000; // 5 minutes
     const nowMs = Date.now();
 
-    const selectedRows: Array<{
+    interface CandidateRow {
       company: string;
       cleanCompany: string;
       company_id?: string | null;
       logo_url?: string | null;
       title: string;
       rawTimestamp: string;
-    }> = [];
+    }
+
+    /**
+     * Resolves the logo for one page of candidates: hosted company logos (by
+     * company_id, then exact-name case variants), then the job's own
+     * project-hosted asset, then a bundled official mark for an exactly
+     * matching company name. Anything still unresolved maps to null, and the
+     * caller excludes it: the ticker only shows companies with a real logo.
+     */
+    const resolvePageLogos = async (
+      candidates: CandidateRow[]
+    ): Promise<Map<CandidateRow, string | null> | NextResponse> => {
+      const companyIds = Array.from(
+        new Set(
+          candidates
+            .map((r) => (r.company_id ? String(r.company_id).trim() : ""))
+            .filter(Boolean)
+        )
+      );
+
+      const distinctCompanyNames = Array.from(
+        new Set(candidates.map((r) => r.cleanCompany).filter(Boolean))
+      );
+
+      const idToLogo = new Map<string, string>();
+      const nameToLogo = new Map<string, string>();
+
+      // Match by company_id where available
+      if (companyIds.length > 0) {
+        const { data: idData, error: idError } = await supabase
+          .from("companies")
+          .select("id, name, logo_url")
+          .in("id", companyIds);
+
+        if (idError) {
+          return NextResponse.json(
+            { error: "Service unavailable" },
+            {
+              status: 503,
+              headers: {
+                "Cache-Control": "no-store",
+              },
+            }
+          );
+        }
+
+        if (idData) {
+          for (const c of idData) {
+            const validLogo = sanitizeLogoUrl(c.logo_url, supabaseUrl);
+            if (validLogo) {
+              idToLogo.set(String(c.id), validLogo);
+              if (c.name) {
+                nameToLogo.set(String(c.name).trim().toLowerCase(), validLogo);
+              }
+            }
+          }
+        }
+      }
+
+      // Match by name case variants for companies without company_id or not yet matched
+      if (distinctCompanyNames.length > 0) {
+        const searchNames = new Set<string>();
+        for (const name of distinctCompanyNames) {
+          searchNames.add(name);
+          searchNames.add(name.toLowerCase());
+          searchNames.add(name.toUpperCase());
+          searchNames.add(name.charAt(0).toUpperCase() + name.slice(1).toLowerCase());
+        }
+
+        const { data: nameData, error: nameError } = await supabase
+          .from("companies")
+          .select("id, name, logo_url")
+          .in("name", Array.from(searchNames));
+
+        if (nameError) {
+          return NextResponse.json(
+            { error: "Service unavailable" },
+            {
+              status: 503,
+              headers: {
+                "Cache-Control": "no-store",
+              },
+            }
+          );
+        }
+
+        if (nameData) {
+          for (const c of nameData) {
+            const validLogo = sanitizeLogoUrl(c.logo_url, supabaseUrl);
+            if (validLogo) {
+              if (c.id && !idToLogo.has(String(c.id))) {
+                idToLogo.set(String(c.id), validLogo);
+              }
+              if (c.name) {
+                nameToLogo.set(String(c.name).trim().toLowerCase(), validLogo);
+              }
+            }
+          }
+        }
+      }
+
+      const resolved = new Map<CandidateRow, string | null>();
+      for (const row of candidates) {
+        const compId = row.company_id ? String(row.company_id).trim() : "";
+        const cleanCompany = row.cleanCompany;
+
+        let resolvedLogo: string | null = null;
+        if (compId && idToLogo.has(compId)) {
+          resolvedLogo = idToLogo.get(compId)!;
+        } else if (cleanCompany && nameToLogo.has(cleanCompany.toLowerCase())) {
+          resolvedLogo = nameToLogo.get(cleanCompany.toLowerCase())!;
+        }
+
+        // Job-level assets must belong to this project, not another Supabase tenant.
+        const jobLogo = sanitizeLogoUrl(row.logo_url, supabaseUrl);
+        if (!resolvedLogo && jobLogo && new URL(jobLogo).host === new URL(supabaseUrl).host) resolvedLogo = jobLogo;
+
+        // Hosted logos win; otherwise a bundled official mark for an exactly matching company name.
+        if (!resolvedLogo) resolvedLogo = officialLogoFor(cleanCompany);
+
+        resolved.set(row, resolvedLogo);
+      }
+      return resolved;
+    };
+
+    const tickerItems: TickerJobItem[] = [];
     const companyCounts = new Map<string, number>();
     const seenJobKeys = new Set<string>();
 
+    // Scan recent jobs newest-first and keep only rows whose company has a
+    // real logo, paging deeper until TARGET_ITEMS are found or the candidate
+    // cap is hit. The per-company cap applies to selected (logoed) rows only.
     let offset = 0;
-    while (selectedRows.length < TARGET_ITEMS && offset < MAX_CANDIDATE_ROWS) {
+    while (tickerItems.length < TARGET_ITEMS && offset < MAX_CANDIDATE_ROWS) {
       const from = offset;
       const to = Math.min(offset + PAGE_SIZE - 1, MAX_CANDIDATE_ROWS - 1);
 
@@ -165,7 +296,7 @@ async function getHandler(req: Request) {
         .range(from, to);
 
       if (jobsError || !pageRows) {
-        if (selectedRows.length === 0 && offset === 0) {
+        if (tickerItems.length === 0 && offset === 0) {
           return NextResponse.json(
             { error: "Service unavailable" },
             {
@@ -184,6 +315,7 @@ async function getHandler(req: Request) {
       }
 
       let newRowsInBatch = 0;
+      const pageCandidates: CandidateRow[] = [];
       for (const row of pageRows) {
         const rowKey = row.id ? String(row.id) : `${row.company}-${row.title}-${row.posted_at || row.created_at}`;
         if (seenJobKeys.has(rowKey)) {
@@ -191,10 +323,6 @@ async function getHandler(req: Request) {
         }
         seenJobKeys.add(rowKey);
         newRowsInBatch++;
-
-        if (selectedRows.length >= TARGET_ITEMS) {
-          break;
-        }
 
         const rawTimestamp = row.posted_at || row.created_at;
         if (!rawTimestamp) {
@@ -210,9 +338,33 @@ async function getHandler(req: Request) {
           continue;
         }
 
-        const cleanCompany = String(row.company || "").trim();
-        const compKey = cleanCompany.toLowerCase();
+        pageCandidates.push({
+          company: row.company,
+          cleanCompany: String(row.company || "").trim(),
+          company_id: row.company_id,
+          logo_url: row.logo_url,
+          title: row.title,
+          rawTimestamp,
+        });
+      }
 
+      const pageLogos = await resolvePageLogos(pageCandidates);
+      if (pageLogos instanceof NextResponse) {
+        return pageLogos;
+      }
+
+      for (const candidate of pageCandidates) {
+        if (tickerItems.length >= TARGET_ITEMS) {
+          break;
+        }
+
+        const logo = pageLogos.get(candidate) ?? null;
+        // Only companies with a real logo appear in the ticker.
+        if (!logo) {
+          continue;
+        }
+
+        const compKey = candidate.cleanCompany.toLowerCase();
         if (compKey) {
           const count = companyCounts.get(compKey) || 0;
           if (count >= MAX_PER_COMPANY) {
@@ -221,13 +373,11 @@ async function getHandler(req: Request) {
           companyCounts.set(compKey, count + 1);
         }
 
-        selectedRows.push({
-          company: row.company,
-          cleanCompany,
-          company_id: row.company_id,
-          logo_url: row.logo_url,
-          title: row.title,
-          rawTimestamp,
+        tickerItems.push({
+          company: candidate.cleanCompany,
+          title: String(candidate.title || "").trim(),
+          posted_at: new Date(candidate.rawTimestamp).toISOString(),
+          logo_url: logo,
         });
       }
 
@@ -240,128 +390,6 @@ async function getHandler(req: Request) {
       }
 
       offset += pageRows.length;
-    }
-
-    // 2. Collect company_ids and distinct company names for the selected rows
-    const companyIds = Array.from(
-      new Set(
-        selectedRows
-          .map((r) => (r.company_id ? String(r.company_id).trim() : ""))
-          .filter(Boolean)
-      )
-    );
-
-    const distinctCompanyNames = Array.from(
-      new Set(
-        selectedRows
-          .map((r) => r.cleanCompany)
-          .filter(Boolean)
-      )
-    );
-
-    const idToLogo = new Map<string, string>();
-    const nameToLogo = new Map<string, string>();
-
-    // 2a. Match by company_id where available
-    if (companyIds.length > 0) {
-      const { data: idData, error: idError } = await supabase
-        .from("companies")
-        .select("id, name, logo_url")
-        .in("id", companyIds);
-
-      if (idError) {
-        return NextResponse.json(
-          { error: "Service unavailable" },
-          {
-            status: 503,
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          }
-        );
-      }
-
-      if (idData) {
-        for (const c of idData) {
-          const validLogo = sanitizeLogoUrl(c.logo_url, supabaseUrl);
-          if (validLogo) {
-            idToLogo.set(String(c.id), validLogo);
-            if (c.name) {
-              nameToLogo.set(String(c.name).trim().toLowerCase(), validLogo);
-            }
-          }
-        }
-      }
-    }
-
-    // 2b. Match by name case variants for companies without company_id or not yet matched
-    if (distinctCompanyNames.length > 0) {
-      const searchNames = new Set<string>();
-      for (const name of distinctCompanyNames) {
-        searchNames.add(name);
-        searchNames.add(name.toLowerCase());
-        searchNames.add(name.toUpperCase());
-        searchNames.add(name.charAt(0).toUpperCase() + name.slice(1).toLowerCase());
-      }
-
-      const { data: nameData, error: nameError } = await supabase
-        .from("companies")
-        .select("id, name, logo_url")
-        .in("name", Array.from(searchNames));
-
-      if (nameError) {
-        return NextResponse.json(
-          { error: "Service unavailable" },
-          {
-            status: 503,
-            headers: {
-              "Cache-Control": "no-store",
-            },
-          }
-        );
-      }
-
-      if (nameData) {
-        for (const c of nameData) {
-          const validLogo = sanitizeLogoUrl(c.logo_url, supabaseUrl);
-          if (validLogo) {
-            if (c.id && !idToLogo.has(String(c.id))) {
-              idToLogo.set(String(c.id), validLogo);
-            }
-            if (c.name) {
-              nameToLogo.set(String(c.name).trim().toLowerCase(), validLogo);
-            }
-          }
-        }
-      }
-    }
-
-    const tickerItems: TickerJobItem[] = [];
-
-    for (const row of selectedRows) {
-      const compId = row.company_id ? String(row.company_id).trim() : "";
-      const cleanCompany = row.cleanCompany;
-
-      let resolvedLogo: string | null = null;
-      if (compId && idToLogo.has(compId)) {
-        resolvedLogo = idToLogo.get(compId)!;
-      } else if (cleanCompany && nameToLogo.has(cleanCompany.toLowerCase())) {
-        resolvedLogo = nameToLogo.get(cleanCompany.toLowerCase())!;
-      }
-
-      // Job-level assets must belong to this project, not another Supabase tenant.
-      const jobLogo = sanitizeLogoUrl(row.logo_url, supabaseUrl);
-      if (!resolvedLogo && jobLogo && new URL(jobLogo).host === new URL(supabaseUrl).host) resolvedLogo = jobLogo;
-
-      // Hosted logos win; otherwise a bundled official mark for an exactly matching company name.
-      if (!resolvedLogo) resolvedLogo = officialLogoFor(cleanCompany);
-
-      tickerItems.push({
-        company: cleanCompany,
-        title: String(row.title || "").trim(),
-        posted_at: new Date(row.rawTimestamp).toISOString(),
-        logo_url: resolvedLogo,
-      });
     }
 
     // Public, identical for every caller: weak ETag enables 304 revalidation.

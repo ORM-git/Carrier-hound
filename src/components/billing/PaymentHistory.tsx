@@ -3,10 +3,26 @@ import React, {useEffect,useState} from 'react';
 import {createClient} from '@/lib/supabase/client';
 import {getRazorpayKeyMode} from '@/lib/billing/mode';
 interface Order { id:string;provider_order_id:string|null;plan_code:string|null;addon_code:string|null;amount_paise:number;currency:string;status:string;created_at:string;paid_at:string|null;mode:string }
+interface Receipt { order_reference:string;provider_payment_id:string;item:{type:string;code:string};amount_paise:number;currency:string;paid_at:string|null;mode:string;status:string }
+type ReceiptState = 'loading'|'error'|Receipt;
+const money=(paise:number,currency:string)=>new Intl.NumberFormat('en-IN',{style:'currency',currency}).format(paise/100);
 export default function PaymentHistory({userId}:{userId:string}) {
   const [orders,setOrders]=useState<Order[]>([]), [loading,setLoading]=useState(true),[error,setError]=useState('');
   const [revision,setRevision]=useState(0);
-  useEffect(()=>{let active=true;setLoading(true);setError('');setOrders([]);
+  const [receipts,setReceipts]=useState<Record<string,ReceiptState>>({});
+  // Read-only: the server re-confirms the payment with Razorpay; nothing here can create an order or charge.
+  async function viewReceipt(id:string){
+    setReceipts(r=>({...r,[id]:'loading'}));
+    try{
+      const {data}=await createClient().auth.getSession();const token=data.session?.access_token;
+      if(!token)throw new Error('no session');
+      const res=await fetch(`/api/billing/razorpay/receipt?id=${encodeURIComponent(id)}`,{headers:{Authorization:`Bearer ${token}`}});
+      const body=await res.json().catch(()=>null);
+      if(!res.ok||!body?.receipt)throw new Error('unavailable');
+      setReceipts(r=>({...r,[id]:body.receipt}));
+    }catch{setReceipts(r=>({...r,[id]:'error'}));}
+  }
+  useEffect(()=>{let active=true;setLoading(true);setError('');setOrders([]);setReceipts({});
     (async()=>{try{
       const mode=getRazorpayKeyMode(process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID);
       if(mode==='unknown')throw new Error('Payment history is unavailable right now.');
@@ -19,13 +35,22 @@ export default function PaymentHistory({userId}:{userId:string}) {
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold text-sm text-slate-900">Payment history</h3><button type="button" disabled={loading} onClick={()=>setRevision(x=>x+1)} className="text-blue-700 text-xs font-semibold min-h-[44px] disabled:opacity-50">{loading?'Loading...':'Refresh history'}</button></div>
     <p className="text-xs text-slate-500">Latest 50 orders, including incomplete checkouts. An order is not proof of a charge or a tax invoice.</p>
     {loading?<p role="status" className="text-sm text-slate-500">Loading payment history...</p>:error?<p role="alert" className="text-sm text-red-700">{error}</p>:orders.length===0?<p className="text-sm text-slate-500">No payment orders found for this account.</p>:<ul className="space-y-3">{orders.map(order=><li key={order.id} className="rounded-xl border border-slate-200 p-4 text-sm space-y-2 break-words">
-      <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{order.plan_code?`${order.plan_code} plan`:order.addon_code?`${order.addon_code} add-on`:'Payment order'}</span><span>{new Intl.NumberFormat('en-IN',{style:'currency',currency:order.currency}).format(order.amount_paise/100)}</span></div>
+      <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{order.plan_code?`${order.plan_code} plan`:order.addon_code?`${order.addon_code} add-on`:'Payment order'}</span><span>{money(order.amount_paise,order.currency)}</span></div>
       <p className="font-medium">{order.mode==='test'?'Test order · ':''}{({created:'Not confirmed',paid:'Paid',failed:'Failed order',expired:'Expired order'} as Record<string,string>)[order.status]||'Status unavailable'}</p>
       <p className="text-xs text-slate-500">Created: {new Date(order.created_at).toLocaleString()}{order.paid_at&&<> · Paid: {new Date(order.paid_at).toLocaleString()}</>}</p>
       <p className="text-xs break-all">Order reference: {order.provider_order_id||order.id}</p>
       {order.status==='created'&&<p className="text-xs text-slate-600">This order has no confirmed payment recorded. If debited, do not pay again. Refresh later or contact support with the reference.</p>}
       {order.mode==='test'&&<p className="text-xs text-slate-600">Test payments do not grant paid access.</p>}
+      {order.status==='paid'&&(()=>{const r=receipts[order.id];return typeof r==='object'?<div role="region" aria-label="Payment receipt" className="rounded-lg bg-slate-50 p-3 text-xs space-y-1">
+        <p className="font-semibold text-slate-900">Payment receipt{r.mode==='test'?' (test)':''}</p>
+        <p>{r.item.type==='plan'?`${r.item.code} plan`:`${r.item.code} add-on`} · {money(r.amount_paise,r.currency)} · Paid</p>
+        <p className="break-all">Order reference: {r.order_reference}</p>
+        <p className="break-all">Payment ID: {r.provider_payment_id}</p>
+        {r.paid_at&&<p>Paid: {new Date(r.paid_at).toLocaleString()}</p>}
+        <p className="text-slate-500">Payment confirmed with Razorpay. This is not a tax invoice.</p>
+      </div>:<div><button type="button" disabled={r==='loading'} onClick={()=>viewReceipt(order.id)} className="text-blue-700 text-xs font-semibold min-h-[44px] disabled:opacity-50">{r==='loading'?'Checking payment...':'View receipt'}</button>
+        {r==='error'&&<p role="alert" className="text-xs text-red-700">Receipt is unavailable right now. Try again or contact support with the order reference.</p>}</div>})()}
     </li>)}</ul>}
-    <p className="text-xs text-slate-500">Receipt downloads are not available here. For payment confirmation or receipt help, contact <a href="mailto:support@careermonke.com" className="underline text-blue-700">support@careermonke.com</a> with your order reference. Refund and dispute details are not shown in this list.</p>
+    <p className="text-xs text-slate-500">Paid orders can show a payment receipt confirmed with Razorpay; it is not a tax invoice. For receipt help, contact <a href="mailto:support@careermonke.com" className="underline text-blue-700">support@careermonke.com</a> with your order reference. Refund and dispute details are not shown in this list.</p>
   </section>;
 }

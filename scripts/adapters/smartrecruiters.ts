@@ -1,5 +1,5 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -13,6 +13,7 @@ import {
   normalizeDate,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 
 export interface SmartRecruitersJob {
@@ -121,7 +122,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
    */
   maxDetailFetchesPerBoard: number = 50;
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const limit = 100;
     let offset = 0;
@@ -129,6 +130,9 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     const allListJobs: SmartRecruitersJob[] = [];
     const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per company board
     let pageCount = 0;
+    const pageLog: { index: number; status: 'ok'; httpStatus: null; jobsReturned: number }[] = [];
+    let reachedTotal = false;
+    let pagingConsistent = true; // false if any page echoed a different offset than requested
 
     // Paginate through listings using offset and totalFound
     while (pageCount < MAX_PAGES) {
@@ -140,7 +144,9 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         break;
       }
 
+      if (typeof data.offset === 'number' && data.offset !== offset) pagingConsistent = false;
       allListJobs.push(...data.content);
+      pageLog.push({ index: pageLog.length, status: 'ok', httpStatus: null, jobsReturned: data.content.length });
 
       if (typeof data.totalFound === 'number') {
         totalFound = data.totalFound;
@@ -150,6 +156,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       // Stop condition: collected all postings according to totalFound or received partial page
       if (totalFound != null && allListJobs.length >= totalFound) {
+        reachedTotal = true;
         break;
       }
       if (data.content.length < limit) {
@@ -159,6 +166,18 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
     if (allListJobs.length === 0) {
       return [];
+    }
+
+    // Row 78: report only when the loop ended because every posting the provider counted was collected
+    // (paging stopped by the page cap, a short page or an empty page is NOT evidence of completeness).
+    // Count equality alone can hide a duplicate plus an omission (offset paging is not a snapshot), so the
+    // posting ids must also be present and unique. Residual limit: if the board changes between page
+    // requests, a removed posting replaced by a new one still passes; completeness is "per this paging pass".
+    const idsPresentAndUnique =
+      allListJobs.every((j) => j && typeof j.id === 'string' && j.id.length > 0) &&
+      new Set(allListJobs.map((j) => j.id)).size === allListJobs.length;
+    if (ctx && reachedTotal && pagingConsistent && idsPresentAndUnique && totalFound != null && Number.isInteger(totalFound) && totalFound === allListJobs.length) {
+      ctx.report = { pages: pageLog, reportedTotal: totalFound };
     }
 
     const companyName = source.name.replace(/\s*\(SmartRecruiters\)$/i, '').trim();
@@ -231,7 +250,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       const sourceUrl = detail?.postingUrl || detail?.applyUrl || fallbackUrl;
 
       // Real description from jobAd sections
-      let description: string;
+      let description: string | null;
       if (detail?.jobAd?.sections) {
         const sec = detail.jobAd.sections;
         const sectionsText = [
@@ -283,7 +302,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
           salaryPeriodStated = salaryPeriod !== undefined; // native period field only
 
           if (currency) {
-            salaryText = formatSalary(salaryMin, salaryMax, currency, salaryPeriod || 'yearly');
+            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency, salaryPeriod);
           }
         }
       }
