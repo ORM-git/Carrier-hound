@@ -351,6 +351,7 @@ export default function AdminUsersPage() {
                           : "Never"}
                       </td>
                       <td className="px-5 py-3.5 text-center">
+                        <a href={`/admin/users/detail?userId=${user.id}`} className="block mb-1 text-xs font-semibold text-slate-600 hover:text-slate-900 underline">Full record</a>
                         <button
                           onClick={() => openActivity(user)}
                           className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-md transition-colors"
@@ -498,7 +499,7 @@ export default function AdminUsersPage() {
 
             <p className="text-sm text-slate-600 mb-4 leading-relaxed">
               Are you sure you want to block <span className="font-semibold text-slate-900">{blockingUser.email}</span>?
-              This will immediately revoke all active sessions and lock them out of CareerMonke.
+              This will immediately revoke all active sessions and lock them out of Career Monke.
             </p>
 
             <div className="mb-4">
@@ -509,7 +510,7 @@ export default function AdminUsersPage() {
                 id="block-reason-input"
                 type="text"
                 aria-label="Reason for suspension (optional)"
-                placeholder="e.g. Terms violation, scraping, suspicious activity"
+                placeholder="e.g. Terms violation, data extraction, suspicious activity"
                 value={blockReason}
                 onChange={(e) => setBlockReason(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600"

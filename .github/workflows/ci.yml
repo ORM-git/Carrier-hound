@@ -14,7 +14,7 @@ jobs:
   ci:
     name: Build, Lint & Test Suite
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     env:
       NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
@@ -37,6 +37,19 @@ jobs:
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest and scraper requirements
+        # The scraper's pinned runtime deps (incl. python-jobspy) must install cleanly from requirements.txt.
+        run: pip install pytest -r scripts/scraper/requirements.txt
+
+      - name: Python scraper suites
+        # Every scripts/scraper/test_*.py (engine, CLI safety, source fixes); test:all only runs the identity contract.
+        run: python -m pytest -q scripts/scraper/
 
       - name: Error Budget Policy Check
         run: npx tsx scripts/test-error-budget-policy.ts
@@ -82,10 +95,7 @@ jobs:
         run: npx tsx scripts/test-subprocessor-inventory.ts
 
       - name: Run Test Suite (test:all)
-        run: npm run test:all
-
-      - name: Coverage Thresholds
-        run: npm install --no-save @vitest/coverage-v8@2.1.9 && npx vitest run --coverage
+        run: npm run test:all -- --coverage
 
       - name: API Versioning Policy Check
         run: npx tsx scripts/test-api-versioning-policy.ts

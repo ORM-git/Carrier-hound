@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { countRetainedJobsToday } from "../../src/lib/api/retainedJobsToday";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -31,7 +32,7 @@ function getSupabaseAdmin() {
 
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
-import { isUserApproved } from "../../src/lib/auth/approval";
+import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 
 const CORS_OPTIONS = {
   allowedMethods: "GET, OPTIONS",
@@ -65,37 +66,20 @@ export async function handler(event?: any) {
 
         if (user && !userErr) {
           isAuthenticated = true;
-          isApproved = await isUserApproved(supabase, user);
-          if (!isApproved) {
-            return {
-              statusCode: 403,
-              headers: {
-                ...headers,
-                "Cache-Control": "no-store",
-              },
-              body: JSON.stringify({
-                error: "Early access only",
-                message: "Invite-only access: your account is pending approval.",
-              }),
-            };
-          }
         }
       } catch (authErr) {
         safeLog.warn("[Netlify /stats] Token verification error", authErr);
       }
     }
 
-    // 1. Real jobs posted/created today (UTC midnight to now) - needed for public UI
-    const todayMidnight = new Date();
-    todayMidnight.setUTCHours(0, 0, 0, 0);
-    const { count: recentJobs, error: recentErr } = await supabase
-      .from("jobs")
-      .select("id", { count: "exact", head: true })
-      .eq("is_active", true)
-      .eq("status", "active")
-      .gte("created_at", todayMidnight.toISOString());
+    // 1. Retained job records created today (IST), raw public.jobs, no status/active/source filter.
+    // See lib/api/retainedJobsToday.ts: single-flight, hard deadline, rows not unique vacancies.
+    const retained = await countRetainedJobsToday(supabase);
+    const recentJobs = retained.count as number;
+    const isoNow = retained.asOf;
+    const recentErr = !retained.ok;
 
-    if (recentErr) {
+    if (recentErr || typeof recentJobs !== "number" || !Number.isSafeInteger(recentJobs) || recentJobs < 0) {
       return {
         statusCode: 503,
         headers: {
@@ -106,16 +90,16 @@ export async function handler(event?: any) {
       };
     }
 
-    // Anonymous or non-approved caller: return ONLY fields the public UI needs
+    // Anonymous caller: return ONLY fields the public UI needs
     // (jobsToday, updatedAt). Strictly DO NOT expose totalJobs, companiesScanned,
     // activeJobs, or companies (zero aggregate job counts).
-    if (!isAuthenticated || !isApproved) {
+    if (!isAuthenticated) {
       return {
         statusCode: 200,
         headers,
         body: JSON.stringify({
-          jobsToday: recentJobs ?? 0,
-          updatedAt: new Date().toISOString(),
+          jobsToday: recentJobs,
+          updatedAt: isoNow,
         }),
       };
     }
@@ -123,7 +107,7 @@ export async function handler(event?: any) {
     // 2. Authenticated + approved users: query and return complete corpus metrics
     const { count: totalActive, error: activeErr } = await supabase
       .from("jobs")
-      .select("id", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -159,10 +143,10 @@ export async function handler(event?: any) {
       body: JSON.stringify({
         activeJobs: totalActive ?? 0,
         companies: companyCount ?? 0,
-        jobsToday: recentJobs ?? 0,
+        jobsToday: recentJobs,
         totalJobs: totalActive ?? 0,
         companiesScanned: companyCount ?? 0,
-        updatedAt: new Date().toISOString(),
+        updatedAt: isoNow,
       }),
     };
   } catch (err: any) {

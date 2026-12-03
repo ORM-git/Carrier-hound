@@ -1,11 +1,12 @@
 import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import "@/styles/inter-local.css";
 import "@/styles/tokens.css";
 import "./globals.css";
 import { ToastContainer } from "react-toastify";
 import BackToTop from "@/components/BackToTop";
 import PageViewTracker from "@/components/analytics/PageViewTracker";
+import PostHogProvider from "@/components/analytics/PostHogProvider";
 import WebVitalsTracker from "@/components/analytics/WebVitalsTracker";
 import GlobalErrorReporter from "@/components/monitoring/GlobalErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
@@ -16,13 +17,6 @@ import RouteFocusManager from "@/components/a11y/RouteFocusManager";
 import JsonLd from "@/components/seo/JsonLd";
 
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["100", "200", "300", "400", "500", "600", "700", "800", "900"],
-  display: "swap",
-  variable: "--font-inter",
-});
-
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -30,11 +24,11 @@ export const viewport: Viewport = {
   themeColor: "#2563EB",
 };
 
-const siteTitle = "CareerMonke — Unindexed Jobs & Remote Career Discovery";
+const siteTitle = "Career Monke — Unindexed Jobs & Remote Career Discovery";
 const siteDescription =
-  "Discover unindexed remote engineering, design, marketing, and data roles directly from verified employer career pages before they hit public aggregators.";
+  "Discover remote engineering, design, marketing, and data roles from verified employers.";
 
-const ogImageUrl = "https://careermonke.com/careermonke.png";
+const ogImageUrl = "https://careermonke.com/careermonke-logo-v2.png";
 
 export const metadata: Metadata = {
   title: siteTitle,
@@ -50,12 +44,12 @@ export const metadata: Metadata = {
     title: siteTitle,
     description: siteDescription,
     url: "https://careermonke.com",
-    siteName: "CareerMonke",
+    siteName: "Career Monke",
     images: [
       {
         url: ogImageUrl,
-        width: 1200,
-        height: 630,
+        width: 534,
+        height: 232,
         alt: siteTitle,
       },
     ],
@@ -74,11 +68,12 @@ export const metadata: Metadata = {
   },
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: [
-      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icon.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    // Versioned URLs only: explicit unversioned icon links are cache-pinned by browsers
+    // and would keep showing the pre-rebrand mark. /favicon.ico still exists for agents
+    // that request it by convention, and the Next file-convention icon adds its own
+    // content-hashed link.
+    icon: [{ url: "/icon-v2.png", sizes: "512x512", type: "image/png" }],
+    apple: [{ url: "/apple-touch-icon-v2.png", sizes: "180x180", type: "image/png" }],
   },
 };
 
@@ -90,8 +85,9 @@ export default function RootLayout({
   const connectionHints = getConnectionHints();
 
   return (
-    <html lang="en" className={`${inter.variable} scroll-smooth`}>
+    <html lang="en" className="cm-inter-font scroll-smooth">
       <head>
+        <link rel="preload" href="/fonts/inter/inter-6.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         {connectionHints.map((origin) => (
           <link key={`preconnect-${origin}`} rel="preconnect" href={origin} />
         ))}
@@ -122,7 +118,7 @@ export default function RootLayout({
             }}
           >
             <p style={{ fontWeight: 600, marginBottom: "0.5rem" }}>
-              CareerMonke needs JavaScript to run
+              Career Monke needs JavaScript to run
             </p>
             <p style={{ margin: 0 }}>
               Please enable JavaScript in your browser to browse jobs and use
@@ -135,6 +131,9 @@ export default function RootLayout({
         </div>
         <Suspense fallback={null}>
           <PageViewTracker />
+        </Suspense>
+        <Suspense fallback={null}>
+          <PostHogProvider />
         </Suspense>
         <Suspense fallback={null}>
           <WebVitalsTracker />

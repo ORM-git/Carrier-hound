@@ -2,7 +2,7 @@
  * scripts/test-billing-money-path.ts
  *
  * Comprehensive verification suite for Money-Path Hardening:
- * 1) Renewal/upgrade: in fulfil_payment_order (new migration file) and Next fallback:
+ * 1) Renewal/upgrade: in fulfil_payment_order (migration file) and renewal date calculation:
  *    - When an active plan user buys any plan: new period end = max(current_period_end, now) + duration.
  *    - Never shortens an existing period.
  * 2) Add-ons:
@@ -12,9 +12,9 @@
  *    - Active-Pro precheck added to Cloudflare/Next order route, symmetric with Netlify.
  *    - Rejects free users with HTTP 403 PRO_REQUIRED.
  * 4) Fulfilment fail-closed and atomic:
+ *    - Fulfill strictly through atomic SQL RPC fulfil_payment_order with zero JS grant writes.
  *    - Never mark order paid before entitlement grant succeeds.
- *    - Old fallback path that marked paid first is removed.
- *    - Retries re-attempt the grant if previously incomplete.
+ *    - Fail-closed on RPC error with HTTP 500 FULFILLMENT_FAILED.
  * 5) Negative control:
  *    - Exits non-zero on assertion error.
  */
@@ -29,10 +29,6 @@ import {
   PLAN_DEFINITIONS,
   resolveOrderPricing,
 } from "../src/lib/billing/quota";
-import {
-  ADD_ON_PACKS_NOTE,
-  PLAN_COMPARISON_ROWS,
-} from "../src/config/plans";
 
 const IS_NEGATIVE_CONTROL = process.argv.includes("--negative-control");
 
@@ -201,39 +197,13 @@ async function runMoneyPathTests() {
     );
   }
 
-  // 2B: Config note in plans.ts
-  assert.ok(
-    ADD_ON_PACKS_NOTE.toLowerCase().includes("extra generations"),
-    `ADD_ON_PACKS_NOTE must contain "extra generations": ${ADD_ON_PACKS_NOTE}`
-  );
-  assert.ok(
-    !ADD_ON_PACKS_NOTE.toLowerCase().includes("sets"),
-    `ADD_ON_PACKS_NOTE must NOT contain "sets": ${ADD_ON_PACKS_NOTE}`
-  );
-
-  // 2C: Comparison rows in plans.ts
-  const addonRow = PLAN_COMPARISON_ROWS.find((r) =>
-    r.feature.toLowerCase().includes("add-on")
-  );
-  assert.ok(addonRow, "Add-on comparison row must exist in PLAN_COMPARISON_ROWS");
-  if (addonRow.description) {
-    assert.ok(
-      addonRow.description.toLowerCase().includes("extra generations"),
-      "Add-on row description must contain 'extra generations'"
-    );
-    assert.ok(
-      !addonRow.description.toLowerCase().includes("sets"),
-      "Add-on row description must NOT contain 'sets'"
-    );
-  }
-
   // 2D: Pricing page copy in pricing/page.tsx
   const pricingPagePath = path.resolve(__dirname, "../src/app/pricing/page.tsx");
   const pricingPageContent = fs.readFileSync(pricingPagePath, "utf-8");
+  // /pricing is job-listing only: add-on packs are no longer sold from this page
   assert.ok(
-    pricingPageContent.includes("10/30/60 extra generations") ||
-      pricingPageContent.includes("10 / 30 / 60 extra generations"),
-    "Pricing page must describe add-ons with 'extra generations'"
+    !pricingPageContent.includes("data-addon-code") && !/add-on/i.test(pricingPageContent),
+    "Pricing page must not render add-on packs"
   );
   // Ensure no "extra sets" appears anywhere in pricing/page.tsx
   assert.ok(
@@ -241,7 +211,7 @@ async function runMoneyPathTests() {
     "Pricing page must NOT contain 'extra set' or 'extra sets'"
   );
 
-  console.log("  -> [PASS-LOCAL] Add-on catalog and UI strictly use 'extra generations' with zero 'sets' wording.");
+  console.log("  -> [PASS-LOCAL] Add-on catalog uses 'extra generations'; /pricing shows no add-ons or 'sets' wording.");
 
   // ---------------------------------------------------------------------------
   // TEST 3: Add-on Order Active-Pro Precheck Parity
@@ -324,45 +294,59 @@ async function runMoneyPathTests() {
   );
   const nextVerifyRouteCode = fs.readFileSync(nextVerifyRoutePath, "utf-8");
 
-  const normalizedCode = nextVerifyRouteCode.replace(/\r\n/g, "\n");
-  const fulfillStart = normalizedCode.indexOf("// Fulfill based strictly on orderRow");
-  assert.ok(fulfillStart !== -1, "Fulfillment section must exist in verify route");
-
-  const addonBranchStart = normalizedCode.indexOf("if (orderRow.addon_code) {", fulfillStart);
-  const planBranchStart = normalizedCode.indexOf("} else if (orderRow.plan_code) {", fulfillStart);
-
-  assert.ok(addonBranchStart !== -1, "Addon branch must exist in verify route");
-  assert.ok(planBranchStart !== -1, "Plan branch must exist in verify route");
-
-  const addonBranch = normalizedCode.slice(addonBranchStart, planBranchStart);
-  const planBranch = normalizedCode.slice(planBranchStart);
-
-  const addonInsertPos = addonBranch.indexOf('.from("user_addon_credits")');
-  const addonPaidUpdatePos = addonBranch.indexOf('status: "paid"');
-  assert.ok(addonInsertPos !== -1, "Addon branch must insert into user_addon_credits");
-  assert.ok(addonPaidUpdatePos !== -1, "Addon branch must mark payment_orders paid");
+  // 4A: Verify verify route uses RPC-only fulfilment and has ZERO JS grant writes
   assert.ok(
-    addonInsertPos < addonPaidUpdatePos,
-    "CRITICAL: in addon branch, user_addon_credits must be inserted BEFORE payment_orders is marked paid!"
+    nextVerifyRouteCode.includes('supabaseAdmin.rpc("fulfil_payment_order"'),
+    "Verify route must fulfill only via atomic SQL RPC fulfil_payment_order"
+  );
+  assert.ok(
+    nextVerifyRouteCode.includes("p_provider_order_id: orderId"),
+    "RPC call must pass p_provider_order_id"
+  );
+  assert.ok(
+    nextVerifyRouteCode.includes("p_user_id: user.id"),
+    "RPC call must pass p_user_id"
+  );
+  assert.ok(
+    nextVerifyRouteCode.includes("p_expected_mode: serverMode"),
+    "RPC call must pass p_expected_mode"
   );
 
-  const subUpsertPos = planBranch.indexOf('.from("subscriptions")');
-  const subPaidUpdatePos = planBranch.indexOf('status: "paid"');
-  assert.ok(subUpsertPos !== -1, "Plan branch must upsert into subscriptions");
-  assert.ok(subPaidUpdatePos !== -1, "Plan branch must mark payment_orders paid");
+  // Absence of any JS grant writes in verify route
   assert.ok(
-    subUpsertPos < subPaidUpdatePos,
-    "CRITICAL: in plan branch, subscriptions must be upserted BEFORE payment_orders is marked paid!"
+    !nextVerifyRouteCode.includes('.from("subscriptions")'),
+    "Verify route must not contain JS fallback writes or reads to subscriptions"
+  );
+  assert.ok(
+    !nextVerifyRouteCode.includes('.from("user_addon_credits")'),
+    "Verify route must not contain JS fallback writes or reads to user_addon_credits"
+  );
+  assert.ok(
+    !nextVerifyRouteCode.includes('.update({ status: "paid"'),
+    "Verify route must not directly mark payment_orders paid via JS update"
   );
 
-  // 4B: Verify retry logic re-attempts grant if order status is paid but entitlement missing
+  // Fail-closed on RPC error
+  assert.ok(
+    nextVerifyRouteCode.includes('code: "FULFILLMENT_FAILED"') &&
+      nextVerifyRouteCode.includes("status: 500"),
+    "Verify route must return HTTP 500 FULFILLMENT_FAILED on RPC error"
+  );
+
+  // Consistent 403 on PRO_REQUIRED
+  assert.ok(
+    nextVerifyRouteCode.includes('fulfilRes?.code === "PRO_REQUIRED" ? 403 : 400'),
+    "Verify route must return HTTP 403 when RPC returns PRO_REQUIRED"
+  );
+
+  // 4B: Idempotent short-circuit on already-paid orders without re-granting
   assert.ok(
     nextVerifyRouteCode.includes('if (orderRow.status === "paid") {'),
     "Verify route must handle orderRow.status === 'paid'"
   );
   assert.ok(
-    nextVerifyRouteCode.includes("existingCredit") && nextVerifyRouteCode.includes("existingSub"),
-    "Verify route must check if entitlement record already exists before short-circuiting"
+    nextVerifyRouteCode.includes("alreadyPaid: true"),
+    "Verify route must return alreadyPaid: true for already-paid orders without re-granting"
   );
 
   // 4C: Verify SQL migration ordering

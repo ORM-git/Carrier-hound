@@ -2,8 +2,11 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 
 on:
   schedule:
-    # Runs every 4 hours (00:00, 04:00, 08:00, 12:00, 16:00, 20:00 UTC)
-    - cron: '0 */4 * * *'
+    # GitHub's schedule trigger is best effort and has skipped most fires, so it fires every 2 hours (at :17) and the
+    # `guard` job below skips a scheduled fire when a real run started within the last 200 minutes. Effective cadence
+    # stays about 4 hours; a late or dropped fire is made up by the next one. An external Cloudflare cron
+    # (workers/ingest-ts-trigger) is the second backup.
+    - cron: '17 */2 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -38,27 +41,83 @@ permissions:
   contents: read
 
 jobs:
+  guard:
+    name: Skip if a recent run exists
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Check for a recent real run (scheduled fires only)
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          RECENT_MINUTES: '200'
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "schedule" ]; then
+            echo "Not a schedule fire ($EVENT): always run."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
+          IDS=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status != \"completed\" or .conclusion == \"success\") | .id")
+          SKIP=false
+          for id in $IDS; do
+            # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
+            N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status != "completed" or .conclusion == "success")] | length')
+            if [ "${N}" -gt 0 ]; then
+              echo "Run ${id} has ${N} ingest job(s) running or succeeded within ${RECENT_MINUTES} min: skipping this fire."
+              SKIP=true
+              break
+            fi
+          done
+          echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
+
   ingest:
     name: Ingest Jobs (Shard ${{ matrix.label }})
+    needs: guard
+    if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
+      # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.
       max-parallel: 2
       matrix:
         include:
           - shard: 0
-            label: "1-of-6"
+            label: "1-of-12"
           - shard: 1
-            label: "2-of-6"
+            label: "2-of-12"
           - shard: 2
-            label: "3-of-6"
+            label: "3-of-12"
           - shard: 3
-            label: "4-of-6"
+            label: "4-of-12"
           - shard: 4
-            label: "5-of-6"
+            label: "5-of-12"
           - shard: 5
-            label: "6-of-6"
+            label: "6-of-12"
+          - shard: 6
+            label: "7-of-12"
+          - shard: 7
+            label: "8-of-12"
+          - shard: 8
+            label: "9-of-12"
+          - shard: 9
+            label: "10-of-12"
+          - shard: 10
+            label: "11-of-12"
+          - shard: 11
+            label: "12-of-12"
 
     steps:
       - name: Checkout Code
@@ -83,9 +142,9 @@ jobs:
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
           ARGS="--skip-cleanup --cycle-id $CYCLE_ID"
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 6"
+            ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
-            ARGS="$ARGS --seed --shard ${{ matrix.shard }} --total-shards 6"
+            ARGS="$ARGS --seed --shard ${{ matrix.shard }} --total-shards 12"
           fi
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry"
@@ -154,7 +213,7 @@ jobs:
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
           ARGS="--cleanup-only --cycle-id $CYCLE_ID"
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled"
+            ARGS="$ARGS --scheduled --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
             ARGS="$ARGS --seed"
           fi

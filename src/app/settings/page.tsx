@@ -9,10 +9,14 @@ import AppTopBar from "@/components/shell/AppTopBar";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import { getAuthUser, getUserPreferences, saveUserPreferences, signOutUser } from "@/lib/auth/session";
 import { UserPreferences } from "@/lib/auth/types";
-import { getUserSubscription, cancelSubscription } from "@/lib/billing/subscription";
+import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
+import { workModelsFromLegacy } from "@/lib/preferences/feedConstraints";
+import { getUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
+import BillingAccessSummary from "@/components/billing/BillingAccessSummary";
 import { UserSubscription } from "@/lib/billing/types";
 import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storage";
 import { getTrackedApplications } from "@/lib/tracker/storage";
+import PaymentHistory from "@/components/billing/PaymentHistory";
 import PaywallModal from "@/components/PaywallModal";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
@@ -30,33 +34,64 @@ import {
   AlertCircle
 } from "lucide-react";
 import { toast } from "react-toastify";
+import { WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
+import { isWorkAuthComplete, parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
 
 function SettingsPageInner() {
   const { isExpanded } = useSidebarMode();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialTab = searchParams.get("tab") || "preferences";
+  const isPendingQuery = searchParams.get("state") === "deletion_pending";
+  const initialTab = searchParams.get("tab") || (isPendingQuery ? "privacy" : "preferences");
 
   const [activeTab, setActiveTab] = useState<"preferences" | "notifications" | "billing" | "privacy">(
     initialTab as any
   );
+  const [isDeletionPending, setIsDeletionPending] = useState(isPendingQuery);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Preferences form state
   const [roles, setRoles] = useState<string[]>([]);
   const [customRole, setCustomRole] = useState("");
-  const [experienceLevel, setExperienceLevel] = useState<UserPreferences["experienceLevel"]>("mid");
-  const [remotePreference, setRemotePreference] = useState<UserPreferences["remotePreference"]>("remote");
+  // The loaded row: a save spreads it so fields this form does not edit (country, eligibility,
+  // saved feed constraints) are never erased.
+  const [loadedPrefs, setLoadedPrefs] = useState<UserPreferences | null>(null);
+  const [experienceLevel, setExperienceLevel] = useState<UserPreferences["experienceLevel"]>("");
+  const [remotePreference, setRemotePreference] = useState<UserPreferences["remotePreference"]>("any");
   const [locations, setLocations] = useState<string[]>([]);
   const [workAuth, setWorkAuth] = useState("");
+  const [workAuthError, setWorkAuthError] = useState<string | null>(null);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  // Not editable here; loaded so a save writes the onboarding job types back instead of overwriting them.
+  const [employmentTypes, setEmploymentTypes] = useState<string[]>([]);
   const [minSalary, setMinSalary] = useState<number | undefined>(undefined);
   const [salaryCurrency, setSalaryCurrency] = useState("USD");
-  const [dailyDigestOptIn, setDailyDigestOptIn] = useState(true);
+  // Not editable here; loaded only so a preferences save writes the stored choice back unchanged.
+  const [dailyDigestOptIn, setDailyDigestOptIn] = useState(false);
 
   // Billing state
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
+  const [isCancellingAutoRenew, setIsCancellingAutoRenew] = useState(false);
+
+  const handleCancelAutoRenew = async () => {
+    if (isCancellingAutoRenew) return;
+    setIsCancellingAutoRenew(true);
+    try {
+      const res = await cancelAutoRenewSubscription();
+      if (res.success) {
+        toast.success("Auto-renewal cancelled. Pro access remains active until the end of your billing cycle.");
+        setSubscription((prev) => (prev ? { ...prev, cancelAtPeriodEnd: true } : null));
+      } else {
+        toast.error(res.error || "Failed to cancel auto-renewal. Please contact support.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to cancel auto-renewal.");
+    } finally {
+      setIsCancellingAutoRenew(false);
+    }
+  };
 
   useEffect(() => {
     getAuthUser().then((u) => {
@@ -67,18 +102,38 @@ function SettingsPageInner() {
       setUser(u);
 
       getUserPreferences(u.id).then((p) => {
+        setLoadedPrefs(p);
         setRoles(p.roles || []);
-        setExperienceLevel(p.experienceLevel || "mid");
-        setRemotePreference(p.remotePreference || "remote");
+        setExperienceLevel(p.experienceLevel || "");
+        setRemotePreference(p.remotePreference || "any");
         setLocations(p.locations || []);
         setWorkAuth(p.workAuth || "");
+        setEmploymentTypes(p.employmentTypes || []);
         setMinSalary(p.minSalary);
         setSalaryCurrency(p.salaryCurrency || "USD");
-        setDailyDigestOptIn(p.dailyDigestOptIn ?? true);
+        setDailyDigestOptIn(p.dailyDigestOptIn ?? false);
       });
 
       getUserSubscription().then((sub: UserSubscription | null) => {
         setSubscription(sub);
+      });
+
+      // Check server account status for interrupted deletion
+      createClient().auth.getSession().then((sessionRes: any) => {
+        const session = sessionRes?.data?.session;
+        if (session?.access_token) {
+          fetch("/api/account/status", {
+            headers: { Authorization: `Bearer ${session.access_token}` },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((status) => {
+              if (status?.deletionPending) {
+                setIsDeletionPending(true);
+                setActiveTab("privacy");
+              }
+            })
+            .catch(() => {});
+        }
       });
 
       setLoading(false);
@@ -87,11 +142,21 @@ function SettingsPageInner() {
 
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingPrefs) return;
+    // Same rule as onboarding: one of {1}, {2}, {3}, {2,3}. Never filled in for the user.
+    if (!isWorkAuthComplete(workAuth)) {
+      setWorkAuthError("Choose your work authorization before saving.");
+      return;
+    }
+    const remoteChanged = remotePreference !== (loadedPrefs?.remotePreference || "any");
     const updated: UserPreferences = {
+      ...(loadedPrefs ?? {}),
       roles,
-      categories: roles.map((r) => r.toLowerCase()),
-      experienceLevel,
-      employmentTypes: ["full-time"],
+      categories: categoriesForRoles(roles),
+      experienceLevel: experienceLevel || undefined,
+      // An untouched select keeps a saved multi-select (e.g. Hybrid + Remote) instead of collapsing it.
+      workModels: remoteChanged ? workModelsFromLegacy(remotePreference) : loadedPrefs?.workModels,
+      employmentTypes,
       locations,
       remotePreference,
       workAuth,
@@ -101,8 +166,17 @@ function SettingsPageInner() {
       onboardingCompleted: true,
       updatedAt: new Date().toISOString(),
     };
-    await saveUserPreferences(updated, user?.id);
-    toast.success("Job target preferences saved successfully.");
+    setSavingPrefs(true);
+    try {
+      await saveUserPreferences(updated, user?.id);
+      setLoadedPrefs(updated);
+      toast.success("Job target preferences saved successfully.");
+    } catch {
+      // The form keeps the edited values so the user can retry.
+      toast.error("Could not save your preferences. Your changes are still here, please try again.");
+    } finally {
+      setSavingPrefs(false);
+    }
   };
 
   const handleAddRole = (e: React.FormEvent) => {
@@ -111,15 +185,6 @@ function SettingsPageInner() {
       setRoles([...roles, customRole.trim()]);
       setCustomRole("");
     }
-  };
-
-  const handleCancelSubscription = async () => {
-    if (!window.confirm("Are you sure you want to cancel your Pro renewal? You will retain Pro access until the end of the billing period.")) {
-      return;
-    }
-    const updated = await cancelSubscription();
-    setSubscription(updated);
-    toast.info("Subscription marked for cancellation at period end.");
   };
 
   const handleExportData = async () => {
@@ -185,22 +250,55 @@ function SettingsPageInner() {
 
       const result = await res.json().catch(() => ({}));
 
-      if (!res.ok || !result.success) {
+      // Only an explicit, confirmed full success clears local state and signs out.
+      if (!res.ok || result.success !== true) {
         toast.error(result.error || "Failed to delete account. Please contact support.");
         return;
       }
 
       // Success: clean local state and sign out
       await deleteCandidateProfile();
-      if (typeof window !== "undefined") {
-        localStorage.clear();
-      }
       await signOutUser();
       router.push("/");
       toast.info("Account and all personal data permanently deleted.");
     } catch (err: any) {
       console.error("Delete account error:", err);
       toast.error(err?.message || "An unexpected error occurred while deleting your account.");
+    }
+  };
+
+  const handleCancelDeletion = async () => {
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+
+      if (!token) {
+        toast.error("You must be signed in to cancel deletion.");
+        return;
+      }
+
+      const res = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action: "cancel" }),
+      });
+
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || result.success !== true) {
+        toast.error(result.error || "Failed to cancel deletion request.");
+        return;
+      }
+
+      setIsDeletionPending(false);
+      toast.info("Deletion request cancelled. Account reset for fresh setup.");
+      router.push("/onboarding");
+    } catch (err: any) {
+      console.error("Cancel deletion error:", err);
+      toast.error(err?.message || "An error occurred cancelling deletion.");
     }
   };
 
@@ -251,7 +349,7 @@ function SettingsPageInner() {
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 text-xs font-semibold border border-blue-200">
                     <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-                    Email Magic Link (Passwordless)
+                    Email &amp; password
                   </span>
                 )}
               </div>
@@ -359,6 +457,7 @@ function SettingsPageInner() {
                   onChange={(e) => setExperienceLevel(e.target.value as any)}
                   className="w-full text-xs sm:text-sm py-2.5 px-3 rounded-xl border border-slate-200 bg-white focus:outline-blue-600 shadow-2xs cursor-pointer"
                 >
+                  <option value="">Not set</option>
                   <option value="intern">Internship / Student</option>
                   <option value="entry">Entry-Level (0 - 2 years)</option>
                   <option value="mid">Mid-Level (2 - 5 years)</option>
@@ -381,22 +480,42 @@ function SettingsPageInner() {
                   <option value="onsite">On-Site Only</option>
                   <option value="any">Open to Any Setup</option>
                 </select>
+                {(loadedPrefs?.workModels?.length ?? 0) > 1 && remotePreference === (loadedPrefs?.remotePreference || "any") && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Saved in Preferences: {loadedPrefs!.workModels!.map((m) => m[0].toUpperCase() + m.slice(1)).join(" + ")}. Changing this replaces it.
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                  Work Authorization
-                </label>
-                <input
-                  type="text"
-                  aria-label="Work Authorization"
-                  value={workAuth}
-                  onChange={(e) => setWorkAuth(e.target.value)}
-                  placeholder="e.g. Authorized (No sponsorship needed)"
-                  className="w-full text-xs sm:text-sm py-2.5 px-3.5 rounded-xl border border-slate-200 bg-white focus:outline-blue-600 shadow-2xs"
-                />
+                {/* Same canonical 1 / 2 / 3 / 2+3 contract as onboarding; free text could save values the API rejects. */}
+                <fieldset>
+                  <legend className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                    Work Authorization
+                  </legend>
+                  {WORK_AUTH_OPTIONS.map((opt) => (
+                    <label key={opt.id} className="flex items-center gap-2.5 min-h-[44px] text-xs sm:text-sm text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={(parseWorkAuth(workAuth) ?? []).includes(opt.id as WorkAuthId)}
+                        onChange={() => {
+                          setWorkAuth(toggleWorkAuth(workAuth, opt.id as WorkAuthId));
+                          setWorkAuthError(null);
+                        }}
+                        aria-describedby={workAuthError ? "settings-work-auth-error" : undefined}
+                        className="w-4 h-4 accent-blue-600"
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                  {workAuthError && (
+                    <p id="settings-work-auth-error" role="alert" className="text-xs text-red-700 mt-1">
+                      {workAuthError}
+                    </p>
+                  )}
+                </fieldset>
               </div>
 
               <div>
@@ -429,10 +548,11 @@ function SettingsPageInner() {
             <div className="pt-4 border-t border-slate-100 flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm transition shadow-xs cursor-pointer"
+                disabled={savingPrefs}
+                className="inline-flex items-center gap-1.5 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm transition shadow-xs cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
-                <span>Save Preferences</span>
+                <span>{savingPrefs ? "Saving..." : "Save Preferences"}</span>
               </button>
             </div>
           </form>
@@ -447,36 +567,8 @@ function SettingsPageInner() {
               Notification Preferences
             </h2>
 
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50/70">
-                <div className="space-y-1">
-                  <span className="font-bold text-sm text-slate-900 block">
-                    Daily AI Matching Digest
-                  </span>
-                  <p className="text-xs text-slate-500">
-                    Receive daily curated job recommendations matching your confirmed resume and target roles.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  aria-label="Daily AI Matching Digest"
-                  checked={dailyDigestOptIn}
-                  onChange={(e) => setDailyDigestOptIn(e.target.checked)}
-                  className="mt-1 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
-              <button
-                type="button"
-                onClick={handleSavePreferences}
-                className="inline-flex items-center gap-1.5 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm transition shadow-xs cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>Save Notification Settings</span>
-              </button>
-            </div>
+            {/* The AI matching digest opt-in is intentionally not offered; stored choices are kept as-is. */}
+            <p className="text-sm text-slate-500">There are no notification settings to manage right now.</p>
           </div>
         )}
 
@@ -491,7 +583,7 @@ function SettingsPageInner() {
                   Subscription & Billing
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Manage your CareerMonke Pro access, invoices, and renewal.
+                  Manage your Career Monke Pro access and payment orders.
                 </p>
               </div>
 
@@ -510,13 +602,9 @@ function SettingsPageInner() {
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900">
-                    {isPro ? "CareerMonke Pro Plan" : "CareerMonke Free Tier"}
+                    {isPro ? "Career Monke Pro Plan" : "Career Monke Free Tier"}
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    {isPro
-                      ? "₹199 / month (Domestic) or $9 / month (International). Full direct ATS apply unlocked."
-                      : "Standard title browsing, 5 tracker slots, 1 ATS resume export."}
-                  </p>
+                  <BillingAccessSummary isPro={isPro} />
                 </div>
 
                 {!isPro && (
@@ -530,22 +618,47 @@ function SettingsPageInner() {
                 )}
               </div>
 
-              {isPro && (
-                <div className="pt-3 border-t border-slate-200/80 flex items-center justify-between text-xs">
-                  <span className="text-slate-600">
-                    Auto-renews on: <strong>{new Date(subscription?.currentPeriodEnd || Date.now()).toLocaleDateString()}</strong>
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={handleCancelSubscription}
-                    className="text-red-600 hover:text-red-800 font-semibold cursor-pointer"
-                  >
-                    Cancel Renewal
-                  </button>
+              {isPro && subscription?.currentPeriodEnd && (
+                <div className="pt-3 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
+                  {subscription.subscriptionId?.startsWith("sub_") ? (
+                    subscription.cancelAtPeriodEnd ? (
+                      <div>
+                        <span className="text-amber-700 dark:text-amber-400 font-semibold block">
+                          Auto-renewal cancelled
+                        </span>
+                        <span className="text-slate-500">
+                          Your Pro access remains active until <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong>.
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="text-slate-600 block">
+                            Auto-renews on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (₹499/month)
+                          </span>
+                          <span className="text-slate-400 text-[11px]">
+                            Renews monthly for up to 12 cycles unless cancelled. Cancel anytime before your renewal date.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCancelAutoRenew}
+                          disabled={isCancellingAutoRenew}
+                          className="self-start sm:self-auto px-3 py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          {isCancellingAutoRenew ? "Cancelling..." : "Cancel Auto-Renewal"}
+                        </button>
+                      </>
+                    )
+                  ) : (
+                    <span className="text-slate-600">
+                      Pro access ends on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (plans do not auto-renew)
+                    </span>
+                  )}
                 </div>
               )}
             </div>
+            {user?.id && <PaymentHistory userId={user.id} />}
           </div>
         )}
 
@@ -559,6 +672,37 @@ function SettingsPageInner() {
             </h2>
 
             <div className="space-y-4">
+              {/* Account Deletion Interrupted Recovery Banner */}
+              {isDeletionPending && (
+                <div className="p-4 rounded-xl border border-amber-300 bg-amber-50/80 space-y-3">
+                  <div className="space-y-1">
+                    <span className="font-bold text-xs sm:text-sm text-amber-900 block">
+                      Account Deletion Incomplete
+                    </span>
+                    <p className="text-xs text-amber-800">
+                      A previous account deletion attempt was interrupted before completion. Your profile data has been removed. You can retry deletion now to permanently delete your auth account, or cancel the deletion request to start fresh.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDeleteAccount}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Retry Account Deletion</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelDeletion}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      <span>Cancel Deletion & Start Fresh</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Export Data */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
@@ -622,7 +766,7 @@ function SettingsPageInner() {
         open={isPaywallOpen}
         onOpenChange={setIsPaywallOpen}
         user={user}
-        featureTitle="Upgrade to CareerMonke Pro"
+        featureTitle="Upgrade to Career Monke Pro"
       />
     </LoggedInAppShell>
   );

@@ -1,0 +1,28 @@
+{
+  "contractVersion": "custom-connector-v1",
+  "provider": "custom",
+  "board": "acme",
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "company": {
+    "name": "Acme Corp",
+    "slug": "acme",
+    "canonical_domain": "acme.example"
+  },
+  "origin": "https://careers.acme.example",
+  "startUrls": [
+    "https://careers.acme.example/jobs"
+  ],
+  "strategies": [
+    "jsonld",
+    "html"
+  ],
+  "conditionalGet": "etag",
+  "html": {
+    "item": "li.job",
+    "fields": {
+      "title": "a.job-title",
+      "apply_url": "a.job-title@href",
+      "location": "span.loc"
+    }
+  }
+}

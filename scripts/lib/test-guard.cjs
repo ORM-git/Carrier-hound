@@ -75,6 +75,7 @@ const SUITE_CLASSIFICATIONS = Object.freeze({
   "scripts/test-landing-feature-visuals.ts": "offline",
   "scripts/test-landing-job-hub-stats.ts": "offline",
   "scripts/test-landing-comparison-section.ts": "offline",
+  "tests/landing-ssampe-parity.ts": "offline",
   "scripts/test-quota-consume-razorpay.ts": "offline",
   "scripts/test-billing-money-path.ts": "offline",
   "scripts/test-plan-price-sync.ts": "offline",
@@ -403,7 +404,7 @@ function executeSuiteList(suitesToRun, options) {
       cwd: process.cwd(),
       encoding: "utf8",
       shell: true,
-      timeout: 120000,
+      timeout: suite.timeout || 120000,
       env: childEnv,
     });
 

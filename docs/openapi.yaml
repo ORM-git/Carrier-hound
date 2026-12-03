@@ -70,6 +70,15 @@ paths:
         "200": { description: All sessions revoked }
         "401": { description: Missing, invalid, or expired session }
         "429": { description: Rate limited }
+  /api/account/status:
+    get:
+      tags: [account]
+      summary: Check account status and pending deletion tombstones
+      description: Returns onboarding completion and pending deletion status under service authority.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Account status returned }
+        "401": { description: Missing, invalid, or expired session }
   /api/admin/early-access:
     get:
       tags: [admin]
@@ -116,6 +125,14 @@ paths:
       responses:
         "200": { description: Replay processed }
         "403": { description: Not an admin }
+  /api/admin/errors:
+    get:
+      tags: [admin]
+      summary: Request errors in the last 7 days, grouped by route and stack hash
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Grouped error events }
+        "403": { description: Not an admin }
   /api/admin/stats:
     get:
       tags: [admin]
@@ -139,6 +156,14 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         "200": { description: Activity payload }
+        "403": { description: Not an admin }
+  /api/admin/users/detail:
+    get:
+      tags: [admin]
+      summary: Full record of one user (profile, billing, activity, journey)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User record }
         "403": { description: Not an admin }
   /api/admin/users/block:
     post:
@@ -177,6 +202,69 @@ paths:
       description: Payments are disabled pre-launch (owner decision).
       responses:
         "200": { description: Order created }
+  /api/billing/razorpay/receipt:
+    get:
+      tags: [billing]
+      summary: Payment receipt for one of the caller's own paid orders
+      description: >-
+        Read-only. Confirms the order's single captured payment with Razorpay server-side
+        (amount and currency must match the order) before returning it. Never creates an
+        order, charges, refunds or writes. A payment receipt, not a GST or tax invoice.
+        Every response sends Cache-Control: no-store; errors are { error, code }.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Internal payment_orders.id (at most 64 characters).
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Receipt for a paid, provider-confirmed order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receipt]
+                properties:
+                  receipt:
+                    type: object
+                    required: [title, order_reference, provider_payment_id, item, amount_paise, currency, paid_at, mode, status]
+                    properties:
+                      title: { type: string, enum: [Payment receipt] }
+                      order_reference: { type: string, description: Razorpay order id }
+                      provider_payment_id: { type: string, description: Captured Razorpay payment id }
+                      item:
+                        type: object
+                        required: [type, code]
+                        properties:
+                          type: { type: string, enum: [plan, addon] }
+                          code: { type: string }
+                      amount_paise: { type: integer }
+                      currency: { type: string }
+                      paid_at: { type: string, format: date-time, nullable: true }
+                      mode: { type: string, enum: [test, live] }
+                      status: { type: string, enum: [paid] }
+        "400": { description: "INVALID_ORDER_ID, INVALID_PROVIDER or MODE_MISMATCH" }
+        "401": { description: "UNAUTHORIZED: missing, invalid or expired session" }
+        "404": { description: "ORDER_NOT_FOUND: no such order for this caller (including another user's order)" }
+        "409": { description: "ORDER_NOT_PAID, INVALID_ORDER_STATE, PAYMENT_NOT_CONFIRMED or PAYMENT_MISMATCH" }
+        "500": { description: "INTERNAL_ERROR" }
+        "502": { description: "PROVIDER_VERIFICATION_FAILED: Razorpay could not confirm the payment" }
+        "503": { description: "BILLING_DISABLED, BILLING_CONFIG_MISSING or RAZORPAY_NOT_CONFIGURED" }
+  /api/billing/razorpay/subscription:
+    post:
+      tags: [billing]
+      summary: Create a Razorpay subscription
+      description: Creates a recurring subscription via Razorpay /v1/subscriptions.
+      responses:
+        "200": { description: Subscription created }
+    delete:
+      tags: [billing]
+      summary: Cancel subscription auto-renewal
+      description: Cancels recurring auto-renewal at period end.
+      responses:
+        "200": { description: Subscription scheduled to cancel at period end }
   /api/billing/razorpay/verify:
     post:
       tags: [billing]
@@ -184,13 +272,13 @@ paths:
       description: Payments are disabled pre-launch (owner decision).
       responses:
         "200": { description: Verification result }
-  /api/early-access:
+  /api/billing/razorpay/webhook:
     post:
-      tags: [public]
-      summary: Join the early-access waitlist
-      description: Captures first-touch UTM/referrer attribution.
+      tags: [billing]
+      summary: Handle Razorpay webhook events
+      description: Ingests signed Razorpay webhook payloads for payment fulfillment.
       responses:
-        "200": { description: Signup recorded }
+        "200": { description: Webhook processed successfully }
   /api/email/unsubscribe:
     get:
       tags: [public]
@@ -216,13 +304,13 @@ paths:
       responses:
         "200": { description: Ready }
         "503": { description: Not ready }
-  /api/jobs/interview-pack:
+  /api/jobs/capabilities:
     get:
       tags: [jobs]
-      summary: Generate an interview pack for a job
-      description: Delegates to handleInterviewPackRequest.
+      summary: Which saved-filter features the server applies right now
+      description: Returns booleans only (no env values, no account data). Edge route, no-store, never cached.
       responses:
-        "200": { description: Interview pack }
+        "200": { description: Capability flags }
   /api/jobs/pro:
     get:
       tags: [jobs]
@@ -234,19 +322,19 @@ paths:
       summary: Unlock Pro job details
       responses:
         "200": { description: Unlocked details }
+  /api/jobs/recommended:
+    get:
+      tags: [jobs]
+      summary: Personalized recommended jobs from onboarding answers
+      responses:
+        "200": { description: Recommended jobs result }
+        "503": { description: Service unavailable }
   /api/jobs/search:
     get:
       tags: [jobs]
       summary: Search jobs
       responses:
         "200": { description: Search results }
-  /api/jobs/skill-what-if:
-    get:
-      tags: [jobs]
-      summary: Skill what-if analysis
-      description: Delegates to handleSkillWhatIfRequest.
-      responses:
-        "200": { description: Analysis result }
   /api/jobs/suggest:
     get:
       tags: [jobs]
@@ -265,6 +353,41 @@ paths:
       summary: Current user quota status
       responses:
         "200": { description: Quota payload }
+  /api/onboarding:
+    post:
+      tags: [account]
+      summary: Save onboarding preferences
+      description: Validates and saves onboarding preferences for authenticated users.
+      responses:
+        "200": { description: Onboarding preferences saved }
+        "400": { description: Invalid parameters }
+        "401": { description: Unauthorized }
+  /api/onboarding/linkedin:
+    post:
+      tags: [account]
+      summary: Validate and save LinkedIn profile URL
+      description: Accepts only https linkedin.com or www.linkedin.com /in/<handle> URLs, normalizes to https://www.linkedin.com/in/<handle>, and saves it to auth user_metadata.linkedin_url. Never fetches or scrapes LinkedIn. Responses are private, no-store.
+      responses:
+        "200": { description: LinkedIn URL saved }
+        "400": { description: Invalid URL format }
+        "401": { description: Unauthorized }
+        "429": { description: Rate limit exceeded (per user and per IP) }
+        "500": { description: Save failed }
+        "503": { description: Feature coming soon or service unavailable }
+  /api/onboarding/resume:
+    post:
+      tags: [account]
+      summary: Store a resume or LinkedIn PDF privately and parse it for ranking
+      description: multipart/form-data with field "file". PDF or DOCX up to 5 MB (a LinkedIn "Save to PDF" export is a normal PDF); declared MIME, extension and magic bytes must agree. Stored in the private resumes bucket under <user_id>/onboarding/. After the upload commits, text is extracted server-side and parsed (rules, plus the existing resume_extraction AI operation with its rate limits and entitlement) into public.onboarding_resume_profiles for the owner only. Parse failures (scanned PDF, no text, parse error) never fail the upload. No LinkedIn scraping or API calls. Responses are private, no-store.
+      responses:
+        "200": { description: "Resume stored. Body: ok, fileName, sizeBytes, kind, parse {status: parsed|failed|unavailable, reason?, source?, jobTitle?, skillsCount?, topSkills?, yearsOfExperience?}" }
+        "400": { description: Missing, empty, or invalid file }
+        "401": { description: Unauthorized }
+        "413": { description: Upload larger than 5 MB }
+        "415": { description: Not multipart/form-data }
+        "429": { description: Rate limit exceeded (per user and per IP) }
+        "500": { description: Storage or database failure }
+        "503": { description: Feature coming soon or service unavailable }
   /api/radar:
     get:
       tags: [public]
@@ -289,6 +412,18 @@ paths:
       summary: Client analytics events (incl. Web Vitals)
       responses:
         "200": { description: Event recorded }
+  /api/events:
+    post:
+      tags: [analytics]
+      summary: Signed-in user behaviour events (impressions, logins, filters, searches, job clicks)
+      description: >-
+        Requires a Bearer session token; anonymous requests are dropped with 204.
+        The user id comes only from the token. Batches are capped and validated.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Events stored }
+        "204": { description: Nothing stored }
+        "429": { description: Rate limited }
 components:
   securitySchemes:
     bearerAuth:

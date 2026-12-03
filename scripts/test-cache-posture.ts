@@ -94,6 +94,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/account/status/route.ts": {
+    filePath: "src/app/api/account/status/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
+    needsRemediation: false,
+  },
   "src/app/api/admin/early-access/approve/route.ts": {
     filePath: "src/app/api/admin/early-access/approve/route.ts",
     authRequirement: "Admin Auth (Bearer)",
@@ -118,6 +127,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/admin/errors/route.ts": {
+    filePath: "src/app/api/admin/errors/route.ts",
+    authRequirement: "Admin Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
   "src/app/api/admin/replay/route.ts": {
     filePath: "src/app/api/admin/replay/route.ts",
     authRequirement: "Admin Auth (Bearer)",
@@ -141,6 +159,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     hasCacheControl: false,
     directiveProvidesNoStore: false,
     needsRemediation: true,
+  },
+  "src/app/api/admin/users/detail/route.ts": {
+    filePath: "src/app/api/admin/users/detail/route.ts",
+    authRequirement: "Admin Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
   },
   "src/app/api/admin/users/block/route.ts": {
     filePath: "src/app/api/admin/users/block/route.ts",
@@ -191,6 +218,23 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/billing/razorpay/receipt/route.ts": {
+    filePath: "src/app/api/billing/razorpay/receipt/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
+  "src/app/api/billing/razorpay/subscription/route.ts": {
+    filePath: "src/app/api/billing/razorpay/subscription/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: false,
+    directiveProvidesNoStore: false,
+    needsRemediation: true,
+  },
   "src/app/api/billing/razorpay/verify/route.ts": {
     filePath: "src/app/api/billing/razorpay/verify/route.ts",
     authRequirement: "User Auth (Bearer)",
@@ -199,9 +243,9 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
-  "src/app/api/early-access/route.ts": {
-    filePath: "src/app/api/early-access/route.ts",
-    authRequirement: "Public",
+  "src/app/api/billing/razorpay/webhook/route.ts": {
+    filePath: "src/app/api/billing/razorpay/webhook/route.ts",
+    authRequirement: "Razorpay Webhook Signature",
     classification: "intentionally uncached",
     hasCacheControl: false,
     needsRemediation: false,
@@ -232,20 +276,28 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: "no-store, no-cache, must-revalidate",
     needsRemediation: false,
   },
-  "src/app/api/jobs/interview-pack/route.ts": {
-    filePath: "src/app/api/jobs/interview-pack/route.ts",
-    authRequirement: "Public Sample / Pro (Bearer)",
+  "src/app/api/jobs/capabilities/route.ts": {
+    filePath: "src/app/api/jobs/capabilities/route.ts",
+    authRequirement: "Public (booleans only)",
     classification: "private/no-store",
     hasCacheControl: true,
     directiveProvidesNoStore: true,
-    handlerDelegatePath: "src/lib/interview-pack/handler.ts",
-    expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
+    expectedHeaderSnippet: "no-store",
     needsRemediation: false,
   },
   "src/app/api/jobs/pro/route.ts": {
     filePath: "src/app/api/jobs/pro/route.ts",
     authRequirement: "Pro User (Bearer)",
     classification: "private/no-store",
+    hasCacheControl: false,
+    directiveProvidesNoStore: false,
+    needsRemediation: true,
+  },
+  "src/app/api/jobs/recommended/route.ts": {
+    filePath: "src/app/api/jobs/recommended/route.ts",
+    authRequirement: "Dual-Mode: Public (masked) / User Auth (Bearer: Pro & prefs)",
+    classification: "public cacheable",
+    authenticatedClassification: "private/no-store",
     hasCacheControl: false,
     directiveProvidesNoStore: false,
     needsRemediation: true,
@@ -258,16 +310,6 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     hasCacheControl: false,
     directiveProvidesNoStore: false,
     needsRemediation: true,
-  },
-  "src/app/api/jobs/skill-what-if/route.ts": {
-    filePath: "src/app/api/jobs/skill-what-if/route.ts",
-    authRequirement: "Public Sample / Pro (Bearer)",
-    classification: "private/no-store",
-    hasCacheControl: true,
-    directiveProvidesNoStore: true,
-    handlerDelegatePath: "src/lib/skill-what-if/handler.ts",
-    expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
-    needsRemediation: false,
   },
   "src/app/api/jobs/suggest/route.ts": {
     filePath: "src/app/api/jobs/suggest/route.ts",
@@ -288,6 +330,33 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   "src/app/api/me/quota/route.ts": {
     filePath: "src/app/api/me/quota/route.ts",
     authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
+    needsRemediation: false,
+  },
+  "src/app/api/onboarding/route.ts": {
+    filePath: "src/app/api/onboarding/route.ts",
+    authRequirement: "Authenticated User (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
+    needsRemediation: false,
+  },
+  "src/app/api/onboarding/linkedin/route.ts": {
+    filePath: "src/app/api/onboarding/linkedin/route.ts",
+    authRequirement: "Authenticated User (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
+    needsRemediation: false,
+  },
+  "src/app/api/onboarding/resume/route.ts": {
+    filePath: "src/app/api/onboarding/resume/route.ts",
+    authRequirement: "Authenticated User (Bearer)",
     classification: "private/no-store",
     hasCacheControl: true,
     directiveProvidesNoStore: true,
@@ -324,6 +393,13 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippets: ["public, s-maxage=60, stale-while-revalidate=300", '"no-store"'],
     needsRemediation: false,
   },
+  "src/app/api/events/route.ts": {
+    filePath: "src/app/api/events/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "intentionally uncached",
+    hasCacheControl: false,
+    needsRemediation: false,
+  },
   "src/app/api/track/route.ts": {
     filePath: "src/app/api/track/route.ts",
     authRequirement: "Public / Optional Bearer",
@@ -350,6 +426,23 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "netlify/functions/billing-razorpay-order.ts": {
     filePath: "netlify/functions/billing-razorpay-order.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: false,
+    directiveProvidesNoStore: false,
+    needsRemediation: true,
+  },
+  "netlify/functions/billing-razorpay-receipt.ts": {
+    filePath: "netlify/functions/billing-razorpay-receipt.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
+  "netlify/functions/billing-razorpay-subscription.ts": {
+    filePath: "netlify/functions/billing-razorpay-subscription.ts",
     authRequirement: "User Auth (Bearer)",
     classification: "private/no-store",
     hasCacheControl: false,
@@ -469,7 +562,7 @@ function walkRouteFiles(dir: string): string[] {
 
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".git") {
+    if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".git" || entry.name === "__tests__") {
       continue;
     }
     const fullPath = path.join(dir, entry.name);
@@ -599,12 +692,12 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 46 total files (43 endpoints + 3 helpers)", entries.length === 46 && routableEndpoints.length === 43);
-check("catalog records exact header presence counts (14 with Cache-Control, 29 none set)", sendingCacheControl.length === 14 && sendingNoneSet.length === 29);
-check("catalog flags 21 single-mode private/no-store routes omitting Cache-Control and 25 total needing remediation", singleModePrivateMissing.length === 21 && remediationCount === 25);
+check("catalog contains 57 total files (54 endpoints + 3 helpers)", entries.length === 57 && routableEndpoints.length === 54);
+check("catalog records exact header presence counts (21 with Cache-Control, 33 none set)", sendingCacheControl.length === 21 && sendingNoneSet.length === 33);
+check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
-// Verify dual-mode /api/jobs/search split (both Next and Netlify read Bearer + Pro + prefs)
-for (const searchPath of ["src/app/api/jobs/search/route.ts", "netlify/functions/jobs-search.ts"]) {
+// Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
+for (const searchPath of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/recommended/route.ts", "netlify/functions/jobs-search.ts"]) {
   const entry = BASELINE_CACHE_CATALOG[searchPath];
   check(
     `${searchPath} splits anonymous-safe (public cacheable) vs authenticated (private/no-store)`,

@@ -26,6 +26,9 @@ import { createHandler as createOrderHandler } from "../netlify/functions/billin
 import { createHandler as createVerifyHandler } from "../netlify/functions/billing-razorpay-verify";
 import { createHandler as createWebhookHandler } from "../netlify/functions/billing-razorpay-webhook";
 
+// Batch1 strict order rate limiter: default-allow stub keeps this suite on its own path. Deny/store-down behavior is covered by src/lib/__tests__/billingRazorpayOrderRouteRateLimit.test.ts and netlifyBillingRazorpayOrderRateLimit.test.ts.
+const allowOrderRateLimit = async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" });
+
 const TEST_SECRET = "rzp_test_secret_key_1234567890";
 const TEST_KEY_ID = "rzp_test_key_1234567890";
 const TEST_WEBHOOK_SECRET = "rzp_webhook_secret_abcdef12345";
@@ -57,6 +60,8 @@ function createMockSupabase(db: MockDbState, validTokens: Record<string, any>) {
 
       const queryObj: any = {
         select: () => queryObj,
+        order: () => queryObj,
+        limit: () => queryObj,
         eq: (col: string, val: any) => {
           if (col === "provider_order_id" || col === "id") filterOrderId = val;
           if (col === "user_id") filterUserId = val;
@@ -64,6 +69,13 @@ function createMockSupabase(db: MockDbState, validTokens: Record<string, any>) {
           return queryObj;
         },
         maybeSingle: async () => {
+          if (table === "subscriptions") {
+            const sub = filterUserId ? db.subscriptions.get(filterUserId) : null;
+            return { data: sub || null, error: null };
+          }
+          if (table === "blocked_users") {
+            return { data: null, error: null };
+          }
           if (table === "payment_orders") {
             const order = filterOrderId ? db.orders.get(filterOrderId) : null;
             if (!order) return { data: null, error: null };
@@ -162,21 +174,59 @@ async function runSuite() {
     return;
   }
 
-  // Setup mock database and tokens
-  const mockDb: MockDbState = {
-    orders: new Map(),
-    webhookEvents: new Set(),
-    subscriptions: new Map(),
-    addonCredits: new Map(),
-    rpcFulfilCalls: [],
-  };
+  const futurePeriodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const pastPeriodEnd = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
 
   const validUser = { id: "user_pro_123", email: "candidate@example.com" };
   const freeUser = { id: "user_free_456", email: "free@example.com" };
+  const graceUser = { id: "user_grace_789", email: "grace@example.com" };
+  const nullEndUser = { id: "user_null_end_101", email: "nullend@example.com" };
 
   const validTokens: Record<string, any> = {
     "valid-token-pro": validUser,
     "valid-token-free": freeUser,
+    "valid-token-grace": graceUser,
+    "valid-token-null-end": nullEndUser,
+  };
+
+  // Setup mock database and tokens
+  const mockDb: MockDbState = {
+    orders: new Map(),
+    webhookEvents: new Set(),
+    subscriptions: new Map([
+      [
+        validUser.id,
+        {
+          id: "sub_pro_123",
+          user_id: validUser.id,
+          status: "active",
+          current_period_end: futurePeriodEnd,
+          created_at: new Date().toISOString(),
+        },
+      ],
+      [
+        graceUser.id,
+        {
+          id: "sub_grace_789",
+          user_id: graceUser.id,
+          status: "in_grace_period",
+          current_period_end: pastPeriodEnd,
+          created_at: new Date().toISOString(),
+        },
+      ],
+      [
+        nullEndUser.id,
+        {
+          id: "sub_null_end_101",
+          user_id: nullEndUser.id,
+          status: "active",
+          current_period_end: null,
+          created_at: new Date().toISOString(),
+        },
+      ],
+    ]),
+    addonCredits: new Map(),
+    rpcFulfilCalls: [],
   };
 
   const mockAdminGetter = createMockSupabase(mockDb, validTokens);
@@ -202,19 +252,35 @@ async function runSuite() {
 
   const mockEntitlement = async (userId: string) => {
     if (userId === "user_pro_123") {
-      return { isPro: true, status: "active", planName: "Monthly" };
+      return { isPro: true, status: "active", planName: "Monthly", expirationDate: futurePeriodEnd };
+    }
+    if (userId === "user_grace_789") {
+      return {
+        isPro: true,
+        status: "in_grace_period",
+        inGracePeriod: true,
+        planName: "Monthly",
+        expirationDate: pastPeriodEnd,
+      };
+    }
+    if (userId === "user_null_end_101") {
+      return { isPro: true, status: "active", planName: "Monthly", expirationDate: null };
     }
     return { isPro: false, status: "none", planName: "Free Tier" };
   };
 
   const orderHandler = createOrderHandler({
+    checkRateLimit: allowOrderRateLimit,
     getSupabaseAdmin: mockAdminGetter,
     getServerEntitlement: mockEntitlement,
     fetchFn: mockFetch,
   });
 
+  // Provider payments the mocked Razorpay API returns, keyed by payment id.
+  const providerPayments = new Map<string, any>();
   const verifyHandler = createVerifyHandler({
     getSupabaseAdmin: mockAdminGetter,
+    fetchRazorpayPayment: async (paymentId: string) => providerPayments.get(paymentId) ?? null,
   });
 
   const webhookHandler = createWebhookHandler({
@@ -226,8 +292,10 @@ async function runSuite() {
   const origKeyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
   const origKeySecret = process.env.RAZORPAY_KEY_SECRET;
   const origWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  const origMode = process.env.RAZORPAY_MODE;
 
   try {
+    process.env.RAZORPAY_MODE = "test";
     process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = TEST_KEY_ID;
     process.env.RAZORPAY_KEY_SECRET = TEST_SECRET;
     process.env.RAZORPAY_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
@@ -235,7 +303,9 @@ async function runSuite() {
     // ---------------------------------------------------------------------------
     // TEST 1: Flag Off (NEXT_PUBLIC_BILLING_ENABLED !== "true")
     // ---------------------------------------------------------------------------
-    console.log("Test 1: Verifying all 3 functions reject with 503 BILLING_DISABLED when flag is off...");
+    console.log(
+      "Test 1: Verifying all 3 functions reject with 503 BILLING_DISABLED when flag is off..."
+    );
     process.env.NEXT_PUBLIC_BILLING_ENABLED = "false";
 
     const orderFlagOff = await orderHandler({
@@ -249,7 +319,11 @@ async function runSuite() {
     const verifyFlagOff = await verifyHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-pro" },
-      body: JSON.stringify({ order_id: "order_123", payment_id: "pay_123", razorpay_signature: "sig" }),
+      body: JSON.stringify({
+        order_id: "order_123",
+        payment_id: "pay_123",
+        razorpay_signature: "sig",
+      }),
     });
     assert.strictEqual(verifyFlagOff.statusCode, 503);
     assert.strictEqual(JSON.parse(verifyFlagOff.body).code, "BILLING_DISABLED");
@@ -311,9 +385,11 @@ async function runSuite() {
     // ---------------------------------------------------------------------------
     // TEST 3: Authoritative Pricing & Order Creation Happy Path
     // ---------------------------------------------------------------------------
-    console.log("\nTest 3: Verifying server-authoritative order creation and Pro check on add-ons...");
+    console.log(
+      "\nTest 3: Verifying server-authoritative order creation and Pro check on add-ons..."
+    );
 
-    // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 69200 paise)
+    // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 39900 paise)
     const weeklyOrderRes = await orderHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-pro" },
@@ -321,7 +397,11 @@ async function runSuite() {
     });
     assert.strictEqual(weeklyOrderRes.statusCode, 200);
     const weeklyOrder = JSON.parse(weeklyOrderRes.body);
-    assert.strictEqual(weeklyOrder.amount, 69200, "Weekly plan MUST resolve to 69200 paise (Rs 692)");
+    assert.strictEqual(
+      weeklyOrder.amount,
+      39900,
+      "Weekly plan MUST resolve to 39900 paise (Rs 399)"
+    );
     assert.strictEqual(weeklyOrder.currency, "INR");
     assert(weeklyOrder.orderId.startsWith("order_test_"));
 
@@ -330,7 +410,7 @@ async function runSuite() {
     assert(recordedWeeklyOrder, "Order must be recorded in payment_orders");
     assert.strictEqual(recordedWeeklyOrder.status, "created");
     assert.strictEqual(recordedWeeklyOrder.plan_code, "weekly");
-    assert.strictEqual(recordedWeeklyOrder.amount_paise, 69200);
+    assert.strictEqual(recordedWeeklyOrder.amount_paise, 39900);
 
     // 3B: Monthly plan order
     const monthlyOrderRes = await orderHandler({
@@ -340,7 +420,11 @@ async function runSuite() {
     });
     assert.strictEqual(monthlyOrderRes.statusCode, 200);
     const monthlyOrder = JSON.parse(monthlyOrderRes.body);
-    assert.strictEqual(monthlyOrder.amount, 149900, "Monthly plan MUST resolve to 149900 paise (Rs 1,499)");
+    assert.strictEqual(
+      monthlyOrder.amount,
+      49900,
+      "Monthly plan MUST resolve to 49900 paise (Rs 499)"
+    );
 
     // 3C: Free user attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
     const freeAddonRes = await orderHandler({
@@ -359,7 +443,29 @@ async function runSuite() {
     });
     assert.strictEqual(proAddonRes.statusCode, 200);
     const proAddonOrder = JSON.parse(proAddonRes.body);
-    assert.strictEqual(proAddonOrder.amount, 14900, "Addon 10 must resolve to 14900 paise (Rs 149)");
+    assert.strictEqual(
+      proAddonOrder.amount,
+      14900,
+      "Addon 10 must resolve to 14900 paise (Rs 149)"
+    );
+
+    // 3E: User in grace period attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
+    const graceAddonRes = await orderHandler({
+      httpMethod: "POST",
+      headers: { authorization: "Bearer valid-token-grace" },
+      body: JSON.stringify({ addonCode: "addon_10" }),
+    });
+    assert.strictEqual(graceAddonRes.statusCode, 403, "Grace period user must be rejected with 403");
+    assert.strictEqual(JSON.parse(graceAddonRes.body).code, "PRO_REQUIRED");
+
+    // 3F: Active user with missing/null current_period_end attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
+    const nullEndAddonRes = await orderHandler({
+      httpMethod: "POST",
+      headers: { authorization: "Bearer valid-token-null-end" },
+      body: JSON.stringify({ addonCode: "addon_10" }),
+    });
+    assert.strictEqual(nullEndAddonRes.statusCode, 403, "User with null period end must be rejected with 403");
+    assert.strictEqual(JSON.parse(nullEndAddonRes.body).code, "PRO_REQUIRED");
 
     console.log("  -> [PASS-LOCAL] Server-authoritative pricing and add-on Pro gating verified.");
 
@@ -410,7 +516,7 @@ async function runSuite() {
     // ---------------------------------------------------------------------------
     console.log("\nTest 5: Verifying tamper protection on payment verify...");
 
-    // 5A: Client sends altered amount (recorded = 149900, payload = 69200)
+    // 5A: Client sends altered amount (recorded = 49900, payload = 39900)
     const verifyTamperedAmount = await verifyHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-pro" },
@@ -418,7 +524,7 @@ async function runSuite() {
         order_id: targetOrderId,
         payment_id: samplePaymentId,
         razorpay_signature: validSignature,
-        amount: 69200,
+        amount: 39900,
       }),
     });
     assert.strictEqual(verifyTamperedAmount.statusCode, 400);
@@ -461,6 +567,43 @@ async function runSuite() {
     console.log("\nTest 6: Verifying verify fulfillment and repeat idempotency...");
 
     mockDb.rpcFulfilCalls = [];
+
+    // 6-pre: fail-closed provider checks. Every mismatch must be 400 with no fulfilment.
+    const recordedOrder: any = Array.from(mockDb.orders.values()).find((o: any) => o.provider_order_id === targetOrderId);
+    assert(recordedOrder, "Monthly order must be recorded");
+    const goodPayment = {
+      id: samplePaymentId,
+      order_id: targetOrderId,
+      status: "captured",
+      amount: recordedOrder.amount_paise,
+      currency: recordedOrder.currency || "INR",
+    };
+    const verifyBody6 = JSON.stringify({
+      order_id: targetOrderId,
+      payment_id: samplePaymentId,
+      razorpay_signature: validSignature,
+    });
+    const badProviderCases: Array<[string, any, string]> = [
+      ["not captured", { ...goodPayment, status: "authorized" }, "PAYMENT_NOT_CAPTURED"],
+      ["amount mismatch", { ...goodPayment, amount: goodPayment.amount - 1 }, "AMOUNT_MISMATCH"],
+      ["currency mismatch", { ...goodPayment, currency: "USD" }, "CURRENCY_MISMATCH"],
+      ["order mismatch", { ...goodPayment, order_id: "order_other" }, "ORDER_MISMATCH"],
+      ["payment id mismatch", { ...goodPayment, id: "pay_other" }, "PAYMENT_ID_MISMATCH"],
+      ["payment not found", null, "PAYMENT_NOT_FOUND"],
+    ];
+    for (const [label, providerPayment, code] of badProviderCases) {
+      providerPayments.set(samplePaymentId, providerPayment);
+      const r = await verifyHandler({
+        httpMethod: "POST",
+        headers: { authorization: "Bearer valid-token-pro" },
+        body: verifyBody6,
+      });
+      assert.strictEqual(r.statusCode, 400, `provider ${label} must be 400`);
+      assert.strictEqual(JSON.parse(r.body).code, code, `provider ${label} code`);
+      assert.strictEqual(mockDb.rpcFulfilCalls.length, 0, `provider ${label} must not fulfil`);
+    }
+    providerPayments.set(samplePaymentId, goodPayment);
+
     // 6A: First valid verify call
     const verifySuccess = await verifyHandler({
       httpMethod: "POST",
@@ -491,9 +634,15 @@ async function runSuite() {
     assert.strictEqual(verifyRepeat.statusCode, 200);
     const repeatBody = JSON.parse(verifyRepeat.body);
     assert.strictEqual(repeatBody.alreadyPaid, true);
-    assert.strictEqual(mockDb.rpcFulfilCalls.length, 1, "Must NOT re-execute RPC on already paid order");
+    assert.strictEqual(
+      mockDb.rpcFulfilCalls.length,
+      1,
+      "Must NOT re-execute RPC on already paid order"
+    );
 
-    console.log("  -> [PASS-LOCAL] Verification fulfills order and handles repeat calls idempotently.");
+    console.log(
+      "  -> [PASS-LOCAL] Verification fulfills order and handles repeat calls idempotently."
+    );
 
     // ---------------------------------------------------------------------------
     // TEST 7: Webhook - RPC returns success: false (non-200, no dedupe row left)
@@ -537,9 +686,17 @@ async function runSuite() {
     });
 
     // Must return non-200 (HTTP 500 for retry)
-    assert.strictEqual(webhookRpcFailRes.statusCode, 500, "Must return HTTP 500 on RPC success:false");
+    assert.strictEqual(
+      webhookRpcFailRes.statusCode,
+      500,
+      "Must return HTTP 500 on RPC success:false"
+    );
     const failResBody = JSON.parse(webhookRpcFailRes.body);
-    assert.strictEqual(failResBody.fulfilled, undefined, "Must NEVER return fulfilled:true when RPC fails");
+    assert.strictEqual(
+      failResBody.fulfilled,
+      undefined,
+      "Must NEVER return fulfilled:true when RPC fails"
+    );
     assert.strictEqual(failResBody.code, "ORDER_INVALID_STATE");
 
     // Dedupe row must NOT be left in webhook_events!
@@ -549,7 +706,9 @@ async function runSuite() {
       "Must NOT leave dedupe row in webhook_events when fulfillment failed"
     );
 
-    console.log("  -> [PASS-LOCAL] Webhook properly returns non-200 and leaves no dedupe row when RPC returns success:false.");
+    console.log(
+      "  -> [PASS-LOCAL] Webhook properly returns non-200 and leaves no dedupe row when RPC returns success:false."
+    );
 
     // ---------------------------------------------------------------------------
     // TEST 8: Webhook - RPC throws error, then retry succeeds
@@ -623,7 +782,11 @@ async function runSuite() {
 
     assert.strictEqual(webhookRetrySuccessRes.statusCode, 200, "Retry must succeed with HTTP 200");
     const retrySuccessBody = JSON.parse(webhookRetrySuccessRes.body);
-    assert.strictEqual(retrySuccessBody.fulfilled, true, "Must return fulfilled:true on successful retry");
+    assert.strictEqual(
+      retrySuccessBody.fulfilled,
+      true,
+      "Must return fulfilled:true on successful retry"
+    );
     assert.strictEqual(mockDb.rpcFulfilCalls.length, 1, "Must execute fulfillment RPC on retry");
     assert.strictEqual(mockDb.rpcFulfilCalls[0].orderId, retryOrderId);
 
@@ -634,7 +797,9 @@ async function runSuite() {
       "Dedupe row must be inserted into webhook_events after fulfillment succeeds"
     );
 
-    console.log("  -> [PASS-LOCAL] Webhook survives transient RPC throw and successfully fulfills on retry.");
+    console.log(
+      "  -> [PASS-LOCAL] Webhook survives transient RPC throw and successfully fulfills on retry."
+    );
 
     // ---------------------------------------------------------------------------
     // TEST 9: Webhook - Duplicate event delivery AFTER success
@@ -651,20 +816,197 @@ async function runSuite() {
 
     assert.strictEqual(webhookDupAfterSuccessRes.statusCode, 200);
     const dupBody = JSON.parse(webhookDupAfterSuccessRes.body);
-    assert.strictEqual(dupBody.alreadyProcessed, true, "Must return alreadyProcessed:true on duplicate event");
-    assert.strictEqual(mockDb.rpcFulfilCalls.length, 0, "Must NOT re-execute RPC on duplicate event after success");
+    assert.strictEqual(
+      dupBody.alreadyProcessed,
+      true,
+      "Must return alreadyProcessed:true on duplicate event"
+    );
+    assert.strictEqual(
+      mockDb.rpcFulfilCalls.length,
+      0,
+      "Must NOT re-execute RPC on duplicate event after success"
+    );
 
-    console.log("  -> [PASS-LOCAL] Duplicate webhook delivery after success safely recognized without re-fulfilment.");
+    console.log(
+      "  -> [PASS-LOCAL] Duplicate webhook delivery after success safely recognized without re-fulfilment."
+    );
+
+    // ---------------------------------------------------------------------------
+    // TEST 10: Audit Blocker B2: Host Canonicalization, Zero Razorpay Calls, and Live Key Success
+    // ---------------------------------------------------------------------------
+    console.log(
+      "\nTest 10: Verifying host canonicalization, zero Razorpay calls on rejection, and live key success..."
+    );
+
+    let netlifyB2FetchCalls = 0;
+    const trackedB2Fetch = async () => {
+      netlifyB2FetchCalls++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: "order_b2_netlify_mock",
+          amount: 39900,
+          currency: "INR",
+          status: "created",
+        }),
+      };
+    };
+
+    const b2OrderHandler = createOrderHandler({
+      checkRateLimit: allowOrderRateLimit,
+      getSupabaseAdmin: mockAdminGetter,
+      getServerEntitlement: mockEntitlement,
+      fetchFn: trackedB2Fetch as any,
+    });
+
+    // 10A: Host canonicalization rejections with test key (trailing dot, uppercase, port, conflicting headers)
+    process.env.RAZORPAY_MODE = "test";
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = TEST_KEY_ID;
+    process.env.RAZORPAY_KEY_SECRET = TEST_SECRET;
+
+    const netlifyProdHostCases = [
+      { desc: "host: careermonke.com", headers: { host: "careermonke.com" } },
+      { desc: "host: www.careermonke.com", headers: { host: "www.careermonke.com" } },
+      { desc: "host: careermonke.com. (trailing dot)", headers: { host: "careermonke.com." } },
+      {
+        desc: "host: www.careermonke.com. (trailing dot)",
+        headers: { host: "www.careermonke.com." },
+      },
+      { desc: "host: CAREERMONKE.COM (uppercase)", headers: { host: "CAREERMONKE.COM" } },
+      {
+        desc: "host: CAREERMONKE.COM. (uppercase + trailing dot)",
+        headers: { host: "CAREERMONKE.COM." },
+      },
+      { desc: "host: careermonke.com:443 (port)", headers: { host: "careermonke.com:443" } },
+      {
+        desc: "host: careermonke.com.:443 (trailing dot + port)",
+        headers: { host: "careermonke.com.:443" },
+      },
+      {
+        desc: "host: WWW.CAREERMONKE.COM.:8443 (uppercase + trailing dot + port)",
+        headers: { host: "WWW.CAREERMONKE.COM.:8443" },
+      },
+      // Conflicting preview x-forwarded-host with a production Host
+      {
+        desc: "conflicting preview x-forwarded-host with careermonke.com.",
+        headers: {
+          "x-forwarded-host": "preview-branch.careermonke.netlify.app",
+          host: "careermonke.com.",
+        },
+      },
+      {
+        desc: "conflicting preview x-forwarded-host with www.careermonke.com.",
+        headers: {
+          "x-forwarded-host": "preview-branch.careermonke.netlify.app",
+          host: "www.careermonke.com.",
+        },
+      },
+    ];
+
+    for (const tc of netlifyProdHostCases) {
+      netlifyB2FetchCalls = 0;
+      const res = await b2OrderHandler({
+        httpMethod: "POST",
+        headers: { authorization: "Bearer valid-token-pro", ...tc.headers },
+        body: JSON.stringify({ planCode: "weekly" }),
+      });
+      assert.strictEqual(
+        res.statusCode,
+        503,
+        `Netlify order must reject test key on production host (${tc.desc})`
+      );
+      assert.strictEqual(
+        netlifyB2FetchCalls,
+        0,
+        `Netlify must NEVER call Razorpay API on rejection (${tc.desc})`
+      );
+      assert.strictEqual(JSON.parse(res.body).code, "RAZORPAY_CONFIG_ERROR");
+    }
+
+    // rawUrl variations (trailing dot, port, with conflicting x-forwarded-host)
+    const rawUrlCases = [
+      "https://careermonke.com/.netlify/functions/billing-razorpay-order",
+      "https://careermonke.com./.netlify/functions/billing-razorpay-order",
+      "https://www.careermonke.com./.netlify/functions/billing-razorpay-order",
+      "https://CAREERMONKE.COM:443/.netlify/functions/billing-razorpay-order",
+    ];
+    for (const rawUrl of rawUrlCases) {
+      netlifyB2FetchCalls = 0;
+      const res = await b2OrderHandler({
+        httpMethod: "POST",
+        rawUrl,
+        headers: {
+          authorization: "Bearer valid-token-pro",
+          "x-forwarded-host": "preview-branch.netlify.app",
+        },
+        body: JSON.stringify({ planCode: "weekly" }),
+      });
+      assert.strictEqual(res.statusCode, 503, `Netlify must reject test key for rawUrl: ${rawUrl}`);
+      assert.strictEqual(netlifyB2FetchCalls, 0, `Netlify must NEVER call Razorpay on ${rawUrl}`);
+    }
+
+    // 10B: Live key on production host succeeds (200 OK, calls Razorpay)
+    process.env.RAZORPAY_MODE = "live";
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_live_key_valid_123456";
+    process.env.RAZORPAY_KEY_SECRET = "rzp_live_secret_valid_654321";
+
+    const liveProdCases = [
+      { desc: "host: careermonke.com", headers: { host: "careermonke.com" } },
+      { desc: "host: careermonke.com. (trailing dot)", headers: { host: "careermonke.com." } },
+      {
+        desc: "host: www.careermonke.com. (trailing dot)",
+        headers: { host: "www.careermonke.com." },
+      },
+      {
+        desc: "host: CAREERMONKE.COM:443 (uppercase + port)",
+        headers: { host: "CAREERMONKE.COM:443" },
+      },
+      {
+        desc: "conflicting preview x-forwarded-host with careermonke.com.",
+        headers: { "x-forwarded-host": "preview-branch.netlify.app", host: "careermonke.com." },
+      },
+    ];
+
+    for (const lc of liveProdCases) {
+      netlifyB2FetchCalls = 0;
+      const res = await b2OrderHandler({
+        httpMethod: "POST",
+        headers: { authorization: "Bearer valid-token-pro", ...lc.headers },
+        body: JSON.stringify({ planCode: "weekly" }),
+      });
+      assert.strictEqual(
+        res.statusCode,
+        200,
+        `Live key on production host must succeed on Netlify (${lc.desc})`
+      );
+      assert.strictEqual(
+        netlifyB2FetchCalls,
+        1,
+        `Live key on production host must call Razorpay API (${lc.desc})`
+      );
+      const parsed = JSON.parse(res.body);
+      assert.strictEqual(parsed.orderId, "order_b2_netlify_mock");
+    }
+
+    console.log(
+      "  -> [PASS-LOCAL] Host canonicalization, zero Razorpay calls on rejection, and live key success verified on Netlify."
+    );
   } finally {
     // Restore original env vars
     process.env.NEXT_PUBLIC_BILLING_ENABLED = origBilling;
     process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = origKeyId;
     process.env.RAZORPAY_KEY_SECRET = origKeySecret;
     process.env.RAZORPAY_WEBHOOK_SECRET = origWebhookSecret;
+    if (origMode !== undefined) {
+      process.env.RAZORPAY_MODE = origMode;
+    } else {
+      delete process.env.RAZORPAY_MODE;
+    }
   }
 
   console.log("\n--------------------------------------------------------------------------------");
-  console.log("ALL 9 NETLIFY BILLING TEST SUITES PASSED [PASS-LOCAL]");
+  console.log("ALL 10 NETLIFY BILLING TEST SUITES PASSED [PASS-LOCAL]");
   console.log("--------------------------------------------------------------------------------\n");
 }
 

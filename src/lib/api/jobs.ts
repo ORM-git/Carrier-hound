@@ -1,3 +1,4 @@
+import { wireJobType } from "@/lib/jobs/formatJobType";
 import { createClient } from "@/lib/supabase/client";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { expandCategoryFilter, normalizeCategorySlug } from "@/lib/taxonomy";
@@ -11,6 +12,7 @@ import {
 } from "./clientSchemas";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_CODE_TO_NAME } from "@/lib/countries";
+import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 const log = createLogger({ context: { module: "api/jobs" } });
 
@@ -100,7 +102,7 @@ export async function searchJobs(
   }
 
   // Direct PostgREST query (uses jobs_public for client/anon to preserve paid-field masking, or jobs on server with service role)
-  let query = supabase.from(targetTable).select(CARD_FIELDS, { count: "exact" }).eq("status", "active");
+  let query = supabase.from(targetTable).select(CARD_FIELDS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
 
   if (q) {
     query = query.or(`title.ilike.%${q}%,company.ilike.%${q}%`);
@@ -260,18 +262,13 @@ export async function searchJobs(
     category: d.category || "software",
     remote: d.remote === true || d.remote_scope === "remote",
     country: d.country_code || d.country || "",
-    type:
-      d.job_type === "full-time"
-        ? "Full-time"
-        : d.job_type === "job"
-        ? "Full-time"
-        : d.job_type || "Full-time",
+    type: wireJobType(d.job_type),
     directSource: true,
     applyUrl: sanitizeExternalUrl(d.apply_url) || "#",
   }));
 
   // Calculate facet counts for categories and countries based on current filtered results
-  let facetQuery = supabase.from("jobs_public").select("category, country").eq("status", "active");
+  let facetQuery = supabase.from("jobs_public").select("category, country").or(VISIBLE_SOURCE_FILTER).eq("status", "active");
   if (q) {
     facetQuery = facetQuery.or(`title.ilike.%${q}%,company.ilike.%${q}%`);
   }

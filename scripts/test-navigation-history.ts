@@ -44,11 +44,11 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 1,
     requiredSnippets: ["router.replace(destination)"],
   },
-  // Unauthenticated mount guard on `/dashboard` replaces protected URL to avoid a Back-button trap
+  // Retired Dashboard: legacy /dashboard replaces itself with Jobs (no Back-button trap to a dead page)
   {
     file: "src/app/dashboard/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/dashboard")'],
+    requiredSnippets: ['router.replace("/jobs")'],
   },
   // Legacy `/job-detail` redirect shim replaces deprecated route with canonical `/jobs` URL
   {
@@ -62,44 +62,35 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 1,
     requiredSnippets: ["router.replace(target)"],
   },
-  // Feature-flag & auth mount guards on interview-pack replace blocked URL with `/dashboard` or `/login`
-  {
-    file: "src/app/jobs/[id]/interview-pack/InterviewPackClient.tsx",
-    expectedCount: 2,
-    requiredSnippets: [
-      'router.replace("/dashboard")',
-      "router.replace(`/login?returnTo=/jobs/${jobId}/interview-pack`)",
-    ],
-  },
-  // Feature-flag & auth mount guards on skill-what-if replace blocked URL with `/dashboard` or `/login`
-  {
-    file: "src/app/jobs/[id]/skill-what-if/SkillWhatIfClient.tsx",
-    expectedCount: 2,
-    requiredSnippets: [
-      'router.replace("/dashboard")',
-      "router.replace(`/login?returnTo=/jobs/${jobId}/skill-what-if`)",
-    ],
-  },
-  // State-only filter/reset URL sync (2 sites) and unauthenticated mount guard (1 site) on `/jobs`
+  // State-only filter/reset URL sync (2 sites) on `/jobs`
   {
     file: "src/app/jobs/page.tsx",
-    expectedCount: 3,
+    expectedCount: 2,
     requiredSnippets: [
       "router.replace(newUrl, { scroll: false })",
-      "router.replace(`/login?returnTo=${encodeURIComponent(returnPath)}`)",
     ],
   },
-  // Already-authenticated auto-redirect on `/login` replaces login screen so Back does not revisit it
+  // Already-authenticated auto-redirect and successful password sign-in on `/login` replace the login screen so Back does not revisit it
   {
     file: "src/app/login/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ["router.replace(next)"],
+    expectedCount: 2,
+    // main renamed the auto-redirect target to `target`; the branch adds the post-sign-in callback replace
+    requiredSnippets: ["router.replace(target)", "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)"],
   },
-  // Unauthenticated mount guard on `/onboarding` replaces protected URL to prevent Back-button loop
+  // Successful password reset replaces the one-time reset screen with the post-auth callback
+  {
+    file: "src/app/auth/reset-password/page.tsx",
+    expectedCount: 1,
+    requiredSnippets: ['router.replace("/auth/callback?returnTo=%2Fjobs")'],
+  },
+  // Unauthenticated mount guard (guest login) and completed-account auto-redirect on `/onboarding` replace protected URL
   {
     file: "src/app/onboarding/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ["router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)"],
+    expectedCount: 2,
+    requiredSnippets: [
+      "router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)",
+      "router.replace(next)",
+    ],
   },
   // Unauthenticated mount guard on `/profile` replaces protected URL to prevent Back-button loop
   {
@@ -119,17 +110,23 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 1,
     requiredSnippets: ['router.replace("/login?returnTo=/resume")'],
   },
+  // Unauthenticated mount guard on `/resume/manual` replaces protected URL to prevent Back-button loop
+  {
+    file: "src/app/resume/manual/page.tsx",
+    expectedCount: 1,
+    requiredSnippets: ['router.replace("/login?returnTo=/resume/manual")'],
+  },
   // Unauthenticated mount guard on `/settings` replaces protected URL to prevent Back-button loop
   {
     file: "src/app/settings/page.tsx",
     expectedCount: 1,
     requiredSnippets: ['router.replace("/login?returnTo=/settings")'],
   },
-  // Already-authenticated auto-redirect on `/signup` replaces signup screen so Back does not revisit it
+  // Already-authenticated auto-redirect on `/signup`, and signup with an immediate session (email confirmation off), replace /signup
   {
     file: "src/app/signup/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ["router.replace(next)"],
+    expectedCount: 2,
+    requiredSnippets: ["router.replace(target)", "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)"],
   },
   // Unauthenticated mount guard on `/tracker` replaces protected URL to prevent Back-button loop
   {
@@ -327,7 +324,7 @@ function main() {
 
   // 2. Every allowlist entry matches actual source file and count (prevents stale allowlist entries)
   check("Allowlist entries are non-empty, accurate, and have non-empty snippet matchers", () => {
-    assert.ok(ROUTER_REPLACE_ALLOWLIST.length >= 17, "Expected all 17 allowlisted files");
+    assert.ok(ROUTER_REPLACE_ALLOWLIST.length >= 15, "Expected all 15 allowlisted files");
     const byFile = new Map<string, RouterReplaceMatch[]>();
     for (const m of realMatches) {
       const list = byFile.get(m.file) ?? [];
@@ -386,7 +383,7 @@ function main() {
   check("Scanner + validator rejects an extra unreviewed router.replace( inside an allowlisted file", () => {
     const extraInJobs = findRouterReplaceInSource(
       "src/app/dashboard/page.tsx",
-      `function onCardClick(router: any) { router.replace("/jobs"); }`
+      `function onCardClick(router: any) { router.replace("/tracker"); }`
     );
     const result = validateRouterReplaceMatches([...realMatches, ...extraInJobs]);
     assert.ok(

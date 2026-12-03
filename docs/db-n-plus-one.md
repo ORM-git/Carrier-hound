@@ -18,10 +18,9 @@ flagged cron follow-up below.
 | `src/lib/account/deleteHandler.ts` | `for (const emailTable of ACCOUNT_DELETE_EMAIL_TABLES)` | Bounded: same fixed constant table-list fan-out. |
 | `src/lib/account/exportHandler.ts` | `for (const table of ACCOUNT_EXPORT_USER_ID_TABLES)` | Bounded: fixed constant table-list fan-out for export. |
 | `src/lib/account/exportHandler.ts` | `for (const table of ACCOUNT_EXPORT_EMAIL_TABLES)` | Bounded: fixed constant table-list fan-out for export. |
-| `src/lib/cron/dailyDigestCron.ts` | `for (const item of candidateProfiles)` | FIXED (was FLAGGED): the candidate loop no longer issues per-user queries. Suppression status is pre-fetched in bounded 100-email chunks and digest rows go out as one bulk `daily_digests` upsert with a per-row fallback on bulk failure (owner confirmed). |
-| `src/lib/cron/dailyDigestCron.ts` | `for (let i = 0; i < emails.length; i += 100)` | Bounded: suppression pre-fetch in 100-email chunks; runs once per cron run, not per user. |
-| `src/lib/cron/dailyDigestCron.ts` | `for (const row of pendingDigestRows)` | Fallback only: per-row upserts run solely when the single bulk upsert fails, preserving per-user failure isolation. |
 | `src/lib/events/failedEvents.ts` | `for (const event of events)` | Bounded: retry-queue batch processor; the loop iterates one fetched batch of dead-letter events (batch size capped by the select limit), and per-event state transitions are individual updates by design. |
+| `src/lib/billing/pendingMandate.ts` | `for (const invoice of paid)` | Bounded: the paid invoices of one Razorpay subscription (at most its total_count, 52 for weekly; normally one) when a stale pending mandate turns out to be paid. Each payment must go through the idempotent per-payment `fulfil_subscription_renewal` RPC; rare reconcile path, not a hot path. |
+| `src/lib/companies/logoQueue.ts` | `for (let i = 0; i < unique.length; i += BATCH)` | Bounded batching, not per-record: the loop walks the id list in slices of 500 and makes ONE `enqueue_company_logos` RPC per slice (a set-based call), so N ids cost ceil(N/500) round trips. Callers pass one ingest run's company ids; fail-open and stops on the first error. |
 
 <!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
 ```guard
@@ -30,7 +29,7 @@ pattern: src/lib/account/deleteHandler.ts | for (const table of ACCOUNT_DELETE_U
 pattern: src/lib/account/deleteHandler.ts | for (const emailTable of ACCOUNT_DELETE_EMAIL_TABLES)
 pattern: src/lib/account/exportHandler.ts | for (const table of ACCOUNT_EXPORT_USER_ID_TABLES)
 pattern: src/lib/account/exportHandler.ts | for (const table of ACCOUNT_EXPORT_EMAIL_TABLES)
-pattern: src/lib/cron/dailyDigestCron.ts | for (let i = 0; i < emails.length; i += 100)
-pattern: src/lib/cron/dailyDigestCron.ts | for (const row of pendingDigestRows)
 pattern: src/lib/events/failedEvents.ts | for (const event of events)
+pattern: src/lib/billing/pendingMandate.ts | for (const invoice of paid)
+pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i += BATCH)
 ```

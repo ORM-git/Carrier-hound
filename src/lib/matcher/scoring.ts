@@ -1,5 +1,6 @@
 import { CandidateProfile, WorkExperienceItem } from "../resume/types";
 import { SKILLS_TAXONOMY } from "../resume/parser";
+import { recencyPoints } from "../jobs/recommendations";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -188,6 +189,13 @@ export interface StandardJobScoringInput {
   remoteScope?: string;
   category?: string;
   skills?: string[];
+  /**
+   * Lean Pro list rows (no description, no raw skills): the server's extractSkillsFromJob(FULL row), exact order and case.
+   * Used as the evidenced-skills list ONLY when present (an empty list counts) and the row carries no description.
+   */
+  evidencedSkills?: string[];
+  /** Explicit lean-list-row marker; evidencedSkills is honored only when this is true. */
+  lean?: boolean;
   salary_text?: string;
   salary?: string;
   apply_url?: string;
@@ -234,7 +242,27 @@ export const CATEGORY_LEVEL_WORDS = new Set([
  * so they are never classified as missing skills.
  * Handles missing/short description stubs identically across all surfaces.
  */
+/** Step 2 of extractSkillsFromJob on its own: taxonomy skills evidenced in a substantive (60+ chars) description. */
+export function extractDescriptionSkills(description: string | null | undefined, category?: string | null): string[] {
+  const found: string[] = [];
+  const cleanDesc = (description || "").trim();
+  if (cleanDesc.length < 60) return found;
+  const descLower = cleanDesc.toLowerCase();
+  const cat = category ? category.trim().toLowerCase() : "";
+  for (const skill of SKILLS_TAXONOMY) {
+    const lowerSkill = skill.toLowerCase();
+    if (CATEGORY_LEVEL_WORDS.has(lowerSkill) || (cat && lowerSkill === cat)) continue;
+    const escaped = lowerSkill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(?:^|[\\s,;/|])${escaped}(?:$|[\\s,;/|])`, "i");
+    if (regex.test(descLower)) found.push(skill);
+  }
+  return found;
+}
+
 export function extractSkillsFromJob(job: StandardJobScoringInput): string[] {
+  // Lean list row: the server already evidenced skills from the FULL row (raw skills + description + title). Present-but-empty is honored.
+  // Authoritative ONLY for an explicit lean row (lean === true + array present). A full record with an empty/stub description ignores it.
+  if (job.lean === true && Array.isArray(job.evidencedSkills)) return job.evidencedSkills.slice();
   const evidenced = new Set<string>();
 
   const isCategoryWord = (skill: string): boolean => {
@@ -256,16 +284,7 @@ export function extractSkillsFromJob(job: StandardJobScoringInput): string[] {
   // 2. Search substantive description for evidenced skills (requires minimum 60 chars)
   const cleanDesc = (job.description || "").trim();
   if (cleanDesc.length >= 60) {
-    const descLower = cleanDesc.toLowerCase();
-    for (const skill of SKILLS_TAXONOMY) {
-      if (isCategoryWord(skill)) continue;
-      const lowerSkill = skill.toLowerCase();
-      const escaped = lowerSkill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp(`(?:^|[\\s,;/|])${escaped}(?:$|[\\s,;/|])`, "i");
-      if (regex.test(descLower)) {
-        evidenced.add(skill);
-      }
-    }
+    extractDescriptionSkills(cleanDesc, job.category).forEach((skill) => evidenced.add(skill));
   }
 
   // 3. Also check if title explicitly names a specific technology (e.g. "React Developer", "Python Engineer")
@@ -399,6 +418,8 @@ export function computeFitDiagnostics(
     remote_scope: job.remote_scope || job.remoteScope || (job.remote ? "worldwide" : undefined),
     category: job.category || "",
     skills: Array.isArray(job.skills) ? job.skills : [],
+    evidencedSkills: job.lean === true && Array.isArray(job.evidencedSkills) ? job.evidencedSkills : undefined,
+    lean: job.lean === true ? true : undefined,
     salary_text: job.salary_text || job.salary || "",
   };
 
@@ -584,11 +605,7 @@ export function computeFitDiagnostics(
     Math.max(5, skillScore + titleScore + experienceScore + remoteScore + seniorityAdjustment)
   );
 
-  let scoreGrade: "high" | "good" | "moderate" | "low" = "low";
-  if (finalScore >= 75) scoreGrade = "high";
-  else if (finalScore >= 55) scoreGrade = "good";
-  else if (finalScore >= 35) scoreGrade = "moderate";
-  else scoreGrade = "low";
+  const scoreGrade = gradeForScore(finalScore);
 
   // Construct factual "Why You Fit" reasons
   const whyYouFit: string[] = [];
@@ -681,6 +698,102 @@ export function computeFitDiagnostics(
  */
 export const calculateConsistentJobMatchScore = computeFitDiagnostics;
 
+export function gradeForScore(score: number): FitDiagnosticsResult["scoreGrade"] {
+  if (score >= 75) return "high";
+  if (score >= 55) return "good";
+  if (score >= 35) return "moderate";
+  return "low";
+}
+
+/**
+ * Recommendation lists rank and display the shared recommendation score (src/lib/jobs/recommendations.ts);
+ * computeFitDiagnostics only supplies the explanation (matched/missing skills, why-you-fit). This puts the
+ * shared score and its grade on the diagnostics so the number shown matches the ranking.
+ */
+export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: number): FitDiagnosticsResult {
+  const score = Math.max(0, Math.min(100, Math.round(sharedScore)));
+  return { ...diagnostics, score, scoreGrade: gradeForScore(score) };
+}
+
+/** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
+export const MATCH_SCORE_VERSION = 1;
+
+/** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
+export function fnv1aHex(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+// jobs-row columns the recommendation scorer reads. Paid inputs are only selected (and scored) on Pro paths.
+const SCORE_INPUT_COLUMNS = ["title", "location", "remote", "remote_scope", "remote_eligibility", "job_type", "category", "country_code", "posted_at"] as const;
+// salary_period: the salary filter annualises salary_min/max by it, so a period-only change can flip eligibility.
+const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salary_min", "salary_max", "currency", "salary_period"] as const;
+
+/**
+ * Authoritative revision of a job's score inputs, stamped by every jobs API route (list and detail) from the
+ * same jobs-table columns, so the client only reuses a feed score for a job whose inputs are unchanged.
+ * Includes MATCH_SCORE_VERSION, so a scoring change also invalidates. Also includes the score's recency points at
+ * `now` (the same reference instant the response scored this row at), so a job ageing across a recency boundary
+ * gets a new revision exactly when its score changes, and never in between.
+ */
+export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number): string {
+  const cols: readonly string[] = includePaidInputs ? [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS] : SCORE_INPUT_COLUMNS;
+  const inputs = [...cols.map((c) => row[c] ?? null), recencyPoints(row as Parameters<typeof recencyPoints>[0], now)];
+  return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}`;
+}
+
+/**
+ * The one displayed score for card, detail and Match Insights: the job's shared (server) score, else the fit
+ * fallback computed from the same job object, one clamp. Same job object + candidate => same number everywhere.
+ */
+export function displayMatchScore(job: { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+  if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
+  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(fallback.score) : null;
+}
+
+/** Display clamp shared by every match-score surface (cards, detail, Match Insights). */
+export function clampMatchScore(score: number): number {
+  return Math.max(10, Math.min(99, Math.round(score)));
+}
+
+/** The one job -> fit-input mapping for cards and detail, so a fallback fit score is identical on both. */
+export function toFitInput(job: {
+  id: string;
+  title: string;
+  company?: string;
+  location?: string;
+  remote?: boolean;
+  remoteScope?: string;
+  category?: string;
+  skills?: string[];
+  description?: string;
+  evidencedSkills?: string[];
+  /** Explicit lean-list-row marker; evidencedSkills is honored only when this is true. */
+  lean?: boolean;
+  salary?: string;
+  applyUrl?: string;
+}): StandardJobScoringInput {
+  return {
+    id: job.id,
+    title: job.title,
+    company: job.company,
+    location: job.location,
+    remote: job.remote,
+    remote_scope: job.remoteScope || (job.remote ? "worldwide" : undefined),
+    category: job.category,
+    skills: job.skills,
+    description: job.description,
+    evidencedSkills: job.evidencedSkills,
+    lean: job.lean,
+    salary_text: job.salary,
+    apply_url: job.applyUrl,
+  };
+}
+
 /**
  * Constructs a factual, 1-2 line summary built strictly from real diagnostics
  * (matched skills, years of experience) with zero invented claims or marketing fluff.
@@ -703,5 +816,307 @@ export function getDiagnosticsSummary(diagnostics: FitDiagnosticsResult): string
     return `Aligns with your ${years}+ years of confirmed experience in this opening.`;
   }
   return "Evaluated against your confirmed resume facts and requirements.";
+}
+
+// =============================================================================
+// RECOMMENDED-FEED RANKING SCORE
+// Pure, deterministic 0-100 ranking score for ordering the "Recommended" tab.
+// Ranking only: it never excludes a job, it only orders them. No LLM, no
+// embeddings — every input below is a plain, inspectable number.
+// =============================================================================
+
+/** One constants object for every ranking weight; must sum to 1. */
+export const RECOMMENDED_RANKING_WEIGHTS = {
+  /** Title/skills + experience-level fit, from the existing computeFitDiagnostics score. */
+  fitScore: 0.45,
+  /** Preferred country match, or worldwide-remote eligibility. */
+  locationRemoteFit: 0.2,
+  /** How recently the job was posted/discovered. */
+  recency: 0.2,
+  /** Whether the listing states a salary at all (not its amount). */
+  salaryListed: 0.15,
+} as const;
+
+const RECENCY_HALF_LIFE_HOURS = 72; // score halves roughly every 3 days
+const RECENCY_FLOOR = 10;
+
+export interface RecommendedRankingJobInput {
+  /** Stable identifier, used only as the final, deterministic tie-break. */
+  id?: string;
+  title: string;
+  company?: string;
+  description?: string;
+  skills?: string[];
+  /** Lean list rows: server-derived evidenced skills (see StandardJobScoringInput.evidencedSkills); forwarded to the fit score. */
+  evidencedSkills?: string[];
+  /** Explicit lean-list-row marker; evidencedSkills is honored only when this is true. */
+  lean?: boolean;
+  category?: string;
+  location?: string;
+  /** ISO alpha-2 country code of the listing, if known. */
+  country?: string | null;
+  remote?: boolean;
+  remoteScope?: string;
+  remoteEligibility?: string;
+  /** Display salary text; empty/undefined means "not listed". */
+  salary?: string | null;
+  /** Most recent known timestamp for the listing (posted/discovered), ISO string. */
+  postedAt?: string | null;
+  /** Shared recommendation score from the server (src/lib/jobs/recommendations.ts), when the feed provides one. */
+  matchScore?: number | null;
+}
+
+export interface RecommendedRankingPreferences {
+  /** The candidate's preferred country code from onboarding, e.g. UserPreferences.countryCode. */
+  preferredCountryCode?: string | null;
+  /** The candidate's remote preference from onboarding, e.g. UserPreferences.remotePreference. */
+  remotePreference?: "remote" | "hybrid" | "onsite" | "any" | string | null;
+}
+
+function clamp0to100(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, value));
+}
+
+function isWorldwideRemoteEligible(job: RecommendedRankingJobInput): boolean {
+  const scope = (job.remoteScope || "").toLowerCase();
+  const eligibility = (job.remoteEligibility || "").toLowerCase();
+  if (scope === "worldwide" || eligibility === "worldwide" || eligibility === "unrestricted") return true;
+  return Boolean(job.remote) && !scope && !eligibility;
+}
+
+/** 100 when the listing is worldwide-remote-eligible or matches the preferred country; a
+ * smaller non-zero score otherwise (ranking only — never used to exclude a job). */
+function computeLocationRemoteFit(
+  job: RecommendedRankingJobInput,
+  preferences?: RecommendedRankingPreferences | null
+): number {
+  if (isWorldwideRemoteEligible(job)) return 100;
+
+  const preferredCountry = (preferences?.preferredCountryCode || "").toUpperCase();
+  const jobCountry = (job.country || "").toUpperCase();
+  if (preferredCountry && jobCountry && preferredCountry === jobCountry) return 100;
+
+  const wantsRemote = preferences?.remotePreference === "remote" || preferences?.remotePreference === "any";
+  if (wantsRemote && job.remote) return 70;
+
+  if (!preferredCountry) return 50; // no stated preference: neutral, don't penalize
+  return 30;
+}
+
+/** Exponential decay from 100 (just posted) down to a floor; unknown date is neutral (50).
+ * `now` is a caller-supplied snapshot (ms epoch) so a whole sort pass compares every job
+ * against the same instant instead of re-reading the clock inside the comparator. */
+function computeRecencyScore(postedAt: string | null | undefined, now: number): number {
+  if (!postedAt) return 50;
+  const posted = new Date(postedAt).getTime();
+  if (!Number.isFinite(posted)) return 50;
+  const hoursAgo = Math.max(0, (now - posted) / (1000 * 60 * 60));
+  const decayed = 100 * Math.pow(0.5, hoursAgo / RECENCY_HALF_LIFE_HOURS);
+  return Math.max(RECENCY_FLOOR, decayed);
+}
+
+/**
+ * Pure, deterministic 0-100 ranking score for the Recommended feed's sort step.
+ * Reuses computeFitDiagnostics (title/skills + experience fit) when a confirmed
+ * resume exists; falls back to a neutral midpoint otherwise so ranking still
+ * works — driven by recency/salary/location — without fabricating a fit score.
+ * `now` defaults to the current time; pass one snapshot for an entire sort pass
+ * so every comparison is evaluated against the same instant.
+ */
+export function computeRecommendedRankingScore(
+  job: RecommendedRankingJobInput,
+  candidate: CandidateProfile | null,
+  preferences?: RecommendedRankingPreferences | null,
+  now: number = Date.now()
+): number {
+  const f = computeRankingFactors(job, candidate, preferences, now);
+  const weighted =
+    clamp0to100(f.fitScore.value) * RECOMMENDED_RANKING_WEIGHTS.fitScore +
+    f.locationRemoteFit.value * RECOMMENDED_RANKING_WEIGHTS.locationRemoteFit +
+    f.recency.value * RECOMMENDED_RANKING_WEIGHTS.recency +
+    f.salaryListed.value * RECOMMENDED_RANKING_WEIGHTS.salaryListed;
+
+  return Math.round(clamp0to100(weighted));
+}
+
+/**
+ * How one ranking factor got its value. Only "used-real-data" counts as coverage.
+ * - used-real-data: the value rests on observed, usable inputs (a mismatch between two valid countries included).
+ * - used-neutral-fallback: the neutral 50, because the input is absent (no resume, no date, no stated preference).
+ * - used-unusable-input: the value came from a branch whose inputs are missing or invalid (e.g. the location 30
+ *   for a job with no or unrecognised country). It still counts in the score; it is not observed job data.
+ * - binary-absent: salary's real 0.
+ */
+export type RankingFactorStatus = "used-real-data" | "used-neutral-fallback" | "used-unusable-input" | "binary-absent";
+
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+/** A two-letter code the platform's region list recognises (Intl echoes unknown codes back). */
+function isKnownCountryCode(code: string): boolean {
+  if (!/^[A-Z]{2}$/.test(code)) return false;
+  const name = REGION_NAMES.of(code);
+  return Boolean(name) && name !== code && name !== "Unknown Region";
+}
+
+/** Report-only: follows computeLocationRemoteFit's branches and says whether the inputs behind the value are usable. */
+function locationEvidenceStatus(
+  job: RecommendedRankingJobInput,
+  preferences: RecommendedRankingPreferences | null | undefined
+): RankingFactorStatus {
+  if (isWorldwideRemoteEligible(job)) return "used-real-data";
+  const preferredCountry = (preferences?.preferredCountryCode || "").toUpperCase();
+  const jobCountry = (job.country || "").toUpperCase();
+  if (preferredCountry && jobCountry && preferredCountry === jobCountry) {
+    return isKnownCountryCode(jobCountry) ? "used-real-data" : "used-unusable-input";
+  }
+  const wantsRemote = preferences?.remotePreference === "remote" || preferences?.remotePreference === "any";
+  if (wantsRemote && job.remote) return "used-real-data";
+  if (!preferredCountry) return "used-neutral-fallback";
+  // The 30 branch: a real signal only when both sides are valid, known countries.
+  // Both sides are validated the same way, as-is: computeLocationRemoteFit never trims, so a padded code
+  // (" US") is not a code to the score either. Reporting only; the 30 above is unchanged.
+  return isKnownCountryCode(preferredCountry) && isKnownCountryCode(jobCountry) ? "used-real-data" : "used-unusable-input";
+}
+
+export interface RankingFactorReport {
+  value: number;
+  status: RankingFactorStatus;
+}
+
+type RankingFactorName = keyof typeof RECOMMENDED_RANKING_WEIGHTS;
+
+/** Single source of every factor value, shared by the score and the coverage report so they cannot drift. */
+function computeRankingFactors(
+  job: RecommendedRankingJobInput,
+  candidate: CandidateProfile | null,
+  preferences: RecommendedRankingPreferences | null | undefined,
+  now: number
+): Record<RankingFactorName, RankingFactorReport> {
+  let fitScore: RankingFactorReport = { value: 50, status: "used-neutral-fallback" };
+  if (candidate && candidate.confirmedAt) {
+    try {
+      const diagnostics = computeFitDiagnostics(candidate, {
+        title: job.title,
+        company: job.company,
+        location: job.location,
+        remote_scope: job.remoteScope || (job.remote ? "worldwide" : undefined),
+        category: job.category,
+        skills: job.skills,
+        description: job.description,
+        evidencedSkills: job.evidencedSkills,
+        lean: job.lean,
+        salary_text: job.salary || undefined,
+      });
+      if (typeof diagnostics?.score === "number" && !Number.isNaN(diagnostics.score)) {
+        fitScore = { value: diagnostics.score, status: "used-real-data" };
+      }
+    } catch {
+      // Keep the neutral fallback; ranking must never throw.
+    }
+  }
+
+  const location = computeLocationRemoteFit(job, preferences);
+  const postedMs = job.postedAt ? new Date(job.postedAt).getTime() : NaN;
+  const salaryPresent = Boolean(job.salary && job.salary.trim());
+
+  return {
+    fitScore,
+    // Status comes from the evidence behind the value, never from the value itself (a 30 can be a missing-input default).
+    locationRemoteFit: { value: location, status: locationEvidenceStatus(job, preferences) },
+    recency: {
+      value: computeRecencyScore(job.postedAt, now),
+      status: Number.isFinite(postedMs) ? "used-real-data" : "used-neutral-fallback",
+    },
+    // Binary feature: absence is a real 0, never a neutral fallback.
+    salaryListed: salaryPresent ? { value: 100, status: "used-real-data" } : { value: 0, status: "binary-absent" },
+  };
+}
+
+/**
+ * Bands for inputConfidence, as minimum coverageRatio. They describe DATA COMPLETENESS only,
+ * not a calibrated probability of a good recommendation. Thresholds sit on reachable weight sums:
+ * medium = at least the resume-fit weight (0.45); high = fit + location + salary (0.8).
+ */
+export const RANKING_INPUT_CONFIDENCE_BANDS = {
+  high: 0.8,
+  medium: 0.45,
+  low: 0,
+} as const;
+
+export type RankingInputConfidence = keyof typeof RANKING_INPUT_CONFIDENCE_BANDS;
+
+export interface RankingInputCoverageReport {
+  factors: Record<RankingFactorName, RankingFactorReport>;
+  /** Weight share of factors that used real data (salary counted by its 0/100 state), 0-1, 4 dp. */
+  coverageRatio: number;
+  inputConfidence: RankingInputConfidence;
+}
+
+/**
+ * Opt-in INPUT COVERAGE report for computeRecommendedRankingScore (same inputs, same factor values).
+ * It measures only how much of the formula had real data. It says nothing about recommendation
+ * accuracy; accuracy is only measurable through the judged evaluation harness (docs/ranking-eval.md).
+ * Not wired into any payload, feed, cache or UI.
+ */
+export function computeRankingInputCoverage(
+  job: RecommendedRankingJobInput,
+  candidate: CandidateProfile | null,
+  preferences?: RecommendedRankingPreferences | null,
+  now: number = Date.now()
+): RankingInputCoverageReport {
+  const factors = computeRankingFactors(job, candidate, preferences, now);
+  let covered = 0;
+  let total = 0;
+  for (const name of Object.keys(RECOMMENDED_RANKING_WEIGHTS) as RankingFactorName[]) {
+    const weight = RECOMMENDED_RANKING_WEIGHTS[name];
+    total += weight;
+    if (factors[name].status === "used-real-data") covered += weight;
+  }
+  // Rounded so reachable weight sums (e.g. 0.45 + 0.2 + 0.15) land exactly on band thresholds.
+  const coverageRatio = Math.round((covered / total) * 10000) / 10000;
+  const inputConfidence: RankingInputConfidence =
+    coverageRatio >= RANKING_INPUT_CONFIDENCE_BANDS.high
+      ? "high"
+      : coverageRatio >= RANKING_INPUT_CONFIDENCE_BANDS.medium
+        ? "medium"
+        : "low";
+  return { factors, coverageRatio, inputConfidence };
+}
+
+/** The explicit sort controls ranking, including on the For You tab. */
+export function shouldApplyRecommendedRanking(activeTab: string, sortBy: string): boolean {
+  void activeTab;
+  return sortBy === "match";
+}
+
+/**
+ * Deterministic comparator for the Recommended feed: higher ranking score first;
+ * ties break by newest postedAt, then by id, so ordering never depends on
+ * array/sort stability quirks. Pass one `now` snapshot for the whole sort pass
+ * (take it once before calling Array#sort, not inside this comparator) so every
+ * comparison is evaluated against the same instant.
+ */
+export function compareByRecommendedRanking(
+  a: RecommendedRankingJobInput,
+  b: RecommendedRankingJobInput,
+  candidate: CandidateProfile | null,
+  preferences?: RecommendedRankingPreferences | null,
+  now: number = Date.now()
+): number {
+  // The feed already ranked these with the shared recommendation score: keep that order (one scoring path).
+  // The weighted local score below only orders lists that carry no shared score.
+  const sharedA = typeof a.matchScore === "number" && Number.isFinite(a.matchScore) ? a.matchScore : null;
+  const sharedB = typeof b.matchScore === "number" && Number.isFinite(b.matchScore) ? b.matchScore : null;
+  const scoreA = sharedA !== null && sharedB !== null ? sharedA : computeRecommendedRankingScore(a, candidate, preferences, now);
+  const scoreB = sharedA !== null && sharedB !== null ? sharedB : computeRecommendedRankingScore(b, candidate, preferences, now);
+  if (scoreB !== scoreA) return scoreB - scoreA;
+
+  const dateA = a.postedAt ? new Date(a.postedAt).getTime() : 0;
+  const dateB = b.postedAt ? new Date(b.postedAt).getTime() : 0;
+  if (dateB !== dateA) return dateB - dateA;
+
+  const idA = a.id || "";
+  const idB = b.id || "";
+  return idA < idB ? -1 : idA > idB ? 1 : 0;
 }
 

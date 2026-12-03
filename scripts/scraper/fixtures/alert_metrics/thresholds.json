@@ -1,0 +1,28 @@
+{
+  "contractVersion": "alert-metrics-thresholds-v1",
+  "lookbackDays": 7,
+  "metrics": {
+    "coverage_cell_jobs": {
+      "crit": 1,
+      "direction": "below",
+      "warn": 5
+    },
+    "duplicate_rate": {
+      "crit": 0.15,
+      "direction": "above",
+      "warn": 0.05
+    },
+    "freshness_lag_p90_hours": {
+      "crit": 72,
+      "direction": "above",
+      "warn": 24
+    },
+    "repost_rate": {
+      "crit": 0.25,
+      "direction": "above",
+      "warn": 0.1
+    }
+  },
+  "note": "PROPOSAL thresholds for fixtures, not policy. above: value >= limit crosses; below: value < limit crosses.",
+  "status": "PROPOSAL"
+}

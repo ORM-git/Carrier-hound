@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
+import { recordFailedEvent } from "../../src/lib/events/failedEvents";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
 
@@ -11,6 +12,8 @@ const CORS_OPTIONS = {
 
 export interface BillingVerifyDeps {
   getSupabaseAdmin?: () => any;
+  fetchFn?: typeof fetch;
+  fetchRazorpayPayment?: (paymentId: string) => Promise<any>;
 }
 
 interface VerifyPayload {
@@ -22,6 +25,8 @@ interface VerifyPayload {
   amount?: number;
   planCode?: string;
   plan_code?: string;
+  planId?: string;
+  plan_id?: string;
   addonCode?: string;
   addon_code?: string;
 }
@@ -248,9 +253,25 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
         }
       }
 
+      const isAddonOrder = Boolean(orderRow.addon_code);
+      const payloadAddon = body.addonCode ?? body.addon_code;
+      if (payloadAddon !== undefined && payloadAddon !== null) {
+        if (payloadAddon !== (orderRow.addon_code ?? null)) {
+          return {
+            statusCode: 400,
+            headers,
+            body: JSON.stringify({
+              error: "Addon code does not match recorded order",
+              code: "ADDON_MISMATCH",
+            }),
+          };
+        }
+      }
+
+      const expectedItem = isAddonOrder ? orderRow.addon_code : (orderRow.plan_code ?? null);
       const payloadPlan = body.planCode ?? body.plan_code;
       if (payloadPlan !== undefined && payloadPlan !== null) {
-        if (payloadPlan !== (orderRow.plan_code ?? null)) {
+        if (payloadPlan !== expectedItem) {
           return {
             statusCode: 400,
             headers,
@@ -262,15 +283,15 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
         }
       }
 
-      const payloadAddon = body.addonCode ?? body.addon_code;
-      if (payloadAddon !== undefined && payloadAddon !== null) {
-        if (payloadAddon !== (orderRow.addon_code ?? null)) {
+      const payloadPlanId = body.planId ?? body.plan_id;
+      if (payloadPlanId !== undefined && payloadPlanId !== null) {
+        if (payloadPlanId !== expectedItem) {
           return {
             statusCode: 400,
             headers,
             body: JSON.stringify({
-              error: "Addon code does not match recorded order",
-              code: "ADDON_MISMATCH",
+              error: "Plan ID does not match recorded order",
+              code: "PLAN_MISMATCH",
             }),
           };
         }
@@ -303,6 +324,167 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
         };
       }
 
+      // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)
+      // Fetch payment from Razorpay and require captured status with matching amount and currency
+      const fetchCaller = deps.fetchFn;
+      const rzpCreds = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+      let rzpPayment: any = null;
+
+      if (deps.fetchRazorpayPayment) {
+        rzpPayment = await deps.fetchRazorpayPayment(paymentId);
+      } else if (fetchCaller) {
+        try {
+          const rzpPayRes = await fetchCaller(`https://api.razorpay.com/v1/payments/${paymentId}`, {
+            method: "GET",
+            headers: {
+              Authorization: `Basic ${rzpCreds}`,
+            },
+          });
+          if (!rzpPayRes.ok) {
+            const errData = await rzpPayRes.json().catch(() => ({}));
+            safeLog.error("[Netlify /billing-razorpay-verify] Razorpay payment fetch failed", { status: rzpPayRes.status, err: errData });
+            return {
+              statusCode: 400,
+              headers,
+              body: JSON.stringify({
+                error: "Payment verification failed with provider",
+                code: "PAYMENT_VERIFICATION_FAILED",
+              }),
+            };
+          }
+          rzpPayment = await rzpPayRes.json();
+        } catch (fetchErr: any) {
+          safeLog.error("[Netlify /billing-razorpay-verify] Network error during Razorpay payment fetch", fetchErr);
+          return {
+            statusCode: 502,
+            headers,
+            body: JSON.stringify({
+              error: "Payment verification failed with provider",
+              code: "PAYMENT_VERIFICATION_FAILED",
+            }),
+          };
+        }
+      } else {
+        try {
+          const rzpPayRes = await fetch(`https://api.razorpay.com/v1/payments/${paymentId}`, {
+            method: "GET",
+            headers: {
+              Authorization: `Basic ${rzpCreds}`,
+            },
+          });
+          if (!rzpPayRes.ok) {
+            const errData = await rzpPayRes.json().catch(() => ({}));
+            safeLog.error("[Netlify /billing-razorpay-verify] Razorpay payment fetch failed", { status: rzpPayRes.status, err: errData });
+            return {
+              statusCode: 400,
+              headers,
+              body: JSON.stringify({
+                error: "Payment verification failed with provider",
+                code: "PAYMENT_VERIFICATION_FAILED",
+              }),
+            };
+          }
+          rzpPayment = await rzpPayRes.json();
+        } catch (fetchErr: any) {
+          safeLog.error("[Netlify /billing-razorpay-verify] Network error during Razorpay payment fetch", fetchErr);
+          return {
+            statusCode: 502,
+            headers,
+            body: JSON.stringify({
+              error: "Payment verification failed with provider",
+              code: "PAYMENT_VERIFICATION_FAILED",
+            }),
+          };
+        }
+      }
+
+      if (!rzpPayment || typeof rzpPayment !== "object") {
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({
+            error: "Unable to retrieve payment details from provider",
+            code: "PAYMENT_NOT_FOUND",
+          }),
+        };
+      }
+
+      // Require exact non-empty payment ID matching request paymentId
+      const rzpId = typeof rzpPayment.id === "string" ? rzpPayment.id.trim() : "";
+      if (!rzpId || rzpId !== paymentId) {
+        safeLog.warn("[Netlify /billing-razorpay-verify] Payment ID mismatch or missing from provider response", { rzpId, paymentId });
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({
+            error: "Payment verification failed with provider: invalid payment ID",
+            code: "PAYMENT_ID_MISMATCH",
+          }),
+        };
+      }
+
+      // Require exact non-empty order_id matching request orderId
+      const rzpOrderId = typeof rzpPayment.order_id === "string" ? rzpPayment.order_id.trim() : "";
+      if (!rzpOrderId || rzpOrderId !== orderId) {
+        safeLog.warn("[Netlify /billing-razorpay-verify] Payment order_id mismatch with request", { paymentOrderId: rzpPayment.order_id, expected: orderId });
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({
+            error: "Payment order mismatch",
+            code: "ORDER_MISMATCH",
+          }),
+        };
+      }
+
+      // Require captured status
+      if (rzpPayment.status !== "captured") {
+        safeLog.warn("[Netlify /billing-razorpay-verify] Payment rejected: status is not captured", { paymentId, status: rzpPayment.status });
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({
+            error: `Payment is not captured (status: ${rzpPayment.status})`,
+            code: "PAYMENT_NOT_CAPTURED",
+          }),
+        };
+      }
+
+      // Require finite exact amount matching orderRow.amount_paise
+      const rzpAmount = Number(rzpPayment.amount);
+      if (
+        rzpPayment.amount === null ||
+        rzpPayment.amount === undefined ||
+        !Number.isFinite(rzpAmount) ||
+        rzpAmount <= 0 ||
+        rzpAmount !== Number(orderRow.amount_paise)
+      ) {
+        safeLog.warn("[Netlify /billing-razorpay-verify] Payment amount mismatch with orderRow", { rzpAmount, orderPaise: orderRow.amount_paise });
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({
+            error: "Payment amount does not match recorded order amount",
+            code: "AMOUNT_MISMATCH",
+          }),
+        };
+      }
+
+      // Require exact non-empty currency matching orderRow.currency
+      const rzpCurrency = typeof rzpPayment.currency === "string" ? rzpPayment.currency.trim().toUpperCase() : "";
+      const expectedCurrency = (orderRow.currency || "INR").trim().toUpperCase();
+      if (!rzpCurrency || rzpCurrency !== expectedCurrency) {
+        safeLog.warn("[Netlify /billing-razorpay-verify] Payment currency mismatch with orderRow", { rzpCurrency, expectedCurrency });
+        return {
+          statusCode: 400,
+          headers,
+          body: JSON.stringify({
+            error: "Payment currency does not match recorded order currency",
+            code: "CURRENCY_MISMATCH",
+          }),
+        };
+      }
+
       // Atomic fulfillment via Postgres RPC function
       const { data: fulfilRes, error: fulfilErr } = await supabaseAdmin.rpc("fulfil_payment_order", {
         p_provider_order_id: orderId,
@@ -312,6 +494,23 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
 
       if (fulfilErr) {
         safeLog.error("[Netlify /billing-razorpay-verify] fulfil_payment_order RPC error:", fulfilErr);
+        // Record-only incident: a captured payment whose fulfilment RPC threw must not be lost.
+        // Recorder failure NEVER changes this response (same shape as the webhook handler).
+        try {
+          await recordFailedEvent({
+            source: "razorpay_verify",
+            eventId: `verify:${serverMode}:${paymentId}`,
+            payload: {
+              order_id: orderId,
+              user_id: user.id,
+              mode: serverMode,
+              plan_code: orderRow.plan_code,
+              addon_code: orderRow.addon_code,
+            },
+            error: fulfilErr,
+            supabaseClient: supabaseAdmin,
+          });
+        } catch (_) {}
         return {
           statusCode: 500,
           headers,
@@ -323,8 +522,31 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
       }
 
       if (!fulfilRes || !fulfilRes.success) {
+        // Genuinely-paid short-circuit: never recorded. already_paid is an idempotent success,
+        // and ORDER_INVALID_STATE with the in-scope order row already "paid" means a sibling
+        // path (webhook) fulfilled first - not an incident.
+        const genuinelyPaid =
+          Boolean(fulfilRes?.already_paid) ||
+          (fulfilRes?.code === "ORDER_INVALID_STATE" && orderRow.status === "paid");
+        if (!genuinelyPaid) {
+          try {
+            await recordFailedEvent({
+              source: "razorpay_verify",
+              eventId: `verify:${serverMode}:${paymentId}`,
+              payload: {
+                order_id: orderId,
+                user_id: user.id,
+                mode: serverMode,
+                plan_code: orderRow.plan_code,
+                addon_code: orderRow.addon_code,
+              },
+              error: fulfilRes?.error || "fulfil_payment_order returned unsuccessful",
+              supabaseClient: supabaseAdmin,
+            });
+          } catch (_) {}
+        }
         return {
-          statusCode: 400,
+          statusCode: fulfilRes?.code === "PRO_REQUIRED" ? 403 : 400,
           headers,
           body: JSON.stringify({
             error: fulfilRes?.error || "Payment fulfillment failed",

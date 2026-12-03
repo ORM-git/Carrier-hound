@@ -1,3 +1,4 @@
+import type { AutoRenewConsent } from "./types";
 
 
 import { createLogger } from "@/lib/observability/logger";
@@ -25,7 +26,14 @@ export function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
+export interface PendingPaymentConfirmation {
+  orderId: string;
+  paymentId: string;
+  retry: () => Promise<void>;
+}
+
 export interface RazorpayCheckoutOptions {
+  userId?: string;
   planCode?: string;
   addonCode?: string;
   authToken?: string;
@@ -34,6 +42,7 @@ export interface RazorpayCheckoutOptions {
   userPhone?: string;
   onSuccess?: (result: { orderId: string; paymentId: string; verified: boolean }) => void;
   onError?: (err: any) => void;
+  onPending?: (payment: PendingPaymentConfirmation) => void;
   onDismiss?: () => void;
 }
 
@@ -77,7 +86,10 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     return;
   }
 
-  // 1. Create order server-side via /api/billing/razorpay/order (server resolves pricing, client amounts ignored)
+  // 1. Load Razorpay Checkout SDK dynamically so checkout.js is fetched and window.Razorpay is defined
+  const scriptPromise = loadRazorpayScript();
+
+  // 2. Create order server-side via /api/billing/razorpay/order (server resolves pricing, client amounts ignored)
   let orderData: { orderId: string; amount: number; currency: string; keyId: string };
   try {
     const res = await fetch("/api/billing/razorpay/order", {
@@ -104,14 +116,16 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     return;
   }
 
-  // 2. Load Razorpay Checkout SDK
-  const isLoaded = await loadRazorpayScript();
+  // 3. Ensure Razorpay Checkout SDK is ready
+  const isLoaded = await scriptPromise;
   if (!isLoaded) {
     options.onError?.(new Error("Failed to load Razorpay payment gateway"));
     return;
   }
 
   // 3. Open Razorpay Checkout modal
+  let confirmationStarted = false;
+  let confirmed = false;
   const razorpayOptions = {
     key: orderData.keyId || keyId,
     order_id: orderData.orderId,
@@ -119,7 +133,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     currency: orderData.currency || "INR",
     name: "CareerMonke",
     description: options.addonCode ? "Pro Add-on Pack" : "CareerMonke Pro Pass",
-    image: "/icon.png",
+    image: "/icon-v2.png",
     prefill: {
       name: options.userName || "Candidate",
       email: options.userEmail || "",
@@ -129,48 +143,59 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
       color: "#2563EB",
     },
     handler: async function (response: any) {
-      // 4. Verify payment signature server-side via /api/billing/razorpay/verify
-      try {
-        const verifyRes = await fetch("/api/billing/razorpay/verify", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            razorpay_order_id: response.razorpay_order_id,
-            razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature,
-            planCode: options.planCode,
-            addonCode: options.addonCode,
-          }),
-        });
-
-        if (!verifyRes.ok) {
-          const verifyErr = await verifyRes.json().catch(() => ({}));
-          options.onError?.(new Error(verifyErr.error || "Payment verification failed"));
-          return;
-        }
-
-        const verifyData = await verifyRes.json();
-        options.onSuccess?.({
-          orderId: response.razorpay_order_id,
-          paymentId: response.razorpay_payment_id,
-          verified: Boolean(verifyData.verified || verifyData.success),
-        });
-      } catch (err: any) {
-        options.onError?.(new Error(err?.message || "Failed to verify payment with server"));
-      }
+      confirmationStarted = true;
+      let checking = false;
+      const pending = (message?: string) => {
+        if (options.onPending) options.onPending({orderId: response.razorpay_order_id, paymentId: response.razorpay_payment_id, retry: verify});
+        else options.onError?.(new Error(message || "Payment confirmation pending. Do not pay again. Contact support with your payment reference."));
+      };
+      // Retry verification only. Never creates an order or reopens a charge. Signature stays in memory.
+      const verify = async () => {
+        if (checking || confirmed) return;
+        checking = true;
+        try {
+          const {createClient} = await import("../supabase/client");
+          const {data:{session}} = await createClient().auth.getSession();
+          if (options.userId && session?.user?.id !== options.userId) {pending();return;}
+          const verifyRes = await fetch("/api/billing/razorpay/verify", {
+            method: "POST",
+            headers: {"Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || token}`},
+            body: JSON.stringify({razorpay_order_id: response.razorpay_order_id, razorpay_payment_id: response.razorpay_payment_id, razorpay_signature: response.razorpay_signature, planCode: options.planCode, addonCode: options.addonCode}),
+          });
+          const data = await verifyRes.json().catch(() => ({}));
+          if (!verifyRes.ok || !(data.verified === true || data.success === true)) {pending(data.error);return;}
+          if (options.userId) {
+            const {data:{session: current}} = await createClient().auth.getSession();
+            if (current?.user?.id !== options.userId) {pending();return;}
+          }
+          confirmed = true;
+          options.onSuccess?.({orderId: response.razorpay_order_id, paymentId: response.razorpay_payment_id, verified: true});
+        } catch (err: any) {pending(err?.message);}
+        finally {checking = false;}
+      };
+      // Publish non-secret recovery references before the first network await.
+      if (options.onPending) pending();
+      await verify();
     },
     modal: {
       ondismiss: function () {
-        options.onDismiss?.();
+        if (!confirmationStarted) options.onDismiss?.();
       },
     },
   };
 
   try {
     const rzp = new (window as any).Razorpay(razorpayOptions);
+    if (typeof rzp.on === "function") {
+      rzp.on("payment.failed", function (resp: any) {
+        if (confirmationStarted) return;
+        const errorDesc =
+          resp?.error?.description ||
+          resp?.error?.reason ||
+          "Payment failed. Please try again.";
+        options.onError?.(new Error(errorDesc));
+      });
+    }
     rzp.open();
   } catch (err) {
     options.onError?.(err);
@@ -202,5 +227,139 @@ export async function verifyRazorpayWebhookSignature(
   } catch (err) {
     log.error("Razorpay webhook signature verification error:", { error: err });
     return false;
+  }
+}
+
+export interface RazorpaySubscriptionOptions {
+  planCode: string;
+  consent?: AutoRenewConsent;
+  authToken?: string;
+  userEmail?: string;
+  userName?: string;
+  userPhone?: string;
+  onSuccess?: (result: { subscriptionId: string; paymentId: string }) => void;
+  onError?: (err: any) => void;
+  onDismiss?: () => void;
+}
+
+/**
+ * Initiates Razorpay checkout in browser in Subscription mode.
+ * Creates subscription server-side via /api/billing/razorpay/subscription.
+ * Unreachable when NEXT_PUBLIC_AUTORENEW_ENABLED !== "true".
+ */
+export async function openRazorpaySubscription(
+  options: RazorpaySubscriptionOptions
+): Promise<void> {
+  // Flag-off gate: if auto-renew or billing is disabled, fail immediately without network calls
+  if (
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED !== "true" ||
+    process.env.NEXT_PUBLIC_BILLING_ENABLED !== "true"
+  ) {
+    options.onError?.(new Error("Auto-renew subscriptions are currently disabled."));
+    return;
+  }
+
+  const keyId =
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
+    process.env.RAZORPAY_KEY_ID;
+
+  if (!keyId) {
+    options.onError?.(new Error("Payments not enabled. Razorpay is not configured."));
+    return;
+  }
+
+  let token = options.authToken;
+  if (!token) {
+    try {
+      const { createClient } = await import("../supabase/client");
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      token = session?.access_token;
+    } catch {
+      // Fallback
+    }
+  }
+
+  if (!token) {
+    options.onError?.(new Error("Please sign in to proceed with payment."));
+    return;
+  }
+
+  // 1. Create subscription server-side via /api/billing/razorpay/subscription
+  let subData: { subscriptionId: string; keyId?: string };
+  try {
+    const res = await fetch("/api/billing/razorpay/subscription", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        planCode: options.planCode || "monthly",
+        consent: options.consent,
+      }),
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      options.onError?.(new Error(errJson.error || "Failed to create subscription"));
+      return;
+    }
+
+    subData = await res.json();
+  } catch (err: any) {
+    options.onError?.(new Error(err?.message || "Network error while creating subscription"));
+    return;
+  }
+
+  // 2. Load Razorpay Checkout SDK
+  const isLoaded = await loadRazorpayScript();
+  if (!isLoaded) {
+    options.onError?.(new Error("Failed to load Razorpay payment gateway"));
+    return;
+  }
+
+  // 3. Open Razorpay Checkout modal in subscription mode
+  const razorpayOptions = {
+    key: subData.keyId || keyId,
+    subscription_id: subData.subscriptionId,
+    name: "CareerMonke",
+    description: "CareerMonke Pro Auto-Renew",
+    image: "/icon-v2.png",
+    prefill: {
+      name: options.userName || "Candidate",
+      email: options.userEmail || "",
+      contact: options.userPhone || "",
+    },
+    theme: {
+      color: "#2563EB",
+    },
+    handler: function (response: any) {
+      options.onSuccess?.({
+        subscriptionId: response.razorpay_subscription_id || subData.subscriptionId,
+        paymentId: response.razorpay_payment_id || "",
+      });
+    },
+    modal: {
+      ondismiss: function () {
+        options.onDismiss?.();
+      },
+    },
+  };
+
+  try {
+    const rzp = new (window as any).Razorpay(razorpayOptions);
+    if (typeof rzp.on === "function") {
+      rzp.on("payment.failed", function (resp: any) {
+        const errorDesc =
+          resp?.error?.description ||
+          resp?.error?.reason ||
+          "Subscription payment failed. Please try again.";
+        options.onError?.(new Error(errorDesc));
+      });
+    }
+    rzp.open();
+  } catch (err) {
+    options.onError?.(err);
   }
 }

@@ -47,7 +47,7 @@ exports[`SEO serialized output snapshots > root JSON-LD graph is stable 1`] = `
     {
       "@id": "https://careermonke.com/#organization",
       "@type": "Organization",
-      "logo": "https://careermonke.com/careermonke-logo.png",
+      "logo": "https://careermonke.com/careermonke-logo-v2.png",
       "name": "CareerMonke",
       "url": "https://careermonke.com",
     },
@@ -78,11 +78,6 @@ exports[`SEO serialized output snapshots > sitemap route list is stable (volatil
     "changeFrequency": "daily",
     "priority": 1,
     "url": "https://careermonke.com",
-  },
-  {
-    "changeFrequency": "daily",
-    "priority": 0.9,
-    "url": "https://careermonke.com/early-access",
   },
   {
     "changeFrequency": "daily",

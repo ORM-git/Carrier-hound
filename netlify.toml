@@ -19,6 +19,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/billing/razorpay/subscription"
+  to = "/.netlify/functions/billing-razorpay-subscription"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/billing/razorpay/verify"
   to = "/.netlify/functions/billing-razorpay-verify"
   status = 200
@@ -27,6 +33,12 @@
 [[redirects]]
   from = "/api/billing/razorpay/webhook"
   to = "/.netlify/functions/billing-razorpay-webhook"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/billing/razorpay/receipt"
+  to = "/.netlify/functions/billing-razorpay-receipt"
   status = 200
   force = true
 
@@ -96,6 +108,19 @@
   status = 301
   force = true
 
+# Retired Dashboard: legacy links land on Jobs, the signed-in home.
+[[redirects]]
+  from = "/dashboard"
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/dashboard/*"
+  to = "/jobs"
+  status = 301
+  force = true
+
 [[redirects]]
   from = "/applications"
   to = "/tracker"
@@ -108,11 +133,18 @@
   status = 301
   force = true
 
+# Retired Interview Pack & Skill What-If: legacy URLs land on /jobs.
 [[redirects]]
   from = "/jobs/:id/interview-pack"
-  to = "/jobs/sample/interview-pack.html"
-  status = 200
-  force = false
+  to = "/jobs"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/jobs/:id/skill-what-if"
+  to = "/jobs"
+  status = 301
+  force = true
 
 [[redirects]]
   from = "/jobs/detail"
@@ -146,8 +178,8 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
     Strict-Transport-Security = "max-age=31536000; includeSubDomains; preload"
-    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
-    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
+    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com https://us-assets.i.posthog.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co; connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com; frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';"
 
 [[headers]]
   for = "/_next/static/*"

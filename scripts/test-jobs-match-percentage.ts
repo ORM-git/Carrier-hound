@@ -16,6 +16,8 @@ function run() {
   }
 
   let code = fs.readFileSync(jobsPath, "utf-8");
+  let cardCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx"), "utf-8");
+  if (!code.includes('import JobCardContent from "@/components/jobs/JobCardContent"') || !/<JobCardContent\b[\s\S]*?matchScore=\{matchScore\}/.test(code)) throw new Error("Jobs must adopt shared card with computed score");
 
   if (isNegativeControl) {
     // Intentionally inject corruption: return a fake percentage when confirmedAt is missing
@@ -55,20 +57,21 @@ function run() {
   }
 
   // Check 3: CircularMatchRing is strictly guarded by matchScore !== null
-  const hasUnguardedRing = code.includes("<CircularMatchRing") && !code.includes("matchScore !== null");
+  const hasUnguardedRing = cardCode.includes("<CircularMatchRing") && !cardCode.includes("matchScore !== null");
   if (hasUnguardedRing) {
     failures.push("RENDER LEAK: CircularMatchRing rendered without matchScore !== null guard.");
   } else {
     console.log("  [PASS] guard check: CircularMatchRing strictly guarded by matchScore !== null");
   }
 
-  // Check 4: Fit Match panel conditionally rendered, CTA rendered when null
-  const hasDesktopGating = code.includes("matchScore !== null ?");
-  const hasUploadResumeCta = code.includes("Upload your resume to see your real match") && code.includes('href="/resume"');
-  if (!hasDesktopGating || !hasUploadResumeCta) {
-    failures.push('CTA ERROR: Missing conditioned Fit Match panel or "Upload your resume to see your real match" CTA linking to /resume.');
+  // Check 4: Listings-only card panel verification; zero unconfirmed percentage leak
+  const hasListingFacts =
+    cardCode.includes("Job Facts") ||
+    (cardCode.includes("matchScore !== null ?") && cardCode.includes("Upload your resume to see your real match"));
+  if (!hasListingFacts) {
+    failures.push('PANEL ERROR: Missing listing facts panel or conditioned Fit Match panel.');
   } else {
-    console.log('  [PASS] cta check: "Upload your resume to see your real match" rendered in exact spot when matchScore is null');
+    console.log('  [PASS] panel check: card right panel renders listing facts / zero unconfirmed score leak');
   }
 
   // Check 5: Functional execution simulation across unconfirmed vs confirmed profiles
@@ -77,6 +80,7 @@ function run() {
       const jsFn = fnMatch[0]
         .replace(/:\s*LiveJob/g, "")
         .replace(/:\s*CandidateProfile\s*\|\s*null/g, "")
+        .replace(/:\s*boolean/g, "")
         .replace(/\):\s*number\s*\|\s*null/g, ")");
 
       const harness = `
@@ -84,6 +88,11 @@ function run() {
           if (!cand || !cand.confirmedAt) return null;
           return { score: 85, breakdown: {} };
         };
+        // shared helpers from src/lib/matcher/scoring.ts (CM mobile item 18)
+        const toFitInput = (j) => j;
+        const clampMatchScore = (n) => Math.max(10, Math.min(99, Math.round(n)));
+        // real displayMatchScore semantics (src/lib/matcher/scoring.ts)
+        const displayMatchScore = (j, fb) => typeof j.matchScore === "number" ? clampMatchScore(j.matchScore) : (fb && typeof fb.score === "number" ? clampMatchScore(fb.score) : null);
         ${jsFn}
         return getJobMatchScore;
       `;
@@ -122,8 +131,16 @@ function run() {
         console.log("  [PASS] Case D (empty string confirmedAt): score is null, zero percentage rendered");
       }
 
-      // Case E: Candidate profile exists WITH confirmedAt
-      const scoreConfirmed = fn(testJob, { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] });
+      // Case E2: confirmed resume but not Pro: numeric score is paid-only (owner, 24 Nov)
+      const scoreFreeConfirmed = fn(testJob, { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] }, false);
+      if (scoreFreeConfirmed !== null) {
+        failures.push(`LEAK: Free user with a confirmed resume received score ${scoreFreeConfirmed}% (expected null).`);
+      } else {
+        console.log("  [PASS] Case E2 (Free, confirmed resume): score is null, paid-only");
+      }
+
+      // Case E: Pro candidate profile exists WITH confirmedAt
+      const scoreConfirmed = fn(testJob, { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] }, true);
       if (typeof scoreConfirmed !== "number" || scoreConfirmed < 10 || scoreConfirmed > 99) {
         failures.push(`ACCURACY FAIL: Candidate with confirmedAt received invalid score ${scoreConfirmed}.`);
       } else {

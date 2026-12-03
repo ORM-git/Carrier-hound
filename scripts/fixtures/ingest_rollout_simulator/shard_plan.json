@@ -1,0 +1,40 @@
+{
+  "contract_version": "ingest-scale-plan-v1",
+  "proposal_contract_version": "verified-board-pipeline-v1",
+  "requests_made": 0,
+  "alerts_sent": false,
+  "enabled": false,
+  "shards": [
+    {
+      "shard_id": "ashby-001-aaaaaaaaaa",
+      "provider": "ashby",
+      "size": 4,
+      "board_keys": [
+        "ashby:echo",
+        "ashby:foxtrot",
+        "ashby:golf",
+        "ashby:moebel"
+      ]
+    },
+    {
+      "shard_id": "greenhouse-001-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "size": 5,
+      "board_keys": [
+        "greenhouse:acmerobotics",
+        "greenhouse:boltlabs",
+        "greenhouse:cobalt",
+        "greenhouse:delta",
+        "greenhouse:existingco"
+      ]
+    },
+    {
+      "shard_id": "lever-001-cccccccccc",
+      "provider": "lever",
+      "size": 1,
+      "board_keys": [
+        "lever:hotel"
+      ]
+    }
+  ]
+}

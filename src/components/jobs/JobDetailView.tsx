@@ -1,19 +1,36 @@
 "use client";
+import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+
+/** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
+function applyLinkTitle(applyUrl: string | null | undefined): string {
+  const label = applyDestinationLabel(applyUrl);
+  return label === UNVERIFIED_APPLY_LABEL
+    ? "Initial URL only; ownership and redirects not verified."
+    : `${label}. Initial URL only; ownership and redirects not verified.`;
+}
+import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
-import React, { useMemo, useState, useEffect } from "react";
-import dynamic from "next/dynamic";
+import React, { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { LiveJob } from "@/lib/jobs/service";
+import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
+import { formatJobType } from "@/lib/jobs/formatJobType";
 import { CandidateProfile } from "@/lib/resume/types";
-import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scoring";
-import { stripHtmlAndExecutableMarkup, sanitizeExternalUrl } from "@/lib/security/xss";
+import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
+import { companySourceLabel } from "@/lib/company-profile/industryTags";
+import { sanitizeExternalUrl } from "@/lib/security/xss";
+import { jobDescriptionText } from "@/lib/jobs/descriptionText";
 import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
+import { workModelDetailLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
+import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
+import type { CompanyFactKey } from "@/lib/company-profile/types";
 import type { User } from "@supabase/supabase-js";
 import {
   ArrowLeft,
+  ArrowUpRight,
+  Ban,
   FileText,
   Heart,
   ExternalLink,
@@ -32,15 +49,15 @@ import {
   Flag,
   X,
   RotateCw,
-  Ban,
+  EyeOff,
   Laptop,
   TrendingUp,
   Calendar,
   Building2,
   Globe,
+  ChevronRight,
 } from "lucide-react";
 
-const TailorResumeModal = dynamic(() => import("@/components/resume/TailorResumeModal"), { ssr: false });
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
@@ -53,11 +70,13 @@ export function getCanonicalJobUrl(jobId: string): string {
   return `${base}/jobs?id=${encodeURIComponent(jobId)}`;
 }
 
-export function getReportJobMailto(job: { id: string; title: string; company?: string }): string {
+/** `locked`: the employer is hidden from this viewer, so it never goes into the link (support resolves it from the Job ID). */
+export function getReportJobMailto(job: { id: string; title: string; company?: string }, locked = false): string {
   const canonicalUrl = getCanonicalJobUrl(job.id);
   const subject = encodeURIComponent(`[Job Issue] ${job.title} (${job.id})`);
+  const company = locked ? "Locked" : job.company || "N/A";
   const body = encodeURIComponent(
-    `Job ID: ${job.id}\nJob Title: ${job.title}\nCompany: ${job.company || "N/A"}\nURL: ${canonicalUrl}\n\nPlease describe the issue with this job posting:`
+    `Job ID: ${job.id}\nJob Title: ${job.title}\nCompany: ${company}\nURL: ${canonicalUrl}\n\nPlease describe the issue with this job posting:`
   );
   return `mailto:${VERIFIED_SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
 }
@@ -116,7 +135,85 @@ interface JobDetailViewProps {
   isRetryingUnlock?: boolean;
   similarJobs?: LiveJob[];
   onSelectJob?: (job: LiveJob) => void;
+  /** Row 44 rollout: a Similar card whose logo has no source left to render reports its job id so the
+   * caller can hide it (same settled hide policy as the jobs list). Wired only when the employer is shown. */
+  onSimilarLogoUnresolved?: (jobId: string) => void;
   isExpired?: boolean;
+  onLoadCompanyProfile?: () => Promise<void> | void;
+  /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
+  resumeState?: ResumeState;
+}
+
+export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
+
+type ScoreTile = { label: string; value: number | null; overall?: boolean };
+
+/** Match Score: four tiles in one row, large percentage on top, label below; the overall tile is highlighted and
+ * carries the match label. Locked viewers see masked values only. */
+// Masked rows carry a server placeholder; never present masking as a verification claim.
+function displayCompany(unlocked: boolean, company?: string | null): string {
+  return unlocked && company && company !== "Verified Employer" ? company : "Company hidden";
+}
+
+function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = "" }: {
+  tiles: ScoreTile[]; matchLabel: string; isUnlocked: boolean; testId: string; className?: string;
+}) {
+  return (
+    <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
+      <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
+      <dl className="grid grid-cols-4 gap-1.5 sm:gap-2">
+        {tiles.map(({ label, value, overall }) => (
+          <div
+            key={label}
+            data-testid={overall ? "match-tile-overall" : "match-tile"}
+            className={`flex flex-col overflow-hidden rounded-xl border min-w-0 ${overall ? "border-[#93C5FD] bg-white shadow-sm" : "border-[#E2E8F0] bg-white"}`}
+          >
+            <dd className="flex-1 flex items-baseline justify-center gap-px px-1 pt-3 pb-2.5 leading-none text-[#0F172A]">
+              {(isUnlocked || overall) && value !== null ? (
+                <>
+                  <span className={`${overall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
+                  <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
+                </>
+              ) : (
+                <span className="select-none text-[18px] sm:text-[22px] font-bold text-slate-400">{isUnlocked ? "—" : "••%"}</span>
+              )}
+            </dd>
+            <dt className={`flex items-center justify-center text-center px-1 py-1.5 min-h-[40px] text-[11px] sm:text-xs leading-tight break-words ${overall ? "bg-[#DBEAFE] text-[#1D4ED8] font-extrabold uppercase tracking-wide" : "bg-[#F1F5F9] text-[#334155] font-semibold"}`}>
+              {overall ? matchLabel : label}
+            </dt>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/** Honest non-score states. Never shows a percentage. */
+function MatchScorePrompt({ state, testId, className = "" }: {
+  state: "loading" | "none" | "unconfirmed" | "unavailable"; testId: string; className?: string;
+}) {
+  if (state === "loading") {
+    return (
+      <div data-testid={testId} data-state="loading" role="status" aria-busy="true" className={`flex items-center gap-2 min-h-[44px] text-xs font-semibold text-[#64748B] ${className}`}>
+        <Sparkles className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+        <span>Checking your resume for a match…</span>
+      </div>
+    );
+  }
+  if (state === "unavailable") {
+    return (
+      <div data-testid={testId} data-state="unavailable" className={`flex items-center gap-2 min-h-[44px] text-xs font-semibold text-[#475569] ${className}`}>
+        <Sparkles className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+        <span>Match details aren&apos;t available for this job yet</span>
+      </div>
+    );
+  }
+  return (
+    <Link href="/resume" data-testid={testId} data-state={state} className={`flex items-center gap-2 min-h-[44px] text-xs font-bold text-[#1D4ED8] hover:underline ${className}`}>
+      <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+      <span>{state === "unconfirmed" ? "Confirm your resume to see your real match" : "Upload your resume to see your real match"}</span>
+    </Link>
+  );
 }
 
 export default function JobDetailView({
@@ -137,17 +234,62 @@ export default function JobDetailView({
   isRetryingUnlock = false,
   similarJobs,
   onSelectJob,
+  onSimilarLogoUnresolved,
   isExpired = false,
+  onLoadCompanyProfile,
+  resumeState: resumeStateProp,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
-  const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
+  // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
+  const canSeeLocation = isUnlocked || Boolean(user);
+  // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
+  const canSeeSalary = isUnlocked || Boolean(user);
+  const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
+  const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
   const cookieNoticeHeight = useCookieNoticeHeight();
 
   const [activeTab, setActiveTab] = useState<"overview" | "company">("overview");
   const [isScrolled, setIsScrolled] = useState(false);
-  const [isTailorOpen, setIsTailorOpen] = useState(false);
   const [shareStatus, setShareStatus] = useState<"idle" | "success" | "error">("idle");
   const [shareErrorMsg, setShareErrorMsg] = useState<string>("");
+  const [companyProfileLoading, setCompanyProfileLoading] = useState(false);
+  const [companyScrollVersion, setCompanyScrollVersion] = useState(0);
+
+  const scrollToCompany = useCallback(() => {
+    const target = document.getElementById("company-section");
+    if (!target) return;
+    const stickyHeader = document.querySelector<HTMLElement>('[role="region"][aria-label="Job header"]');
+    const stickyHeight = stickyHeader?.getBoundingClientRect().height ?? 0;
+    const stickyTop = stickyHeader ? Number.parseFloat(window.getComputedStyle(stickyHeader).top) || 0 : 0;
+    const safeAreaTop = window.visualViewport?.offsetTop || 0;
+    const stickyBottom = stickyTop + stickyHeight + safeAreaTop;
+    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - stickyBottom - 12);
+    window.scrollTo({ top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "company") return;
+    const frame = window.requestAnimationFrame(scrollToCompany);
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeTab, companyScrollVersion, scrollToCompany]);
+
+  useEffect(() => {
+    if (activeTab !== "company") return;
+    const onResize = () => setCompanyScrollVersion((version) => version + 1);
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
+  }, [activeTab]);
+
+  const openCompanyTab = useCallback(async () => {
+    setActiveTab("company");
+    setCompanyScrollVersion((version) => version + 1);
+    setCompanyProfileLoading(true);
+    try { await onLoadCompanyProfile?.(); }
+    finally {
+      setCompanyProfileLoading(false);
+      setCompanyScrollVersion((version) => version + 1);
+    }
+  }, [onLoadCompanyProfile]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -177,44 +319,32 @@ export default function JobDetailView({
   const diagnostics: FitDiagnosticsResult | null = useMemo(() => {
     if (!hasConfirmedResume || !candidate) return null;
     try {
-      return computeFitDiagnostics(candidate, {
-        id: job.id,
-        title: job.title,
-        company: job.company,
-        location: job.location,
-        remote: job.remote,
-        remote_scope: job.remoteScope || (job.remote ? "worldwide" : undefined),
-        category: job.category,
-        skills: job.skills,
-        description: job.description,
-        salary_text: job.salary,
-        apply_url: job.applyUrl,
-      });
+      return computeFitDiagnostics(candidate, toFitInput(job));
     } catch {
       return null;
     }
   }, [hasConfirmedResume, candidate, job]);
 
-  const matchScore = diagnostics ? Math.max(10, Math.min(99, Math.round(diagnostics.score))) : null;
+  // Locked viewers (guest, Free, or a Pro row that failed to unlock) get only the server's Free-tier number (revision ".f.", non-paid
+  // inputs); never the browser fit fallback or a stale Pro score. Breakdown tiles stay masked. Owner 28 Nov.
+  const freeServerScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
+    ? displayMatchScore(job, null) : null;
+  const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;
+  // Real percentages need a confirmed resume AND usable diagnostics; anything else gets an honest state, never a number.
+  const scoreState: "loading" | "none" | "unconfirmed" | "unavailable" | "ready" =
+    !isUnlocked && matchScore !== null ? "ready"
+    : resumeState === "loading" ? "loading"
+    : resumeState === "unconfirmed" ? "unconfirmed"
+    : !hasConfirmedResume ? "none"
+    : diagnostics && matchScore !== null ? "ready"
+    : "unavailable";
 
-  const expSubScore = diagnostics
-    ? Math.min(100, Math.max(0, Math.round((diagnostics.breakdown.experienceScore / 15) * 100)))
-    : null;
-  const skillSubScore = diagnostics
-    ? Math.min(100, Math.max(0, Math.round((diagnostics.breakdown.skillScore / 50) * 100)))
-    : null;
-  const industrySubScore = diagnostics
-    ? Math.min(
-        100,
-        Math.max(
-          0,
-          Math.round(
-            (diagnostics.breakdown as any)?.industryScore ??
-              ((diagnostics.breakdown.titleScore / 25) * 100)
-          )
-        )
-      )
-    : null;
+  const subScore = (points: number, max: number) => Math.min(100, Math.max(0, Math.round((points / max) * 100)));
+  // Component maxima from computeFitDiagnostics: experience 15, skill 50, title 25. A real 0 stays 0.
+  const expSubScore = diagnostics ? subScore(diagnostics.breakdown.experienceScore, 15) : null;
+  const skillSubScore = diagnostics ? subScore(diagnostics.breakdown.skillScore, 50) : null;
+  // Role Match = the title-match dimension. There is no industry dimension in FitDiagnosticsResult.
+  const roleSubScore = diagnostics ? subScore(diagnostics.breakdown.titleScore, 25) : null;
 
   const matchLabel =
     matchScore !== null
@@ -225,73 +355,51 @@ export default function JobDetailView({
         : "Fair match"
       : "";
 
-  // Extract structured lists if present
-  const requirementsList: string[] = useMemo(() => {
-    const raw = (job as any).requirements;
-    if (Array.isArray(raw)) {
-      return raw.map((r) => String(r).trim()).filter(Boolean);
+  const sections = useMemo(() => {
+    const derived = extendedDescriptionSections(job.description);
+    const source = job as typeof job & Record<string, unknown>;
+    for (const key of ["requirements", "responsibilities", "benefits", "preferred"] as const) {
+      const explicit = structuredDescriptionList(source[key] || (key === "preferred" ? source.preferred_qualifications : null));
+      if (explicit.length) derived[key] = explicit;
     }
-    if (typeof raw === "string" && raw.trim()) {
-      return raw.split("\n").map((r) => r.replace(/^[-*•]\s*/, "").trim()).filter(Boolean);
-    }
-    return [];
+    return derived;
   }, [job]);
+  const requirementsList = sections.requirements;
+  const preferredList = sections.preferred;
+  const responsibilitiesList = sections.responsibilities;
+  const benefitsList = sections.benefits;
+  // Derived from the description, which is entitled (Pro) data; the server already returns no description to Free
+  // and guests, and this keeps the new sections closed on the client even if a description were present.
+  const educationList = isUnlocked ? sections.education : [];
+  const languagesList = isUnlocked ? sections.languages : [];
 
-  const preferredList: string[] = useMemo(() => {
-    const raw = (job as any).preferred || (job as any).preferred_qualifications;
-    if (Array.isArray(raw)) {
-      return raw.map((r) => String(r).trim()).filter(Boolean);
-    }
-    if (typeof raw === "string" && raw.trim()) {
-      return raw.split("\n").map((r) => r.replace(/^[-*•]\s*/, "").trim()).filter(Boolean);
-    }
-    return [];
-  }, [job]);
-
-  const responsibilitiesList: string[] = useMemo(() => {
-    const raw = (job as any).responsibilities;
-    if (Array.isArray(raw)) {
-      return raw.map((r) => String(r).trim()).filter(Boolean);
-    }
-    if (typeof raw === "string" && raw.trim()) {
-      return raw.split("\n").map((r) => r.replace(/^[-*•]\s*/, "").trim()).filter(Boolean);
-    }
-    return [];
-  }, [job]);
-
-  const benefitsList: string[] = useMemo(() => {
-    const raw = (job as any).benefits;
-    if (Array.isArray(raw)) {
-      return raw.map((b) => String(b).trim()).filter(Boolean);
-    }
-    if (typeof raw === "string" && raw.trim()) {
-      return raw.split("\n").map((b) => b.replace(/^[-*•]\s*/, "").trim()).filter(Boolean);
-    }
-    return [];
-  }, [job]);
-
+  const detailWorkModel = workModelDetailLabel(job);
+  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel);
   const jobLevel = inferJobLevel(job.title);
-  const expMatch = job.description?.match(/(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of)?\s*(?:experience|exp)?)/i);
-  const expText = (job as any).experience || (expMatch ? expMatch[0] : null);
+  // "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" only counts when "experience" follows.
+  const expMatch = job.description?.match(/(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of\s*experience|\s*experience|\s*exp\b)?)/i);
+  const expText = (job as any).experience || (expMatch ? (/exp/i.test(expMatch[0]) ? expMatch[0] : `${expMatch[0].trim()} exp`) : null);
 
-  // Parse company details only where available
-  const companyInfo = useMemo(() => {
-    const raw = (job as any).companyInfo || (job as any).company_data || {};
-    const rawWebsite = raw.website || (job as any).company_website || null;
-    const sanitizedWebsite = sanitizeExternalUrl(rawWebsite);
-    return {
-      description: raw.description || (job as any).company_description || "",
-      founded: raw.founded || (job as any).founded || null,
-      hq: raw.hq || raw.headquarters || (job as any).hq || null,
-      size: raw.size || raw.employees || (job as any).company_size || null,
-      website: sanitizedWebsite,
-    };
-  }, [job]);
+  const companyProfile = job.companyProfile;
+  const companyFacts = companyProfile?.facts || {};
+  const rawWebsite = companyFacts.website?.value || null;
+  const sanitizedWebsite = sanitizeExternalUrl(rawWebsite);
+  const websiteHost = (() => { try { return sanitizedWebsite ? new URL(sanitizedWebsite).hostname : null; } catch { return null; } })();
+  const factLabel: Record<CompanyFactKey, string> = {
+    overview: "Overview", website: "Website", headquarters: "Headquarters", founded_year: "Founded",
+    employee_count_range: "Company size", linkedin_url: "LinkedIn", twitter_url: "X", funding_stage: "Funding",
+  };
+  const companyFact = (key: CompanyFactKey) => companyFacts[key];
+  const hasCompanyDetails = Object.keys(companyFacts).length > 0 || Boolean(companyProfile?.leadership.length || companyProfile?.news.length);
 
+  const similarList = similarJobs ? similarJobs.slice(0, 5) : [];
   return (
+    <div data-testid="job-detail-shell" className="w-full mx-auto max-w-[880px] lg:max-w-[1240px] lg:flex lg:items-start lg:gap-5">
     <div
-      style={{ paddingBottom: `calc(${cookieNoticeHeight}px + 7rem)` }}
-      className="max-w-[880px] w-full mx-auto space-y-4 sm:space-y-3 md:pb-12"
+      // Mobile: clear the 64px bottom nav (shown during detail, item 16) + 1rem; desktop keeps its 7rem tail.
+      style={{ "--cookie-h": `${cookieNoticeHeight}px` } as React.CSSProperties}
+      data-testid="mobile-reference-detail"
+      className="max-w-[880px] w-full mx-auto lg:mx-0 lg:min-w-0 lg:flex-1 flex flex-col gap-4 sm:gap-3 pb-[calc(var(--cookie-h)+1.5rem)] md:pb-[calc(var(--cookie-h)+7rem)]"
     >
       {/* Expired Job Banner */}
       {(isExpired || job.isExpired) && (
@@ -355,9 +463,9 @@ export default function JobDetailView({
         className="sticky top-14 z-20 bg-white/95 backdrop-blur-md rounded-[16px] ring-1 ring-[#E2E8F0] px-3.5 sm:px-5 py-2.5 shadow-sm transition-all duration-200"
       >
         {/* DESKTOP SINGLE-ROW STRIP (md: and above) */}
-        <div className="hidden md:flex items-center justify-between gap-3">
+        <div className="hidden md:flex md:max-lg:flex-wrap items-center justify-between gap-3">
           {/* Left strip: Back/close, Scrolled Chip OR Tabs + Utility links */}
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 md:max-lg:w-full md:max-lg:flex-wrap">
             <button
               type="button"
               onClick={onBack}
@@ -375,8 +483,12 @@ export default function JobDetailView({
               >
                 <CompanyLogo
                   company={job.company}
+                  locked={!isUnlocked}
+                  maskSeed={job.id}
                   applyUrl={job.applyUrl}
                   logoUrl={job.logoUrl}
+                  companyLogoUrl={job.companyLogoUrl}
+                  domain={job.companyDomain}
                   className="w-6 h-6 rounded object-contain p-0.5 border border-[#E2E8F0] bg-white shrink-0"
                 />
                 <span className="text-xs sm:text-sm font-bold text-[#0F172A] truncate">
@@ -384,69 +496,10 @@ export default function JobDetailView({
                 </span>
               </div>
             ) : (
-              <div className="flex items-center gap-4">
-                {/* Overview and Company tabs */}
-                <div className="flex items-center gap-1 border-r border-[#E2E8F0] pr-3">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("overview")}
-                    className={`text-xs sm:text-sm font-semibold transition-colors py-1.5 px-2 rounded-md ${
-                      activeTab === "overview"
-                        ? "text-[#2563EB] bg-blue-50/70"
-                        : "text-[#64748B] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    Overview
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("company");
-                      document.getElementById("company-section")?.scrollIntoView({ behavior: "smooth" });
-                    }}
-                    className={`text-xs sm:text-sm font-semibold transition-colors py-1.5 px-2 rounded-md ${
-                      activeTab === "company"
-                        ? "text-[#2563EB] bg-blue-50/70"
-                        : "text-[#64748B] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    Company
-                  </button>
-                </div>
-
-                {/* Utility actions (Desktop) */}
-                <div className="flex items-center gap-2 text-xs text-[#64748B]">
-                  <button
-                    type="button"
-                    onClick={handleShare}
-                    data-testid="share-job-button"
-                    className="inline-flex items-center gap-1 text-[#475569] hover:text-[#0F172A] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 cursor-pointer min-h-[36px]"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>{shareStatus === "success" ? "Link copied" : "Share"}</span>
-                  </button>
-
-                  <a
-                    href={getReportJobMailto(job)}
-                    data-testid="report-issue-link"
-                    className="inline-flex items-center gap-1 text-[#475569] hover:text-[#2563EB] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 min-h-[36px]"
-                  >
-                    <Flag className="w-3.5 h-3.5" />
-                    <span>Report issue</span>
-                  </a>
-
-                  {isUnlocked && job.applyUrl && (
-                    <a
-                      href={job.applyUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[#475569] hover:text-[#2563EB] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 min-h-[36px]"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Original Job Post</span>
-                    </a>
-                  )}
-                </div>
+              <div data-testid="strip-chips" className="max-md:hidden flex items-center gap-2 min-w-0 flex-wrap">
+                {isEarlyApplicant(job) && (
+                  <span className="inline-flex items-center h-8 px-3 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] text-[13px] font-medium">Early applicant</span>
+                )}
               </div>
             )}
           </div>
@@ -461,7 +514,7 @@ export default function JobDetailView({
                 title="Hide position"
                 className="w-9 h-9 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer"
               >
-                <Ban className="w-4 h-4" />
+                <EyeOff className="w-4 h-4" />
               </button>
             )}
 
@@ -488,6 +541,7 @@ export default function JobDetailView({
               </button>
             ) : isUnlocked && job.applyUrl ? (
               <a
+                title={applyLinkTitle(job.applyUrl)}
                 href={job.applyUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -510,185 +564,321 @@ export default function JobDetailView({
           </div>
         </div>
 
-        {/* MOBILE TWO-ROW STRIP (md:hidden, stays sticky, zero overlap at 360px-414px) */}
-        <div data-testid="mobile-sticky-header-strip" className="md:hidden flex flex-col gap-2">
-          {/* Row 1: Back, Overview and Company tabs (full labels visible), Share icon */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Back to jobs list"
-                className="w-8 h-8 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-slate-100 text-[#475569] hover:text-[#0F172A] transition-colors cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
+        {/* MOBILE SINGLE-ROW STRIP (md:hidden, stays sticky): X left, Overview/Company tabs centered, "..." menu
+            right. The menu carries Share/Report/Hide/Applied on mobile; a Share button fills in when no menu renders. */}
+        <div data-testid="mobile-sticky-header-strip" className="md:hidden flex items-center justify-between gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Close job details"
+            className="w-9 h-9 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-slate-100 text-[#475569] hover:text-[#0F172A] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
 
-              <div className="flex items-center gap-1 bg-[#F1F5F9] p-0.5 rounded-lg shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("overview")}
-                  className={`text-xs font-semibold py-1 px-2.5 rounded-md transition-colors ${
-                    activeTab === "overview"
-                      ? "text-[#2563EB] bg-white shadow-xs font-bold"
-                      : "text-[#64748B] hover:text-[#0F172A]"
-                  }`}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab("company");
-                    document.getElementById("company-section")?.scrollIntoView({ behavior: "smooth" });
-                  }}
-                  className={`text-xs font-semibold py-1 px-2.5 rounded-md transition-colors ${
-                    activeTab === "company"
-                      ? "text-[#2563EB] bg-white shadow-xs font-bold"
-                      : "text-[#64748B] hover:text-[#0F172A]"
-                  }`}
-                >
-                  Company
-                </button>
-              </div>
-            </div>
+          <div className="flex items-center gap-1 bg-[#F1F5F9] p-0.5 rounded-lg shrink-0">
+            <button
+              type="button"
+              aria-pressed={activeTab === "overview"}
+              onClick={() => {
+                setActiveTab("overview");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`text-xs font-semibold py-1 px-2.5 rounded-md transition-colors ${
+                activeTab === "overview"
+                  ? "text-[#2563EB] bg-white shadow-xs font-bold"
+                  : "text-[#64748B] hover:text-[#0F172A]"
+              }`}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeTab === "company"}
+              onClick={() => {
+                void openCompanyTab();
+              }}
+              className={`text-xs font-semibold py-1 px-2.5 rounded-md transition-colors ${
+                activeTab === "company"
+                  ? "text-[#2563EB] bg-white shadow-xs font-bold"
+                  : "text-[#64748B] hover:text-[#0F172A]"
+              }`}
+            >
+              Company
+            </button>
+          </div>
 
+          {onHide ? (
+            <JobCardMenu className="-my-1" job={job} locked={!isUnlocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} />
+          ) : (
             <button
               type="button"
               onClick={handleShare}
               data-testid="mobile-header-share-button"
               aria-label="Share position"
-              className="w-8 h-8 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#475569] hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#475569] hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
             >
               <Share2 className="w-4 h-4" />
             </button>
-          </div>
-
-          {/* Row 2: logo, Hide, Heart and Apply on the right */}
-          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#F1F5F9] min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <CompanyLogo
-                company={job.company}
-                applyUrl={job.applyUrl}
-                logoUrl={job.logoUrl}
-                className="w-7 h-7 rounded-lg object-contain p-0.5 border border-[#E2E8F0] bg-white shrink-0"
-              />
-              <span className={`text-xs font-bold text-[#0F172A] truncate max-w-[120px] ${!isUnlocked ? "filter blur-[3.5px] select-none" : ""}`}>
-                {job.company || "Verified Employer"}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {onHide && (
-                <button
-                  type="button"
-                  onClick={onHide}
-                  aria-label="Hide position"
-                  title="Hide position"
-                  className="w-8 h-8 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] transition cursor-pointer"
-                >
-                  <Ban className="w-3.5 h-3.5" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={onSave}
-                aria-label={isSaved ? "Unlike job" : "Save job"}
-                className={`w-8 h-8 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border transition cursor-pointer ${
-                  isSaved
-                    ? "border-rose-200 bg-rose-50 text-rose-600"
-                    : "border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
-                }`}
-              >
-                <Heart className={`w-3.5 h-3.5 ${isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
-              </button>
-
-              {isExpired || job.isExpired ? (
-                <button
-                  type="button"
-                  disabled
-                  className="inline-flex items-center gap-1 px-3.5 py-1.5 min-h-[36px] rounded-full bg-slate-200 text-slate-500 text-xs font-bold transition shadow-none cursor-not-allowed shrink-0"
-                >
-                  <span>Closed</span>
-                </button>
-              ) : isUnlocked && job.applyUrl ? (
-                <a
-                  href={job.applyUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={onApply}
-                  className="inline-flex items-center gap-1 px-3.5 py-1.5 min-h-[36px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none cursor-pointer shrink-0"
-                >
-                  <span>Apply</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onApply}
-                  className="inline-flex items-center gap-1 px-3.5 py-1.5 min-h-[36px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none cursor-pointer shrink-0"
-                >
-                  {!isUnlocked && <Lock className="w-3 h-3" />}
-                  <span>Apply</span>
-                </button>
-              )}
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* AI TOOLS & MATCH INSIGHTS PANEL */}
+      {/* MATCH INSIGHTS & TRACKER PANEL: on mobile it follows the job content (order) so title, compact score and
+          description come first; the expanded explanations stay behind its disclosure. Desktop order unchanged. */}
       <JobAiToolsPanel
+        className="max-md:order-2 lg:hidden"
         job={job}
         candidate={candidate}
         user={user}
         isPro={isPro}
-        diagnostics={diagnostics}
+        diagnostics={isUnlocked ? diagnostics : null}
         isSaved={isSaved}
         isApplied={isApplied}
         trackedStage={trackedStage}
         isUpdatingApplied={isUpdatingApplied}
         onSave={onSave}
         onToggleApplied={onToggleApplied}
-        onOpenTailor={() => {
-          setIsTailorOpen(true);
-        }}
-        onOpenPaywall={onApply}
       />
 
       {/* (2) HEADER BODY CARD */}
-      <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
+      <div data-testid="overview-body" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none">
+        {/* Desktop tab row: Overview / Company on the left, Share / Report issue / Original Job Post on the right. */}
+        <div data-testid="overview-tab-row" className="max-md:hidden flex items-center justify-between gap-4 border-b border-[#E2E8F0] -mx-1 px-1 mb-5">
+                <div role="tablist" aria-label="Job sections" className="flex items-center gap-6">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "overview"}
+                    onClick={() => {
+                    setActiveTab("overview");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                    className={`text-[15px] font-semibold transition-colors py-3 border-b-2 -mb-px ${
+                      activeTab === "overview"
+                        ? "text-[#0F172A] border-[#2563EB]"
+                        : "text-[#94A3B8] border-transparent hover:text-[#0F172A]"
+                    }`}
+                  >
+                    Overview
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "company"}
+                    onClick={() => {
+                      void openCompanyTab();
+                    }}
+                    className={`text-[15px] font-semibold transition-colors py-3 border-b-2 -mb-px ${
+                      activeTab === "company"
+                        ? "text-[#0F172A] border-[#2563EB]"
+                        : "text-[#94A3B8] border-transparent hover:text-[#0F172A]"
+                    }`}
+                  >
+                    Company
+                  </button>
+                </div>
+
+                {/* Utility actions (Desktop) */}
+                <div className="flex items-center gap-1 text-[13px] text-[#64748B] flex-wrap justify-end">
+                  <button
+                    type="button"
+                    onClick={handleShare}
+                    data-testid="share-job-button"
+                    className="inline-flex items-center gap-1 text-[#475569] hover:text-[#0F172A] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 cursor-pointer min-h-[36px]"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{shareStatus === "success" ? "Link copied" : "Share"}</span>
+                  </button>
+
+                  <a
+                    href={getReportJobMailto(job, !isUnlocked)}
+                    data-testid="report-issue-link"
+                    className="inline-flex items-center gap-1 text-[#475569] hover:text-[#2563EB] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 min-h-[36px]"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    <span>Report issue</span>
+                  </a>
+
+                  {isUnlocked && job.applyUrl && (
+                    <a
+                      title={applyLinkTitle(job.applyUrl)}
+                      href={job.applyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#475569] hover:text-[#2563EB] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 min-h-[36px]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Linked Job Post</span>
+                    </a>
+                  )}
+                </div>
+        </div>
+
+        {/* Mobile action row: 64px rounded logo, Hide (block icon) circle, heart circle, Apply pill. Desktop keeps these in the sticky strip. */}
+        <div data-testid="overview-logo-row" className="md:hidden flex flex-wrap items-center gap-x-2.5 gap-y-2">
+          <CompanyLogo
+            company={job.company}
+            locked={!isUnlocked}
+            maskSeed={job.id}
+            applyUrl={job.applyUrl}
+            logoUrl={job.logoUrl}
+            companyLogoUrl={job.companyLogoUrl}
+            domain={job.companyDomain}
+            className="w-16 h-16 rounded-2xl object-contain p-1.5 border border-[#E2E8F0] bg-white shrink-0"
+          />
+          <div className="flex-1" />
+          {onHide && (
+            <button
+              type="button"
+              onClick={onHide}
+              aria-label="Hide position"
+              title="Hide position"
+              className="w-10 h-10 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A] transition cursor-pointer shrink-0"
+            >
+              <Ban className="w-[18px] h-[18px]" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onSave}
+            aria-label={isSaved ? "Unlike job" : "Save job"}
+            className={`w-10 h-10 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full border transition cursor-pointer shrink-0 ${
+              isSaved
+                ? "border-rose-200 bg-rose-50 text-rose-600"
+                : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+            }`}
+          >
+            <Heart className={`w-[18px] h-[18px] ${isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
+          </button>
+          {isExpired || job.isExpired ? (
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center gap-1 px-4 py-2 min-h-[40px] rounded-full bg-slate-200 text-slate-500 text-sm font-bold transition shadow-none cursor-not-allowed shrink-0"
+            >
+              <span>Closed</span>
+            </button>
+          ) : isUnlocked && job.applyUrl ? (
+            <a
+              title={applyLinkTitle(job.applyUrl)}
+                href={job.applyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onApply}
+              className="inline-flex items-center gap-1 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold transition shadow-none cursor-pointer shrink-0"
+            >
+              <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={onApply}
+              className="inline-flex items-center gap-1.5 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold transition shadow-none cursor-pointer shrink-0"
+            >
+              {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
+              <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
+            </button>
+          )}
+        </div>
+
+        <div className="max-md:mt-4 flex flex-col lg:flex-row lg:items-start justify-between gap-5">
           {/* Left / Middle: Logo, Company, Title, 2x3 Metadata */}
-          <div className="flex-1 min-w-0 space-y-3.5">
-            <div className="flex items-center gap-3">
+          <div className="flex-1 min-w-0 space-y-3 md:space-y-3.5">
+            <div className="max-md:hidden flex items-center gap-3">
               <CompanyLogo
                 company={job.company}
+                locked={!isUnlocked}
+                maskSeed={job.id}
                 applyUrl={job.applyUrl}
                 logoUrl={job.logoUrl}
+                companyLogoUrl={job.companyLogoUrl}
+                domain={job.companyDomain}
                 className="w-12 h-12 rounded-xl shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
               />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`text-[14px] text-[#475569] font-semibold ${!isUnlocked ? "filter blur-[4.5px] select-none" : ""}`}>
-                    {job.company || "Verified Employer"}
+                  <span className={`text-[14px] text-[#0F172A] font-semibold ${!isUnlocked ? "filter blur-[4.5px] select-none" : ""}`}>
+                    {displayCompany(isUnlocked, job.company)}
                   </span>
-                  <span className="text-xs text-[#64748B] flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-[#94A3B8]" />
-                    <span>{formatRelativeTime(job.postedAt || job.date)}</span>
+                  <span className="text-[14px] text-[#475569]">
+                    <span aria-hidden="true">· </span>{formatRelativeTime(job.postedAt || job.date)}
                   </span>
                 </div>
               </div>
             </div>
 
+            {/* Mobile pills: posted time + category (real data only) */}
+            <div className="md:hidden flex flex-wrap items-center gap-2">
+              {(job.postedAt || job.date) && (
+                <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#F1F5F9] text-[#334155] text-[12px] font-semibold">
+                  {formatRelativeTime(job.postedAt || job.date)}
+                </span>
+              )}
+              {job.category && (
+                <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[12px] font-semibold capitalize">
+                  {job.category}
+                </span>
+              )}
+            </div>
+
             {/* Title */}
-            <h1 className="text-[24px] font-bold text-[#0F172A] leading-tight break-words">
+            <h1 className="text-[28px] md:text-[22px] font-bold md:font-semibold text-[#0F172A] leading-tight md:leading-snug break-words">
               {job.title}
             </h1>
 
-            {/* Overview chips: seniority, category, job type, remote scope */}
-            <div data-testid="overview-chips" className="flex flex-wrap items-center gap-2 pt-1 pb-1">
+            {isUnlocked && job.applyUrl && applyDestinationLabel(job.applyUrl) !== UNVERIFIED_APPLY_LABEL && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
+
+            {/* Mobile meta line: company / skill - skill - ... grey tags, single line, real data only */}
+            {(job.company || (job.skills && job.skills.length > 0)) && (
+              <p className="md:hidden text-[13px] text-[#64748B] truncate">
+                <span className={!isUnlocked ? "filter blur-[3.5px] select-none" : ""}>
+                  {displayCompany(isUnlocked, job.company)}
+                </span>
+                {job.skills && job.skills.length > 0 && ` / ${job.skills.join(" · ")}`}
+              </p>
+            )}
+
+            {/* Mobile fact list: one icon row per fact (location, job type, work model, level, salary). Salary row is
+                always listed ("Not disclosed" when empty); a salary value only shows when unlocked. Desktop chips/grid unchanged. */}
+            <ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden flex flex-col gap-2.5">
+              {showLocation && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <MapPin className="w-4 h-4 text-[#64748B] shrink-0" />
+                <span className="truncate">{canSeeLocation ? (job.location?.trim() || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}</span>
+              </li>}
+              {formatJobType(job.type) && (
+                <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                  <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
+                  <span className="truncate">{formatJobType(job.type)}</span>
+                </li>
+              )}
+              <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <Laptop className="w-4 h-4 text-[#64748B] shrink-0" />
+                <span className="truncate">
+                  {detailWorkModel}
+                </span>
+              </li>
+              {jobLevel && (
+                <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                  <TrendingUp className="w-4 h-4 text-[#64748B] shrink-0" />
+                  <span className="truncate">{jobLevel}</span>
+                </li>
+              )}
+              {expText && (
+                <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                  <Calendar className="w-4 h-4 text-[#64748B] shrink-0" />
+                  <span className="truncate">{expText}</span>
+                </li>
+              )}
+              <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
+                <span className="whitespace-normal break-words min-w-0">
+                  {Boolean(job.salary && String(job.salary).trim()) ? (canSeeSalary ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
+                </span>
+              </li>
+            </ul>
+
+            <div data-testid="overview-chips" className="max-md:hidden lg:hidden flex flex-wrap items-center gap-2 pt-1 pb-1">
               {jobLevel && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
                   <TrendingUp className="w-3.5 h-3.5 text-[#64748B]" />
@@ -701,10 +891,10 @@ export default function JobDetailView({
                   <span>{job.category}</span>
                 </div>
               )}
-              {job.type && (
+              {formatJobType(job.type) && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
                   <Clock className="w-3.5 h-3.5 text-[#64748B]" />
-                  <span>{job.type}</span>
+                  <span>{formatJobType(job.type)}</span>
                 </div>
               )}
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
@@ -714,57 +904,57 @@ export default function JobDetailView({
             </div>
 
             {/* Metadata in 2 columns x 3 rows with small icons (only the ones that exist!) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#E2E8F0] text-[13px]">
+            <div className="max-md:hidden grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-2 pt-1 text-[14px]">
               {/* Col 1: location, job type, work model */}
               <div className="space-y-2">
-                <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F1F5F9] text-[#475569]">
-                  <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
-                  <span className="truncate">
-                    {isUnlocked ? (job.location || "Remote") : <span className="filter blur-[3.5px] select-none">Location Locked</span>}
+                {showLocation && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                  <MapPin className="w-4 h-4 text-[#0F172A] shrink-0" />
+                  <span className="min-w-0 break-words">
+                    {canSeeLocation ? (job.location?.trim() || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
                   </span>
-                </div>
+                </div>}
 
-                {job.type && (
-                  <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F1F5F9] text-[#475569]">
-                    <Briefcase className="w-4 h-4 text-[#475569] shrink-0" />
-                    <span className="truncate">{job.type}</span>
+                {formatJobType(job.type) && (
+                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                    <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
+                    <span className="min-w-0 break-words">{formatJobType(job.type)}</span>
                   </div>
                 )}
 
-                <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F1F5F9] text-[#475569]">
-                  <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
-                  <span className="truncate">{job.remote ? "Remote" : "On-site"}</span>
+                <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                  <Laptop className="w-4 h-4 text-[#0F172A] shrink-0" />
+                  <span className="min-w-0 break-words">{detailWorkModel}</span>
                 </div>
               </div>
 
               {/* Col 2: level, salary, experience */}
               <div className="space-y-2">
                 {jobLevel && (
-                  <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F1F5F9] text-[#475569]">
-                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
-                    <span className="truncate">{jobLevel}</span>
+                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                    <TrendingUp className="w-4 h-4 text-[#0F172A] shrink-0" />
+                    <span className="min-w-0 break-words">{jobLevel}</span>
                   </div>
                 )}
 
                 {Boolean(job.salary && String(job.salary).trim()) && (
                   <div
-                    className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F1F5F9] text-[#475569]"
-                    title={isUnlocked && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                    className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
+                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                   >
                     <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
-                    <span className="truncate font-medium text-[#0F172A]">
-                      {isUnlocked ? job.salary : "••••••••"}
+                    <span className="min-w-0 break-words">
+                      {canSeeSalary ? job.salary : "••••••••"}
                     </span>
-                    {isUnlocked && job.salary_original && job.salary_original !== job.salary && (
-                      <span className="text-xs text-[#64748B] truncate">({job.salary_original})</span>
+                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
+                      <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
                     )}
                   </div>
                 )}
 
                 {expText && (
-                  <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#F1F5F9] text-[#475569]">
-                    <Calendar className="w-4 h-4 text-[#475569] shrink-0" />
-                    <span className="truncate">{expText}</span>
+                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                    <Calendar className="w-4 h-4 text-[#0F172A] shrink-0" />
+                    <span className="min-w-0 break-words">{expText}</span>
                   </div>
                 )}
               </div>
@@ -773,59 +963,42 @@ export default function JobDetailView({
 
           {/* Right: Match card on the right with total % and sub-scores (Desktop) */}
           <div className="hidden lg:block w-[280px] shrink-0">
-            {hasConfirmedResume && matchScore !== null ? (
-              <div className="p-4 rounded-[14px] bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-bold text-[#64748B] uppercase tracking-wider">
-                    Match breakdown
+            {scoreState === "ready" && matchScore !== null ? (
+              <div data-testid="desktop-match-score" className="p-1.5 rounded-[18px] bg-gradient-to-b from-[#DBEAFE] to-[#EFF6FF] ring-1 ring-[#BFDBFE]">
+                <div className="flex items-end justify-between gap-3 px-3.5 pt-3 pb-3">
+                  <div className="text-[34px] font-bold text-[#0F172A] leading-none tabular-nums">
+                    {matchScore}<span className="text-[18px] font-normal text-[#334155]">%</span>
                   </div>
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded uppercase tracking-wide ${
-                      matchScore > 70
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : matchScore >= 50
-                        ? "bg-blue-50 text-blue-700 border border-blue-200"
-                        : "bg-slate-100 text-slate-700 border border-slate-200"
-                    }`}
-                  >
-                    {isUnlocked ? matchLabel : "Pro Match"}
-                  </span>
-                </div>
-
-                <div className="text-2xl font-black text-[#0F172A] leading-none">
-                  {isUnlocked ? (
-                    `${matchScore}%`
-                  ) : (
-                    <span className="filter blur-[3px] select-none text-slate-400">85%</span>
-                  )}
+                  <span className="text-[12px] font-bold text-[#1E3A8A] uppercase tracking-wide pb-1">{matchLabel}</span>
                 </div>
 
                 {/* Sub-scores */}
-                <div className="space-y-1.5 pt-2 border-t border-[#E2E8F0] text-xs">
-                  <div className="flex items-center justify-between text-[#475569]">
+                <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
+                  <div className="flex items-center justify-between text-[#334155]">
                     <span>Experience Level</span>
-                    <span className="font-semibold text-[#0F172A]">
+                    <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
                       {isUnlocked ? (expSubScore !== null ? `${expSubScore}%` : "—") : "••%"}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[#475569]">
+                  <div className="flex items-center justify-between text-[#334155]">
                     <span>Skill</span>
-                    <span className="font-semibold text-[#0F172A]">
+                    <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
                       {isUnlocked ? (skillSubScore !== null ? `${skillSubScore}%` : "—") : "••%"}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[#475569]">
-                    <span>Industry Exp.</span>
-                    <span className="font-semibold text-[#0F172A]">
-                      {isUnlocked ? (industrySubScore !== null ? `${industrySubScore}%` : "—") : "••%"}
+                  <div className="flex items-center justify-between text-[#334155]">
+                    <span>Role Match</span>
+                    <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
+                      {isUnlocked ? (roleSubScore !== null ? `${roleSubScore}%` : "—") : "••%"}
                     </span>
                   </div>
                 </div>
               </div>
-            ) : (
+            ) : scoreState === "none" ? (
               <Link
                 href="/resume"
-                className="block p-4 rounded-[14px] bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] transition-colors text-left space-y-2 group/cta"
+                data-testid="desktop-match-resume-prompt"
+                className="block p-4 rounded-[18px] bg-gradient-to-b from-[#EFF6FF] to-white ring-1 ring-[#BFDBFE] hover:ring-[#93C5FD] transition-colors text-left space-y-2 group/cta"
               >
                 <div className="flex items-center gap-2 text-xs font-bold text-[#1D4ED8]">
                   <Sparkles className="w-4 h-4 text-blue-600" />
@@ -835,52 +1008,40 @@ export default function JobDetailView({
                   Confirm your resume facts to unlock full match percentage and sub-score breakdown.
                 </p>
               </Link>
+            ) : (
+              <MatchScorePrompt state={scoreState === "ready" ? "unavailable" : scoreState} testId="desktop-match-state" className="p-4 rounded-[18px] bg-gradient-to-b from-[#EFF6FF] to-white ring-1 ring-[#BFDBFE]" />
             )}
           </div>
         </div>
 
-        {/* Match score on Mobile: compact cards in ONE ROW */}
-        {hasConfirmedResume && matchScore !== null && (
-          <div className="lg:hidden pt-3 border-t border-[#E2E8F0] space-y-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-              Match Score
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              <div className="p-2 sm:p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-center space-y-0.5 min-w-0">
-                <div className="text-base font-black text-[#0F172A]">
-                  {isUnlocked ? `${matchScore}%` : "••%"}
-                </div>
-                <div className="text-[9px] sm:text-[10px] font-bold text-emerald-800 uppercase tracking-tight leading-tight break-words line-clamp-2">
-                  {isUnlocked ? matchLabel : "Match"}
-                </div>
-              </div>
-              <div className="p-2 sm:p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-0.5 min-w-0">
-                <div className="text-base font-bold text-[#0F172A]">
-                  {isUnlocked ? (expSubScore !== null ? `${expSubScore}%` : "—") : "••%"}
-                </div>
-                <div className="text-[9px] sm:text-[10px] text-[#64748B] leading-tight break-words truncate">Experience</div>
-              </div>
-              <div className="p-2 sm:p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-0.5 min-w-0">
-                <div className="text-base font-bold text-[#0F172A]">
-                  {isUnlocked ? (skillSubScore !== null ? `${skillSubScore}%` : "—") : "••%"}
-                </div>
-                <div className="text-[9px] sm:text-[10px] text-[#64748B] leading-tight break-words truncate">Skill</div>
-              </div>
-              <div className="p-2 sm:p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-0.5 min-w-0">
-                <div className="text-base font-bold text-[#0F172A]">
-                  {isUnlocked ? (industrySubScore !== null ? `${industrySubScore}%` : "—") : "••%"}
-                </div>
-                <div className="text-[9px] sm:text-[10px] text-[#64748B] leading-tight break-words truncate">Industry</div>
-              </div>
-            </div>
-          </div>
+        {/* Match score below desktop (phones + tablets): heading, four tiles in one row (overall highlighted with its
+            match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
+        {scoreState === "ready" ? (
+          <MatchScoreTiles
+            testId="mobile-match-score"
+            className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
+            isUnlocked={isUnlocked}
+            matchLabel={matchLabel}
+            tiles={[
+              { label: "Overall", value: matchScore, overall: true },
+              { label: "Experience Level", value: expSubScore },
+              { label: "Skill", value: skillSubScore },
+              { label: "Role Match", value: roleSubScore },
+            ]}
+          />
+        ) : (
+          <MatchScorePrompt
+            state={scoreState}
+            testId="mobile-match-resume-prompt"
+            className="lg:hidden mt-4 sm:mt-3 pt-3 border-t border-[#E2E8F0]"
+          />
         )}
       </div>
 
       {/* (3) CONTENT ORDER & (4) RIGHT RAIL */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start max-md:order-1">
         {/* Left Column: Short summary + tags, Responsibilities, Qualification, Benefits, Company */}
-        <div className="lg:col-span-7 space-y-4 min-w-0">
+        <div className={`${job.trackerNotes ? "lg:col-span-7" : "lg:col-span-12"} space-y-4 min-w-0`}>
           {/* Pro Unlock Error Retry Banner */}
           {job.proUnlockError && (
             <div
@@ -913,15 +1074,18 @@ export default function JobDetailView({
           )}
 
           {/* 1. Short summary + tags Card */}
-          <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-6 shadow-none space-y-3.5">
-            <h2 className="text-[18px] font-bold text-[#0F172A]">Job description</h2>
+          <div className="bg-white max-md:bg-[#F1F5F9] rounded-[16px] ring-1 ring-[#E2E8F0] max-md:ring-0 p-5 sm:p-6 shadow-none space-y-3.5">
+            <h2 className="max-md:hidden text-[18px] font-bold text-[#0F172A]">Job description</h2>
+            <p className={`md:hidden text-[15px] font-bold text-[#0F172A] ${!isUnlocked ? "filter blur-[3.5px] select-none" : ""}`}>
+              {displayCompany(isUnlocked, job.company)}
+            </p>
             {job.description ? (
               <div className="text-[15px] leading-[24px] text-[#0F172A] max-w-[720px] whitespace-pre-wrap break-words">
-                {stripHtmlAndExecutableMarkup(job.description)}
+                {jobDescriptionText(job.description)}
               </div>
             ) : (
               <p className="text-[#475569] text-[15px] leading-[24px]">
-                Apply directly on the employer&apos;s site to view the complete posting and application instructions.
+                Open the linked posting to view the complete job details and application instructions.
               </p>
             )}
 
@@ -964,7 +1128,7 @@ export default function JobDetailView({
           {/* 3. Qualification (Required, Preferred) (only if data exists) */}
           {(requirementsList.length > 0 || preferredList.length > 0) && (
             <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3">
-              <h2 className="text-[18px] font-bold text-[#0F172A]">Requirements</h2>
+              <h2 className="text-[18px] font-bold text-[#0F172A]">Qualifications</h2>
 
               {requirementsList.length > 0 && (
                 <div className="space-y-2">
@@ -1017,83 +1181,95 @@ export default function JobDetailView({
             </div>
           )}
 
-          {/* 5. Company section as grouped cards (name/logo/description, plus founded/HQ/size/website only where data exists) */}
+          {/* Education / Languages: only when the description has an explicit headed bullet list; never inferred. */}
+          {([["Education", educationList], ["Languages", languagesList]] as const).map(([title, list]) =>
+            list.length > 0 ? (
+              <div key={title} data-testid={`job-${title.toLowerCase()}-section`} className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-3">
+                <h2 className="text-[18px] font-bold text-[#0F172A]">{title}</h2>
+                <ul className="space-y-2 max-w-[720px] text-[15px] leading-[24px] text-[#0F172A]">
+                  {list.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <span className="text-[#166534] font-bold select-none">✓</span>
+                      <span className="flex-1 break-words">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null
+          )}
+
+          {/* 5. Company facts and related listings use the existing card style. */}
+          {/* The global floating back-to-top button would sit over Company content on phones. */}
+          {activeTab === "company" && <style>{`@media (max-width: 767px) { button[aria-label="Back to top"] { display: none; } }`}</style>}
           <div
             id="company-section"
-            className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3"
+            className="scroll-mt-44 md:scroll-mt-36 bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3"
           >
             <h2 className="text-[18px] font-bold text-[#0F172A]">Company</h2>
+            {companyProfile && !hasCompanyDetails ? <p role="status" className="text-[11px] text-[#64748B]">Company details are not available yet.</p> : companyProfile?.freshness && companyProfile.freshness !== "fresh" && <p role="status" className="text-[11px] text-[#64748B]">{companyProfile.freshness === "conflict" ? "Some company details have conflicting sources; the previously verified value is shown." : "Company details may be out of date."}</p>}
 
             <div className="flex items-start gap-3.5">
               <CompanyLogo
                 company={job.company}
+                locked={!isUnlocked}
+                maskSeed={job.id}
                 applyUrl={job.applyUrl}
                 logoUrl={job.logoUrl}
+                companyLogoUrl={job.companyLogoUrl}
+                domain={job.companyDomain}
                 className="w-12 h-12 rounded-xl shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
               />
               <div className="space-y-1 min-w-0 flex-1">
                 <div className="font-bold text-[16px] text-[#0F172A] truncate">
                   <span className={!isUnlocked ? "filter blur-[4.5px] select-none" : ""}>
-                    {job.company || "Verified Employer"}
+                    {displayCompany(isUnlocked, job.company)}
                   </span>
                 </div>
                 {job.location && (
                   <div className="text-xs text-[#475569] flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span>{isUnlocked ? job.location : <span className="filter blur-[3.5px]">Location Locked</span>}</span>
+                    <MapPin className="w-3.5 h-3.5 text-[#64748B]" aria-hidden="true" />
+                    {/* This is the job's location, not the company's headquarters (that is the sourced HQ fact below). */}
+                    <span><span className="text-[#64748B]">Job location: </span>{canSeeLocation ? job.location : <span className="text-[#64748B]">Location locked</span>}</span>
                   </div>
                 )}
               </div>
             </div>
 
-            {companyInfo.description && (
-              <p className="text-xs sm:text-[13px] text-[#475569] leading-relaxed">
-                {companyInfo.description}
-              </p>
-            )}
-
-            {/* Founded, HQ, size, website only where data exists */}
-            {(companyInfo.founded || companyInfo.hq || companyInfo.size || companyInfo.website) && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[#E2E8F0] text-xs">
-                {companyInfo.founded && (
-                  <div className="space-y-0.5">
-                    <div className="text-[#94A3B8]">Founded</div>
-                    <div className="font-semibold text-[#0F172A]">{companyInfo.founded}</div>
-                  </div>
-                )}
-                {companyInfo.hq && (
-                  <div className="space-y-0.5">
-                    <div className="text-[#94A3B8]">Headquarters</div>
-                    <div className="font-semibold text-[#0F172A]">{companyInfo.hq}</div>
-                  </div>
-                )}
-                {companyInfo.size && (
-                  <div className="space-y-0.5">
-                    <div className="text-[#94A3B8]">Company Size</div>
-                    <div className="font-semibold text-[#0F172A]">{companyInfo.size}</div>
-                  </div>
-                )}
-                {companyInfo.website && (
-                  <div className="space-y-0.5">
-                    <div className="text-[#94A3B8]">Website</div>
-                    <a
-                      href={companyInfo.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-semibold text-[#2563EB] hover:underline truncate block"
-                    >
-                      {companyInfo.website.replace(/^https?:\/\//, "")}
-                    </a>
-                  </div>
-                )}
+            {companyFact("overview") && (
+              <div className="space-y-1">
+                <p className="text-xs sm:text-[13px] text-[#475569] leading-relaxed">{companyFact("overview")?.value}</p>
+                <a href={companyFact("overview")?.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-[#64748B] hover:underline">{companySourceLabel(companyFact("overview")?.sourceUrl, companyFact("overview")?.sourceKind)} · checked {new Date(companyFact("overview")!.retrievedAt).toLocaleDateString()}</a>
               </div>
             )}
+
+            {(companyFact("founded_year") || companyFact("headquarters") || companyFact("employee_count_range") || companyFact("website")) && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[#E2E8F0] text-xs">
+                {(["founded_year", "headquarters", "employee_count_range", "website"] as const).map((key) => {
+                  const fact = companyFact(key);
+                  if (!fact) return null;
+                  const value = key === "website" ? sanitizedWebsite : fact.value;
+                  if (!value) return null;
+                  return <div key={key} className="space-y-0.5 min-w-0"><div className="text-[#94A3B8]">{factLabel[key]}</div>{key === "website" ? <a href={value} target="_blank" rel="noopener noreferrer" title={websiteHost || value} className="font-semibold text-[#2563EB] hover:underline break-words block">{websiteHost || value}</a> : <div className="font-semibold text-[#0F172A] break-words">{value}</div>}<a href={fact.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-[#64748B] hover:underline">Source · {new Date(fact.retrievedAt).toLocaleDateString()}</a>{fact.conflict && <a href={fact.conflict.sourceUrl} target="_blank" rel="noopener noreferrer" className="block text-[10px] text-[#64748B] hover:underline">Conflicting report · {fact.conflict.value}</a>}</div>;
+                })}
+              </div>
+            )}
+
+            {(companyFact("linkedin_url") || companyFact("twitter_url")) && <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">{(["linkedin_url", "twitter_url"] as const).map((key) => { const fact = companyFact(key); const href = fact && sanitizeExternalUrl(fact.value); return href ? <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#2563EB] hover:underline">{factLabel[key]}<span className="block text-[10px] text-[#64748B] font-normal">{companySourceLabel(fact.sourceUrl, fact.sourceKind)} · {new Date(fact.retrievedAt).toLocaleDateString()}</span></a> : null; })}</div>}
+
+            {companyProfile?.leadership.length ? <div className="pt-3 border-t border-[#E2E8F0] space-y-2"><h3 className="text-sm font-bold text-[#0F172A]">Leadership</h3>{companyProfile.leadership.map((leader) => <div key={leader.id} className="text-xs"><span className="font-semibold text-[#0F172A]">{leader.name}</span><span className="text-[#475569]"> · {leader.role}{leader.roleAsOf ? ` (as of ${new Date(leader.roleAsOf).toLocaleDateString()})` : ""}</span><div><a href={leader.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-[#64748B] hover:underline">{companySourceLabel(leader.sourceUrl)} · checked {new Date(leader.retrievedAt).toLocaleDateString()}</a></div></div>)}</div> : null}
+
+            {companyProfile?.news.length ? <div className="pt-3 border-t border-[#E2E8F0] space-y-2"><h3 className="text-sm font-bold text-[#0F172A]">Company news</h3>{companyProfile.news.map((item) => <div key={item.id} className="text-xs"><a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#2563EB] hover:underline break-words">{item.headline}</a><div className="text-[10px] text-[#64748B]">{new Date(item.publishedAt).toLocaleDateString()}</div>{item.excerpt && <p className="mt-0.5 text-[#475569] break-words">{item.excerpt}</p>}</div>)}</div> : null}
+
+            <div className="hidden sm:block pt-3 border-t border-[#E2E8F0] space-y-2" data-testid="company-other-jobs">
+              <h3 className="text-sm font-bold text-[#0F172A]">Other open jobs at {isUnlocked ? job.company : "this employer"}</h3>
+              {companyProfileLoading ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div><div className="text-[11px] text-[#475569] break-words">{companyJob.location}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
+            </div>
 
             {/* Secondary report issue link */}
             <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#64748B]">
               <span>Notice an issue with this job posting?</span>
               <a
-                href={getReportJobMailto(job)}
+                href={getReportJobMailto(job, !isUnlocked)}
                 data-testid="report-issue-detail-link"
                 className="font-semibold text-[#2563EB] hover:underline cursor-pointer"
               >
@@ -1103,95 +1279,15 @@ export default function JobDetailView({
           </div>
         </div>
 
-        {/* (4) RIGHT RAIL (DESKTOP ONLY: STACKED CARDS REUSING CURRENT LABELS) */}
-        <div className="hidden lg:block lg:col-span-5 space-y-3 min-w-0">
-          {/* Card 1: Tailor Resume Card */}
-          {hasConfirmedResume && (
-            <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-[#0F172A]">Tailor Resume</h3>
-                  <p className="text-[11px] text-[#64748B]">
-                    Customize your resume for this role
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isUnlocked) {
-                    onApply();
-                  } else {
-                    setIsTailorOpen(true);
-                  }
-                }}
-                className="w-full py-2 px-4 rounded-full text-xs font-bold transition border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px]"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Tailor Resume</span>
-              </button>
-            </div>
-          )}
-
-          {/* Card: Interview Pack Card (gated behind feature flag, off in production by default) */}
-          {process.env.NEXT_PUBLIC_ENABLE_INTERVIEW_PACK === "true" && (
-            <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-[#2563EB] shrink-0">
-                  <FileText className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-[#0F172A]">Interview Pack</h3>
-                  <p className="text-[11px] text-[#64748B]">
-                    Dossier, questions & tailored answers
-                  </p>
-                </div>
-              </div>
-
-              <Link
-                href={`/jobs/${job.id}/interview-pack`}
-                data-testid="interview-pack-entry-button"
-                className="w-full py-2 px-4 rounded-full text-xs font-bold transition border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px]"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Open Interview Pack</span>
-              </Link>
-            </div>
-          )}
-
-          {/* Card: Skill What-If Card (gated behind feature flag, off in production by default) */}
-          {process.env.NEXT_PUBLIC_ENABLE_SKILL_WHAT_IF === "true" && (
-            <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-[#2563EB] shrink-0">
-                  <TrendingUp className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-[#0F172A]">Skill What-If</h3>
-                  <p className="text-[11px] text-[#64748B]">
-                    Simulate match gain by adding skills
-                  </p>
-                </div>
-              </div>
-
-              <Link
-                href={`/jobs/${job.id}/skill-what-if`}
-                data-testid="skill-what-if-entry-button"
-                className="w-full py-2 px-4 rounded-full text-xs font-bold transition border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center gap-1.5 cursor-pointer min-h-[38px]"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>What if I add a skill?</span>
-              </Link>
-            </div>
-          )}
+        {/* (4) RIGHT RAIL: beside the content on desktop; below it on mobile/tablet so Similar jobs and private
+            notes are never lost (CM mobile item 20). Renders nothing when neither exists. */}
+        <div className={`lg:col-span-5 space-y-3 min-w-0 empty:hidden ${job.trackerNotes ? "" : "lg:hidden"}`}>
+          {/* AI tool entry cards (resume tailoring, Interview Pack, Skill What-If) are intentionally
+              not offered outside the landing page. */}
 
           {/* Card 2: Similar jobs Card (only when similar jobs exist) */}
           {similarJobs && similarJobs.length > 0 && (
-            <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none space-y-3">
+            <div data-testid="similar-jobs-inline" className="lg:hidden bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none space-y-3">
               <h2 className="text-[16px] font-bold text-[#0F172A]">Similar jobs</h2>
               <div className="space-y-2.5">
                 {similarJobs.slice(0, 5).map((simJob) => (
@@ -1203,8 +1299,13 @@ export default function JobDetailView({
                   >
                     <CompanyLogo
                       company={simJob.company}
+                      locked={!isUnlocked}
+                      maskSeed={simJob.id}
                       applyUrl={simJob.applyUrl}
                       logoUrl={simJob.logoUrl}
+                      companyLogoUrl={simJob.companyLogoUrl}
+                      domain={simJob.companyDomain}
+                      onUnresolved={isUnlocked && onSimilarLogoUnresolved ? () => onSimilarLogoUnresolved(simJob.id) : undefined}
                       className="w-9 h-9 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                     />
                     <div className="min-w-0 flex-1">
@@ -1212,7 +1313,7 @@ export default function JobDetailView({
                         {simJob.title}
                       </div>
                       <div className="text-[11px] text-[#475569] truncate">
-                        {simJob.company || "Verified Employer"}
+                        {displayCompany(isUnlocked, simJob.company)}
                       </div>
                     </div>
                   </button>
@@ -1242,58 +1343,75 @@ export default function JobDetailView({
         </div>
       </div>
 
-      {candidate && isTailorOpen && (
-        <TailorResumeModal
-          isPro={isPro}
-          open={isTailorOpen}
-          onOpenChange={setIsTailorOpen}
-          candidate={candidate}
-          job={job}
-          userId={user?.id || null}
-        />
-      )}
-
-      {/* Mobile Sticky Bottom Apply Bar */}
-      <div className="md:hidden fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] p-3 flex items-center justify-between gap-3 shadow-lg">
+    </div>
+    {/* Laptop-only right sidebar (replaces the AI Tools column): real similar jobs, same click behaviour. */}
+    <aside
+      data-testid="similar-jobs-sidebar"
+      aria-label="Job tools and similar jobs"
+      className="hidden lg:block w-[320px] shrink-0 sticky top-[72px] self-start max-h-[calc(100vh-88px)] overflow-y-auto pb-6 space-y-4"
+    >
+      {/* Desktop Save / Applied (same handlers as the hidden panel, so tracking stays available at laptop width). */}
+      <div data-testid="desktop-tracker" className="flex items-center gap-2">
         <button
           type="button"
-          onClick={handleShare}
-          data-testid="mobile-share-job-button"
-          aria-label="Share job"
-          className="w-10 h-10 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer shrink-0"
+          onClick={onSave}
+          data-testid="desktop-save-button"
+          aria-pressed={isSaved}
+          aria-label={isSaved ? "Remove from saved jobs" : "Save job"}
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 px-3 py-2 rounded-full text-[13px] font-semibold border transition cursor-pointer min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${isSaved ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100" : "border-[#E2E8F0] bg-white text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]"}`}
         >
-          <Share2 className="w-4 h-4" />
+          <Heart className={`w-4 h-4 ${isSaved ? "fill-rose-500 text-rose-500" : "text-[#64748B]"}`} />
+          <span>{isSaved ? "Saved" : "Save"}</span>
         </button>
-        {isExpired || job.isExpired ? (
+        {onToggleApplied && (
           <button
             type="button"
-            disabled
-            className="flex-1 py-2.5 min-h-[44px] rounded-full bg-slate-200 text-slate-500 text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-none cursor-not-allowed"
+            onClick={onToggleApplied}
+            data-testid="desktop-applied-button"
+            disabled={isUpdatingApplied}
+            aria-pressed={Boolean(isApplied || (trackedStage && trackedStage !== "saved"))}
+            aria-label={isApplied ? "Mark position as unapplied" : "Mark position as applied"}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 px-3 py-2 rounded-full text-[13px] font-semibold border transition cursor-pointer min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${isUpdatingApplied ? "opacity-60 cursor-not-allowed border-[#E2E8F0] bg-slate-50 text-[#64748B]" : isApplied || (trackedStage && trackedStage !== "saved") ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "border-[#E2E8F0] bg-white text-[#334155] hover:border-[#93C5FD] hover:bg-[#EFF6FF]"}`}
           >
-            <span>Position Closed</span>
-          </button>
-        ) : isUnlocked && job.applyUrl ? (
-          <a
-            href={job.applyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={onApply}
-            className="flex-1 py-2.5 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-none cursor-pointer"
-          >
-            <span>Apply</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        ) : (
-          <button
-            type="button"
-            onClick={onApply}
-            className="flex-1 py-2.5 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-none cursor-pointer"
-          >
-            {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
-            <span>Apply</span>
+            <CheckCircle2 className={`w-4 h-4 ${isApplied || (trackedStage && trackedStage !== "saved") ? "text-emerald-600" : "text-[#64748B]"}`} />
+            <span>{isApplied ? "Applied" : "Mark applied"}</span>
           </button>
         )}
       </div>
+      {similarList.length > 0 && (
+        <section aria-labelledby="similar-jobs-heading">
+          <h2 id="similar-jobs-heading" className="px-1 pb-2.5 text-[15px] font-bold text-[#0F172A]">Similar jobs</h2>
+          <ul className="space-y-2.5">
+            {similarList.map((simJob) => (
+              <li key={simJob.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectJob && onSelectJob(simJob)}
+                  className="group w-full text-left rounded-[14px] bg-white ring-1 ring-[#E2E8F0] hover:ring-[#93C5FD] hover:bg-gradient-to-r hover:from-[#DBEAFE] hover:to-[#EFF6FF] px-3.5 py-3 transition flex items-center gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                >
+                  <CompanyLogo
+                    company={simJob.company}
+                    locked={!isUnlocked}
+                    maskSeed={simJob.id}
+                    applyUrl={simJob.applyUrl}
+                    logoUrl={simJob.logoUrl}
+                    companyLogoUrl={simJob.companyLogoUrl}
+                    domain={simJob.companyDomain}
+                    onUnresolved={isUnlocked && onSimilarLogoUnresolved ? () => onSimilarLogoUnresolved(simJob.id) : undefined}
+                    className="w-10 h-10 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold leading-snug text-[#0F172A] group-hover:text-[#1D4ED8] line-clamp-2">{simJob.title}</div>
+                    <div className="mt-0.5 text-[12px] leading-tight text-[#64748B] truncate">{displayCompany(isUnlocked, simJob.company)}</div>
+                  </div>
+                  <ChevronRight aria-hidden="true" className="w-4 h-4 shrink-0 text-[#2563EB]" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </aside>
     </div>
   );
 }

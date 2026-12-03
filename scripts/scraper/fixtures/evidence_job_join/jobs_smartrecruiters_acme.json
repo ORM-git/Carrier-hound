@@ -1,0 +1,32 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "source": "smartrecruiters",
+    "source_id": "smartrecruiters:ACME",
+    "source_job_id": "acme:a1"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "source": "smartrecruiters",
+    "source_id": "smartrecruiters:acme",
+    "source_job_id": "acme:a2"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "source": "smartrecruiters",
+    "source_id": "smartrecruiters:acme",
+    "source_job_id": "acme:a2"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000004",
+    "source": "smartrecruiters",
+    "source_id": "smartrecruiters:acme-labs",
+    "source_job_id": "acme:a3"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "source": "greenhouse",
+    "source_id": "greenhouse:acme",
+    "source_job_id": "acme:a3"
+  }
+]

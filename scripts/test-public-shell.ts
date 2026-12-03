@@ -43,10 +43,10 @@ function run() {
   }
 
   // Check 2: Header left logo
-  if (!headerCode.includes("BrandIcon") || !headerCode.includes("CareerMonke")) {
-    failures.push("HEADER FAIL: Header must contain CareerMonke logo on the left.");
+  if (!headerCode.includes("BrandIcon") || !headerCode.includes("Career Monke")) {
+    failures.push("HEADER FAIL: Header must contain Career Monke logo on the left.");
   } else {
-    console.log("  [PASS] header brand: CareerMonke logo with BrandIcon on the left");
+    console.log("  [PASS] header brand: Career Monke logo with BrandIcon on the left");
   }
 
   // Check 3: Header nav links 14px, ink, active link bold with 2px ink underline
@@ -70,12 +70,12 @@ function run() {
   }
 
   // Check 5: Mobile full-height drawer with 0.3s slide-in
-  const hasFullHeightDrawer = headerCode.includes("fixed inset-y-0 right-0") && headerCode.includes("h-full");
+  const hasFullHeightDrawer = (headerCode.includes("fixed inset-y-0 left-0") || headerCode.includes("fixed inset-y-0 right-0")) && headerCode.includes("h-full");
   const has03sSlide = headerCode.includes("duration-300") && (headerCode.includes("ease-[cubic-bezier(0.2,0,0,1)]") || headerCode.includes("cubic-bezier"));
   if (!hasFullHeightDrawer || !has03sSlide) {
-    failures.push("HEADER FAIL: Mobile menu must be a full-height drawer sliding in from right with 0.3s cubic-bezier.");
+    failures.push("HEADER FAIL: Mobile menu must be a full-height drawer with 0.3s cubic-bezier.");
   } else {
-    console.log("  [PASS] mobile drawer: full-height slide-over drawer from right with 0.3s transition");
+    console.log("  [PASS] mobile drawer: full-height slide-over drawer with 0.3s transition");
   }
 
   // Check 6: Buttons: primary, secondary, outline, all 40px high, 0.2s hover transition
@@ -101,7 +101,15 @@ function run() {
   }
 
   // Check 8: Footer: 4-column links block on white with top border #E2E8F0, copyright line
-  const has4ColFooter = footerCode.includes("grid-cols-2 md:grid-cols-4") && footerCode.includes("border-t border-[#E2E8F0]");
+  // The four link groups share ONE container; its class tokens must keep the 2-column mobile flow and the 4-column desktop grid.
+  const publicFooterSource = footerCode.slice(footerCode.indexOf("export default function Footer"));
+  const footerGridTokens = Array.from(publicFooterSource.matchAll(/className="([^"]*)"/g))
+    .map((m) => m[1].split(/\s+/))
+    .find((tokens) => tokens.includes("md:grid-cols-4"));
+  const has4ColFooter =
+    Boolean(footerGridTokens) &&
+    ["columns-2", "md:columns-auto", "md:grid", "md:grid-cols-4"].every((token) => footerGridTokens!.includes(token)) &&
+    footerCode.includes("border-t border-[#E2E8F0]");
   const hasCopyright = footerCode.includes("Olive Ridley Media Private Limited. All rights reserved.");
   if (!has4ColFooter || !hasCopyright) {
     failures.push("FOOTER FAIL: Footer must have simple 4-column links block on white with top border #E2E8F0 and copyright line.");

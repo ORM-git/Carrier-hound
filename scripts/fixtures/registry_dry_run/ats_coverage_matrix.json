@@ -1,0 +1,11 @@
+{
+  "contract_version": "ats-coverage-matrix-v1",
+  "live_coverage_claim": false,
+  "row02": {
+    "label": "supplied_export_inventory",
+    "counts": {
+      "companies": 16000,
+      "verified_supported_new": 900
+    }
+  }
+}

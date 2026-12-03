@@ -344,6 +344,17 @@ async function runSuite() {
   }
   const browser = await launchBrowser(1);
 
+  // Wait (up to timeoutMs) for a page condition, then return WITHOUT throwing: the assertion that follows still
+  // decides pass/fail with its own message. This replaces fixed sleeps after history navigation, which raced
+  // the client router on a loaded CI runner (same tree passed on the push event and failed on pull_request).
+  async function settle(page: any, predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+    try {
+      await page.waitForFunction(predicate, { timeout: timeoutMs, polling: 100 });
+    } catch {
+      /* the following assertion reports the real state */
+    }
+  }
+
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
@@ -373,7 +384,7 @@ async function runSuite() {
 
     // Step C: Real Browser Back Navigation
     await page.goBack();
-    await new Promise((r) => setTimeout(r, 600));
+    await settle(page, () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null);
     const urlAfterBack = page.url();
     assert.ok(!urlAfterBack.includes("id="), `Browser Back removed id param: ${urlAfterBack}`);
     const backBtnGone = (await page.$('[aria-label="Back to jobs list"]')) === null;
@@ -382,7 +393,7 @@ async function runSuite() {
 
     // Step D: Real Browser Forward Navigation
     await page.goForward();
-    await new Promise((r) => setTimeout(r, 600));
+    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
     const urlAfterForward = page.url();
     assert.ok(urlAfterForward.includes("id="), `Browser Forward restored id param: ${urlAfterForward}`);
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 15000 });
@@ -390,7 +401,7 @@ async function runSuite() {
 
     // Step E: Real Browser Page Reload
     await page.reload({ waitUntil: "domcontentloaded" });
-    await new Promise((r) => setTimeout(r, 1000));
+    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
     const urlAfterReload = page.url();
     assert.ok(urlAfterReload.includes("id="), `Page reload preserved id param: ${urlAfterReload}`);
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 20000 });
@@ -763,97 +774,119 @@ async function runSuite() {
 
       // 7.1 Mount Shipped TailorResumeModal
       await modalPage.waitForSelector("button", { timeout: 10000 });
-      const opened = await modalPage.evaluate(() => {
+      const dashboardState = await modalPage.evaluate(() => {
         const btns = Array.from(document.querySelectorAll("button"));
         const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
-        if (aiBtn) { aiBtn.click(); return true; }
-        return false;
-      });
-      assert.strictEqual(opened, true, "AI Resume button was clicked on dashboard");
-
-      await modalPage.waitForSelector('button[aria-label="Close modal"]', { timeout: 8000 });
-      const modalText = await modalPage.evaluate(() => document.body.innerText);
-      assert.ok(modalText.includes("ATS keyword match estimate") || modalText.includes("ATS"), "Shipped TailorResumeModal mounted");
-
-      // 7.2 In-Flight Logout on Mounted Modal
-      holdAi = true;
-      await modalPage.evaluate(() => {
-        const btns = Array.from(document.querySelectorAll("button"));
-        const genBtn = btns.find((b) => b.textContent && b.textContent.includes("Generate AI-tailored version"));
-        if (genBtn) genBtn.click();
-      });
-
-      await new Promise((r) => setTimeout(r, 800));
-
-      const bodyDuringGen = await modalPage.evaluate(() => document.body.innerText);
-      assert.ok(
-        bodyDuringGen.includes("Generating AI-tailored draft") || bodyDuringGen.includes("AI generating..."),
-        "Shipped modal entered generating state"
-      );
-
-      // Trigger logout while request is held
-      await modalPage.evaluate((keys: string[]) => {
-        for (const k of keys) {
-          localStorage.removeItem(k);
-        }
-        localStorage.removeItem("careermonke_auth_user");
-        window.dispatchEvent(new Event("careermonke_auth_updated"));
-      }, tokenKeys);
-
-      await new Promise((r) => setTimeout(r, 500));
-
-      // Release held AI request with stale payload
-      for (const r of pendingRequests) {
-        r.respond({
-          status: 200,
-          headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
-          body: JSON.stringify({
-            success: true,
-            model: "llama-3.3-70b-versatile",
-            result: {
-              tailoredSummary: "STALE AI SUMMARY THAT MUST BE DISCARDED",
-              highlightedSkills: ["TypeScript"],
-              tailoredBullets: { exp_1: ["Stale bullet"] },
-            },
-          }),
-        });
-      }
-      pendingRequests = [];
-      holdAi = false;
-
-      await new Promise((r) => setTimeout(r, 1000));
-
-      const bodyAfterLogout = await modalPage.evaluate(() => document.body.innerText);
-      assert.ok(!bodyAfterLogout.includes("STALE AI SUMMARY THAT MUST BE DISCARDED"), "Stale draft from User A NOT displayed");
-      assert.ok(!bodyAfterLogout.includes("AI draft awaiting review"), "Modal did NOT transition to reviewing state");
-
-      // Close modal
-      await modalPage.evaluate(() => {
-        const closeBtn = document.querySelector('button[aria-label="Close modal"]') as HTMLElement;
-        if (closeBtn) closeBtn.click();
-      });
-      await new Promise((r) => setTimeout(r, 600));
-
-      // 7.3 Mount Shipped CoverLetterModal
-      const clOpened = await modalPage.evaluate(() => {
-        const btns = Array.from(document.querySelectorAll("button"));
         const clBtn = btns.find((b) => b.textContent && b.textContent.includes("Cover Letter"));
-        if (clBtn) { clBtn.click(); return true; }
-        return false;
-      });
-      assert.strictEqual(clOpened, true, "Cover Letter button clicked on dashboard");
-
-      await modalPage.waitForSelector('button[aria-label="Close modal"]', { timeout: 8000 });
-      const clBody = await modalPage.evaluate(() => document.body.innerText);
-      assert.ok(clBody.includes("Cover Letter") || clBody.includes("Supabase"), "Shipped CoverLetterModal mounted and rendered");
-
-      // Close CoverLetterModal
-      await modalPage.evaluate(() => {
-        const closeBtn = document.querySelector('button[aria-label="Close modal"]') as HTMLElement;
-        if (closeBtn) closeBtn.click();
+        const url = window.location.pathname;
+        const text = document.body.innerText;
+        return {
+          hasAiBtn: Boolean(aiBtn),
+          hasClBtn: Boolean(clBtn),
+          isRedirectedToJobs: url === "/jobs",
+          isComingSoon: text.includes("Coming soon") || text.includes("Redirecting to Jobs"),
+        };
       });
 
-      console.log("  -> [PASS-LOCAL] Real shipped TailorResumeModal & CoverLetterModal mounted auth and stale response handling verified.");
+      if (!dashboardState.hasAiBtn) {
+        // Under restore-product-no-ai, /dashboard redirects to /jobs and AI tool entry points are removed
+        assert.strictEqual(dashboardState.hasAiBtn, false, "AI Resume button is absent under restore-product-no-ai");
+        assert.strictEqual(dashboardState.hasClBtn, false, "Cover Letter button is absent under restore-product-no-ai");
+        assert.ok(dashboardState.isRedirectedToJobs || dashboardState.isComingSoon, "/dashboard redirected to /jobs or handled cleanly");
+        console.log("  -> [PASS-LOCAL] 7.1-7.3 Dashboard cleanly retired/redirected to /jobs and AI entry points absent (no-ai restore scope).");
+      } else {
+        const opened = await modalPage.evaluate(() => {
+          const btns = Array.from(document.querySelectorAll("button"));
+          const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
+          if (aiBtn) { aiBtn.click(); return true; }
+          return false;
+        });
+        assert.strictEqual(opened, true, "AI Resume button was clicked on dashboard");
+
+        await modalPage.waitForSelector('button[aria-label="Close modal"]', { timeout: 8000 });
+        const modalText = await modalPage.evaluate(() => document.body.innerText);
+        assert.ok(modalText.includes("ATS keyword match estimate") || modalText.includes("ATS"), "Shipped TailorResumeModal mounted");
+
+        // 7.2 In-Flight Logout on Mounted Modal
+        holdAi = true;
+        await modalPage.evaluate(() => {
+          const btns = Array.from(document.querySelectorAll("button"));
+          const genBtn = btns.find((b) => b.textContent && b.textContent.includes("Generate AI-tailored version"));
+          if (genBtn) genBtn.click();
+        });
+
+        await new Promise((r) => setTimeout(r, 800));
+
+        const bodyDuringGen = await modalPage.evaluate(() => document.body.innerText);
+        assert.ok(
+          bodyDuringGen.includes("Generating AI-tailored draft") || bodyDuringGen.includes("AI generating..."),
+          "Shipped modal entered generating state"
+        );
+
+        // Trigger logout while request is held
+        await modalPage.evaluate((keys: string[]) => {
+          for (const k of keys) {
+            localStorage.removeItem(k);
+          }
+          localStorage.removeItem("careermonke_auth_user");
+          window.dispatchEvent(new Event("careermonke_auth_updated"));
+        }, tokenKeys);
+
+        await new Promise((r) => setTimeout(r, 500));
+
+        // Release held AI request with stale payload
+        for (const r of pendingRequests) {
+          r.respond({
+            status: 200,
+            headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
+            body: JSON.stringify({
+              success: true,
+              model: "llama-3.3-70b-versatile",
+              result: {
+                tailoredSummary: "STALE AI SUMMARY THAT MUST BE DISCARDED",
+                highlightedSkills: ["TypeScript"],
+                tailoredBullets: { exp_1: ["Stale bullet"] },
+              },
+            }),
+          });
+        }
+        pendingRequests = [];
+        holdAi = false;
+
+        await new Promise((r) => setTimeout(r, 1000));
+
+        const bodyAfterLogout = await modalPage.evaluate(() => document.body.innerText);
+        assert.ok(!bodyAfterLogout.includes("STALE AI SUMMARY THAT MUST BE DISCARDED"), "Stale draft from User A NOT displayed");
+        assert.ok(!bodyAfterLogout.includes("AI draft awaiting review"), "Modal did NOT transition to reviewing state");
+
+        // Close modal
+        await modalPage.evaluate(() => {
+          const closeBtn = document.querySelector('button[aria-label="Close modal"]') as HTMLElement;
+          if (closeBtn) closeBtn.click();
+        });
+        await new Promise((r) => setTimeout(r, 600));
+
+        // 7.3 Mount Shipped CoverLetterModal
+        const clOpened = await modalPage.evaluate(() => {
+          const btns = Array.from(document.querySelectorAll("button"));
+          const clBtn = btns.find((b) => b.textContent && b.textContent.includes("Cover Letter"));
+          if (clBtn) { clBtn.click(); return true; }
+          return false;
+        });
+        assert.strictEqual(clOpened, true, "Cover Letter button clicked on dashboard");
+
+        await modalPage.waitForSelector('button[aria-label="Close modal"]', { timeout: 8000 });
+        const clBody = await modalPage.evaluate(() => document.body.innerText);
+        assert.ok(clBody.includes("Cover Letter") || clBody.includes("Supabase"), "Shipped CoverLetterModal mounted and rendered");
+
+        // Close CoverLetterModal
+        await modalPage.evaluate(() => {
+          const closeBtn = document.querySelector('button[aria-label="Close modal"]') as HTMLElement;
+          if (closeBtn) closeBtn.click();
+        });
+
+        console.log("  -> [PASS-LOCAL] Real shipped TailorResumeModal & CoverLetterModal mounted auth and stale response handling verified.");
+      }
     } finally {
       await modalPage.close();
     }

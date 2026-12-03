@@ -13,10 +13,10 @@
 This catalog inventories every API route and serverless function in CareerMonke, detailing its authentication requirements, current `Cache-Control` header handling, target classification (split by caller state for dual-mode endpoints), and remediation posture.
 
 ### Summary Metrics
-- **Total Files Audited**: 46 files (`31` Next.js API route files under `src/app/api/**` + `12` Netlify routable serverless functions + `3` internal Netlify helper modules).
-- **Routable Endpoints**: 43 active endpoints.
+- **Total Files Audited**: 48 files (`33` Next.js API route files under `src/app/api/**` + `12` Netlify routable serverless functions + `3` internal Netlify helper modules).
+- **Routable Endpoints**: 44 active endpoints.
 - **Explicitly Sending `Cache-Control`**: 14 endpoints (`12` fully aligned + `2` with partial/unsafe directives noted below).
-- **Sending `none set` (No Explicit `Cache-Control`)**: 29 endpoints (`6` `intentionally uncached` POST webhooks/telemetry/ingest/AI RPCs + `21` single-mode `private/no-store` routes + `2` dual-mode `/jobs/search` routes).
+- **Sending `none set` (No Explicit `Cache-Control`)**: 30 endpoints (`7` `intentionally uncached` POST webhooks/telemetry/ingest/AI RPCs + `21` single-mode `private/no-store` routes + `2` dual-mode `/jobs/search` routes).
 - **At-Risk / Remediation Needed (25 endpoints total)**:
   - **21 Single-Mode Private / Authed / Sensitive Routes Missing `no-store`** (`none set`): All 8 admin routes (PII, analytics, audit activity, dead-letter replay), subscriber-only Pro feeds (`jobs/pro`, `netlify/functions/jobs-pro`), Bearer-authenticated candidate match routes (`jobs/top10`, `netlify/functions/jobs-top10`), user account actions (`account/delete`, `account/signout-all`), financial checkout/verification (`billing/razorpay/order`, `billing/razorpay/verify`), and HMAC email unsubscribe HTML/POST routes.
   - **2 Dual-Mode Search Routes (`src/app/api/jobs/search/route.ts`, `netlify/functions/jobs-search.ts`)**: Both read optional `Authorization: Bearer` tokens, check approval and Pro entitlement, read `user_preferences` (Next route also writes `eligibility_filter` on `?eligibility=on|off`), and return Pro-unmasked vs preview-masked rows. Neither sets `Cache-Control` (`none set`) or `Vary: Authorization`. Their **anonymous-safe preview** path is `public cacheable`, while their **authenticated/private** path is `private/no-store` and must **never** be shared-cached.
@@ -43,37 +43,48 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/account/delete/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authenticated account deletion lacks explicit `no-store`. |
 | `src/app/api/account/export/route.ts` | POST | User Auth (`Bearer`) | `"no-store"` (via handler) | `private/no-store` | ✅ **Compliant**: Sends `no-store` with `attachment` disposition for personal data export. |
 | `src/app/api/account/signout-all/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authenticated global session invalidation lacks explicit `no-store`. |
+| `src/app/api/account/status/route.ts` | GET | User Auth (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Authenticated account status check enforces `private, no-cache, no-store, must-revalidate`. |
 | `src/app/api/admin/early-access/approve/route.ts` | POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Administrative approval mutation lacks explicit `no-store`. |
 | `src/app/api/admin/early-access/reject/route.ts` | POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Administrative rejection mutation lacks explicit `no-store`. |
 | `src/app/api/admin/early-access/route.ts` | GET, POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: GET returns early access email PII to admins without `no-store`. |
+| `src/app/api/admin/errors/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin error-log read (grouped error_events) sends `private, no-store`. |
 | `src/app/api/admin/replay/route.ts` | GET, POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Admin dead-letter inspection and replay lacks explicit `no-store`. |
 | `src/app/api/admin/stats/route.ts` | GET | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Internal admin analytics read without `private, no-store`. |
 | `src/app/api/admin/users/activity/route.ts` | GET | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Security audit log and IP activity returned without `private, no-store`. |
 | `src/app/api/admin/users/block/route.ts` | POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Admin user suspension mutation lacks explicit `no-store`. |
+| `src/app/api/admin/users/detail/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Full single-user record (PII) sends `private, no-store`. |
 | `src/app/api/admin/users/route.ts` | GET | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Returns user list with PII to admins without `private, no-store`. |
 | `src/app/api/ai/route.ts` | POST | User Auth (`Bearer`) / Quota | `none set` | `intentionally uncached` | ℹ️ **POST RPC**: Dynamic AI generation POST (`no-store` recommended for defense in depth). |
 | `src/app/api/ai/stream/route.ts` | POST | User Auth (`Bearer`) / Quota | `"no-cache, no-transform"` (200 SSE) / `none set` (errors) | Target: `private/no-store` (Current: `no-cache, no-transform`) | ⚠️ **Directive Distinction**: Sends `no-cache, no-transform` for SSE framing (prevents proxy buffering/transform), which is **not** `private/no-store`. Should add `private, no-store` on SSE and `no-store` on JSON errors. |
 | `src/app/api/auth/security-event/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Security telemetry ingest returning `204`. |
 | `src/app/api/billing/razorpay/order/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation lacks explicit `no-store`. |
+| `src/app/api/billing/razorpay/receipt/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Read-only payment receipt for the caller's own paid order sends `no-store` on success and on every error response. |
+| `src/app/api/billing/razorpay/subscription/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation lacks explicit `no-store`. |
 | `src/app/api/billing/razorpay/verify/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification mutation (`Bearer`-authed) lacks explicit `no-store`. |
-| `src/app/api/early-access/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Public waitlist submission POST. |
+| `src/app/api/billing/razorpay/webhook/route.ts` | POST | Razorpay Webhook Signature | `none set` | `intentionally uncached` | ✅ **Aligned**: Server-to-server webhook receiver. |
 | `src/app/api/email/unsubscribe/route.ts` | GET, POST | Signed HMAC Token | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: GET renders HTML containing user's email; POST suppresses email; lacks `no-store`. |
 | `src/app/api/health/ready/route.ts` | GET, HEAD | Public | `"no-store, no-cache, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Readiness probe prohibits caching via `no-store`. |
 | `src/app/api/health/route.ts` | GET, HEAD | Public | `"no-store, no-cache, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Liveness probe prohibits caching via `no-store`. |
-| `src/app/api/jobs/interview-pack/route.ts` | GET | Public Sample / Pro (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` (via handler) | `private/no-store` | ✅ **Compliant**: Handler enforces `private, no-cache, no-store, must-revalidate` across responses. |
+| `src/app/api/jobs/capabilities/route.ts` | GET | Public (booleans only) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Edge route returning feature-flag booleans only; `no-store`, read per request. |
 | `src/app/api/jobs/pro/route.ts` | GET, POST | Pro User (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Paid subscriber job feed returned without `private, no-store`. |
+| `src/app/api/jobs/recommended/route.ts` | GET | Dual-Mode: Public (masked) / User Auth (`Bearer`: Pro & prefs) | `none set` | **Split**: Anon-safe = `public cacheable` / Authed = `private/no-store` | ⚠️ **Dual-Mode Unhedged**: Personalized recommendations inspect `Authorization: Bearer`, Pro status, and `user_preferences` with `none set`. Shared caching must not apply to authenticated/personalized calls; split anonymous-safe vs authenticated/private with `Vary: Authorization`. |
 | `src/app/api/jobs/search/route.ts` | GET | Dual-Mode: Public (masked) / User Auth (`Bearer`: Pro & prefs) | `none set` | **Split**: Anon-safe = `public cacheable` / Authed = `private/no-store` | ⚠️ **Dual-Mode Unhedged**: Reads `Authorization: Bearer`, Pro entitlement, and `user_preferences` (and updates `eligibility_filter` on `?eligibility=on|off`), returning Pro-unmasked vs masked data with `none set`. Shared caching **must be strictly forbidden** on authenticated/personalized calls; only unauthenticated calls may be shared-cached with `Vary: Authorization`. |
-| `src/app/api/jobs/skill-what-if/route.ts` | GET | Public Sample / Pro (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` (via handler) | `private/no-store` | ✅ **Compliant**: Handler enforces `private, no-cache, no-store, must-revalidate`. |
 | `src/app/api/jobs/suggest/route.ts` | GET | Public | `"public, max-age=60"` (200) / `"no-store"` (err) | `public cacheable` | ✅ **Compliant**: Masked `jobs_public` title autocomplete cached 60s; errors/429 strictly `no-store`. |
 | `src/app/api/jobs/top10/route.ts` | POST | User Auth (`Bearer`) + Approved / Pro | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Strictly requires `Authorization: Bearer <token>` (returns `401` to guests—no guest path) and computes personalized Pro job rankings; currently omits explicit `no-store`. |
 | `src/app/api/me/quota/route.ts` | GET | User Auth (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Authenticated user quota enforces `private, no-cache, no-store, must-revalidate`. |
+| `src/app/api/onboarding/route.ts` | POST | Authenticated User (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` | `private/no-store` | ✅ **Compliant**: User onboarding preferences save enforces `private, no-cache, no-store, must-revalidate`. |
+| `src/app/api/onboarding/linkedin/route.ts` | POST | Authenticated User (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` | `private/no-store` | ✅ **Compliant**: LinkedIn URL save (user_metadata) enforces `private, no-cache, no-store, must-revalidate` on every response. |
+| `src/app/api/onboarding/resume/route.ts` | POST | Authenticated User (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Private resume upload (store + server-side parse into the owner-only profile) enforces `private, no-cache, no-store, must-revalidate` on every response. |
 | `src/app/api/radar/route.ts` | GET | Public | `'public, s-maxage=300, stale-while-revalidate=600'` | `public cacheable` | ✅ **Compliant**: Uniform public job radar edge-cached 5m with 10m SWR and weak ETag. |
 | `src/app/api/stats/route.ts` | GET | Dual-Mode: Public (anon) / Approved User Auth (`Bearer`) | `"public, s-maxage=60, stale-while-revalidate=300"` (no `Auth`) / `"no-store"` (`Auth` or err) + `Vary: Authorization` | **Split**: Anon-safe = `public cacheable` / Authed = `private/no-store` | ✅ **Compliant**: Any request with `Authorization` header (valid or invalid) receives `"no-store"` + `Vary: Authorization`; only anonymous calls receive edge `s-maxage`. |
 | `src/app/api/ticker/route.ts` | GET | Public | `"public, s-maxage=60, stale-while-revalidate=300"` (200) / `"no-store"` (err) | `public cacheable` | ✅ **Compliant**: Public recent job feed edge-cached 60s with SWR and weak ETag; errors `no-store`. |
+| `src/app/api/events/route.ts` | POST | User Auth (`Bearer`; anonymous requests are dropped) | `none set` | `intentionally uncached` | ✅ **Aligned**: Consent-gated per-user event ingest POST. |
 | `src/app/api/track/route.ts` | POST | Public / Optional `Bearer` | `none set` | `intentionally uncached` | ✅ **Aligned**: Analytics funnel ingest POST. |
 | `netlify/functions/account-delete.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authed account deletion serverless endpoint lacks explicit `no-store`. |
 | `netlify/functions/ai.ts` | POST | User Auth (`Bearer`) / Quota | `none set` | `intentionally uncached` | ℹ️ **POST RPC**: Serverless AI completion POST (`no-store` recommended for defense in depth). |
 | `netlify/functions/billing-razorpay-order.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation serverless endpoint lacks explicit `no-store`. |
+| `netlify/functions/billing-razorpay-receipt.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Netlify mirror of the read-only payment receipt route; sends `no-store` on success and on every error response. |
+| `netlify/functions/billing-razorpay-subscription.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation serverless endpoint lacks explicit `no-store`. |
 | `netlify/functions/billing-razorpay-verify.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification serverless endpoint (`Bearer`-authed) lacks explicit `no-store`. |
 | `netlify/functions/billing-razorpay-webhook.ts` | POST | Razorpay Webhook Signature | `none set` | `intentionally uncached` | ✅ **Aligned**: Server-to-server webhook receiver. |
 | `netlify/functions/email-unsubscribe.ts` | GET, POST | Signed HMAC Token | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Confirmation HTML and email suppression endpoint lacks explicit `no-store`. |
@@ -106,8 +117,9 @@ Routes whose response is identical for all anonymous callers and exposes zero PI
 Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, billing, Pro-unmasked data, user preferences, HMAC tokens, or health checks:
 - **Compliant (`no-store` already set)**:
   - `src/app/api/health/route.ts`, `src/app/api/health/ready/route.ts`, `netlify/functions/health.ts` (`"no-store, no-cache, must-revalidate"`)
-  - `src/app/api/me/quota/route.ts`, `src/app/api/jobs/interview-pack/route.ts`, `src/app/api/jobs/skill-what-if/route.ts` (`"private, no-cache, no-store, must-revalidate"`)
-  - `src/app/api/account/export/route.ts` (`"no-store"`)
+  - `src/app/api/me/quota/route.ts`, `src/app/api/onboarding/route.ts`, `src/app/api/onboarding/linkedin/route.ts`, `src/app/api/onboarding/resume/route.ts`, `src/app/api/account/status/route.ts` (`"private, no-cache, no-store, must-revalidate"`)
+  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
+  - `src/app/api/jobs/capabilities/route.ts` (`"no-store"`)
   - `src/app/api/stats/route.ts` (**authenticated / any `Authorization` header branch**: `"no-store"` + `Vary: Authorization`)
 - **Non-`no-store` / Missing `no-store` Remediation Targets**:
   - **Dual-Mode Authenticated Branches (Never Shared-Cache)**: `src/app/api/jobs/search/route.ts` (authenticated `Bearer` / Pro / `user_preferences` / `?eligibility=on|off`), `netlify/functions/jobs-search.ts` (authenticated `Bearer` / Pro / `user_preferences`), and `netlify/functions/stats.ts` (authenticated approved `200` branch currently inherits `public, max-age=300...`).
@@ -116,8 +128,8 @@ Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, bil
 
 ### 4.3 Intentionally Uncached
 Dynamic write operations, webhook receivers, telemetry ingest, and AI RPC endpoints (with `"no-store"` recommended for defense in depth on authed AI RPCs):
-- `src/app/api/early-access/route.ts`, `src/app/api/auth/security-event/route.ts`, `src/app/api/track/route.ts`
-- `netlify/functions/billing-razorpay-webhook.ts`
+- `src/app/api/auth/security-event/route.ts`, `src/app/api/track/route.ts`
+- `netlify/functions/billing-razorpay-webhook.ts`, `src/app/api/billing/razorpay/webhook/route.ts`
 - `src/app/api/ai/route.ts`, `netlify/functions/ai.ts`
 - Internal utility modules: `netlify/functions/_cors.ts`, `_logger.ts`, `_sharedRateLimit.ts`
 

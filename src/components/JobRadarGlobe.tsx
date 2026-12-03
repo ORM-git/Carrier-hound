@@ -1,16 +1,13 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   RadarCityAggregate,
   RadarTelemetryPayload,
   RadarJobCard,
-  CountryRegion,
   RADAR_REGIONS,
-  DENSITY_TIERS,
-  getDensityColor,
   getMarkerRadius,
 } from "@/data/radarCities";
 import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
@@ -27,9 +24,7 @@ import {
   X,
   ChevronRight,
   ShieldCheck,
-  Radio,
   CheckCircle2,
-  Compass,
   Globe2,
   Filter,
   Layers,
@@ -37,7 +32,6 @@ import {
   Search,
   ChevronDown,
   Loader2,
-  Sparkles,
   Lock,
   GraduationCap,
   SlidersHorizontal,
@@ -50,6 +44,10 @@ import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { toast } from "react-toastify";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { searchRadarCities, radarMarkerSize } from "@/lib/jobs/radarView";
+import "./radar-reference.css";
+import RadarFlatMap from "./RadarFlatMap";
+import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 // Convert latitude and longitude to 3D Cartesian coordinates on sphere
 function latLngToVector3(lat: number, lng: number, radius: number = 5) {
@@ -129,7 +127,7 @@ function checkWebGLSupport(): boolean {
     const canvas = document.createElement("canvas");
     return Boolean(
       window.WebGLRenderingContext &&
-        (canvas.getContext("webgl") || canvas.getContext("experimental-webgl"))
+      (canvas.getContext("webgl") || canvas.getContext("experimental-webgl"))
     );
   } catch {
     return false;
@@ -146,6 +144,89 @@ interface ActiveSelection {
   isWorldwideRemote?: boolean;
 }
 
+type GlobeMapStyle = "dots" | "night" | "satellite" | "minimal";
+
+const GLOBE_MAP_TEXTURES: Record<GlobeMapStyle, string> = {
+  // Light geography is rendered from the repository Natural Earth land polygons.
+  dots: "/globe/earth-radar-boundaries.png",
+  night: "/globe/earth-night.jpg",
+  satellite: "/globe/earth-blue-marble.jpg",
+  minimal: "/globe/earth-dark.jpg",
+};
+
+const GLOBE_MAP_LABELS: Record<GlobeMapStyle, string> = {
+  dots: "Light globe",
+  night: "Night",
+  satellite: "Satellite",
+  minimal: "Minimal Dark",
+};
+
+// Single teal/cyan marker color (replaces the old multi-hue density scale)
+const MARKER_COLOR_HEX = 0x22d3ee;
+const MARKER_COLOR_CSS = "#22d3ee";
+const MARKER_GLOW_CSS = "rgba(34, 211, 238, 0.55)";
+// Dotted style: land dots + the tint multiplied into the dark base map
+const LAND_DOT_COLOR_HEX = 0x5eead4;
+const DOTS_BASE_TINT = 0xffffff;
+
+const NAV_HINT_STORAGE_KEY = "cm_radar_nav_hint_dismissed";
+
+// Creates a small canvas texture with a soft radial-gradient dot, so starfield
+// points render as round sprites instead of square GL points.
+function createCircleSpriteTexture(): THREE.Texture {
+  const size = 32;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.4, "rgba(255,255,255,0.8)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Evenly spaced points on the sphere (Fibonacci lattice), kept only where isLand(lat, lng) is true.
+export function fibonacciLandDots(
+  samples: number,
+  radius: number,
+  isLand: (lat: number, lng: number) => boolean
+): Float32Array {
+  const out: number[] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < samples; i++) {
+    const y = 1 - (2 * (i + 0.5)) / samples;
+    const lat = (Math.asin(y) * 180) / Math.PI;
+    const lng = (((((i * golden * 180) / Math.PI) % 360) + 360) % 360) - 180;
+    if (!isLand(lat, lng)) continue;
+    const p = latLngToVector3(lat, lng, radius);
+    out.push(p.x, p.y, p.z);
+  }
+  return new Float32Array(out);
+}
+
+// Land test from the equirectangular dark map, where land pixels are (near) pure black.
+function landMaskFromImage(image: CanvasImageSource): (lat: number, lng: number) => boolean {
+  const w = 720;
+  const h = 360;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(image, 0, 0, w, h);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  return (lat, lng) => {
+    const x = Math.min(w - 1, Math.floor(((lng + 180) / 360) * w));
+    const y = Math.min(h - 1, Math.floor(((90 - lat) / 180) * h));
+    const i = (y * w + x) * 4;
+    return lat > -60 && px[i] + px[i + 1] + px[i + 2] < 24; // skip Antarctica, like stripe.com
+  };
+}
+
 export default function JobRadarGlobe() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -160,6 +241,11 @@ export default function JobRadarGlobe() {
   const controlsRef = useRef<OrbitControls | null>(null);
   const markersGroupRef = useRef<THREE.Group | null>(null);
   const selectionRingRef = useRef<THREE.Mesh | null>(null);
+  const arcsGroupRef = useRef<THREE.Group | null>(null);
+  const earthMaterialRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const globeTexturesRef = useRef<Partial<Record<GlobeMapStyle, THREE.Texture>>>({});
+  const bumpTextureRef = useRef<THREE.Texture | null>(null);
+  const landDotsRef = useRef<THREE.Points | null>(null);
   const disposablesRef = useRef<Array<{ dispose: () => void }>>([]);
 
   // Camera animation target
@@ -167,14 +253,47 @@ export default function JobRadarGlobe() {
   const targetLookAtRef = useRef<THREE.Vector3 | null>(null);
   const isTransitioningRef = useRef<boolean>(false);
 
+  // Auto-rotate resume timer: idle rotation pauses on interaction, resumes ~4s after the last one
+  const autoRotateResumeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Direct DOM references for 60 FPS HTML marker transforms (ZERO React re-renders)
   const markerElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [listView, setListView] = useState(false);
+  const [flatView, setFlatView] = useState(false);
+  const [flatZoom, setFlatZoom] = useState(1);
+  const searchQueryRef = useRef("");
+  searchQueryRef.current = searchQuery;
 
   // State
   const [webglSupported, setWebglSupported] = useState<boolean>(true);
   const [telemetry, setTelemetry] = useState<RadarTelemetryPayload | null>(null);
   const [isLoadingTelemetry, setIsLoadingTelemetry] = useState<boolean>(true);
   const [telemetryError, setTelemetryError] = useState<string | null>(null);
+  const [textureLoaded, setTextureLoaded] = useState<boolean>(false);
+  // True once the initial earth texture load has settled (succeeded or failed), so the
+  // full-screen loading overlay can clear even when the texture itself failed to load.
+  const [textureLoadFailed, setTextureLoadFailed] = useState<boolean>(false);
+
+  // Respect prefers-reduced-motion: no auto-rotate, no pulse animations
+  const [prefersReducedMotion] = useState<boolean>(
+    () =>
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+
+  // Map style layer switcher: night lights / satellite (day) / minimal dark
+  const [mapStyle, setMapStyle] = useState<GlobeMapStyle>("dots");
+
+  // "How to navigate" card: collapsible, auto-hides after first interaction, remembered in localStorage
+  const [showNavHint, setShowNavHint] = useState<boolean>(false);
+
+  // Mobile filter bottom sheet
+  const [showMobileFilterSheet, setShowMobileFilterSheet] = useState<boolean>(false);
+
+  // Hover tooltip (low-frequency UI state; fine as React state unlike the 60fps position loop)
+  const [hoveredCity, setHoveredCity] = useState<RadarCityAggregate | null>(null);
+  const [hoveredPos, setHoveredPos] = useState<{ x: number; y: number } | null>(null);
 
   // ==========================================
   // THE 4 LIGHT FILTERS (Radar Only)
@@ -193,8 +312,8 @@ export default function JobRadarGlobe() {
 
   // Selection & UI State
   const [selectedCity, setSelectedCity] = useState<ActiveSelection | null>(null);
-  const [isSpinning, setIsSpinning] = useState<boolean>(true);
-  const [showLegend, setShowLegend] = useState<boolean>(false);
+  const [isSpinning, setIsSpinning] = useState<boolean>(false);
+  const [showLayersPanel, setShowLayersPanel] = useState<boolean>(false);
 
   // Drawer jobs state
   const [drawerJobs, setDrawerJobs] = useState<RadarJobCard[]>([]);
@@ -298,6 +417,24 @@ export default function JobRadarGlobe() {
     setWebglSupported(checkWebGLSupport());
   }, []);
 
+  // Restore "How to navigate" card dismissal from localStorage
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(NAV_HINT_STORAGE_KEY) === "true") {
+        setShowNavHint(false);
+      }
+    } catch {
+      // Storage denied (private mode, etc.) — keep the hint visible.
+    }
+  }, []);
+
+  const dismissNavHint = useCallback(() => {
+    setShowNavHint(false);
+    try {
+      localStorage.setItem(NAV_HINT_STORAGE_KEY, "true");
+    } catch {}
+  }, []);
+
   // 3. Initialize Filters from URL query params
   useEffect(() => {
     if (!telemetry) return;
@@ -337,12 +474,7 @@ export default function JobRadarGlobe() {
 
   // 4. Update URL params whenever filters change
   const updateUrlFilters = useCallback(
-    (updates: {
-      country?: string;
-      cat?: string;
-      remote?: boolean;
-      internship?: boolean;
-    }) => {
+    (updates: { country?: string; cat?: string; remote?: boolean; internship?: boolean }) => {
       const c = updates.country !== undefined ? updates.country : countryFilter;
       const cat = updates.cat !== undefined ? updates.cat : categoryFilter;
       const rem = updates.remote !== undefined ? updates.remote : remoteFilter;
@@ -381,11 +513,28 @@ export default function JobRadarGlobe() {
     internshipFilter ||
     verifiedOnly;
 
+  // Bind every continuation to the current drawer scope, including entitlement.
+  // Update during render so a response cannot commit between render and effect cleanup.
+  const drawerScope = JSON.stringify([selectedCity?.id, countryFilter, categoryFilter,
+    remoteFilter, internshipFilter, verifiedOnly, isPro]);
+  const drawerScopeRef = useRef(drawerScope);
+  drawerScopeRef.current = drawerScope;
+  const drawerRequestRef = useRef<{ generation: number; controller: AbortController | null }>({
+    generation: 0, controller: null,
+  });
+
   // 6. Fetch jobs for the selected city / worldwide remote drawer with 4 Light Filters
   const fetchCityJobs = useCallback(
     async (target: ActiveSelection, page: number = 1, append: boolean = false) => {
       setJobsLoading(true);
       setRadarProUnlockError(false);
+      drawerRequestRef.current.controller?.abort();
+      const controller = new AbortController();
+      const generation = ++drawerRequestRef.current.generation;
+      drawerRequestRef.current.controller = controller;
+      const scope = drawerScopeRef.current;
+      const isCurrent = () => !controller.signal.aborted &&
+        generation === drawerRequestRef.current.generation && scope === drawerScopeRef.current;
       try {
         const supabase = createClient();
         const pageSize = 10;
@@ -397,6 +546,7 @@ export default function JobRadarGlobe() {
             "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category",
             { count: "exact" }
           )
+          .or(VISIBLE_SOURCE_FILTER)
           .eq("status", "active");
 
         // Target: City or Worldwide Remote
@@ -421,12 +571,16 @@ export default function JobRadarGlobe() {
 
         // Filter 3: Remote Only
         if (remoteFilter) {
-          query = query.or("remote_scope.eq.worldwide,remote_scope.eq.remote,location.ilike.%remote%");
+          query = query.or(
+            "remote_scope.eq.worldwide,remote_scope.eq.remote,location.ilike.%remote%"
+          );
         }
 
         // Filter 4: Internships Only
         if (internshipFilter) {
-          query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+          query = query.or(
+            "job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%"
+          );
         }
 
         // Verified Only Toggle
@@ -436,14 +590,17 @@ export default function JobRadarGlobe() {
 
         const { data, count, error } = await query
           .order("discovered_at", { ascending: false, nullsFirst: false })
-          .range(offset, offset + pageSize - 1);
+          .range(offset, offset + pageSize - 1)
+          .abortSignal(controller.signal);
+
+        if (!isCurrent()) return;
 
         if (error) throw error;
 
         const cards: RadarJobCard[] = (data || []).map((row: any) => ({
           id: row.id,
           title: row.title || "Engineering Role",
-          company: row.company || "Verified ATS Company",
+          company: row.company || "Verified Company",
           location: row.location || "Remote",
           countryCode: row.country_code,
           remoteScope: row.remote_scope || "unknown",
@@ -462,19 +619,25 @@ export default function JobRadarGlobe() {
         // For verified Pro members, unlock full details from server
         if (isPro && cards.length > 0) {
           try {
-            const { data: { session } } = await supabase.auth.getSession();
+            const {
+              data: { session },
+            } = await supabase.auth.getSession();
+            if (!isCurrent()) return;
             const token = session?.access_token;
             if (token) {
               const proRes = await fetch("/api/jobs/pro", {
                 method: "POST",
+                signal: controller.signal,
                 headers: {
                   "Content-Type": "application/json",
                   Authorization: `Bearer ${token}`,
                 },
                 body: JSON.stringify({ ids: cards.map((c) => c.id) }),
               });
+              if (!isCurrent()) return;
               if (proRes.ok) {
                 const proData = await proRes.json();
+                if (!isCurrent()) return;
                 if (Array.isArray(proData.jobs)) {
                   const unlockedMap = new Map<string, any>(
                     proData.jobs.map((pj: any) => [pj.id, pj])
@@ -490,9 +653,14 @@ export default function JobRadarGlobe() {
                 }
                 setRadarProUnlockError(false);
               } else {
-                console.error(`[API /jobs/pro error]: Radar drawer Pro unlock failed with status ${proRes.status}`);
+                console.error(
+                  `[API /jobs/pro error]: Radar drawer Pro unlock failed with status ${proRes.status}`
+                );
                 if (proRes.status === 401) {
-                  const { data: { session: currentSession } } = await supabase.auth.getSession();
+                  const {
+                    data: { session: currentSession },
+                  } = await supabase.auth.getSession();
+                  if (!isCurrent()) return;
                   if (!currentSession && typeof window !== "undefined") {
                     const returnTo = window.location.pathname + window.location.search;
                     window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
@@ -502,11 +670,15 @@ export default function JobRadarGlobe() {
               }
             }
           } catch (proErr: any) {
-            console.error(`[API /jobs/pro error]: Radar drawer Pro unlock failure (${proErr?.message || "fetch failed"})`);
+            if (!isCurrent()) return;
+            console.error(
+              `[API /jobs/pro error]: Radar drawer Pro unlock failure (${proErr?.message || "fetch failed"})`
+            );
             setRadarProUnlockError(true);
           }
         }
 
+        if (!isCurrent()) return;
         if (append) {
           setDrawerJobs((prev) => [...prev, ...cards]);
         } else {
@@ -518,15 +690,31 @@ export default function JobRadarGlobe() {
         setJobsHasMore(offset + pageSize < total);
         setJobsPage(page);
       } catch (err: any) {
+        if (!isCurrent()) return;
         console.error("Error fetching jobs for city:", err);
       } finally {
-        setJobsLoading(false);
+        if (isCurrent()) setJobsLoading(false);
       }
     },
-    [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly]
+    [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly, isPro]
   );
 
-  // Trigger drawer fetch when selectedCity or any filter changes
+  // Clear old/unlocked rows before paint and invalidate all old continuations.
+  useLayoutEffect(() => {
+    ++drawerRequestRef.current.generation;
+    drawerRequestRef.current.controller?.abort();
+    setDrawerJobs([]);
+    setJobsTotal(0);
+    setJobsHasMore(false);
+    setJobsPage(1);
+    setJobsLoading(false);
+    return () => {
+      ++drawerRequestRef.current.generation;
+      drawerRequestRef.current.controller?.abort();
+    };
+  }, [selectedCity, fetchCityJobs]);
+
+  // Trigger drawer fetch when selectedCity, filter or entitlement changes.
   useEffect(() => {
     setRadarProUnlockError(false);
     if (selectedCity) {
@@ -573,6 +761,108 @@ export default function JobRadarGlobe() {
     }
   };
 
+  // 7b. Swap the earth texture when the user picks a different map style (night / satellite / minimal).
+  // Declared before the main WebGL effect so it isn't the file's last cleanup-returning effect; it
+  // no-ops on initial mount (earthMaterialRef/rendererRef aren't set yet) and reacts once mapStyle
+  // actually changes, by which point the main effect has already run and populated those refs.
+  useEffect(() => {
+    if (landDotsRef.current) landDotsRef.current.visible = false;
+    const earthMat = earthMaterialRef.current;
+    const renderer = rendererRef.current;
+    if (!earthMat || !renderer) return;
+    earthMat.color.set(mapStyle === "dots" ? DOTS_BASE_TINT : 0xffffff);
+
+    const cached = globeTexturesRef.current[mapStyle];
+    if (cached) {
+      earthMat.map = cached;
+      earthMat.needsUpdate = true;
+      return;
+    }
+
+    let cancelled = false;
+    new THREE.TextureLoader().load(GLOBE_MAP_TEXTURES[mapStyle], (texture) => {
+      if (cancelled) {
+        texture.dispose();
+        return;
+      }
+      texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      texture.colorSpace = THREE.SRGBColorSpace;
+      globeTexturesRef.current[mapStyle] = texture;
+      disposablesRef.current.push(texture);
+      earthMat.map = texture;
+      earthMat.needsUpdate = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mapStyle]);
+
+  // 7c. Worldwide Remote: animated hub-and-spoke arcs between top cities. Declared
+  // before the main WebGL effect for the same reason as 7b above (arcsGroupRef isn't
+  // set until that effect runs; this one no-ops harmlessly until selectedCity changes).
+  useEffect(() => {
+    const group = arcsGroupRef.current;
+    if (!group) return;
+
+    while (group.children.length > 0) {
+      const child = group.children[0] as THREE.Mesh;
+      child.geometry.dispose();
+      (child.material as THREE.Material).dispose();
+      group.remove(child);
+    }
+
+    // Thin static arcs between top hubs always; Worldwide Remote brightens and pulses them.
+    if (!telemetry) return;
+    const isRemote = Boolean(selectedCity?.isWorldwideRemote);
+
+    const topCities = [...telemetry.cities].sort((a, b) => b.totalCount - a.totalCount).slice(0, 7);
+    if (topCities.length < 2) return;
+
+    const hub = topCities[0];
+    const hubXYZ = latLngToVector3(hub.coordinates[1], hub.coordinates[0], 5.01);
+    const hubVec = new THREE.Vector3(hubXYZ.x, hubXYZ.y, hubXYZ.z);
+
+    const materials: THREE.MeshBasicMaterial[] = [];
+    for (const city of topCities.slice(1)) {
+      const cityXYZ = latLngToVector3(city.coordinates[1], city.coordinates[0], 5.01);
+      const cityVec = new THREE.Vector3(cityXYZ.x, cityXYZ.y, cityXYZ.z);
+      const mid = hubVec.clone().add(cityVec).multiplyScalar(0.5);
+      const liftScale = 5.01 + hubVec.distanceTo(cityVec) * 0.35;
+      mid.normalize().multiplyScalar(liftScale);
+
+      const curve = new THREE.QuadraticBezierCurve3(hubVec, mid, cityVec);
+      const tubeGeo = new THREE.TubeGeometry(curve, 48, isRemote ? 0.012 : 0.007, 4, false);
+      const tubeMat = new THREE.MeshBasicMaterial({
+        color: MARKER_COLOR_HEX,
+        transparent: true,
+        opacity: isRemote ? 0.35 : 0.22,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const tube = new THREE.Mesh(tubeGeo, tubeMat);
+      group.add(tube);
+      materials.push(tubeMat);
+    }
+
+    if (!isRemote || prefersReducedMotion) return;
+
+    // Subtle breathing pulse; independent of the main render loop (which still draws every frame)
+    let rafId: number;
+    const start = performance.now();
+    const pulse = () => {
+      const t = (performance.now() - start) / 1000;
+      materials.forEach((m, i) => {
+        m.opacity = 0.25 + 0.2 * Math.sin(t * 1.4 + i * 0.6);
+      });
+      rafId = requestAnimationFrame(pulse);
+    };
+    pulse();
+
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [telemetry, selectedCity, prefersReducedMotion]);
+
   // 8. Initialize Three.js 3D Globe with 60 FPS zero-rerender animation loop
   useEffect(() => {
     if (!webglSupported || !containerRef.current) return;
@@ -594,7 +884,7 @@ export default function JobRadarGlobe() {
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
-    camera.position.set(0, isMobile ? 1.5 : 4, isMobile ? 22 : 14);
+    camera.position.set(0, isMobile ? 1.8 : 4.8, isMobile ? 22 : 10.6);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -620,106 +910,253 @@ export default function JobRadarGlobe() {
     controls.minDistance = 6.8;
     controls.maxDistance = 32;
     controls.autoRotate = !prefersReducedMotion && isSpinningRef.current;
-    controls.autoRotateSpeed = 0.75;
+    controls.autoRotateSpeed = 0.25;
     controlsRef.current = controls;
 
     controls.addEventListener("start", () => {
       isTransitioningRef.current = false;
       setIsSpinning(false);
+      dismissNavHint();
+
+      // Idle auto-rotate resumes ~4s after the last interaction (unless a city is open)
+      if (autoRotateResumeTimeoutRef.current) clearTimeout(autoRotateResumeTimeoutRef.current);
+      if (!prefersReducedMotion) {
+        autoRotateResumeTimeoutRef.current = setTimeout(() => {
+          if (!selectedCityRef.current) setIsSpinning(true);
+        }, 4000);
+      }
     });
 
     // Lighting
     const ambientLight = new THREE.AmbientLight(0xffffff, 1.4);
     scene.add(ambientLight);
 
-    const sunLight = new THREE.DirectionalLight(0x7dd3fc, 1.6);
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.6);
     sunLight.position.set(12, 8, 14);
     scene.add(sunLight);
 
-    const backLight = new THREE.DirectionalLight(0x0284c7, 0.8);
+    const backLight = new THREE.DirectionalLight(0xffffff, 1.4);
     backLight.position.set(-10, -5, -10);
     scene.add(backLight);
 
-    // Starfield
-    const starsCount = isMobile ? 500 : 1200;
+    // Starfield: round sprite points (not square GL points), fine twinkling via per-point size jitter
+    const spriteTexture = createCircleSpriteTexture();
+    const starsCount = isMobile ? 600 : 1600;
     const starsGeo = new THREE.BufferGeometry();
     const starPositions = new Float32Array(starsCount * 3);
-    for (let i = 0; i < starsCount * 3; i += 3) {
-      starPositions[i] = (Math.random() - 0.5) * 160;
-      starPositions[i + 1] = (Math.random() - 0.5) * 160;
-      starPositions[i + 2] = (Math.random() - 0.5) * 160;
+    const starSizes = new Float32Array(starsCount);
+    for (let i = 0; i < starsCount; i++) {
+      starPositions[i * 3] = (Math.random() - 0.5) * 220;
+      starPositions[i * 3 + 1] = (Math.random() - 0.5) * 220;
+      starPositions[i * 3 + 2] = (Math.random() - 0.5) * 220;
+      starSizes[i] = 0.35 + Math.random() * 0.75;
     }
     starsGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    starsGeo.setAttribute("size", new THREE.BufferAttribute(starSizes, 1));
     const starsMat = new THREE.PointsMaterial({
-      color: 0x93c5fd,
-      size: 0.6,
+      color: 0xbfdbfe,
+      size: 0.7,
+      map: spriteTexture,
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.85,
+      depthWrite: false,
+      sizeAttenuation: true,
     });
     const starField = new THREE.Points(starsGeo, starsMat);
     scene.add(starField);
-    disposablesRef.current.push(starsGeo, starsMat);
+    disposablesRef.current.push(starsGeo, starsMat, spriteTexture);
 
-    // Earth Sphere
+    // Deep space gradient background (radial, behind the starfield)
+    const bgCanvas = document.createElement("canvas");
+    bgCanvas.width = 2;
+    bgCanvas.height = 256;
+    const bgCtx = bgCanvas.getContext("2d")!;
+    const bgGradient = bgCtx.createLinearGradient(0, 0, 0, 256);
+    bgGradient.addColorStop(0, "#031a2c");
+    bgGradient.addColorStop(0.55, "#031829");
+    bgGradient.addColorStop(1, "#031727");
+    bgCtx.fillStyle = bgGradient;
+    bgCtx.fillRect(0, 0, 2, 256);
+    const bgTexture = new THREE.CanvasTexture(bgCanvas);
+    bgTexture.colorSpace = THREE.SRGBColorSpace;
+    scene.background = bgTexture;
+    disposablesRef.current.push(bgTexture);
+
+    // Earth Sphere: swappable map style (night / satellite / minimal dark) + relief bump map
     const textureLoader = new THREE.TextureLoader();
-    textureLoader.load(
-      "/globe/earth-night.jpg",
-      (texture) => {
-        if (isCancelled) {
-          // Unmounted mid-load: free the decoded texture immediately.
-          texture.dispose();
-          return;
+    const earthGeo = new THREE.SphereGeometry(5, isMobile ? 48 : 64, isMobile ? 48 : 64);
+    disposablesRef.current.push(earthGeo);
+
+    const loadStyleTexture = (
+      style: GlobeMapStyle,
+      onReady: (tex: THREE.Texture) => void,
+      onError?: () => void
+    ) => {
+      const cached = globeTexturesRef.current[style];
+      if (cached) {
+        onReady(cached);
+        return;
+      }
+      textureLoader.load(
+        GLOBE_MAP_TEXTURES[style],
+        (texture) => {
+          if (isCancelled) {
+            texture.dispose();
+            return;
+          }
+          texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          texture.colorSpace = THREE.SRGBColorSpace;
+          globeTexturesRef.current[style] = texture;
+          disposablesRef.current.push(texture);
+          onReady(texture);
+        },
+        undefined,
+        () => {
+          // Leave the fallback wireframe mesh in place; let the caller settle any
+          // loading state so the UI doesn't wait forever on a texture that never arrives.
+          if (!isCancelled) onError?.();
         }
-        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-        const earthGeo = new THREE.SphereGeometry(5, isMobile ? 48 : 64, isMobile ? 48 : 64);
+      );
+    };
+
+    // Fallback wireframe shown until the real texture resolves (removed once it does)
+    const fallbackMat = new THREE.MeshStandardMaterial({ color: 0x0c1b33, wireframe: true });
+    const fallbackMesh = new THREE.Mesh(earthGeo, fallbackMat);
+    scene.add(fallbackMesh);
+    disposablesRef.current.push(fallbackMat);
+
+    loadStyleTexture(
+      mapStyle,
+      (texture) => {
+        if (isCancelled) return;
+        if (fallbackMesh.parent) scene.remove(fallbackMesh);
+
         const earthMat = new THREE.MeshStandardMaterial({
           map: texture,
+          color: mapStyle === "dots" ? DOTS_BASE_TINT : 0xffffff,
           roughness: 0.65,
           metalness: 0.15,
         });
+        earthMaterialRef.current = earthMat;
         const earthMesh = new THREE.Mesh(earthGeo, earthMat);
         scene.add(earthMesh);
-        disposablesRef.current.push(earthGeo, earthMat, texture);
+        disposablesRef.current.push(earthMat);
+        setTextureLoaded(true);
+
+        // Subtle surface relief from the topology map (loaded once, reused across styles)
+        if (bumpTextureRef.current) {
+          earthMat.bumpMap = bumpTextureRef.current;
+          earthMat.bumpScale = 0.035;
+          earthMat.needsUpdate = true;
+        } else {
+          textureLoader.load(
+            "/globe/earth-topology.png",
+            (bumpTex) => {
+              if (isCancelled) {
+                bumpTex.dispose();
+                return;
+              }
+              bumpTextureRef.current = bumpTex;
+              disposablesRef.current.push(bumpTex);
+              if (earthMaterialRef.current) {
+                earthMaterialRef.current.bumpMap = bumpTex;
+                earthMaterialRef.current.bumpScale = 0.035;
+                earthMaterialRef.current.needsUpdate = true;
+              }
+            },
+            undefined,
+            () => {}
+          );
+        }
       },
-      undefined,
       () => {
-        const fallbackMat = new THREE.MeshStandardMaterial({
-          color: 0x0c1b33,
-          wireframe: true,
-        });
-        const earthGeo = new THREE.SphereGeometry(5, 32, 32);
-        const earthMesh = new THREE.Mesh(earthGeo, fallbackMat);
-        scene.add(earthMesh);
-        disposablesRef.current.push(earthGeo, fallbackMat);
+        // Texture failed to load: settle the loading state so the overlay clears and the
+        // fallback wireframe globe (already in the scene) is shown instead of waiting forever.
+        setTextureLoaded(true);
+        setTextureLoadFailed(true);
       }
     );
 
-    // Atmosphere Shells
-    const atmosGeo = new THREE.SphereGeometry(5.18, 48, 48);
-    const atmosMat = new THREE.MeshBasicMaterial({
-      color: 0x06b6d4,
+    // Fresnel atmosphere glow: soft cyan rim, replaces the old flat backside-sphere halo
+    const atmosGeo = new THREE.SphereGeometry(5.1, isMobile ? 32 : 64, isMobile ? 32 : 64);
+    const atmosMat = new THREE.ShaderMaterial({
+      uniforms: {
+        glowColor: { value: new THREE.Color(0xffffff) },
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        void main() {
+          vNormal = normalize(normalMatrix * normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewPos = -mvPos.xyz;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 glowColor;
+        varying vec3 vNormal;
+        varying vec3 vViewPos;
+        void main() {
+          // Back faces: -dot is ~0.49 just outside the earth's rim and 0 at the halo's outer edge,
+          // so the glow fades smoothly outward instead of drawing a hard ring.
+          float d = clamp(-dot(normalize(vNormal), normalize(vViewPos)), 0.0, 1.0);
+          float glow = pow(smoothstep(0.0, 0.5, d), 1.6);
+          gl_FragColor = vec4(glowColor, glow * 0.18);
+        }
+      `,
       transparent: true,
-      opacity: 0.18,
       side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
     const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
     scene.add(atmosMesh);
+    disposablesRef.current.push(atmosGeo, atmosMat);
 
-    const haloGeo = new THREE.SphereGeometry(5.35, 48, 48);
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0x0284c7,
-      transparent: true,
-      opacity: 0.08,
-      side: THREE.BackSide,
-    });
-    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    scene.add(haloMesh);
-    disposablesRef.current.push(atmosGeo, atmosMat, haloGeo, haloMat);
+    // Dotted style: point cloud on land (lighter on mobile). The image is the same file as the
+    // dots base map, so the browser cache serves it.
+    new THREE.ImageLoader().load(
+      GLOBE_MAP_TEXTURES.dots,
+      (image) => {
+        if (isCancelled) return;
+        const positions = fibonacciLandDots(
+          isMobile ? 24000 : 60000,
+          5.02,
+          landMaskFromImage(image)
+        );
+        const dotsGeo = new THREE.BufferGeometry();
+        dotsGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+        const dotsMat = new THREE.PointsMaterial({
+          color: LAND_DOT_COLOR_HEX,
+          size: isMobile ? 0.09 : 0.075,
+          map: spriteTexture,
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
+          sizeAttenuation: true,
+        });
+        const dots = new THREE.Points(dotsGeo, dotsMat);
+        dots.visible = false;
+        scene.add(dots);
+        landDotsRef.current = dots;
+        disposablesRef.current.push(dotsGeo, dotsMat);
+      },
+      undefined,
+      () => {} // no dots: the tinted base map still shows the continents
+    );
 
     // Group for dynamic 3D marker meshes
     const markersGroup = new THREE.Group();
+    markersGroup.visible = false; // City discs are the single marker representation.
     scene.add(markersGroup);
     markersGroupRef.current = markersGroup;
+
+    // Group for Worldwide Remote connection arcs (populated by a separate effect)
+    const arcsGroup = new THREE.Group();
+    arcsGroup.visible = false; // Job totals do not imply connections between cities.
+    scene.add(arcsGroup);
+    arcsGroupRef.current = arcsGroup;
 
     // Selected marker glowing ring mesh
     const selRingGeo = new THREE.RingGeometry(0.24, 0.36, 32);
@@ -737,18 +1174,23 @@ export default function JobRadarGlobe() {
 
     // Resize Handler
     const handleResize = () => {
-      if (!containerRef.current || !renderer || !camera) return;
-      const w = containerRef.current.clientWidth;
-      const h = containerRef.current.clientHeight;
+      if (isCancelled) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w <= 0 || h <= 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
     window.addEventListener("resize", handleResize);
+    // Sidebar/breakpoint layout can settle after the window resize event.
+    const sizeObserver = new ResizeObserver(handleResize);
+    sizeObserver.observe(container);
 
-    // Visibility change handler
+    // Pause the render loop when the tab is hidden or the globe is scrolled off-screen
+    let isOnScreen = true;
     const handleVisibilityChange = () => {
-      if (document.hidden) {
+      if (document.hidden || !isOnScreen) {
         if (animationFrameRef.current) {
           cancelAnimationFrame(animationFrameRef.current);
           animationFrameRef.current = null;
@@ -760,6 +1202,24 @@ export default function JobRadarGlobe() {
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    const onScreenObserver = new IntersectionObserver(([entry]) => {
+      isOnScreen = entry.isIntersecting;
+      handleVisibilityChange();
+    });
+    onScreenObserver.observe(container);
+
+    // Idle spin slows while the pointer is over the globe or a city marker (stripe.com style)
+    let isHovering = false;
+    const hoverRoot = container.parentElement ?? container;
+    const handlePointerOver = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      isHovering = t === renderer.domElement || Boolean(t?.closest?.(".city-marker-btn"));
+    };
+    const handlePointerLeave = () => {
+      isHovering = false;
+    };
+    hoverRoot.addEventListener("pointerover", handlePointerOver);
+    hoverRoot.addEventListener("pointerleave", handlePointerLeave);
 
     // 60 FPS Animation Loop (Zero React Re-renders)
     const animate = () => {
@@ -776,6 +1236,8 @@ export default function JobRadarGlobe() {
         }
       } else {
         controls.autoRotate = isSpinningRef.current && !selectedCityRef.current;
+        const targetSpeed = controls.autoRotate ? (isHovering ? 0.08 : 0.25) : 0;
+        controls.autoRotateSpeed += (targetSpeed - controls.autoRotateSpeed) * 0.04;
         controls.update();
       }
 
@@ -794,6 +1256,7 @@ export default function JobRadarGlobe() {
           screenX: number;
           screenY: number;
           isSelected: boolean;
+          edgeFade: number;
         }[] = [];
 
         for (let i = 0; i < data.cities.length; i++) {
@@ -805,60 +1268,138 @@ export default function JobRadarGlobe() {
           scratchWorldPos.set(x, y, z);
           scratchMarkerDir.copy(scratchWorldPos).normalize();
           const dot = camPos.dot(scratchMarkerDir);
-          const isFacingCamera = dot > 0.15;
-          const isMatch = matchesFilters(city, cFilter, rFilter);
+          const isMatch =
+            matchesFilters(city, cFilter, rFilter) &&
+            searchRadarCities([city], searchQueryRef.current).length > 0;
 
-          if (isFacingCamera && isMatch) {
+          // Fully cull well past the horizon (saves layout cost). Nearer the horizon, or when
+          // filtered out, the marker stays mounted and fades via CSS transition instead of
+          // snapping with display:none, satisfying both "far-side fade" and "filters fade".
+          if (dot > -0.08) {
             scratchScreenVec.copy(scratchWorldPos).project(camera);
             if (scratchScreenVec.z < 1) {
               const screenX = (scratchScreenVec.x * 0.5 + 0.5) * cWidth;
               const screenY = (-scratchScreenVec.y * 0.5 + 0.5) * cHeight;
+              // Hide the whole marker at the viewport edge, never show partial counts or labels.
+              const insetX = Math.max(
+                radarMarkerSize(city.totalCount) / 2 + 5,
+                city.name.length * 3.4 + 8
+              );
+              const insetY = radarMarkerSize(city.totalCount) / 2 + 22;
+              const markerRadius = radarMarkerSize(city.totalCount) / 2 + 10;
+              if (
+                (screenX + markerRadius > cWidth - 60 && screenY - markerRadius < 170) ||
+                (screenX - markerRadius < 175 && screenY - markerRadius < 65) ||
+                (screenX - markerRadius < 120 && screenY + markerRadius > cHeight - 65)
+              ) {
+                el.style.display = "none";
+                continue;
+              }
+              if (
+                screenX < insetX ||
+                screenX > cWidth - insetX ||
+                screenY < insetY ||
+                screenY > cHeight - insetY
+              ) {
+                el.style.display = "none";
+                continue;
+              }
               el.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%)`;
               el.style.display = "flex";
-              const isSelected = selectedCityRef.current?.id === city.id;
-              visibleMarkers.push({ city, el, screenX, screenY, isSelected });
+              // dot in [0.15, -0.08] maps to edge fade [1, 0]; filtered-out markers fade to 0
+              const edgeFade = Math.max(0, Math.min(1, (dot + 0.08) / 0.23));
+              const targetOpacity = isMatch ? edgeFade : 0;
+              el.style.opacity = String(targetOpacity);
+              el.style.pointerEvents = targetOpacity > 0.4 ? "auto" : "none";
+              if (isMatch) {
+                const isSelected = selectedCityRef.current?.id === city.id;
+                visibleMarkers.push({ city, el, screenX, screenY, isSelected, edgeFade });
+              }
               continue;
             }
           }
           el.style.display = "none";
         }
 
-        // Prioritize selected city and higher density cities for badge display
+        // Prioritize selected city and higher-count cities for badge display & cluster survival
         visibleMarkers.sort((a, b) => {
           if (a.isSelected) return -1;
           if (b.isSelected) return 1;
           return (b.city.totalCount || 0) - (a.city.totalCount || 0);
         });
 
-        // Collision avoidance: keep diode dots visible, hide label badge if within 55px of another label
-        const placedLabelPositions: { x: number; y: number }[] = [];
+        // Collision avoidance + lightweight clustering: nearby labels merge into the
+        // surviving (higher-count) one; it splits back out once they're no longer close
+        // (zooming in increases on-screen distance between cities).
+        const placed: {
+          x: number;
+          y: number;
+          radius: number;
+          badgeEl: HTMLElement;
+          extraCount: number;
+          extraJobs: number;
+        }[] = [];
         for (const marker of visibleMarkers) {
           const badgeEl = marker.el.querySelector(".city-tag-badge") as HTMLElement | null;
+          const lineEl = marker.el.querySelector(".city-leader-line") as HTMLElement | null;
           if (!badgeEl) continue;
+          if (lineEl) lineEl.style.opacity = marker.edgeFade > 0.4 ? "1" : "0";
 
           if (marker.isSelected) {
             badgeEl.style.opacity = "1";
             badgeEl.style.pointerEvents = "auto";
-            placedLabelPositions.push({ x: marker.screenX, y: marker.screenY });
+            placed.push({
+              x: marker.screenX,
+              y: marker.screenY,
+              radius: radarMarkerSize(marker.city.totalCount) / 2,
+              badgeEl,
+              extraCount: 0,
+              extraJobs: 0,
+            });
             continue;
           }
 
-          let collides = false;
-          for (const pos of placedLabelPositions) {
-            const dist = Math.hypot(marker.screenX - pos.x, marker.screenY - pos.y);
-            if (dist < 55) {
-              collides = true;
+          let mergedInto: (typeof placed)[number] | null = null;
+          for (const p of placed) {
+            const dist = Math.hypot(marker.screenX - p.x, marker.screenY - p.y);
+            if (dist < p.radius + radarMarkerSize(marker.city.totalCount) / 2 + 10) {
+              mergedInto = p;
               break;
             }
           }
 
-          if (collides) {
+          if (mergedInto) {
+            // Merge into the surviving (closer in sort order = higher priority) label
+            marker.el.style.opacity = "0";
+            marker.el.style.pointerEvents = "none";
+            mergedInto.extraCount += 1;
+            mergedInto.extraJobs += marker.city.totalCount || 0;
             badgeEl.style.opacity = "0";
             badgeEl.style.pointerEvents = "none";
           } else {
-            badgeEl.style.opacity = "1";
-            badgeEl.style.pointerEvents = "auto";
-            placedLabelPositions.push({ x: marker.screenX, y: marker.screenY });
+            const visible = marker.edgeFade > 0.4;
+            badgeEl.style.opacity = visible ? "1" : "0";
+            badgeEl.style.pointerEvents = visible ? "auto" : "none";
+            placed.push({
+              x: marker.screenX,
+              y: marker.screenY,
+              radius: radarMarkerSize(marker.city.totalCount) / 2,
+              badgeEl,
+              extraCount: 0,
+              extraJobs: 0,
+            });
+          }
+        }
+
+        // Write the "+N more (M jobs)" cluster suffix on each surviving label
+        for (const p of placed) {
+          const extraEl = p.badgeEl.querySelector(".cluster-extra") as HTMLElement | null;
+          if (!extraEl) continue;
+          if (p.extraCount > 0) {
+            extraEl.textContent = "";
+            extraEl.style.display = "inline";
+          } else {
+            extraEl.style.display = "none";
           }
         }
       }
@@ -871,8 +1412,14 @@ export default function JobRadarGlobe() {
     return () => {
       isCancelled = true;
       if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (autoRotateResumeTimeoutRef.current) clearTimeout(autoRotateResumeTimeoutRef.current);
       window.removeEventListener("resize", handleResize);
+      sizeObserver.disconnect();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      onScreenObserver.disconnect();
+      hoverRoot.removeEventListener("pointerover", handlePointerOver);
+      hoverRoot.removeEventListener("pointerleave", handlePointerLeave);
+      landDotsRef.current = null;
 
       disposablesRef.current.forEach((d) => {
         try {
@@ -893,6 +1440,20 @@ export default function JobRadarGlobe() {
             else child.material.dispose();
           }
           markersGroup.remove(child);
+        }
+      }
+
+      // Arc meshes are owned by the Worldwide Remote arcs effect; dispose whatever remains.
+      const arcsGroup = arcsGroupRef.current;
+      if (arcsGroup) {
+        while (arcsGroup.children.length > 0) {
+          const child = arcsGroup.children[0] as THREE.Mesh;
+          if (child.geometry) child.geometry.dispose();
+          if (child.material) {
+            if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+            else child.material.dispose();
+          }
+          arcsGroup.remove(child);
         }
       }
 
@@ -929,12 +1490,12 @@ export default function JobRadarGlobe() {
       const isVisible = matchesFilters(city, countryFilter, regionFilter);
       const { x, y, z } = latLngToVector3(city.coordinates[1], city.coordinates[0], 5.02);
       const markerVec = new THREE.Vector3(x, y, z);
-      const density = getDensityColor(city.totalCount);
       const radius = getMarkerRadius(city.totalCount);
 
+      // Single teal/cyan marker color; size (not hue) communicates job count
       const diodeGeo = new THREE.SphereGeometry(radius * 0.7, 16, 16);
       const diodeMat = new THREE.MeshBasicMaterial({
-        color: density.hex,
+        color: MARKER_COLOR_HEX,
         transparent: true,
         opacity: isVisible ? 0.95 : 0,
       });
@@ -944,10 +1505,10 @@ export default function JobRadarGlobe() {
 
       const ringGeo = new THREE.RingGeometry(radius * 1.1, radius * 1.8, 24);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: density.hex,
+        color: MARKER_COLOR_HEX,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: isVisible ? 0.6 : 0,
+        opacity: isVisible ? 0.3 : 0,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.position.copy(markerVec);
@@ -1023,7 +1584,7 @@ export default function JobRadarGlobe() {
     if (!region || region.id === "all") {
       setIsSpinning(true);
       const isMobile = window.innerWidth < 640;
-      targetCameraPosRef.current = new THREE.Vector3(0, isMobile ? 3.5 : 4, isMobile ? 16.5 : 14);
+      targetCameraPosRef.current = new THREE.Vector3(0, isMobile ? 1.8 : 4.8, isMobile ? 22 : 10.6);
       targetLookAtRef.current = new THREE.Vector3(0, 0, 0);
       isTransitioningRef.current = true;
     } else {
@@ -1089,7 +1650,7 @@ export default function JobRadarGlobe() {
 
     if (!cameraRef.current || !controlsRef.current) return;
     const isMobile = window.innerWidth < 640;
-    targetCameraPosRef.current = new THREE.Vector3(0, isMobile ? 3.5 : 4, isMobile ? 16.5 : 14);
+    targetCameraPosRef.current = new THREE.Vector3(0, isMobile ? 1.8 : 4.8, isMobile ? 22 : 10.6);
     targetLookAtRef.current = new THREE.Vector3(0, 0, 0);
     isTransitioningRef.current = true;
   };
@@ -1097,6 +1658,83 @@ export default function JobRadarGlobe() {
   const handleApplyClick = (jobId: string) => {
     setAppliedJobs((prev) => ({ ...prev, [jobId]: true }));
   };
+
+  // Keyboard controls: arrows rotate, +/- zoom, Esc closes the drawer
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+
+      if (e.key === "Escape") {
+        if (selectedCityRef.current) {
+          e.preventDefault();
+          handleCloseDrawer();
+        }
+        return;
+      }
+
+      const controls = controlsRef.current;
+      const camera = cameraRef.current;
+      if (!controls || !camera) return;
+
+      const rotateStep = 0.08;
+      switch (e.key) {
+        case "ArrowLeft":
+          e.preventDefault();
+          camera.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), rotateStep);
+          controls.update();
+          break;
+        case "ArrowRight":
+          e.preventDefault();
+          camera.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), -rotateStep);
+          controls.update();
+          break;
+        case "ArrowUp": {
+          e.preventDefault();
+          const axis = new THREE.Vector3()
+            .crossVectors(camera.position, new THREE.Vector3(0, 1, 0))
+            .normalize();
+          camera.position.applyAxisAngle(axis, rotateStep);
+          controls.update();
+          break;
+        }
+        case "ArrowDown": {
+          e.preventDefault();
+          const axis = new THREE.Vector3()
+            .crossVectors(camera.position, new THREE.Vector3(0, 1, 0))
+            .normalize();
+          camera.position.applyAxisAngle(axis, -rotateStep);
+          controls.update();
+          break;
+        }
+        case "+":
+        case "=": {
+          e.preventDefault();
+          const dir = camera.position.clone().normalize();
+          const newDist = Math.max(controls.minDistance, camera.position.length() - 0.8);
+          camera.position.copy(dir.multiplyScalar(newDist));
+          controls.update();
+          break;
+        }
+        case "-":
+        case "_": {
+          e.preventDefault();
+          const dir = camera.position.clone().normalize();
+          const newDist = Math.min(controls.maxDistance, camera.position.length() + 0.8);
+          camera.position.copy(dir.multiplyScalar(newDist));
+          controls.update();
+          break;
+        }
+        default:
+          return;
+      }
+      setIsSpinning(false);
+      dismissNavHint();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleCloseDrawer, dismissNavHint]);
 
   // Compute Explore All URL carrying all 4 Light Filters
   const exploreAllUrl = useMemo(() => {
@@ -1115,8 +1753,8 @@ export default function JobRadarGlobe() {
   }, [selectedCity, countryFilter, categoryFilter, remoteFilter, internshipFilter]);
 
   // Telemetry numbers
-  const activeCountDisplay = telemetry?.header?.totalActive != null ? telemetry.header.totalActive.toLocaleString() : "...";
-  const verifiedCountDisplay = telemetry?.header?.totalVerified != null ? telemetry.header.totalVerified.toLocaleString() : "...";
+  const activeCountDisplay =
+    telemetry?.header?.totalActive != null ? telemetry.header.totalActive.toLocaleString() : "...";
 
   // List of real countries sorted by job count
   const realCountriesList = useMemo(() => {
@@ -1130,8 +1768,26 @@ export default function JobRadarGlobe() {
       .sort((a, b) => b.total - a.total);
   }, [telemetry]);
 
+  const zoomRadar = (step: number) => {
+    if (flatView) {
+      setFlatZoom((z) => Math.max(1, Math.min(4, z + Math.sign(step) * 0.3)));
+      return;
+    }
+    const camera = cameraRef.current,
+      controls = controlsRef.current;
+    if (!camera || !controls) return;
+    setIsSpinning(false);
+    camera.position.setLength(
+      Math.max(
+        controls.minDistance,
+        Math.min(controls.maxDistance, camera.position.length() - step)
+      )
+    );
+    controls.update();
+  };
+
   return (
-    <div className="relative w-full flex-1 h-full min-h-[580px] bg-[#040610] text-white overflow-hidden select-none font-sans">
+    <div className="radar-reference relative w-full flex-1 h-full min-h-[580px] bg-[#031727] text-white overflow-hidden select-none font-sans">
       {/* 3D WebGL Canvas Container */}
       {webglSupported ? (
         <div
@@ -1139,7 +1795,7 @@ export default function JobRadarGlobe() {
           onClick={() => {
             if (selectedCity) handleCloseDrawer();
           }}
-          className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
+          className={`absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing ${flatView ? "invisible" : ""}`}
         />
       ) : (
         /* Accessible No-WebGL Fallback UI */
@@ -1168,16 +1824,135 @@ export default function JobRadarGlobe() {
         </div>
       )}
 
-      {/* Cyber Radial Overlay */}
-      <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-transparent via-slate-950/10 to-slate-950/75" />
+      <div className="radar-reference-toolbar">
+        <div className="radar-search">
+          <Search size={17} />
+          <input
+            aria-label="Search cities, countries or listed companies"
+            placeholder="Search cities, country codes or top companies"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <div className="radar-stat-pills">
+          <span>
+            Jobs <b>{activeCountDisplay}</b>
+          </span>
+          <span>
+            Countries <b>{telemetry ? Object.keys(telemetry.countries).length : "…"}</b>
+          </span>
+          <span>
+            Cities <b>{telemetry?.cities.length ?? "…"}</b>
+          </span>
+        </div>
+      </div>
+      <div className="radar-view-switch">
+        <button aria-pressed={listView} onClick={() => setListView(true)}>
+          ☷ List
+        </button>
+        <button aria-pressed={!listView} onClick={() => setListView(false)}>
+          ◉ Map
+        </button>
+      </div>
+      <div className="radar-map-controls">
+        <button aria-label="Zoom in" onClick={() => zoomRadar(0.8)}>
+          +
+        </button>
+        <button aria-label="Zoom out" onClick={() => zoomRadar(-0.8)}>
+          −
+        </button>
+        <button
+          aria-label={flatView ? "Switch to globe" : "Switch to flat map"}
+          aria-pressed={flatView}
+          onClick={() => {
+            setFlatView((v) => !v);
+            setListView(false);
+          }}
+        >
+          ◎
+        </button>
+      </div>
+      {flatView && (
+        <RadarFlatMap
+          cities={searchRadarCities(telemetry?.cities ?? [], searchQuery).filter((c) =>
+            matchesFilters(c, countryFilter, regionFilter)
+          )}
+          zoom={flatZoom}
+          onSelect={handleCitySelect}
+        />
+      )}
+      {listView && (
+        <section className="radar-city-list" aria-label="Cities with active jobs">
+          <h2>Explore job locations</h2>
+          {searchRadarCities(telemetry?.cities ?? [], searchQuery)
+            .filter((c) => matchesFilters(c, countryFilter, regionFilter))
+            .map((city) => (
+              <button key={city.id} onClick={() => handleCitySelect(city)}>
+                <span>
+                  {city.name}
+                  <small>
+                    {city.topCompanies.length > 0 ? `${city.countryCode} · ${city.topCompanies.slice(0, 2).join(", ")}` : city.countryCode}
+                  </small>
+                </span>
+                <strong>
+                  {city.totalCount.toLocaleString()} <small>jobs</small>
+                </strong>
+              </button>
+            ))}
+          {searchRadarCities(telemetry?.cities ?? [], searchQuery).filter((c) =>
+            matchesFilters(c, countryFilter, regionFilter)
+          ).length === 0 && <p>No matching job locations.</p>}
+        </section>
+      )}
+
+      {/* Loading Skeleton: shown until the globe texture and telemetry are both ready */}
+      {webglSupported && (!textureLoaded || (isLoadingTelemetry && !telemetry)) && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#040610] pointer-events-none">
+          <div className="flex flex-col items-center gap-4">
+            <div
+              className={`w-40 h-40 sm:w-56 sm:h-56 rounded-full bg-gradient-to-br from-slate-800 to-slate-900 border border-slate-700/60 ${
+                prefersReducedMotion ? "" : "animate-pulse"
+              }`}
+            />
+            <div className="flex items-center gap-2 text-xs font-mono text-cyan-400/80">
+              <Loader2 className={`w-3.5 h-3.5 ${prefersReducedMotion ? "" : "animate-spin"}`} />
+              <span>Loading live radar telemetry…</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {telemetryError && !telemetry && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#040610]">
+          <div className="max-w-sm p-6 rounded-2xl bg-slate-900/80 border border-red-500/30 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
+            <p className="text-sm text-slate-300">{telemetryError}</p>
+            <button
+              type="button"
+              onClick={() => fetchTelemetry()}
+              className="px-4 py-2 rounded-full text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Small non-blocking note: the globe texture itself failed to load (city data and
+          interactions still work normally against the plain wireframe fallback globe). */}
+      {textureLoadFailed && (
+        <div className="absolute top-36 sm:top-28 right-3 z-30 pointer-events-none flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/85 border border-amber-500/30 backdrop-blur-md text-[11px] text-amber-300 shadow-lg">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>Globe imagery failed to load — showing wireframe view</span>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* 3D PROJECTED HTML CITY MARKERS (Zero React Re-render Animation Loop)      */}
       {/* ========================================================================= */}
-      {webglSupported && telemetry && (
+      {webglSupported && telemetry && !flatView && !listView && (
         <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
           {telemetry.cities.map((city) => {
-            const density = getDensityColor(city.totalCount);
             const isSelected = selectedCity?.id === city.id;
 
             return (
@@ -1195,281 +1970,228 @@ export default function JobRadarGlobe() {
                   left: 0,
                   top: 0,
                 }}
-                className="city-marker-btn pointer-events-auto flex flex-col items-center cursor-pointer group transition-transform duration-200 hover:scale-115 focus:outline-none"
+                className="city-marker-btn pointer-events-auto flex flex-col items-center cursor-pointer group transition-[transform,opacity] duration-300 hover:scale-115 focus:outline-none"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleCitySelect(city);
                 }}
+                onMouseEnter={(e) => {
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  const parentRect = containerRef.current?.getBoundingClientRect();
+                  setHoveredCity(city);
+                  setHoveredPos({
+                    x: rect.left + rect.width / 2 - (parentRect?.left || 0),
+                    y: rect.top - (parentRect?.top || 0),
+                  });
+                }}
+                onMouseLeave={() => {
+                  setHoveredCity((prev) => (prev?.id === city.id ? null : prev));
+                  setHoveredPos(null);
+                }}
               >
-                {/* Concentric Radar Ping Rings */}
                 <div
-                  className="absolute -top-3.5 -left-3.5 w-11 h-11 rounded-full animate-radar-ping pointer-events-none opacity-40"
-                  style={{ backgroundColor: density.css }}
-                />
-                <div
-                  className="absolute -top-3.5 -left-3.5 w-11 h-11 rounded-full animate-radar-ping-delay pointer-events-none opacity-30"
-                  style={{ backgroundColor: density.css }}
-                />
-
-                {/* Core Diode with Selected Glowing Ring */}
-                <div
-                  className={`relative w-4 h-4 rounded-full border-2 flex items-center justify-center transition-all ${
-                    isSelected
-                      ? "ring-4 ring-white ring-offset-2 ring-offset-slate-950 scale-130 border-white shadow-[0_0_20px_#ffffff]"
-                      : "border-white/80 group-hover:scale-115"
-                  }`}
+                  className={`city-tag-badge radar-count-disc ${city.totalCount < 50 ? "radar-count-small" : ""} ${isSelected ? "radar-count-selected" : ""}`}
                   style={{
-                    backgroundColor: density.css,
-                    boxShadow: isSelected ? "0 0 20px #ffffff" : `0 0 12px ${density.glowCss}`,
+                    width: radarMarkerSize(city.totalCount),
+                    height: radarMarkerSize(city.totalCount),
                   }}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                  <span className="radar-count-number">{city.totalCount.toLocaleString()}</span>
+                  <span className="radar-count-label">JOBS</span>
+                  <span className="cluster-extra" style={{ display: "none" }} />
                 </div>
-
-                {/* City Tag Badge */}
-                <div
-                  className={`city-tag-badge mt-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold shadow-[0_4px_14px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center gap-1.5 whitespace-nowrap transition-all group-hover:opacity-100! group-hover:pointer-events-auto! ${
-                    isSelected
-                      ? "bg-slate-950 border-white text-white ring-2 ring-white/50"
-                      : "bg-slate-950/90 border-slate-700/80 text-slate-200 group-hover:border-cyan-400 group-hover:text-white"
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full animate-pulse"
-                    style={{ backgroundColor: density.css }}
-                  />
-                  <span>{city.name}</span>
-                  <span className="font-mono font-normal opacity-85" style={{ color: density.css }}>
-                    ({city.totalCount})
-                  </span>
-                </div>
+                <span className="radar-city-name">{city.name}</span>
               </button>
             );
           })}
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* TOP FLOATING CONTROLS: Row 1 (Telemetry & Regions) + Row 2 (4 Light Filters) */}
-      {/* ========================================================================= */}
-      <div className="absolute top-3 left-0 right-0 z-30 flex flex-col gap-2 px-3 sm:px-6 pointer-events-none">
-        {/* Row 1: Telemetry Badge, Region Pills, Orbit Controls */}
-        <div className="flex flex-col md:flex-row items-center justify-between gap-2">
-          {/* Left: Telemetry Live Status Badge */}
-          <div className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-950/85 border border-cyan-500/30 backdrop-blur-md shadow-lg shadow-cyan-950/30 text-xs">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+      {/* Hover Tooltip: city, job count, verified count, top companies */}
+      {hoveredCity && hoveredPos && (
+        <div
+          className="absolute z-40 pointer-events-none -translate-x-1/2 px-3.5 py-2.5 rounded-xl bg-slate-950/95 border border-cyan-500/40 backdrop-blur-xl shadow-2xl text-xs text-slate-200 min-w-[180px] animate-fadeIn"
+          style={{
+            left: hoveredPos.x,
+            top: hoveredPos.y - 14,
+            transform: "translate(-50%, -100%)",
+          }}
+        >
+          <p className="font-bold text-white text-sm">{hoveredCity.name}</p>
+          <div className="flex items-center gap-3 mt-1 text-[11px]">
+            <span className="text-cyan-300 font-semibold">
+              {hoveredCity.totalCount.toLocaleString()} jobs
             </span>
-            <div className="flex items-center gap-1.5 font-semibold text-cyan-200">
-              <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-              <span className="uppercase font-mono tracking-wider">RADAR</span>
-              <span className="text-slate-500">•</span>
-              <span className="text-slate-200 font-bold">{activeCountDisplay}</span>
-              <span className="text-slate-400 font-normal hidden sm:inline">Active Direct Jobs</span>
-              <span className="text-slate-500 hidden sm:inline">•</span>
-              <span className="text-emerald-400 font-semibold hidden sm:inline">
-                {verifiedCountDisplay} Verified
-              </span>
-            </div>
+            <span className="text-emerald-400 font-semibold flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3" /> {hoveredCity.verifiedCount.toLocaleString()}{" "}
+              verified
+            </span>
           </div>
+          {hoveredCity.topCompanies && hoveredCity.topCompanies.length > 0 && (
+            <p className="mt-1.5 text-[10px] text-slate-400 truncate">
+              Top companies: {hoveredCity.topCompanies.slice(0, 3).join(", ")}
+            </p>
+          )}
+        </div>
+      )}
 
-          {/* Center: Region Pills & Worldwide Remote */}
-          <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-slate-950/85 border border-slate-700/60 backdrop-blur-md shadow-xl max-w-full overflow-x-auto no-scrollbar">
-            {RADAR_REGIONS.map((region) => {
-              const isActive =
-                regionFilter === region.id &&
-                countryFilter === "all" &&
-                !selectedCity?.isWorldwideRemote;
-              return (
-                <button
-                  key={region.id}
-                  type="button"
-                  onClick={() => handleRegionPillClick(region.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full text-xs font-semibold transition-all duration-200 whitespace-nowrap ${
-                    isActive
-                      ? "bg-cyan-500 text-slate-950 shadow-[0_0_15px_rgba(6,182,212,0.5)] font-bold scale-102"
-                      : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-                  }`}
-                >
-                  <span>{region.flag}</span>
-                  <span>{region.label}</span>
-                </button>
-              );
-            })}
+      <button
+        type="button"
+        onClick={() => setShowMobileFilterSheet(true)}
+        aria-expanded={showMobileFilterSheet}
+        className="radar-filter-trigger"
+      >
+        <SlidersHorizontal size={15} /> Filters{" "}
+        {hasActiveFilters && <span aria-label="Filters active">•</span>}
+      </button>
 
-            {/* Dedicated Worldwide Remote Button */}
-            {telemetry && (
+      {/* Shared desktop popover and mobile filter sheet */}
+      {showMobileFilterSheet && (
+        <div
+          className="radar-filter-backdrop fixed inset-0 z-50 flex items-end bg-slate-950/70 backdrop-blur-sm"
+          onClick={() => setShowMobileFilterSheet(false)}
+        >
+          <div
+            className="w-full max-h-[75dvh] overflow-y-auto rounded-t-3xl bg-slate-950 border-t border-slate-800 p-4 pb-[env(safe-area-inset-bottom,1.25rem)] space-y-3 animate-slideUp"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Filter className="w-4 h-4 text-cyan-400" /> Filters
+              </h3>
               <button
                 type="button"
-                onClick={handleWorldwideRemoteClick}
-                title="View all Worldwide Remote roles"
-                className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full text-xs font-semibold transition-all duration-200 whitespace-nowrap border ${
-                  selectedCity?.isWorldwideRemote
-                    ? "bg-emerald-500 text-slate-950 border-emerald-400 font-bold shadow-[0_0_15px_rgba(16,185,129,0.5)]"
-                    : "bg-emerald-950/40 border-emerald-500/30 text-emerald-300 hover:bg-emerald-900/50"
+                onClick={() => setShowMobileFilterSheet(false)}
+                aria-label="Close filters"
+                className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-slate-800 text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="radar-filter-note">
+              Location counts are all active jobs. Category, remote and internship filters apply
+              when opening a city's jobs.
+            </p>
+            <div className="radar-filter-actions">
+              <button onClick={handleResetOrbit}>Reset globe</button>
+              <button onClick={() => setIsSpinning((v) => !v)}>
+                {isSpinning ? "Pause rotation" : "Rotate globe"}
+              </button>
+              <button
+                onClick={() => {
+                  handleWorldwideRemoteClick();
+                  setShowMobileFilterSheet(false);
+                }}
+              >
+                Worldwide remote ({telemetry?.worldwideRemote.totalCount.toLocaleString() ?? "…"})
+              </button>
+              <button
+                onClick={() => {
+                  setShowLayersPanel(true);
+                  setShowMobileFilterSheet(false);
+                }}
+              >
+                Map styles
+              </button>
+            </div>
+            <div className="relative">
+              <select
+                value={countryFilter}
+                onChange={(e) => handleCountryFilterChange(e.target.value)}
+                aria-label="Filter by Country (mobile)"
+                className="w-full appearance-none bg-slate-900 text-slate-200 border border-slate-700/80 rounded-xl px-3 py-3 pr-8 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-cyan-400 min-h-[44px]"
+              >
+                <option value="all">🌍 All Countries</option>
+                {realCountriesList.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.total})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+
+            <div className="relative">
+              <select
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  updateUrlFilters({ cat: e.target.value });
+                }}
+                aria-label="Filter by Category (mobile)"
+                className="w-full appearance-none bg-slate-900 text-slate-200 border border-slate-700/80 rounded-xl px-3 py-3 pr-8 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-cyan-400 min-h-[44px]"
+              >
+                <option value="all">💼 All Categories</option>
+                {CANONICAL_CATEGORIES.map((cat) => (
+                  <option key={cat.slug} value={cat.slug}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !remoteFilter;
+                  setRemoteFilter(next);
+                  updateUrlFilters({ remote: next });
+                }}
+                className={`flex items-center justify-center gap-1.5 px-3 py-3 min-h-[44px] rounded-xl text-sm font-semibold border ${
+                  remoteFilter
+                    ? "bg-[#2563EB] text-white border-[#2563EB]"
+                    : "bg-slate-900 text-slate-300 border-slate-700/80"
                 }`}
               >
-                <Globe2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Worldwide Remote ({telemetry.worldwideRemote.totalCount.toLocaleString()})</span>
+                <Globe2 className="w-4 h-4" /> Remote
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !internshipFilter;
+                  setInternshipFilter(next);
+                  updateUrlFilters({ internship: next });
+                }}
+                className={`flex items-center justify-center gap-1.5 px-3 py-3 min-h-[44px] rounded-xl text-sm font-semibold border ${
+                  internshipFilter
+                    ? "bg-[#2563EB] text-white border-[#2563EB]"
+                    : "bg-slate-900 text-slate-300 border-slate-700/80"
+                }`}
+              >
+                <GraduationCap className="w-4 h-4" /> Internships
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setVerifiedOnly((prev) => !prev)}
+              className={`w-full flex items-center justify-center gap-1.5 px-3 py-3 min-h-[44px] rounded-xl text-sm font-semibold border ${
+                verifiedOnly
+                  ? "bg-emerald-950/80 border-emerald-400 text-emerald-300"
+                  : "bg-slate-900 text-slate-300 border-slate-700/80"
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400" /> Verified Only
+            </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleResetAllFilters();
+                  setShowMobileFilterSheet(false);
+                }}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-3 min-h-[44px] rounded-xl bg-slate-800 text-slate-300 border border-slate-700 text-sm font-medium"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-red-400" /> Reset all filters
               </button>
             )}
           </div>
-
-          {/* Right: Quick Controls */}
-          <div className="pointer-events-auto flex items-center gap-2">
-            {/* Reset Orbit */}
-            <button
-              type="button"
-              onClick={handleResetOrbit}
-              title="Reset to Global Orbit"
-              className="flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-full bg-slate-950/80 border border-slate-700 text-xs font-medium text-slate-200 hover:text-white hover:border-cyan-400 transition-all backdrop-blur-md"
-            >
-              <RotateCw className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">Orbit</span>
-            </button>
-
-            {/* Auto-Spin Toggle */}
-            <button
-              type="button"
-              onClick={() => setIsSpinning((prev) => !prev)}
-              title={isSpinning ? "Pause Auto-Rotation" : "Resume Auto-Rotation"}
-              className={`p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full border text-xs font-medium transition-all backdrop-blur-md ${
-                isSpinning
-                  ? "bg-cyan-950/60 border-cyan-500/50 text-cyan-300"
-                  : "bg-slate-950/80 border-slate-700 text-slate-400 hover:text-white"
-              }`}
-            >
-              <Compass
-                className={`w-4 h-4 ${isSpinning ? "animate-spin text-cyan-400" : ""}`}
-                style={{ animationDuration: "14s" }}
-              />
-            </button>
-
-            {/* Legend Toggle */}
-            <button
-              type="button"
-              onClick={() => setShowLegend((prev) => !prev)}
-              title="Density Color Scale Legend"
-              className={`p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full border text-xs font-medium transition-all backdrop-blur-md ${
-                showLegend
-                  ? "bg-violet-950/80 border-violet-500 text-violet-300"
-                  : "bg-slate-950/80 border-slate-700 text-slate-400 hover:text-white"
-              }`}
-            >
-              <Layers className="w-4 h-4 text-violet-400" />
-            </button>
-          </div>
         </div>
-
-        {/* ===================================================================== */}
-        {/* Row 2: THE 4 LIGHT FILTERS (Country, Category, Remote, Internship)    */}
-        {/* ===================================================================== */}
-        <div className="pointer-events-auto flex items-center justify-start sm:justify-center gap-1.5 p-1 sm:p-1.5 rounded-2xl bg-slate-950/90 border border-slate-800/90 backdrop-blur-xl shadow-2xl max-w-full overflow-x-auto no-scrollbar mx-auto px-2">
-          {/* Filter 1: Real Countries Dropdown */}
-          <div className="relative flex items-center shrink-0">
-            <select
-              value={countryFilter}
-              onChange={(e) => handleCountryFilterChange(e.target.value)}
-              aria-label="Filter by Country"
-              className="appearance-none bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:border-cyan-500/60 rounded-xl px-3 py-2 pr-7 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-cyan-400 transition-all cursor-pointer min-h-[44px]"
-            >
-              <option value="all">🌍 All Countries</option>
-              {realCountriesList.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name} ({c.total})
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 pointer-events-none" />
-          </div>
-
-          {/* Filter 2: Category Dropdown */}
-          <div className="relative flex items-center shrink-0">
-            <select
-              value={categoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                updateUrlFilters({ cat: e.target.value });
-              }}
-              aria-label="Filter by Category"
-              className="appearance-none bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/80 hover:border-cyan-500/60 rounded-xl px-3 py-2 pr-7 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-cyan-400 transition-all cursor-pointer min-h-[44px]"
-            >
-              <option value="all">💼 All Categories</option>
-              {CANONICAL_CATEGORIES.map((cat) => (
-                <option key={cat.slug} value={cat.slug}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 pointer-events-none" />
-          </div>
-
-          {/* Filter 3: Remote Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !remoteFilter;
-              setRemoteFilter(next);
-              updateUrlFilters({ remote: next });
-            }}
-            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl text-xs font-semibold transition-all border ${
-              remoteFilter
-                ? "bg-[#2563EB] text-white border-[#2563EB] shadow-[0_0_12px_rgba(37,99,235,0.4)]"
-                : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700/80 hover:border-slate-600"
-            }`}
-          >
-            <Globe2 className="w-3.5 h-3.5" />
-            <span>Remote</span>
-          </button>
-
-          {/* Filter 4: Internships Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !internshipFilter;
-              setInternshipFilter(next);
-              updateUrlFilters({ internship: next });
-            }}
-            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl text-xs font-semibold transition-all border ${
-              internshipFilter
-                ? "bg-[#2563EB] text-white border-[#2563EB] shadow-[0_0_12px_rgba(37,99,235,0.4)]"
-                : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700/80 hover:border-slate-600"
-            }`}
-          >
-            <GraduationCap className="w-3.5 h-3.5" />
-            <span>Internships</span>
-          </button>
-
-          {/* Verified Only Filter Toggle */}
-          <button
-            type="button"
-            onClick={() => setVerifiedOnly((prev) => !prev)}
-            title="Toggle Verified ATS roles only"
-            className={`shrink-0 flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl text-xs font-semibold transition-all border ${
-              verifiedOnly
-                ? "bg-emerald-950/80 border-emerald-400 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
-                : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700/80"
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="hidden sm:inline">Verified Only</span>
-          </button>
-
-          {/* Reset All Filters Button */}
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={handleResetAllFilters}
-              title="Reset all 4 filters"
-              className="shrink-0 flex items-center gap-1 px-3 py-2 min-h-[44px] rounded-xl bg-slate-800 hover:bg-red-950/60 text-slate-300 hover:text-red-300 border border-slate-700 hover:border-red-500/50 text-xs font-medium transition-all"
-            >
-              <RotateCcw className="w-3 h-3 text-red-400" />
-              <span>Reset</span>
-            </button>
-          )}
-        </div>
-      </div>
+      )}
 
       {/* ========================================================================= */}
       {/* POP-OUT JOB CARDS DRAWER / HUD (Real Supabase Jobs + Free vs Pro Gating)  */}
@@ -1478,7 +2200,7 @@ export default function JobRadarGlobe() {
       {/* SLIDE-OVER / BOTTOM-SHEET JOB DRAWER                                      */}
       {/* ========================================================================= */}
       {selectedCity && (
-        <div className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-6 sm:left-auto sm:right-6 sm:w-[480px] z-40 max-h-[72dvh] sm:max-h-[78vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-slate-950/95 border-t sm:border border-cyan-500/40 backdrop-blur-2xl shadow-[0_-12px_45px_rgba(0,0,0,0.85)] sm:shadow-[0_12px_50px_rgba(6,182,212,0.3)] animate-slideUp sm:animate-pop-out overflow-hidden pb-[env(safe-area-inset-bottom,1.5rem)] sm:pb-0">
+        <div className="fixed inset-x-0 bottom-0 sm:absolute sm:inset-x-auto sm:bottom-6 sm:left-auto sm:right-6 sm:w-[480px] z-40 max-h-[72dvh] sm:max-h-[78vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-slate-950/95 border-t sm:border border-cyan-500/40 backdrop-blur-2xl shadow-[0_-12px_45px_rgba(0,0,0,0.85)] sm:shadow-[0_12px_50px_rgba(6,182,212,0.3)] animate-slideUp sm:animate-slideInRight overflow-hidden pb-[env(safe-area-inset-bottom,1.5rem)] sm:pb-0">
           {/* Mobile Drag Indicator Handle (tap or drag to close) */}
           <div
             onClick={handleCloseDrawer}
@@ -1516,7 +2238,8 @@ export default function JobRadarGlobe() {
                 {selectedCity.coordinates && (
                   <>
                     <span className="font-mono text-cyan-300/80 text-[11px]">
-                      {selectedCity.coordinates[1].toFixed(2)}°, {selectedCity.coordinates[0].toFixed(2)}°
+                      {selectedCity.coordinates[1].toFixed(2)}°,{" "}
+                      {selectedCity.coordinates[0].toFixed(2)}°
                     </span>
                     <span>•</span>
                   </>
@@ -1526,7 +2249,8 @@ export default function JobRadarGlobe() {
                 </span>
                 <span>•</span>
                 <span className="text-slate-400 font-medium">
-                  {(jobsTotal > 0 ? jobsTotal : selectedCity.verifiedCount).toLocaleString()} Verified
+                  {(jobsTotal > 0 ? jobsTotal : selectedCity.verifiedCount).toLocaleString()}{" "}
+                  Verified
                 </span>
               </div>
             </div>
@@ -1558,7 +2282,7 @@ export default function JobRadarGlobe() {
             {radarProUnlockError && (
               <div
                 data-testid="radar-pro-unlock-error-banner"
-              role="alert"
+                role="alert"
                 className="p-3 rounded-xl bg-slate-900/90 border border-slate-700/80 flex items-center justify-between gap-3 text-xs text-slate-300"
               >
                 <div className="flex items-center gap-2">
@@ -1583,7 +2307,10 @@ export default function JobRadarGlobe() {
               /* Loading Skeletons */
               <div className="space-y-3 py-6">
                 {[1, 2, 3].map((n) => (
-                  <div key={n} className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60 animate-pulse space-y-2.5">
+                  <div
+                    key={n}
+                    className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/60 animate-pulse space-y-2.5"
+                  >
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 rounded-xl bg-slate-800" />
                       <div className="space-y-1.5 flex-1">
@@ -1602,13 +2329,12 @@ export default function JobRadarGlobe() {
                   No active openings match the current filter
                 </p>
                 <p className="text-xs text-slate-500">
-                  {hasActiveFilters ? "Try resetting some of the filters above" : "Check back after the next daily ingestion cycle"}
+                  {hasActiveFilters ? "Try resetting some of the filters above" : "Check back soon"}
                 </p>
               </div>
             ) : (
               drawerJobs.map((job, idx) => {
                 const isApplied = appliedJobs[job.id];
-                const gradient = getCompanyGradient(job.company);
 
                 return (
                   <div
@@ -1651,7 +2377,9 @@ export default function JobRadarGlobe() {
 
                           {/* Company Name (Visible to all) */}
                           <div className="text-xs font-medium text-slate-400 flex items-center gap-1.5 mt-0.5">
-                            <span className="text-slate-300 font-semibold">{job.company || "Verified Company"}</span>
+                            <span className="text-slate-300 font-semibold">
+                              {job.company || "Verified Company"}
+                            </span>
                             <span>•</span>
                           </div>
                         </div>
@@ -1692,7 +2420,7 @@ export default function JobRadarGlobe() {
                           className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 border border-[#2563EB]/30 text-xs font-mono cursor-pointer hover:bg-[#2563EB]/20 transition-all text-blue-300"
                         >
                           <span className="filter blur-[3.5px] select-none text-blue-200">
-                            {job.salaryText || "••••••••••••••••"}
+                            ••••••••••••••••
                           </span>
                           <Lock className="w-3 h-3 text-[#2563EB]" />
                         </button>
@@ -1729,7 +2457,7 @@ export default function JobRadarGlobe() {
                       {job.verified ? (
                         <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Verified Direct ATS</span>
+                          <span>Verified Direct Source</span>
                         </div>
                       ) : (
                         <div className="flex items-center gap-1 text-[11px] text-slate-400 font-medium">
@@ -1833,80 +2561,110 @@ export default function JobRadarGlobe() {
       )}
 
       {/* ========================================================================= */}
-      {/* FLOATING LEGEND: Density Color Scale & Verification HUD                    */}
+      {/* FLOATING PANEL: Map Style Layers & Marker Key                              */}
       {/* ========================================================================= */}
-      {showLegend && (
+      {showLayersPanel && (
         <div className="absolute bottom-20 right-3 sm:bottom-4 sm:right-4 z-30 flex flex-col gap-2 p-3.5 rounded-2xl bg-slate-950/95 border border-slate-800 backdrop-blur-md text-[11px] text-slate-300 shadow-2xl max-w-[280px] sm:max-w-xs pointer-events-auto animate-scaleUp">
           <div className="flex items-center justify-between text-cyan-400 font-bold uppercase tracking-wider text-[10px]">
             <span className="flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-cyan-400" />
-              JOB DENSITY SCALE
+              MAP LAYERS
             </span>
             <button
               type="button"
-              onClick={() => setShowLegend(false)}
+              onClick={() => setShowLayersPanel(false)}
               className="p-1 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-500 hover:text-white cursor-pointer"
-              aria-label="Close legend"
+              aria-label="Close map layers panel"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 mt-1">
-            {DENSITY_TIERS.map((tier) => (
-              <div key={tier.label} className="flex items-center gap-2">
-                <span
-                  className="w-3 h-3 rounded-full shrink-0 border border-white/60"
-                  style={{ backgroundColor: tier.css, boxShadow: `0 0 8px ${tier.glowCss}` }}
-                />
-                <span className="text-slate-300 font-mono text-[11px]">{tier.label}</span>
-              </div>
+          <div className="flex flex-col gap-1.5 mt-1">
+            {(Object.keys(GLOBE_MAP_LABELS) as GlobeMapStyle[]).map((style) => (
+              <button
+                key={style}
+                type="button"
+                onClick={() => setMapStyle(style)}
+                className={`flex items-center justify-between px-3 py-2 min-h-[38px] rounded-xl text-xs font-semibold transition-all ${
+                  mapStyle === style
+                    ? "bg-cyan-500 text-slate-950"
+                    : "bg-slate-900 text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <span>{GLOBE_MAP_LABELS[style]}</span>
+                {mapStyle === style && <CheckCircle2 className="w-3.5 h-3.5" />}
+              </button>
             ))}
           </div>
 
           <div className="pt-2 border-t border-slate-800/80 space-y-1 text-[10px] text-slate-400">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="w-3 h-3 rounded-full shrink-0 border border-white/60"
+                style={{
+                  backgroundColor: MARKER_COLOR_CSS,
+                  boxShadow: `0 0 8px ${MARKER_GLOW_CSS}`,
+                }}
+              />
+              <span>City marker: size scales with job count</span>
+            </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full border-2 border-white bg-slate-900 shrink-0" />
               <span>Selected marker: Glowing white ring</span>
             </div>
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-              <span>Verified badge: Official ATS origin</span>
+              <span>Verified badge: Official company origin</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* Mobile Floating Legend Toggle Button (visible when drawer closed) */}
-      {!selectedCity && !showLegend && (
-        <div className="absolute bottom-4 right-4 z-20 lg:hidden pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => setShowLegend(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-full bg-slate-950/90 border border-slate-700/80 text-xs font-semibold text-cyan-300 shadow-lg backdrop-blur-md cursor-pointer"
-          >
-            <Layers className="w-4 h-4 text-cyan-400" />
-            <span>Legend</span>
-          </button>
+      {/* ========================================================================= */}
+      {/* BOTTOM-LEFT HUD: Radar Navigation Guide (collapsible, auto-hides on first  */}
+      {/* interaction, dismissal remembered in localStorage)                         */}
+      {/* ========================================================================= */}
+      {showNavHint ? (
+        <div className="absolute bottom-4 left-4 z-20 hidden sm:flex flex-col gap-1.5 p-3 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-md text-[11px] text-slate-400 max-w-xs shadow-lg animate-fadeIn">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-cyan-400 font-bold uppercase tracking-wider text-[10px]">
+              <span
+                className={`w-1.5 h-1.5 rounded-full bg-cyan-400 ${prefersReducedMotion ? "" : "animate-ping"}`}
+              />
+              <span>HOW TO NAVIGATE RADAR</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissNavHint}
+              aria-label="Dismiss navigation guide"
+              className="pointer-events-auto p-1 min-h-[28px] min-w-[28px] flex items-center justify-center text-slate-500 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="leading-relaxed text-slate-300 pointer-events-none">
+            • Filter by{" "}
+            <span className="text-cyan-300 font-semibold">
+              Country, Category, Remote, or Internships
+            </span>{" "}
+            above.
+            <br />• Click any <span className="text-cyan-300 font-semibold">City Marker</span> for
+            cinematic fly-in & job drawer.
+            <br />• Drag to orbit • Scroll to zoom • Arrow keys rotate • +/- zoom • Esc closes.
+          </p>
         </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setShowNavHint(true)}
+          aria-label="Show navigation guide"
+          title="How to navigate"
+          className="absolute bottom-4 left-4 z-20 hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-slate-950/85 border border-slate-800 backdrop-blur-md text-cyan-400 shadow-lg pointer-events-auto hover:text-white hover:border-cyan-500/60 transition-colors"
+        >
+          <span className="text-xs font-bold">?</span>
+        </button>
       )}
-
-      {/* ========================================================================= */}
-      {/* BOTTOM-LEFT HUD: Radar Navigation Guide                                   */}
-      {/* ========================================================================= */}
-      <div className="absolute bottom-4 left-4 z-20 hidden md:flex flex-col gap-1.5 p-3 rounded-xl bg-slate-950/85 border border-slate-800 backdrop-blur-md text-[11px] text-slate-400 pointer-events-none max-w-xs shadow-lg">
-        <div className="flex items-center gap-2 text-cyan-400 font-bold uppercase tracking-wider text-[10px]">
-          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
-          <span>HOW TO NAVIGATE RADAR</span>
-        </div>
-        <p className="leading-relaxed text-slate-300">
-          • Filter by <span className="text-cyan-300 font-semibold">Country, Category, Remote, or Internships</span> above.
-          <br />
-          • Click any <span className="text-cyan-300 font-semibold">City Marker</span> for cinematic fly-in & job drawer.
-          <br />
-          • Drag to orbit • Scroll to zoom.
-        </p>
-      </div>
 
       {/* ========================================================================= */}
       {/* PRO UPGRADE MODAL                                                         */}

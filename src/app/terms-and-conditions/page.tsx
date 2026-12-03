@@ -1,12 +1,13 @@
 import React from "react";
 import Link from "next/link";
-import BrandIcon from "@/components/BrandIcon";
+import GuideHeader from "@/components/GuideHeader";
 import Footer from "@/components/Footer";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
+import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
 export const metadata = {
-  title: "Terms and Conditions | CareerMonke",
-  description: "Terms and conditions of service for CareerMonke job discovery and AI resume tailoring platform.",
+  title: "Terms and Conditions | Career Monke",
+  description: "Terms and conditions of service for Career Monke job discovery and AI resume tailoring platform.",
   alternates: {
     canonical: "https://careermonke.com/terms-and-conditions",
   },
@@ -14,28 +15,18 @@ export const metadata = {
 
 export default function TermsPage() {
   return (
-    <>
-    <main className="min-h-screen bg-white text-[#09090B] py-16 px-6">
-  <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Terms and Conditions", path: "/terms-and-conditions" }]} />
-      {/* Small blue logo (max-width 200px) centered at top */}
-      <div className="max-w-[200px] mx-auto text-center mb-10">
-        <Link href="/" className="inline-flex items-center gap-2 text-blue-600 group">
-          <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center">
-            <BrandIcon className="w-4 h-4 text-white" />
-          </div>
-          <span className="text-xl font-bold tracking-tight text-blue-600">CareerMonke</span>
-        </Link>
-      </div>
-
-      {/* Narrow container with minimal styling */}
-      <div className="max-w-[680px] mx-auto text-sm leading-relaxed text-[#4B5563] space-y-4">
-        <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
-          Terms and Conditions
-        </h1>
+    <div className="min-h-screen bg-white text-[#09090B] flex flex-col font-sans">
+      <GuideHeader />
+      <main id="main-content" className="flex-1 py-16 px-6">
+        <div className="max-w-[680px] mx-auto text-sm leading-relaxed text-[#4B5563] space-y-4">
+          <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Terms and Conditions", path: "/terms-and-conditions" }]} />
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
+            Terms and Conditions
+          </h1>
         <p className="text-xs text-gray-500 font-mono">Last updated: November 10, 2026</p>
 
         <p className="mb-2">
-          Welcome to CareerMonke. These Terms and Conditions (&quot;Terms&quot;) constitute a legally binding agreement made between you, whether personally or on behalf of an entity (&quot;you&quot;, &quot;user&quot;, &quot;subscriber&quot;), and Olive Ridley Media Private Limited (&quot;the Company&quot;, &quot;we&quot;, &quot;us&quot;, or &quot;our&quot;), concerning your access to and use of the CareerMonke website and platform tools.
+          Welcome to Career Monke. These Terms and Conditions (&quot;Terms&quot;) constitute a legally binding agreement made between you, whether personally or on behalf of an entity (&quot;you&quot;, &quot;user&quot;, &quot;subscriber&quot;), and Olive Ridley Media Private Limited (&quot;the Company&quot;, &quot;we&quot;, &quot;us&quot;, or &quot;our&quot;), concerning your access to and use of the Career Monke website and platform tools.
         </p>
 
         <p className="mb-2">
@@ -44,7 +35,7 @@ export default function TermsPage() {
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">1. Services Provided</h2>
         <p className="mb-2">
-          CareerMonke is a job discovery and career tools platform. Job listings on CareerMonke are collected, normalized, and kept current by our proprietary ingestion tools, which read publicly available company career pages and Applicant Tracking System (ATS) feeds. On top of this listing database we provide:
+          Career Monke is a job discovery and career tools platform. Job listings on Career Monke are collected, organized, and kept current from publicly available company career pages and official job postings. On top of this listing database we provide:
         </p>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
@@ -61,7 +52,7 @@ export default function TermsPage() {
           </li>
         </ul>
         <p className="mb-2">
-          AI-generated outputs are algorithmic suggestions to assist your own applications. CareerMonke does not guarantee interviews, employment, or hiring outcomes, and is not a recruitment agency or an employer.
+          AI-generated outputs are algorithmic suggestions to assist your own applications. Career Monke does not guarantee interviews, employment, or hiring outcomes, and is not a recruitment agency or an employer.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Eligibility and User Accounts</h2>
@@ -70,7 +61,7 @@ export default function TermsPage() {
             To use our services, you must create a member account. You agree to provide accurate, current, and complete information during registration.
           </li>
           <li>
-            You are responsible for safeguarding your account login credentials. Sharing accounts, premium access keys, or scraping data for redistribution is strictly prohibited and will result in immediate termination without a refund.
+            You are responsible for safeguarding your account login credentials. Sharing accounts, premium access keys, or extracting data for redistribution is strictly prohibited and will result in immediate termination without a refund.
           </li>
         </ul>
 
@@ -104,7 +95,7 @@ export default function TermsPage() {
             <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
           </li>
           <li>
-            <strong>Automatic renewal:</strong> plans renew automatically each billing period. You can turn off auto-renewal anytime before the renewal date. Renewing extends your access period.
+            <strong>Plans and renewal:</strong> Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}. The Monthly plan is available as an auto-renewing subscription at flat ₹499 per month for up to 12 monthly billing cycles unless cancelled earlier. For the Monthly auto-renew subscription, your payment method is billed automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date in Settings &gt; Billing.
           </li>
           <li>
             <strong>Payment gateway:</strong> Payments will open soon. When active, all transactions are processed in Indian Rupees (INR) through Razorpay, supporting UPI, NetBanking, and cards. We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
@@ -124,10 +115,17 @@ export default function TermsPage() {
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Cancellation, Renewal, and Access After Cancellation</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
-            Plans renew automatically each billing period unless cancelled. You can turn off auto-renewal anytime before the renewal date. When auto-renewal is turned off, your plan expires at the end of its current paid period and your account returns to the free tier unless you choose to renew.
+            Prepaid plans (Weekly, Quarterly) do not renew automatically. Your plan expires at the end of its paid period and your account returns to the free tier unless you choose to buy again.
           </li>
           <li>
-            If you stop using the service or turn off auto-renewal before the period ends, you keep premium access until the end of the period you already paid for. We do not provide refunds or credits for unused time or unused generation sets, except the limited payment-failure cases described in the{" "}
+            <strong>How to cancel auto-renewal:</strong> If you are subscribed to the auto-renewing Monthly plan (₹499/month), you may cancel auto-renewal at any time before your next billing date directly from your account in Settings &gt; Billing or by contacting{" "}
+            <a href="mailto:support@careermonke.com" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
+              support@careermonke.com
+            </a>
+            . Cancellation takes effect at the end of your current monthly billing cycle: no further charges will be made, and you keep full Pro access until the cycle ends.
+          </li>
+          <li>
+            If you stop using the service before the period ends, you keep premium access until the end of the period you already paid for. We do not provide refunds or credits for unused time or unused generation sets, except the limited payment-failure cases described in the{" "}
             <Link href="/refund-policy" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
               Cancellation &amp; Refund Policy
             </Link>
@@ -149,17 +147,17 @@ export default function TermsPage() {
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">5. Intellectual Property &amp; Acceptable Use</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
-            All software, content, designs, text, and AI model architectures on CareerMonke are the exclusive intellectual property of Olive Ridley Media Private Limited.
+            All software, content, designs, text, and AI model architectures on Career Monke are the exclusive intellectual property of Olive Ridley Media Private Limited.
           </li>
           <li>
-            You are granted a limited, non-transferable, revocable license to access the platform for individual, personal career discovery. You may not use automated scripts, bots, or scrapers to extract our job feeds or abuse our AI token allocations.
+            You are granted a limited, non-transferable, revocable license to access the platform for individual, personal career discovery. You may not use automated scripts, bots, or extraction tools to extract our job feeds or abuse our AI token allocations.
           </li>
         </ul>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">6. Limitation of Liability &amp; Disclaimer</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
-            CareerMonke does not guarantee employment, interviews, or hiring placement. We aggregate publicly available corporate job listings and provide AI-generated optimization recommendations based on algorithmic feedback.
+            Career Monke does not guarantee employment, interviews, or hiring placement. We aggregate publicly available corporate job listings and provide AI-generated optimization recommendations based on algorithmic feedback.
           </li>
           <li>
             The services are provided on an &quot;as-is&quot; and &quot;as-available&quot; basis. In no event shall Olive Ridley Media Private Limited be liable for any direct, indirect, incidental, or consequential damages arising out of your platform usage.
@@ -170,9 +168,9 @@ export default function TermsPage() {
         <p className="mb-2">
           These Terms shall be governed by and construed in accordance with the laws of India. Any legal actions or disputes arising out of these terms shall be subject to the exclusive jurisdiction of the courts located in Bhubaneswar, India.
         </p>
-      </div>
-    </main>
-    <Footer />
-    </>
+        </div>
+      </main>
+      <Footer />
+    </div>
   );
 }

@@ -27,6 +27,66 @@ export const SUPPORTED_COUNTRIES: CountryOption[] = [
   { code: "IE", name: "Ireland", label: "Ireland (IE)" },
   { code: "JP", name: "Japan", label: "Japan (JP)" },
   { code: "MX", name: "Mexico", label: "Mexico (MX)" },
+  // Owner 2 Dec: countries with live jobs (row 13 matrix, owner export 2 Dec), sorted by live job count. Names from COUNTRY_CODE_TO_NAME.
+  { code: "PL", name: "Poland", label: "Poland (PL)" },
+  { code: "IL", name: "Israel", label: "Israel (IL)" },
+  { code: "SE", name: "Sweden", label: "Sweden (SE)" },
+  { code: "IT", name: "Italy", label: "Italy (IT)" },
+  { code: "CH", name: "Switzerland", label: "Switzerland (CH)" },
+  { code: "PT", name: "Portugal", label: "Portugal (PT)" },
+  { code: "FI", name: "Finland", label: "Finland (FI)" },
+  { code: "PH", name: "Philippines", label: "Philippines (PH)" },
+  { code: "HU", name: "Hungary", label: "Hungary (HU)" },
+  { code: "AE", name: "United Arab Emirates", label: "United Arab Emirates (AE)" },
+  { code: "BE", name: "Belgium", label: "Belgium (BE)" },
+  { code: "RO", name: "Romania", label: "Romania (RO)" },
+  { code: "BG", name: "Bulgaria", label: "Bulgaria (BG)" },
+  { code: "DK", name: "Denmark", label: "Denmark (DK)" },
+  { code: "AT", name: "Austria", label: "Austria (AT)" },
+  { code: "EE", name: "Estonia", label: "Estonia (EE)" },
+  { code: "GR", name: "Greece", label: "Greece (GR)" },
+  { code: "CY", name: "Cyprus", label: "Cyprus (CY)" },
+  { code: "CZ", name: "Czechia", label: "Czechia (CZ)" },
+  { code: "LU", name: "Luxembourg", label: "Luxembourg (LU)" },
+  { code: "LT", name: "Lithuania", label: "Lithuania (LT)" },
+  { code: "NO", name: "Norway", label: "Norway (NO)" },
+  { code: "NZ", name: "New Zealand", label: "New Zealand (NZ)" },
+  { code: "LV", name: "Latvia", label: "Latvia (LV)" },
+  { code: "HR", name: "Croatia", label: "Croatia (HR)" },
+  { code: "SI", name: "Slovenia", label: "Slovenia (SI)" },
+  { code: "SK", name: "Slovakia", label: "Slovakia (SK)" },
+  { code: "MT", name: "Malta", label: "Malta (MT)" },
+  { code: "KR", name: "South Korea", label: "South Korea (KR)" },
+  { code: "CN", name: "China", label: "China (CN)" },
+  { code: "VN", name: "Vietnam", label: "Vietnam (VN)" },
+  { code: "RS", name: "Serbia", label: "Serbia (RS)" },
+  { code: "CO", name: "Colombia", label: "Colombia (CO)" },
+  { code: "TW", name: "Taiwan", label: "Taiwan (TW)" },
+  { code: "TH", name: "Thailand", label: "Thailand (TH)" },
+  { code: "MY", name: "Malaysia", label: "Malaysia (MY)" },
+  { code: "CL", name: "Chile", label: "Chile (CL)" },
+  { code: "ID", name: "Indonesia", label: "Indonesia (ID)" },
+  { code: "CR", name: "Costa Rica", label: "Costa Rica (CR)" },
+  { code: "SA", name: "Saudi Arabia", label: "Saudi Arabia (SA)" },
+  { code: "AR", name: "Argentina", label: "Argentina (AR)" },
+  { code: "TR", name: "Turkey", label: "Turkey (TR)" },
+  { code: "EG", name: "Egypt", label: "Egypt (EG)" },
+  { code: "ZA", name: "South Africa", label: "South Africa (ZA)" },
+  { code: "NA", name: "Namibia", label: "Namibia (NA)" },
+  { code: "GE", name: "Georgia", label: "Georgia (GE)" },
+  { code: "PE", name: "Peru", label: "Peru (PE)" },
+  { code: "UA", name: "Ukraine", label: "Ukraine (UA)" },
+  { code: "LK", name: "Sri Lanka", label: "Sri Lanka (LK)" },
+  { code: "PK", name: "Pakistan", label: "Pakistan (PK)" },
+  { code: "UY", name: "Uruguay", label: "Uruguay (UY)" },
+  { code: "PA", name: "Panama", label: "Panama (PA)" },
+  { code: "IS", name: "Iceland", label: "Iceland (IS)" },
+  { code: "KE", name: "Kenya", label: "Kenya (KE)" },
+  { code: "MA", name: "Morocco", label: "Morocco (MA)" },
+  { code: "MU", name: "Mauritius", label: "Mauritius (MU)" },
+  { code: "NP", name: "Nepal", label: "Nepal (NP)" },
+  { code: "PR", name: "Puerto Rico", label: "Puerto Rico (PR)" },
+  { code: "UZ", name: "Uzbekistan", label: "Uzbekistan (UZ)" },
 ];
 
 export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
@@ -73,6 +133,38 @@ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
   RO: "Romania",
   SK: "Slovakia",
   SI: "Slovenia",
+  // Row 13: countries with live jobs added to the dropdown (owner ask 3 Dec).
+  KR: "South Korea",
+  CN: "China",
+  VN: "Vietnam",
+  RS: "Serbia",
+  CO: "Colombia",
+  TW: "Taiwan",
+  TH: "Thailand",
+  MY: "Malaysia",
+  CL: "Chile",
+  ID: "Indonesia",
+  CR: "Costa Rica",
+  SA: "Saudi Arabia",
+  AR: "Argentina",
+  TR: "Turkey",
+  EG: "Egypt",
+  ZA: "South Africa",
+  NA: "Namibia",
+  GE: "Georgia",
+  PE: "Peru",
+  UA: "Ukraine",
+  LK: "Sri Lanka",
+  PK: "Pakistan",
+  UY: "Uruguay",
+  PA: "Panama",
+  IS: "Iceland",
+  KE: "Kenya",
+  MA: "Morocco",
+  MU: "Mauritius",
+  NP: "Nepal",
+  PR: "Puerto Rico",
+  UZ: "Uzbekistan",
 };
 
 /**
@@ -100,6 +192,9 @@ export function getCountryFilterClause(countryCode: string): string | null {
   }
   if (code === "MX") {
     return "country_code.eq.MX,and(location.ilike.%Mexico%,location.not.ilike.%New Mexico%)";
+  }
+  if (code === "GE") {
+    return "country_code.eq.GE,and(location.ilike.%Georgia%,location.not.ilike.%USA%,location.not.ilike.%United States%)";
   }
   return `country_code.eq.${code},location.ilike.%${countryName}%`;
 }
@@ -130,6 +225,9 @@ export function matchCountryWithStrictFallback(
   }
   if (targetCode === "MX") {
     return loc.includes("mexico") && !loc.includes("new mexico");
+  }
+  if (targetCode === "GE") {
+    return loc.includes("georgia") && !loc.includes("usa") && !loc.includes("united states");
   }
   return loc.includes(countryName);
 }

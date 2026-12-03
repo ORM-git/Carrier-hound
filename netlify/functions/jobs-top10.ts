@@ -1,13 +1,14 @@
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
-import { computeFitDiagnostics, StandardJobScoringInput } from "../../src/lib/matcher/scoring";
-import { formatSalary } from "../../src/lib/salary/parser";
+import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
+import { answersFromCandidate, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
+import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
 import { CandidateProfile } from "../../src/lib/resume/types";
 import { isJobEligible } from "../../src/lib/jobs/eligibility";
-import { isUserApproved } from "../../src/lib/auth/approval";
 import { safeLog } from "./_logger";
+import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -131,19 +132,6 @@ export async function handler(event: any) {
       };
     }
 
-    // Invite-only early-access approval check
-    const isApproved = await isUserApproved(supabaseAdmin, user);
-    if (!isApproved) {
-      return {
-        statusCode: 403,
-        headers,
-        body: JSON.stringify({
-          error: "Early access only",
-          message: "Invite-only access: your account is pending approval.",
-          jobs: [],
-        }),
-      };
-    }
 
     // Ban check (fails closed on lookup error)
     const banCheck = await verifyUserNotBanned(supabaseAdmin, user.id, user.user_metadata);
@@ -248,7 +236,7 @@ export async function handler(event: any) {
       .from("jobs")
       .select(
         "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
-      )
+      ).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -285,7 +273,7 @@ export async function handler(event: any) {
         .from("jobs")
         .select(
           "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
-        )
+        ).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active")
         .order("posted_at", { ascending: false, nullsFirst: false })
@@ -301,13 +289,17 @@ export async function handler(event: any) {
       }
     }
 
-    // 5. Score Candidates with Shared Unified Scoring Function
-    const scoredJobs = jobsToScore.map((row) => {
+    // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
+    // explains the match (matched/missing skills) and carries the shared score.
+    const sharedAnswers = answersFromCandidate(candidate, null);
+    const scoredJobs = jobsToScore.flatMap((row) => {
+      const shared = scoreJobRecommendation(row, sharedAnswers);
+      if (shared.score <= 0) return [];
       const originalSalary =
-        formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
+        formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
         row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
 
       const standardizedJob: StandardJobScoringInput = {
@@ -323,7 +315,7 @@ export async function handler(event: any) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const diagnostics = computeFitDiagnostics(candidate, standardizedJob);
+      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), shared.score);
 
       const liveJob: LiveJob = {
         id: row.id,
@@ -347,7 +339,7 @@ export async function handler(event: any) {
         postedAt: row.posted_at || row.first_seen_at,
       };
 
-      return { job: liveJob, diagnostics };
+      return [{ job: liveJob, diagnostics }];
     });
 
     // 6. Sort by Match Score descending, then Recency descending
@@ -396,7 +388,7 @@ export async function handler(event: any) {
     // Query exact active count for totalCorpus (same source as /api/stats)
     const { count: totalActiveCount } = await supabaseAdmin
       .from("jobs_public")
-      .select("id", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
     const totalCorpus = totalActiveCount ?? dedupedScoredJobs.length;

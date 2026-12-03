@@ -7,8 +7,11 @@ import GuideHeader from "@/components/GuideHeader";
 import Footer from "@/components/Footer";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl, getAuthUser } from "@/lib/auth/session";
+import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { validateEmail, validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
+import PasswordInput from "@/components/auth/PasswordInput";
 import { X, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 
 function GoogleIcon() {
@@ -42,8 +45,12 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
+  const [password, setPassword] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
+  // Set when /auth/callback sent the user here because their confirmation link was unusable:
+  // they already signed up, so offer an email-only resend instead of a second signup.
+  const [linkRecovery, setLinkRecovery] = useState(false);
 
   // Read search params via window.location (safe for static export)
   useEffect(() => {
@@ -51,6 +58,7 @@ export default function SignupPage() {
       const params = new URLSearchParams(window.location.search);
       const rawNext = params.get("returnTo") || params.get("return_to") || params.get("next");
       setNext(getValidReturnUrl(rawNext, "/onboarding"));
+      if (params.get("reason") === "link_unusable") setLinkRecovery(true);
       const queryError = params.get("error");
       if (queryError) {
         setError(queryError);
@@ -69,14 +77,26 @@ export default function SignupPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [router]);
 
-  // Auto-redirect if already logged in
+  // Auto-redirect if already logged in: one navigation, same onboarding rule as /login and /auth/callback.
+  // Reads the destination itself so it never navigates with the initial "/onboarding" before params load.
   useEffect(() => {
-    getAuthUser().then((user) => {
-      if (user) {
-        router.replace(next);
-      }
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const destination = getValidReturnUrl(
+      params.get("returnTo") || params.get("return_to") || params.get("next"),
+      "/onboarding"
+    );
+    getAuthUser().then(async (user) => {
+      if (cancelled || !user) return;
+      const target = await resolvePostAuthDestination(createClient(), user.id, destination).catch(() =>
+        onboardingRedirectFor(destination)
+      );
+      if (!cancelled) router.replace(target);
     });
-  }, [next, router]);
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   // Resend cooldown timer
   useEffect(() => {
@@ -86,12 +106,18 @@ export default function SignupPage() {
     }
   }, [resendTimer]);
 
-  // Real Supabase Email Signup (Magic Link / OTP)
+  const verifyRedirectUrl = () => {
+    const origin = typeof window !== "undefined" && window.location.origin ? window.location.origin : getSiteUrl();
+    return `${origin}/auth/callback?returnTo=${encodeURIComponent(next)}`;
+  };
+
+  // Real Supabase email + password signup (email verification enforced by Supabase + middleware)
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      setError("Please enter a valid email address.");
+    const validationError = validateEmail(cleanEmail) || validateNewPassword(password);
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
@@ -101,25 +127,82 @@ export default function SignupPage() {
 
     try {
       const supabase = createClient();
-      const origin = typeof window !== "undefined" && window.location.origin ? window.location.origin : getSiteUrl();
-      const redirectUrl = `${origin}/auth/callback?returnTo=${encodeURIComponent(next)}`;
-      const { error: signInError } = await supabase.auth.signInWithOtp({
+      const { data, error: signUpError } = await supabase.auth.signUp({
         email: cleanEmail,
-        options: {
-          emailRedirectTo: redirectUrl,
-        },
+        password,
+        options: { emailRedirectTo: verifyRedirectUrl() },
       });
 
-      if (signInError) {
-        setError(signInError.message || "Failed to send magic link. Please try again.");
-        setLoading(false);
+      if (signUpError) {
+        setError(friendlyAuthError(signUpError, "signup"));
         return;
       }
 
+      if (data?.session) {
+        // Project has email confirmation off: continue through the shared post-auth routing.
+        router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`);
+        return;
+      }
+
+      setPassword("");
       setEmailSent(true);
       setResendTimer(30);
-    } catch (err: any) {
-      setError(err?.message || "Failed to send magic link. Please try again.");
+    } catch {
+      setError(friendlyAuthError(null, "signup"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const supabase = createClient();
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: email.trim(),
+        options: { emailRedirectTo: verifyRedirectUrl() },
+      });
+      if (resendError) {
+        setError(friendlyAuthError(resendError, "signup"));
+        return;
+      }
+      setResendTimer(30);
+    } catch {
+      setError(friendlyAuthError(null, "signup"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Recovery state: email-only resend, no password re-entry. Sends only on the user's click.
+  const handleRecoveryResend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim();
+    const validationError = validateEmail(cleanEmail);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const supabase = createClient();
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: cleanEmail,
+        options: { emailRedirectTo: verifyRedirectUrl() },
+      });
+      if (resendError) {
+        setError(friendlyAuthError(resendError, "signup"));
+        return;
+      }
+      setLinkRecovery(false);
+      setEmailSent(true);
+      setResendTimer(30);
+    } catch {
+      setError(friendlyAuthError(null, "signup"));
     } finally {
       setLoading(false);
     }
@@ -164,7 +247,7 @@ export default function SignupPage() {
           data-testid="auth-backdrop"
           aria-hidden="true"
           onClick={() => router.push("/")}
-          className="fixed inset-0 bg-black/40 z-[70] animate-auth-backdrop cursor-pointer"
+          className="fixed inset-0 bg-[#F8FAFC] z-[70] animate-auth-backdrop cursor-pointer"
         />
 
         {/* Modal-style white surface:
@@ -176,7 +259,7 @@ export default function SignupPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-title"
-          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto z-[71] w-full max-w-full sm:max-w-[488px] m-0 sm:mx-auto bg-white rounded-t-[20px] rounded-b-none sm:rounded-[24px] border border-[#E5E7EB] border-b-0 sm:border-b pt-8 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[48px] sm:px-[32px] sm:pb-[32px] my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh-32px)] overflow-y-auto space-y-5 animate-auth-modal"
+          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto z-[71] w-full max-w-full sm:max-w-[488px] m-0 sm:mx-auto bg-white rounded-t-[20px] rounded-b-none sm:rounded-[24px] border border-[#E5E7EB] border-b-0 sm:border-b pt-8 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[48px] sm:px-[32px] sm:pb-[32px] my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))] overflow-y-auto space-y-5 animate-auth-modal"
         >
           {/* Top-right dark circular close control */}
           <Link
@@ -190,7 +273,7 @@ export default function SignupPage() {
           {/* Heading: centred 24px light text, brand bold inline */}
           <div className="text-center pt-2 sm:pt-0">
             <h1 id="auth-title" className="text-[24px] leading-tight text-[#0F172A] font-light tracking-tight">
-              Welcome to <span className="font-bold">CareerMonke</span>
+              Sign up for free to <span className="font-bold whitespace-nowrap">Career Monke</span>
             </h1>
           </div>
 
@@ -218,7 +301,7 @@ export default function SignupPage() {
               <div className="space-y-1">
                 <h2 className="font-bold text-[16px] text-[#166534]">Check your inbox</h2>
                 <p className="text-[13px] text-[#15803D] max-w-sm mx-auto">
-                  We sent a verified magic sign-in link to <strong className="text-[#166534]">{email}</strong>. Click the link to complete sign in.
+                  We sent a verification link to <strong className="text-[#166534]">{email}</strong>. Open it to confirm your email and finish signing up.
                 </p>
               </div>
 
@@ -226,12 +309,12 @@ export default function SignupPage() {
                 <button
                   type="button"
                   disabled={resendTimer > 0 || loading}
-                  onClick={handleEmailSubmit}
+                  onClick={handleResend}
                   className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-[#166534] hover:text-[#14532D] disabled:opacity-50 cursor-pointer rounded-lg px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#22C55E]"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
                   <span>
-                    {resendTimer > 0 ? `Resend link in ${resendTimer}s` : "Resend magic link"}
+                    {resendTimer > 0 ? `Resend link in ${resendTimer}s` : "Resend verification link"}
                   </span>
                 </button>
                 <button
@@ -248,6 +331,40 @@ export default function SignupPage() {
             </div>
           ) : (
             <div className="space-y-4">
+              {linkRecovery && (
+                <form
+                  data-testid="link-recovery-resend"
+                  onSubmit={handleRecoveryResend}
+                  className="space-y-3 rounded-[12px] border border-[#E5E7EB] bg-[#F8FAFC] p-4"
+                  noValidate
+                >
+                  <p className="text-[13px] text-[#374151]">
+                    Already signed up? Enter your email and we will send a new verification link. No password needed.
+                  </p>
+                  <label htmlFor="recovery-email" className="sr-only">
+                    Email for a new verification link
+                  </label>
+                  <input
+                    id="recovery-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError("");
+                    }}
+                    placeholder="Email"
+                    autoComplete="email"
+                    className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-white px-4 text-[14px] text-[#0F172A] placeholder-[#9CA3AF] focus:border-[#2563EB] focus:ring-2 focus:ring-[#93C5FD] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading || googleLoading}
+                    className="w-full h-[48px] min-h-[48px] rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[14px] font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    {loading ? "Sending…" : "Resend verification link"}
+                  </button>
+                </form>
+              )}
               {/* Google button: full width, 48px high, white, 1px #E5E7EB border, 8px radius */}
               <button
                 type="button"
@@ -276,8 +393,8 @@ export default function SignupPage() {
               </div>
 
               {/* Email input: 48px high, #F7F8F9 fill, 8px radius, 14px text, placeholder "Email", accessible sr-only label */}
-              <form onSubmit={handleEmailSubmit} className="space-y-4">
-                <div className="space-y-1">
+              <form onSubmit={handleEmailSubmit} className="space-y-4" noValidate>
+                <div className="space-y-3">
                   <label htmlFor="signup-email" className="sr-only">
                     Email
                   </label>
@@ -296,6 +413,18 @@ export default function SignupPage() {
                     required
                     className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-[#F7F8F9] px-4 text-[14px] text-[#0F172A] placeholder-[#9CA3AF] transition-all focus:border-[#2563EB] focus:ring-2 focus:ring-[#93C5FD] focus:bg-white focus:outline-none"
                   />
+                  <PasswordInput
+                    id="signup-password"
+                    value={password}
+                    onChange={(v) => {
+                      setPassword(v);
+                      if (error) setError("");
+                    }}
+                    autoComplete="new-password"
+                    placeholder="Password (8+ characters)"
+                    invalid={Boolean(error)}
+                    describedBy={error ? "signup-error-msg" : undefined}
+                  />
                 </div>
 
                 {/* Primary button: 48px high, 8px radius, our blue #2563EB, white semibold text */}
@@ -307,10 +436,10 @@ export default function SignupPage() {
                   {loading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin text-white" />
-                      <span>Sending link…</span>
+                      <span>Creating account…</span>
                     </>
                   ) : (
-                    <span>Email me a sign-in link</span>
+                    <span>Sign up</span>
                   )}
                 </button>
               </form>

@@ -8,7 +8,7 @@ in the same PR. Atomic quota mutations intentionally use RPC functions
 as one atomic statement per call; triggers below are for audit, derived
 data, and normalization only.
 
-Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for `20261107d_row_version_optimistic_lock.sql` (not applied): 11 triggers across 5 migration files. Updated for `20261107g_touch_updated_at_triggers.sql` (not applied): 16 triggers across 6 migration files.
+Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for `20261107d_row_version_optimistic_lock.sql` (not applied): 11 triggers across 5 migration files. Updated for `20261107g_touch_updated_at_triggers.sql` (not applied): 16 triggers across 6 migration files. Updated 30 Nov 2026 for `20261130a_raw_source_snapshots.sql` (not applied): 19 triggers.
 
 | Trigger | Table | Timing / event | Function | Purpose |
 | --- | --- | --- | --- | --- |
@@ -28,6 +28,10 @@ Measured 7 Nov 2026: 7 triggers across 4 migration files. Updated 7 Nov 2026 for
 | `trg_touch_updated_at_user_preferences` | `user_preferences` | BEFORE UPDATE | `touch_updated_at()` | Sets updated_at = now() when the UPDATE did not change it (20261107g, not applied). Never rejects a write. |
 | `trg_touch_updated_at_resumes` | `resumes` | BEFORE UPDATE | `touch_updated_at()` | Sets updated_at = now() when the UPDATE did not change it (20261107g, not applied). Never rejects a write. |
 | `trg_touch_updated_at_tailored_resumes` | `tailored_resumes` | BEFORE UPDATE | `touch_updated_at()` | Sets updated_at = now() when the UPDATE did not change it (20261107g, not applied). Never rejects a write. |
+| `jobs_touch_last_seen` | `jobs` | BEFORE UPDATE | `touch_job_last_seen()` | Preserves last_seen_at during metadata updates; updates only on explicit caller timestamp or scraper refresh session. |
+| `companies_logo_review_guard` | `companies` | BEFORE UPDATE OF logo_url, logo_hash, logo_status | `companies_logo_review_guard()` | Company-logo review guard (migration `20261123`, not applied): blocks logo changes that would override an owner hold or keep-initials decision or reuse a rejected image hash. |
+
+| `raw_source_snapshots_no_update` | `raw_source_snapshots` | BEFORE UPDATE | `raw_source_snapshots_immutable()` | Raw source snapshots are immutable (migration `20261130a`, not applied): refuses every UPDATE; a changed payload is a new row. Never touches other tables. |
 
 <!-- guard-entries: one per line, parsed by dbTriggersDoc.test.ts -->
 ```guard
@@ -47,4 +51,7 @@ trigger: trg_touch_updated_at_applications | 20261107g_touch_updated_at_triggers
 trigger: trg_touch_updated_at_user_preferences | 20261107g_touch_updated_at_triggers.sql | user_preferences
 trigger: trg_touch_updated_at_resumes | 20261107g_touch_updated_at_triggers.sql | resumes
 trigger: trg_touch_updated_at_tailored_resumes | 20261107g_touch_updated_at_triggers.sql | tailored_resumes
+trigger: jobs_touch_last_seen | 20261116d_repair_642_identity_and_similarity_safety.sql | jobs
+trigger: companies_logo_review_guard | 20261123_company_logo_review_state.sql | companies
+trigger: raw_source_snapshots_no_update | 20261130a_raw_source_snapshots.sql | raw_source_snapshots
 ```

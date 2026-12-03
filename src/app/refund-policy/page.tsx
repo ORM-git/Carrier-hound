@@ -1,12 +1,13 @@
 import React from "react";
 import Link from "next/link";
-import BrandIcon from "@/components/BrandIcon";
+import GuideHeader from "@/components/GuideHeader";
 import Footer from "@/components/Footer";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
+import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
 export const metadata = {
-  title: "Cancellation & Refund Policy | CareerMonke",
-  description: "Cancellation and refund policy for CareerMonke prepaid subscription plans and add-on credit packs.",
+  title: "Cancellation & Refund Policy | Career Monke",
+  description: "Cancellation and refund policy for Career Monke prepaid subscription plans and add-on credit packs.",
   alternates: {
     canonical: "https://careermonke.com/refund-policy",
   },
@@ -14,39 +15,38 @@ export const metadata = {
 
 export default function RefundPolicyPage() {
   return (
-    <>
-    <main className="min-h-screen bg-white text-[#09090B] py-16 px-6">
-  <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Refund Policy", path: "/refund-policy" }]} />
-      {/* Small blue logo (max-width 200px) centered at top */}
-      <div className="max-w-[200px] mx-auto text-center mb-10">
-        <Link href="/" className="inline-flex items-center gap-2 text-blue-600 group">
-          <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center">
-            <BrandIcon className="w-4 h-4 text-white" />
-          </div>
-          <span className="text-xl font-bold tracking-tight text-blue-600">CareerMonke</span>
-        </Link>
-      </div>
-
-      {/* Narrow container with minimal styling */}
-      <div className="max-w-[680px] mx-auto text-sm leading-relaxed text-[#4B5563] space-y-4">
-        <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
-          Cancellation &amp; Refund Policy
-        </h1>
+    <div className="min-h-screen bg-white text-[#09090B] flex flex-col font-sans">
+      <GuideHeader />
+      <main id="main-content" className="flex-1 py-16 px-6">
+        <div className="max-w-[680px] mx-auto text-sm leading-relaxed text-[#4B5563] space-y-4">
+          <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Refund Policy", path: "/refund-policy" }]} />
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#09090B] tracking-tight">
+            Cancellation &amp; Refund Policy
+          </h1>
         <p className="text-xs text-gray-500 font-mono">Last updated: November 6, 2026</p>
 
         <p className="mb-2">
-          CareerMonke is operated by Olive Ridley Media Private Limited. All purchases are prepaid fixed-duration plans and add-on packs. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
+          Career Monke is operated by Olive Ridley Media Private Limited. All purchases are prepaid fixed-duration plans and add-on packs. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
         </p>
 
-        <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">1. Prepaid Plans, No Auto-Renewal</h2>
+        <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">
+          1. Plans, Pricing, and Auto-Renewal
+        </h2>
         <p className="mb-2">
-          Every CareerMonke plan (Weekly, Monthly, Quarterly) and every add-on pack is prepaid for a fixed duration. There are no recurring charges and no automatic renewals: your plan expires at the end of its paid period unless you choose to purchase again. Because nothing renews automatically, there is no recurring billing to cancel.
+          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires. The Monthly plan is available as an auto-renewing subscription at flat ₹499 per month for up to 12 monthly cycles unless cancelled earlier. For the Monthly auto-renew subscription, your account is charged automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date from Settings &gt; Billing.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
-            If you decide to stop using CareerMonke before your paid period ends, you keep full premium access until the end of the period you already paid for. No further payment is ever taken.
+            <strong>How to cancel auto-renewal:</strong> You can cancel your Monthly auto-renew subscription at any time prior to renewal via Settings &gt; Billing in your account, or by writing to{" "}
+            <a href="mailto:support@careermonke.com" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
+              support@careermonke.com
+            </a>
+            . Cancellation takes effect at the end of your current monthly paid period. You will retain full Pro access until that date, and no further renewal charges will occur.
+          </li>
+          <li>
+            If you decide to stop using Career Monke before your paid period ends, you keep full premium access until the end of the period you already paid for. We do not provide prorated or partial-month refunds.
           </li>
           <li>
             When a plan period ends, premium features and remaining plan quotas expire automatically. Your account, profile, resumes, and saved jobs stay available on the free tier.
@@ -65,7 +65,7 @@ export default function RefundPolicyPage() {
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">3. Digital Services &amp; All Sales Final</h2>
         <p className="mb-2">
-          CareerMonke provides instant digital access to job discovery tools and AI generation credits. Because our products are digital services delivered immediately, all sales are final once access or credits are granted. We do not provide refunds or credits for unused time, unused generation sets, or expired add-on packs.
+          Career Monke provides instant digital access to job discovery tools and AI generation credits. Because our products are digital services delivered immediately, all sales are final once access or credits are granted. We do not provide refunds or credits for unused time, unused generation sets, or expired add-on packs.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Exceptions: Duplicate or Failed-But-Debited Payments</h2>
@@ -97,9 +97,9 @@ export default function RefundPolicyPage() {
           </a>{" "}
           with your order id and registered account email address. We respond within 5-7 working days.
         </p>
-      </div>
-    </main>
-    <Footer />
-    </>
+        </div>
+      </main>
+      <Footer />
+    </div>
   );
 }

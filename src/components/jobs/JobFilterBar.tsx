@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
+import type { ExplicitYears } from "@/lib/jobs/requiredYears";
 import {
   MapPin,
   Briefcase,
@@ -35,6 +36,13 @@ export interface JobFilterValues {
   company?: string;
   industry?: string; // GAP: unindexed in DB; omitted from active search predicates
   experience?: string; // GAP: unindexed in DB; omitted from active search predicates
+  // Repeatable list filters (excludeTitle / includeCompany / excludeCompany). Sent only when the owner
+  // flag NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS is on (see feedConstraints.ts).
+  excludedTitles?: string[];
+  includedCompanies?: string[];
+  excludedCompanies?: string[];
+  /** Explicit required-years choice (inherit | any | range). Adapter in jobs/page + service; control owned by the drawer. */
+  requiredYears?: ExplicitYears;
   hidden: boolean;
   sort: "match" | "newest";
 }
@@ -51,6 +59,12 @@ interface JobFilterBarProps {
   mobileFiltersTriggerRef: React.Ref<HTMLButtonElement>;
   allFiltersTriggerRef?: React.Ref<HTMLButtonElement>;
   hasConfirmedResume: boolean;
+  /**
+   * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
+   * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
+   * Recommended feed; selecting here and confirming makes it an explicit strict filter.
+   */
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
 }
 
 // Format multi-select label with (+N) extra count
@@ -75,6 +89,7 @@ export default function JobFilterBar({
   mobileFiltersTriggerRef,
   allFiltersTriggerRef,
   hasConfirmedResume,
+  savedDisplay,
 }: JobFilterBarProps) {
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
@@ -87,7 +102,7 @@ export default function JobFilterBar({
     if (activePopover === id) {
       setActivePopover(null);
     } else {
-      setDraftFilters({ ...filters });
+      setDraftFilters({ ...shown });
       setActivePopover(id);
     }
   };
@@ -183,20 +198,29 @@ export default function JobFilterBar({
     r.toLowerCase().includes(roleSearchQuery.toLowerCase().trim())
   );
 
+  // Controls show an explicit (manual/URL) value first, else the saved preference. An explicit location text also
+  // wins over the saved country (otherwise opening/Confirm would submit both and make the saved country strict).
+  const savedKeys = (["countryCode", "jobType", "workModel"] as const).filter((k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location));
+  const shown: JobFilterValues = { ...filters };
+  for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
+  const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
+  const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
+
   // Formatted labels for chips
   const levelInfo = formatMultiLabel(filters.level, "Level");
-  const jobTypeInfo = formatMultiLabel(filters.jobType, "Job type");
-  const workModelInfo = formatMultiLabel(filters.workModel, "Work model");
+  const jobTypeInfo = formatMultiLabel(shown.jobType, "Job type");
+  const workModelInfo = formatMultiLabel(shown.workModel, "Work model");
 
   return (
-    <div className="sticky top-[56px] z-tk-sticky py-2 sm:py-0 bg-[#F8FAFC]/95 backdrop-blur-xs space-y-2">
+    <div className="sticky top-[56px] z-tk-sticky py-1.5 sm:py-0 bg-[#F8FAFC]/95 lg:bg-slate-100/95 backdrop-blur-xs space-y-2">
       {/* =================================================================== */}
       {/* 1. MOBILE FILTER ROW (< 768px)                                      */}
       {/* =================================================================== */}
-      <div className="flex md:hidden items-center justify-between w-full gap-2 px-1">
+      <div data-testid="mobile-reference-filters" className="flex md:hidden items-center justify-between w-full gap-2 px-1">
         <button
           ref={mobileFiltersTriggerRef}
           type="button"
+          data-tour="tour-filters"
           onClick={onOpenMobileFilters}
           aria-expanded={isMobileFiltersOpen}
           aria-label="Open filter settings"
@@ -217,11 +241,11 @@ export default function JobFilterBar({
             type="button"
             ref={(el) => { triggerRefs.current["sort_mobile"] = el; }}
             onClick={() => handleOpenPopover("sort_mobile")}
-            aria-label={`Sort by: ${filters.sort === "match" ? "Recommended" : "Newest"}`}
+            aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
             className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] text-xs font-semibold hover:bg-[#F1F5F9] transition cursor-pointer shadow-2xs"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-[#475569]" />
-            <span>Sort: {filters.sort === "match" ? "Recommended" : "Newest"}</span>
+            <span>Recommended</span>
             <ChevronDown className="w-3 h-3 text-[#475569]" />
           </button>
           {activePopover === "sort_mobile" && (
@@ -239,7 +263,7 @@ export default function JobFilterBar({
                   filters.sort === "newest" ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold" : "text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                Newest First
+                Most recent
               </button>
               <button
                 type="button"
@@ -251,7 +275,7 @@ export default function JobFilterBar({
                   filters.sort === "match" ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold" : "text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                Recommended (Match)
+                Top matched
               </button>
             </div>
           )}
@@ -261,10 +285,12 @@ export default function JobFilterBar({
       {/* =================================================================== */}
       {/* 2. DESKTOP FILTER BAR (md and up) - Compact Open Chip Rows          */}
       {/* =================================================================== */}
-      <div className="hidden md:flex flex-col gap-2">
-        {/* ROW 1: Location, Function, Level, Job Type, Work Model, Date Posted, Sort */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5 lg:gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 lg:gap-2 min-w-0">
+      <div className="hidden md:flex flex-col gap-2 job-filter-bar-container">
+        {/* ROW 1: Location, Category, Level, Job Type, Sort */}
+        {/* Pin Sort on the primary row top-right (shrink-0); the chip group absorbs width deficits
+            via flex-1 min-w-0 flex-wrap instead of pushing Sort to a separate orphan row. */}
+        <div className="flex items-start justify-between gap-1.5 lg:gap-2">
+          <div className="flex items-center gap-1.5 lg:gap-2 min-w-0 flex-wrap flex-1">
             {/* 1. LOCATION CHIP & POPOVER */}
             <div className="relative">
               <button
@@ -272,15 +298,17 @@ export default function JobFilterBar({
                 type="button"
                 onClick={() => handleOpenPopover("location")}
                 aria-expanded={activePopover === "location"}
-                aria-label={`Location filter: ${filters.countryCode ? `Country: ${filters.countryCode}` : (filters.location || "All")}`}
-                className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.location || filters.countryCode
-                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                aria-label={`Location filter: ${shown.countryCode ? `Country: ${shown.countryCode}` : (filters.location || "All")}`}
+                data-saved-preference={isSaved("countryCode") ? "true" : undefined}
+                title={isSaved("countryCode") ? savedTitle : undefined}
+                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                  filters.location || shown.countryCode
+                    ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("countryCode") ? "border-dashed" : ""}`
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span>{filters.countryCode ? `Country: ${filters.countryCode}` : (filters.location || "Location / Country")}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+                <span className="whitespace-nowrap">{shown.countryCode ? `Country: ${shown.countryCode}` : (filters.location || (<><span className="chip-location-label-long">Location / Country</span><span className="chip-location-label-short">Location</span></>))}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
               {activePopover === "location" && (
@@ -352,7 +380,7 @@ export default function JobFilterBar({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleConfirm({ countryCode: draftFilters.countryCode, location: draftFilters.location })}
+                      onClick={() => handleConfirm({ countryCode: draftFilters.countryCode || "", location: draftFilters.location })}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
                     >
                       Confirm
@@ -370,14 +398,14 @@ export default function JobFilterBar({
                 onClick={() => handleOpenPopover("role")}
                 aria-expanded={activePopover === "role"}
                 aria-label={`Job category filter: ${filters.category || "All"}`}
-                className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   filters.category
                     ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span>{filters.category ? (filters.category.charAt(0).toUpperCase() + filters.category.slice(1)) : "Category"}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+                <span className="whitespace-nowrap">{filters.category ? (filters.category.charAt(0).toUpperCase() + filters.category.slice(1)) : "Category"}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
               {activePopover === "role" && (
@@ -402,9 +430,9 @@ export default function JobFilterBar({
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
-                      aria-label="Search functions"
+                      aria-label="Search job roles"
                       type="text"
-                      placeholder="Search functions..."
+                      placeholder="Search job roles..."
                       value={roleSearchQuery}
                       onChange={(e) => setRoleSearchQuery(e.target.value)}
                       className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[#CBD5E1] text-[12px] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
@@ -420,7 +448,7 @@ export default function JobFilterBar({
                         !draftFilters.category ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold" : "text-[#334155] hover:bg-slate-50"
                       }`}
                     >
-                      All Functions
+                      All job roles
                     </button>
                     {filteredRoles.map((r) => {
                       const slug = r === "AI & Machine Learning" ? "ai" : r.toLowerCase().replace(/ & /g, "-").replace(/\s+/g, "-");
@@ -466,25 +494,25 @@ export default function JobFilterBar({
             </div>
 
             {/* 3. LEVEL CHIP & POPOVER (Multi-select) */}
-            <div className="relative">
+            <div className={`relative chip-level ${filters.level ? "chip-active" : ""}`}>
               <button
                 ref={(el) => { triggerRefs.current["level"] = el; }}
                 type="button"
                 onClick={() => handleOpenPopover("level")}
                 aria-expanded={activePopover === "level"}
                 aria-label={`Level filter: ${filters.level || "All"}`}
-                className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   filters.level
                     ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span>
+                <span className="whitespace-nowrap">
                   {levelInfo.extra > 0
                     ? `${levelInfo.label} (+${levelInfo.extra})`
                     : levelInfo.label}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
               {activePopover === "level" && (
@@ -553,25 +581,27 @@ export default function JobFilterBar({
             </div>
 
             {/* 4. JOB TYPE CHIP & POPOVER (Multi-select) */}
-            <div className="relative">
+            <div className={`relative chip-jobtype ${shown.jobType ? "chip-active" : ""}`}>
               <button
                 ref={(el) => { triggerRefs.current["jobType"] = el; }}
                 type="button"
                 onClick={() => handleOpenPopover("jobType")}
                 aria-expanded={activePopover === "jobType"}
-                aria-label={`Job type filter: ${filters.jobType || "All"}`}
-                className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.jobType
-                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                aria-label={`Job type filter: ${shown.jobType || "All"}`}
+                data-saved-preference={isSaved("jobType") ? "true" : undefined}
+                title={isSaved("jobType") ? savedTitle : undefined}
+                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                  shown.jobType
+                    ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("jobType") ? "border-dashed" : ""}`
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span>
+                <span className="whitespace-nowrap">
                   {jobTypeInfo.extra > 0
                     ? `${jobTypeInfo.label} (+${jobTypeInfo.extra})`
                     : jobTypeInfo.label}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
               {activePopover === "jobType" && (
@@ -637,189 +667,21 @@ export default function JobFilterBar({
                 </div>
               )}
             </div>
-
-            {/* 5. WORK MODEL CHIP & POPOVER (Multi-select) */}
-            <div className="relative">
-              <button
-                ref={(el) => { triggerRefs.current["workModel"] = el; }}
-                type="button"
-                onClick={() => handleOpenPopover("workModel")}
-                aria-expanded={activePopover === "workModel"}
-                aria-label={`Work model filter: ${filters.workModel || "All"}`}
-                className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.workModel
-                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
-                    : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
-                }`}
-              >
-                <span>
-                  {workModelInfo.extra > 0
-                    ? `${workModelInfo.label} (+${workModelInfo.extra})`
-                    : workModelInfo.label}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
-              </button>
-
-              {activePopover === "workModel" && (
-                <div
-                  ref={popoverRef}
-                  role="dialog"
-                  aria-label="Filter by Work Model"
-                  className="absolute left-0 mt-1.5 w-64 max-w-[calc(100vw-32px)] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-4 z-50 text-xs space-y-3"
-                >
-                  <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                    <div><span className="font-bold text-[13px] text-[#0F172A] block">Work Model</span><span className="text-[10px] text-[#64748B]">Heuristic match on remote flag & location</span></div>
-                    <button
-                      type="button"
-                      onClick={() => handleReset("workModel", "")}
-                      className="text-[11px] text-[#2563EB] hover:underline font-semibold"
-                    >
-                      Clear
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {[
-                      { id: "remote", label: "Remote anywhere" },
-                      { id: "hybrid", label: "Hybrid" },
-                      { id: "onsite", label: "Onsite" },
-                    ].map((item) => (
-                      <label
-                        key={item.id}
-                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg cursor-pointer transition text-[13px] ${
-                          isSelectedInMulti("workModel", item.id)
-                            ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
-                            : "text-[#334155] hover:bg-slate-50"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isSelectedInMulti("workModel", item.id)}
-                          onChange={() => toggleMultiSelect("workModel", item.id)}
-                          className="w-4 h-4 rounded text-[#2563EB] focus:ring-[#93C5FD]"
-                        />
-                        <span>{item.label}</span>
-                      </label>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
-                    <button
-                      type="button"
-                      onClick={() => handleReset("workModel", "")}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 transition"
-                    >
-                      Reset
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleConfirm({ workModel: draftFilters.workModel })}
-                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
-                    >
-                      Confirm
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 6. DATE POSTED CHIP & POPOVER */}
-            <div className="relative">
-              <button
-                ref={(el) => { triggerRefs.current["date"] = el; }}
-                type="button"
-                onClick={() => handleOpenPopover("date")}
-                aria-expanded={activePopover === "date"}
-                aria-label={`Date posted filter: ${filters.datePosted || "Any time"}`}
-                className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.datePosted && filters.datePosted !== "all"
-                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
-                    : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
-                }`}
-              >
-                <span>{filters.datePosted && filters.datePosted !== "all" ? filters.datePosted : "Date Posted"}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
-              </button>
-
-              {activePopover === "date" && (
-                <div
-                  ref={popoverRef}
-                  role="dialog"
-                  aria-label="Filter by Date Posted"
-                  className="absolute left-0 mt-1.5 w-60 max-w-[calc(100vw-32px)] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-4 z-50 text-xs space-y-3"
-                >
-                  <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                    <span className="font-bold text-[13px] text-[#0F172A]">Date Posted</span>
-                    <button
-                      type="button"
-                      onClick={() => handleReset("datePosted", "")}
-                      className="text-[11px] text-[#2563EB] hover:underline font-semibold"
-                    >
-                      Clear
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {[
-                      { id: "", label: "Any time" },
-                      { id: "24h", label: "Past 24 hours" },
-                      { id: "7d", label: "Past week" },
-                      { id: "30d", label: "Past month" },
-                    ].map((item) => (
-                      <label
-                        key={item.id || "any"}
-                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg cursor-pointer transition text-[13px] ${
-                          draftFilters.datePosted === item.id
-                            ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
-                            : "text-[#334155] hover:bg-slate-50"
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="date_posted_preset"
-                          checked={draftFilters.datePosted === item.id}
-                          onChange={() => setDraftFilters((prev) => ({ ...prev, datePosted: item.id }))}
-                          className="w-3.5 h-3.5 text-[#2563EB] focus:ring-[#93C5FD]"
-                        />
-                        <span>{item.label}</span>
-                      </label>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
-                    <button
-                      type="button"
-                      onClick={() => handleReset("datePosted", "")}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 transition"
-                    >
-                      Reset
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleConfirm({ datePosted: draftFilters.datePosted })}
-                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
-                    >
-                      Confirm
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
 
           {/* FAR RIGHT: SORT DROPDOWN */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               ref={(el) => { triggerRefs.current["sort"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("sort")}
               aria-expanded={activePopover === "sort"}
-              aria-label={`Sort by: ${filters.sort === "match" ? "Recommended" : "Newest"}`}
-              className="h-8 px-3 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs"
+              aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+              className="h-8 px-2 lg:px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
             >
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B]" />
-              <span>Sort: {filters.sort === "match" ? "Recommended" : "Newest"}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+              <span className="truncate max-w-[90px] sm:max-w-[130px]">Recommended</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
             {activePopover === "sort" && (
@@ -839,7 +701,7 @@ export default function JobFilterBar({
                 >
                   <div className="flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span className="font-semibold text-[13px]">Recommended (Match)</span>
+                    <span className="font-semibold text-[13px]">Top matched</span>
                   </div>
                   {!hasConfirmedResume && (
                     <p className="text-[10px] text-[#64748B] mt-0.5 pl-5">Upload resume to activate tailored ranking</p>
@@ -857,7 +719,7 @@ export default function JobFilterBar({
                 >
                   <div className="flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="font-semibold text-[13px]">Newest First</span>
+                    <span className="font-semibold text-[13px]">Most recent</span>
                   </div>
                   <p className="text-[10px] text-[#64748B] mt-0.5 pl-5">Chronological date posted</p>
                 </button>
@@ -866,24 +728,194 @@ export default function JobFilterBar({
           </div>
         </div>
 
-        {/* ROW 2: Years of Experience, Hidden Jobs, All Filters button */}
+        {/* ROW 2: Work Model, Date Posted, Years of Experience, Min Salary, Source, Company, Hidden Jobs, All Filters */}
         <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
-          {/* Years of Experience Chip & Popover */}
-          <div className="relative">
+          {/* WORK MODEL CHIP & POPOVER (Multi-select) */}
+          <div className={`relative chip-workmodel ${shown.workModel ? "chip-active" : ""}`}>
+            <button
+              ref={(el) => { triggerRefs.current["workModel"] = el; }}
+              type="button"
+              onClick={() => handleOpenPopover("workModel")}
+              aria-expanded={activePopover === "workModel"}
+              aria-label={`Work model filter: ${shown.workModel || "All"}`}
+                data-saved-preference={isSaved("workModel") ? "true" : undefined}
+                title={isSaved("workModel") ? savedTitle : undefined}
+              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                shown.workModel
+                  ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("workModel") ? "border-dashed" : ""}`
+                  : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
+              }`}
+            >
+              <span className="whitespace-nowrap">
+                {workModelInfo.extra > 0
+                  ? `${workModelInfo.label} (+${workModelInfo.extra})`
+                  : workModelInfo.label}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+            </button>
+
+            {activePopover === "workModel" && (
+              <div
+                ref={popoverRef}
+                role="dialog"
+                aria-label="Filter by Work Model"
+                className="absolute left-0 mt-1.5 w-64 max-w-[calc(100vw-32px)] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-4 z-50 text-xs space-y-3"
+              >
+                <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                  <div><span className="font-bold text-[13px] text-[#0F172A] block">Work Model</span><span className="text-[10px] text-[#64748B]">Heuristic match on remote flag & location</span></div>
+                  <button
+                    type="button"
+                    onClick={() => handleReset("workModel", "")}
+                    className="text-[11px] text-[#2563EB] hover:underline font-semibold"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {[
+                    { id: "remote", label: "Remote anywhere" },
+                    { id: "hybrid", label: "Hybrid" },
+                    { id: "onsite", label: "Onsite" },
+                  ].map((item) => (
+                    <label
+                      key={item.id}
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg cursor-pointer transition text-[13px] ${
+                        isSelectedInMulti("workModel", item.id)
+                          ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
+                          : "text-[#334155] hover:bg-slate-50"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSelectedInMulti("workModel", item.id)}
+                        onChange={() => toggleMultiSelect("workModel", item.id)}
+                        className="w-4 h-4 rounded text-[#2563EB] focus:ring-[#93C5FD]"
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => handleReset("workModel", "")}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 transition"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirm({ workModel: draftFilters.workModel })}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
+                  >
+                    Confirm
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+          {/* 6. DATE POSTED CHIP & POPOVER */}
+          <div className={`relative chip-date ${filters.datePosted && filters.datePosted !== "all" ? "chip-active" : ""}`}>
+            <button
+              ref={(el) => { triggerRefs.current["date"] = el; }}
+              type="button"
+              onClick={() => handleOpenPopover("date")}
+              aria-expanded={activePopover === "date"}
+              aria-label={`Date posted filter: ${filters.datePosted || "Any time"}`}
+              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+                filters.datePosted && filters.datePosted !== "all"
+                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                  : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
+              }`}
+            >
+              <span className="whitespace-nowrap">{filters.datePosted && filters.datePosted !== "all" ? filters.datePosted : "Date Posted"}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+            </button>
+
+            {activePopover === "date" && (
+              <div
+                ref={popoverRef}
+                role="dialog"
+                aria-label="Filter by Date Posted"
+                className="absolute left-0 mt-1.5 w-60 max-w-[calc(100vw-32px)] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-4 z-50 text-xs space-y-3"
+              >
+                <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                  <span className="font-bold text-[13px] text-[#0F172A]">Date Posted</span>
+                  <button
+                    type="button"
+                    onClick={() => handleReset("datePosted", "")}
+                    className="text-[11px] text-[#2563EB] hover:underline font-semibold"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {[
+                    { id: "", label: "Any time" },
+                    { id: "24h", label: "Past 24 hours" },
+                    { id: "3d", label: "Past 3 days" },
+                    { id: "7d", label: "Past week" },
+                    { id: "30d", label: "Past month" },
+                  ].map((item) => (
+                    <label
+                      key={item.id || "any"}
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg cursor-pointer transition text-[13px] ${
+                        draftFilters.datePosted === item.id
+                          ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
+                          : "text-[#334155] hover:bg-slate-50"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="date_posted_preset"
+                        checked={draftFilters.datePosted === item.id}
+                        onChange={() => setDraftFilters((prev) => ({ ...prev, datePosted: item.id }))}
+                        className="w-3.5 h-3.5 text-[#2563EB] focus:ring-[#93C5FD]"
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => handleReset("datePosted", "")}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 transition"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirm({ datePosted: draftFilters.datePosted })}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
+                  >
+                    Confirm
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 7. Years of Experience Chip & Popover */}
+          <div className={`relative chip-experience ${filters.experience ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["experience"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("experience")}
               aria-expanded={activePopover === "experience"}
               aria-label={`Experience filter: ${filters.experience || "All"}`}
-              className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.experience && filters.experience !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span>{filters.experience && filters.experience !== "all" ? filters.experience : "Years of Experience"}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+              <span className="whitespace-nowrap">{filters.experience && filters.experience !== "all" ? filters.experience : "Experience"}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
             {activePopover === "experience" && (
@@ -941,22 +973,22 @@ export default function JobFilterBar({
             )}
           </div>
 
-          {/* Min Salary Chip & Popover */}
-          <div className="relative">
+          {/* 8. Min Salary Chip & Popover */}
+          <div className={`relative chip-salary ${filters.salaryMin ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["salaryMin"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("salaryMin")}
               aria-expanded={activePopover === "salaryMin"}
               aria-label={`Min Salary filter: ${filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "All"}`}
-              className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.salaryMin
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span>{filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "Min Salary"}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+              <span className="whitespace-nowrap">{filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "Min Salary"}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
             {activePopover === "salaryMin" && (
@@ -1022,22 +1054,22 @@ export default function JobFilterBar({
             )}
           </div>
 
-          {/* Source Type Chip & Popover */}
-          <div className="relative">
+          {/* 9. Source Type Chip & Popover */}
+          <div className={`relative chip-source ${filters.sourceType ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["sourceType"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("sourceType")}
               aria-expanded={activePopover === "sourceType"}
               aria-label={`Source filter: ${filters.sourceType || "All"}`}
-              className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.sourceType && filters.sourceType !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span>{filters.sourceType && filters.sourceType !== "all" ? filters.sourceType.toUpperCase() : "Source"}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+              <span className="whitespace-nowrap">{filters.sourceType && filters.sourceType !== "all" ? filters.sourceType.toUpperCase() : "Source"}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
             {activePopover === "sourceType" && (
@@ -1061,7 +1093,7 @@ export default function JobFilterBar({
                 <div className="space-y-1">
                   {[
                     { val: "", label: "All sources" },
-                    { val: "ats", label: "Direct ATS (Greenhouse, Lever, etc.)" },
+                    { val: "ats", label: "Direct Portals" },
                     { val: "direct", label: "Employer Career Pages" },
                     { val: "aggregator", label: "Aggregated Feeds" },
                   ].map((s) => (
@@ -1100,22 +1132,22 @@ export default function JobFilterBar({
             )}
           </div>
 
-          {/* Company Chip & Popover */}
-          <div className="relative">
+          {/* 10. Company Chip & Popover */}
+          <div className={`relative chip-company ${filters.company ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["company"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("company")}
               aria-expanded={activePopover === "company"}
               aria-label={`Company filter: ${filters.company || "All"}`}
-              className={`h-8 px-3 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+              className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.company && filters.company !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span>{filters.company && filters.company !== "all" ? `Company: ${filters.company}` : "Company"}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-[#64748B]" />
+              <span className="whitespace-nowrap">{filters.company && filters.company !== "all" ? `Company: ${filters.company}` : "Company"}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
             {activePopover === "company" && (
@@ -1172,16 +1204,16 @@ export default function JobFilterBar({
             type="button"
             onClick={() => onChange({ hidden: !filters.hidden })}
             aria-label="Toggle Hidden Jobs"
-            className={`h-8 px-3 rounded-lg border text-[13px] font-semibold transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
+            className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-semibold transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
               filters.hidden
                 ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
                 : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
             }`}
           >
-            <Lock className="w-3.5 h-3.5 text-[#64748B]" />
-            <span>Hidden Jobs</span>
+            <Lock className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+            <span className="whitespace-nowrap">Hidden Jobs</span>
             {hiddenCount > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-slate-200 text-slate-700">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-slate-200 text-slate-700 shrink-0">
                 {hiddenCount}
               </span>
             )}
@@ -1191,14 +1223,15 @@ export default function JobFilterBar({
           <button
             ref={allFiltersTriggerRef}
             type="button"
+            data-tour="tour-filters"
             onClick={onOpenAllFilters}
             aria-label="Open all filters drawer"
-            className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
+            className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>All Filters</span>
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span className="whitespace-nowrap">All Filters</span>
             {activeCount > 0 && (
-              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-white text-[#2563EB] text-[10px] font-bold">
+              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-white text-[#2563EB] text-[10px] font-bold shrink-0">
                 {activeCount}
               </span>
             )}
@@ -1210,17 +1243,19 @@ export default function JobFilterBar({
       {/* 3. ACTIVE FILTERS STRIP (When activeCount > 0)                       */}
       {/* =================================================================== */}
       {activeCount > 0 && (
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
+        // Real touch targets stay inside each chip, including when rows wrap.
+        // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
+        <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
           <span className="font-bold text-[#64748B]">Active:</span>
 
           {filters.countryCode && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Country: {filters.countryCode}</span>
               <button
                 type="button"
                 onClick={() => onChange({ countryCode: "" })}
                 aria-label={`Remove country filter ${filters.countryCode}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1228,13 +1263,13 @@ export default function JobFilterBar({
           )}
 
           {filters.location && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.location}</span>
               <button
                 type="button"
                 onClick={() => onChange({ location: "" })}
                 aria-label={`Remove location filter ${filters.location}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1242,13 +1277,13 @@ export default function JobFilterBar({
           )}
 
           {filters.category && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.category}</span>
               <button
                 type="button"
                 onClick={() => onChange({ category: "" })}
                 aria-label={`Remove category filter ${filters.category}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1256,13 +1291,13 @@ export default function JobFilterBar({
           )}
 
           {filters.level && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.level}</span>
               <button
                 type="button"
                 onClick={() => onChange({ level: "" })}
                 aria-label={`Remove level filter ${filters.level}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1270,13 +1305,13 @@ export default function JobFilterBar({
           )}
 
           {filters.jobType && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.jobType}</span>
               <button
                 type="button"
                 onClick={() => onChange({ jobType: "" })}
                 aria-label={`Remove job type filter ${filters.jobType}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1284,13 +1319,13 @@ export default function JobFilterBar({
           )}
 
           {filters.workModel && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.workModel}</span>
               <button
                 type="button"
                 onClick={() => onChange({ workModel: "" })}
                 aria-label={`Remove work model filter ${filters.workModel}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1298,13 +1333,13 @@ export default function JobFilterBar({
           )}
 
           {filters.datePosted && filters.datePosted !== "all" && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.datePosted}</span>
               <button
                 type="button"
                 onClick={() => onChange({ datePosted: "" })}
                 aria-label={`Remove date posted filter ${filters.datePosted}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1312,13 +1347,13 @@ export default function JobFilterBar({
           )}
 
           {filters.experience && filters.experience !== "all" && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{filters.experience}</span>
               <button
                 type="button"
                 onClick={() => onChange({ experience: "" })}
                 aria-label={`Remove experience filter ${filters.experience}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1326,13 +1361,13 @@ export default function JobFilterBar({
           )}
 
           {filters.hidden && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Viewing Hidden Jobs</span>
               <button
                 type="button"
                 onClick={() => onChange({ hidden: false })}
                 aria-label="Remove hidden jobs filter"
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1340,13 +1375,13 @@ export default function JobFilterBar({
           )}
 
                     {filters.salaryMin && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Min Salary: ${parseInt(String(filters.salaryMin), 10) / 1000}k+</span>
               <button
                 type="button"
                 onClick={() => onChange({ salaryMin: "" })}
                 aria-label="Remove salary filter"
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1354,13 +1389,13 @@ export default function JobFilterBar({
           )}
 
           {filters.sourceType && filters.sourceType !== "all" && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Source: {filters.sourceType.toUpperCase()}</span>
               <button
                 type="button"
                 onClick={() => onChange({ sourceType: "" })}
                 aria-label="Remove source type filter"
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1368,13 +1403,13 @@ export default function JobFilterBar({
           )}
 
           {filters.company && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Company: {filters.company}</span>
               <button
                 type="button"
                 onClick={() => onChange({ company: "" })}
                 aria-label={`Remove company filter ${filters.company}`}
-                className="hover:text-rose-600 transition"
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1384,7 +1419,8 @@ export default function JobFilterBar({
           <button
             type="button"
             onClick={onClearAll}
-            className="text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline ml-1"
+            // Keep Clear all in flow as a real target too, without an overlapping extension.
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline ml-1"
           >
             Clear all
           </button>

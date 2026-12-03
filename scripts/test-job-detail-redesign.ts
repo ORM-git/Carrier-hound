@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import ts from "typescript";
 
 const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -22,6 +23,7 @@ function run() {
     // Inject intentional corruptions to verify negative control failure detection
     detailCode = detailCode.replace(/sticky top-14/g, "static");
     detailCode = detailCode.replace(/Overview/g, "BadTab1");
+    detailCode = detailCode.replace(/>Responsibilities<\/h2>/g, ">BadResponsibilities</h2>");
     detailCode = detailCode.replace(/Company/g, "BadTab2");
     detailCode = detailCode.replace(/const isUnlocked = isPro && !job.proUnlockError;/g, "const isUnlocked = false;");
     detailCode = detailCode.replace(/lg:grid-cols-12/g, "block");
@@ -56,7 +58,8 @@ function run() {
     detailCode.includes("formatRelativeTime") &&
     detailCode.includes("Experience Level") &&
     detailCode.includes("Skill") &&
-    detailCode.includes("Industry Exp.");
+    detailCode.includes("Role Match") &&
+    !detailCode.includes("Industry"); // FitDiagnosticsResult has no industry dimension: never label one
 
   if (!hasHeaderBody) {
     failures.push("HEADER BODY FAIL: Must contain 2x3 metadata grid (location, job type, work model, level, salary, exp) and Match card with sub-scores.");
@@ -76,30 +79,41 @@ function run() {
     console.log("  [PASS] two-column layout: clean two-column grid on desktop (lg:grid-cols-12 with 7/5 column ratio), single column on mobile");
   }
 
-  // 4. Content Order: Summary + tags, Responsibilities, Qualifications, Benefits, Company
-  const hasContentOrder =
-    detailCode.includes("Job description") &&
-    detailCode.includes("Responsibilities") &&
-    detailCode.includes("Requirements") &&
-    detailCode.includes("Benefits") &&
-    detailCode.includes('id="company-section"');
+  // 4. Existing Overview cards must precede Company. Source order is intentional:
+  // only render grounded lists and do not reintroduce a separate sections tab.
+  const contentStart = detailCode.indexOf("(3) CONTENT ORDER");
+  const contentCode = detailCode.slice(contentStart);
+  const orderedMarkers = [
+    ">Job description</h2>",
+    ">Responsibilities</h2>",
+    ">Qualifications</h2>",
+    ">Benefits</h2>",
+    'id="company-section"',
+  ];
+  const markerPositions = orderedMarkers.map((marker) => contentCode.indexOf(marker));
+  const hasContentOrder = contentStart >= 0 && markerPositions.every(
+    (position, index) => position >= 0 && (index === 0 || position > markerPositions[index - 1]),
+  ) && contentCode.includes("responsibilitiesList.length > 0") &&
+    contentCode.includes("requirementsList.length > 0 || preferredList.length > 0") &&
+    contentCode.includes("benefitsList.length > 0");
 
   if (!hasContentOrder) {
-    failures.push("CONTENT ORDER FAIL: Must render summary + tags, Responsibilities, Qualifications, Benefits, and Company section in order.");
+    failures.push("CONTENT ORDER FAIL: Must render Job description, data-backed Responsibilities, Qualifications, Benefits, then Company in Overview order.");
   } else {
-    console.log("  [PASS] content order: summary + tags, Responsibilities, Qualifications, Benefits, and Company section");
+    console.log("  [PASS] content order: Job description, Responsibilities, Qualifications, Benefits, then Company; lists require data");
   }
 
-  // 5. Right Rail with Stacked Cards
+  // 5. Right Rail with Stacked Cards. Product restore (#665): the Tailor Resume card was removed (no AI
+  // CTAs outside the landing page), so it must NOT come back; Similar jobs and Your notes remain.
   const hasRightRail =
-    detailCode.includes("Tailor Resume") &&
     detailCode.includes("Similar jobs") &&
-    detailCode.includes("Your notes");
+    detailCode.includes("Your notes") &&
+    !detailCode.includes("Tailor Resume");
 
   if (!hasRightRail) {
-    failures.push("RIGHT RAIL FAIL: Desktop right rail must contain stacked cards (Tailor Resume, Similar jobs, Your notes).");
+    failures.push("RIGHT RAIL FAIL: Desktop right rail must contain stacked cards (Similar jobs, Your notes) and no Tailor Resume card.");
   } else {
-    console.log("  [PASS] right rail: stacked action cards (Tailor Resume, Similar jobs, Your notes) with sections hidden when no data");
+    console.log("  [PASS] right rail: stacked cards (Similar jobs, Your notes), no Tailor Resume card, sections hidden when no data");
   }
 
   // 6. Pro Unlock Error Handling & isUnlocked logic preserved
@@ -115,31 +129,110 @@ function run() {
     console.log("  [PASS] unlock logic: preserves isUnlocked (isPro && !job.proUnlockError), error retry banner, and onRetryUnlock prop");
   }
 
-  // 7. Mobile Compact Cards in One Row with Non-Truncated Label
-  const hasMobileMatchRow =
-    detailCode.includes("grid-cols-4 gap-2") &&
-    detailCode.includes("Match Score") &&
-    detailCode.includes("text-[9px]") &&
-    detailCode.includes("line-clamp-2");
-
-  if (!hasMobileMatchRow) {
-    failures.push("MOBILE MATCH ROW FAIL: Mobile must render match score as compact cards in one row (grid-cols-4 gap-2) with wrap-friendly font (text-[9px] line-clamp-2).");
+  // 7. Inspect executable JSX, not an obsolete paid-only label or comment.
+  function mobileMatchGuards(source: string) {
+    const file = ts.createSourceFile("detail.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const flags = { grid: false, heading: false, labels: false, values: false, matchLabel: false, mobile: false };
+    const printer = ts.createPrinter({ removeComments: true });
+    const code = (node: ts.Node) => printer.printNode(ts.EmitHint.Unspecified, node, file).replace(/\s/g, "");
+    function walk(node: ts.Node, visit: (node: ts.Node) => void) {
+      visit(node); ts.forEachChild(node, child => walk(child, visit));
+    }
+    const attrs = (node: ts.JsxOpeningElement | ts.JsxSelfClosingElement, name: string) =>
+      node.attributes.properties.find((a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText(file) === name)?.initializer;
+    walk(file, node => {
+      if (ts.isFunctionDeclaration(node) && node.name?.text === "MatchScoreTiles" && node.body) {
+        walk(node.body, child => {
+          if (ts.isJsxElement(child)) {
+            const tag = child.openingElement.tagName.getText(file);
+            const cls = attrs(child.openingElement, "className");
+            if (tag === "dl" && cls && ts.isStringLiteral(cls)) {
+              const tokens = cls.text.split(/\s+/);
+              flags.grid = tokens.includes("grid") && tokens.includes("grid-cols-4");
+            }
+            if (tag === "h2") flags.heading = child.children.some(c => ts.isJsxText(c) && c.text.trim() === "Match Score");
+            if (tag === "dt" && cls && ts.isJsxExpression(cls) && cls.expression && ts.isTemplateExpression(cls.expression)) {
+              const text = cls.expression.head.text + cls.expression.templateSpans.map(s => s.literal.text).join(" ");
+              flags.labels = text.split(/\s+/).includes("text-[11px]") && !/text-\[(9|10)px\]/.test(text);
+            }
+          }
+          if (ts.isConditionalExpression(child)) {
+            // Overall may show a Free server score; paid component numbers may not.
+            if (code(child.condition) === "(isUnlocked||overall)&&value!==null")
+              flags.values = ts.isParenthesizedExpression(child.whenTrue) && ts.isJsxFragment(child.whenTrue.expression) &&
+                code(child.whenTrue).includes("{value}") && code(child.whenFalse).includes('isUnlocked?"—":"••%"');
+            if (code(child.condition) === "overall" && code(child.whenTrue) === "matchLabel" && code(child.whenFalse) === "label")
+              flags.matchLabel = true;
+          }
+        });
+      }
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === "MatchScoreTiles") {
+        const id = attrs(node, "testId");
+        const label = attrs(node, "matchLabel");
+        const tiles = attrs(node, "tiles");
+        if (id && ts.isStringLiteral(id) && id.text === "mobile-match-score" && label && ts.isJsxExpression(label) &&
+            label.expression && code(label.expression) === "matchLabel" && tiles && ts.isJsxExpression(tiles) && tiles.expression && ts.isArrayLiteralExpression(tiles.expression)) {
+          const names = tiles.expression.elements.map(e => ts.isObjectLiteralExpression(e)
+            ? e.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && p.name.getText(file) === "label")?.initializer : undefined);
+          flags.mobile = names.length === 4 && names.every((n, i) => n && ts.isStringLiteral(n) && n.text === ["Overall", "Experience Level", "Skill", "Role Match"][i]);
+        }
+      }
+    });
+    return flags;
+  }
+  const mobileGuards = mobileMatchGuards(detailCode);
+  if (!Object.values(mobileGuards).every(Boolean)) {
+    failures.push("MOBILE MATCH ROW FAIL: four-column tiles, 11px labels, real overall label and masked component values required: " + JSON.stringify(mobileGuards));
   } else {
-    console.log("  [PASS] mobile match layout: match scores rendered in one row with wrap-friendly text so labels are not truncated");
+    console.log("  [PASS] mobile match layout: four-column row, 11px labels, real overall score/label, masked Free sub-scores");
+  }
+  // Each obligation fails independently, including comment-only decoys.
+  const mutations: Array<[keyof typeof mobileGuards, string, string]> = [
+    ["grid", "grid grid-cols-4", "grid grid-cols-3"],
+    ["labels", "min-h-[40px] text-[11px]", "min-h-[40px] text-[10px]"],
+    ["values", "(isUnlocked || overall) && value !== null", "value !== null"],
+    ["matchLabel", "{overall ? matchLabel : label}", '{/* overall ? matchLabel : label */}{label}'],
+    ["mobile", '{ label: "Experience Level", value: expSubScore }', '{ label: "Wrong label", value: expSubScore }'],
+  ];
+  mutations.push(
+    ["grid", 'className="grid grid-cols-4 gap-1.5 sm:gap-2"', 'className="grid grid-cols-3 gap-1.5 sm:gap-2" /* grid grid-cols-4 */'],
+    ["values", "(isUnlocked || overall) && value !== null", "(true || overall) && value !== null"],
+  );
+  if (!isNegativeControl) for (const [guard, before, after] of mutations) {
+    const broken = detailCode.replace(before, after);
+    if (broken === detailCode || mobileMatchGuards(broken)[guard]) failures.push("MOBILE NEGATIVE CONTROL FAIL: " + guard);
+    else console.log("  [PASS] mobile independent mutation rejected: " + guard);
   }
 
-  // 8. Mobile Two-Row Sticky Strip
-  const hasMobileTwoRowStrip =
+  // 8. Mobile Single-Row Sticky Strip: X (close) left, Overview/Company tabs centered, "..." menu right
+  const hasMobileStrip =
     detailCode.includes('data-testid="mobile-sticky-header-strip"') &&
-    detailCode.includes("md:hidden flex flex-col gap-2") &&
+    detailCode.includes("md:hidden flex items-center justify-between gap-2") &&
     detailCode.includes("Overview") &&
     detailCode.includes("Company") &&
-    detailCode.includes("mobile-header-share-button");
+    detailCode.includes("Close job details") &&
+    detailCode.includes("<JobCardMenu");
 
-  if (!hasMobileTwoRowStrip) {
-    failures.push("MOBILE TWO-ROW STRIP FAIL: Mobile header must use a two-row sticky strip (Row 1 = Back, Overview/Company tabs, Share; Row 2 = logo, Hide, Heart, Apply).");
+  if (!hasMobileStrip) {
+    failures.push("MOBILE STRIP FAIL: Mobile header must be a single sticky row: X (close) left, Overview/Company tabs centered, '...' menu right.");
   } else {
-    console.log("  [PASS] mobile two-row strip: two rows on mobile with full Overview/Company tabs, Share, and row 2 action buttons");
+    console.log("  [PASS] mobile strip: X left, Overview/Company tabs centered, '...' menu right");
+  }
+
+  // 8b. Mobile overview restyle details: 64px logo action row, posted/category pills, grey summary card with
+  // company name, salary always listed ("Not disclosed" when empty, never masked on mobile)
+  const mobileFacts = detailCode.slice(detailCode.indexOf('data-testid="mobile-job-facts"'), detailCode.indexOf('data-testid="overview-chips"'));
+  const hasMobileOverviewRestyle =
+    detailCode.includes("w-16 h-16 rounded-2xl") &&
+    detailCode.includes("{/* Mobile pills: posted time + category (real data only) */}") &&
+    detailCode.includes("max-md:bg-[#F1F5F9]") &&
+    mobileFacts.includes("Not disclosed") &&
+    !mobileFacts.includes("\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022");
+
+  if (!hasMobileOverviewRestyle) {
+    failures.push("MOBILE OVERVIEW FAIL: Mobile overview must have the 64px-logo action row, posted/category pills, the grey summary card, and an always-visible salary row (never masked).");
+  } else {
+    console.log("  [PASS] mobile overview: action row, pills, grey summary card, always-visible salary row");
   }
 
   // 9. Sanitized Company Website URL

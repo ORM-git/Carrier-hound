@@ -1,0 +1,205 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "ingest-rollout-simulation-v1",
+  "sent": false,
+  "alerts": [
+    {
+      "alert_id": "ra-36e507296a30",
+      "kind": "source_down",
+      "severity": "critical",
+      "reason": "timeout",
+      "source_identity": {
+        "board_key": "ashby:foxtrot",
+        "provider": "ashby",
+        "token": "foxtrot",
+        "shard_id": "ashby-001-aaaaaaaaaa",
+        "source_row": 7
+      },
+      "evidence_hash": "a8986721960886f5703576813e0356555466fdeb977e8f52e50726e6788dc471",
+      "event_evidence_hash": "187518902717f4939aa646b9d5f70823d4561cbf129865311ee741e923556869",
+      "value": null,
+      "threshold": null,
+      "would_notify": {
+        "target_type": "owner_pager"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-78edf0495634",
+      "kind": "conflicting_evidence",
+      "severity": "warning",
+      "reason": "source_identity_mismatch",
+      "source_identity": {
+        "board_key": "ashby:golf",
+        "provider": "ashby",
+        "token": "golf",
+        "shard_id": "ashby-001-aaaaaaaaaa",
+        "source_row": 8
+      },
+      "evidence_hash": "cc0877f227e0051a5541efe0cc742a09b9ab2508ac6bb1a75c07aa2c9aeaad46",
+      "event_evidence_hash": null,
+      "value": null,
+      "threshold": null,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-701f278d7c74",
+      "kind": "incomplete_board",
+      "severity": "warning",
+      "reason": "missing_schema_mapping_version",
+      "source_identity": {
+        "board_key": "ashby:moebel",
+        "provider": "ashby",
+        "token": "moebel",
+        "shard_id": "ashby-001-aaaaaaaaaa",
+        "source_row": 9
+      },
+      "evidence_hash": "ffad567bc9e6431c228bc1c6b2ace0c0b1e5c0c5a38721ad787fe204ecdf5e0c",
+      "event_evidence_hash": "4dfebe2b4aea94e766f5105d43556c035c5eb9a8cdb5b6e7dd77e08b0c69f34c",
+      "value": null,
+      "threshold": null,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-309adace252c",
+      "kind": "duplicate_repost_rate",
+      "severity": "warning",
+      "reason": "duplicate_repost_rate 0.4 > 0.3",
+      "source_identity": {
+        "board_key": "greenhouse:acmerobotics",
+        "provider": "greenhouse",
+        "token": "acmerobotics",
+        "shard_id": "greenhouse-001-bbbbbbbbbb",
+        "source_row": 2
+      },
+      "evidence_hash": "0764699b4ab345f8dd834650042e268ab8ff580d5a1b5efcd3415eda2adfadd3",
+      "event_evidence_hash": "191bf7ccc967110e708e83fdd4b9f19e289a5a8f9d6b7ee8db91f4b2d1fbac98",
+      "value": 0.4,
+      "threshold": 0.3,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-989b272e85fd",
+      "kind": "board_not_found",
+      "severity": "warning",
+      "reason": "not_found_404",
+      "source_identity": {
+        "board_key": "greenhouse:boltlabs",
+        "provider": "greenhouse",
+        "token": "boltlabs",
+        "shard_id": "greenhouse-001-bbbbbbbbbb",
+        "source_row": 3
+      },
+      "evidence_hash": "26d8d953e698bf7224c26583b3c2db1bea8f080842632995e571f9b9f2d37ca1",
+      "event_evidence_hash": "c3493fa83be7a86e5b4f20cbbb88812fc8f4ffe271cdde09477e5d3dbcb10f98",
+      "value": 404,
+      "threshold": null,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-5a53f2d5c19f",
+      "kind": "freshness_lag",
+      "severity": "warning",
+      "reason": "freshness_lag 108.0 > 48",
+      "source_identity": {
+        "board_key": "greenhouse:cobalt",
+        "provider": "greenhouse",
+        "token": "cobalt",
+        "shard_id": "greenhouse-001-bbbbbbbbbb",
+        "source_row": 4
+      },
+      "evidence_hash": "e5a4c9cc0921c2a5be710ddbae8373f1a44c68251fc3d1cff61b5eae889476d1",
+      "event_evidence_hash": "bc6e5edb2a1726fcfb2d26ce9e0fc08812c80db860eeb327869403b427482c75",
+      "value": 108.0,
+      "threshold": 48,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-0c9922b7764a",
+      "kind": "incomplete_board",
+      "severity": "warning",
+      "reason": "partial_board",
+      "source_identity": {
+        "board_key": "greenhouse:delta",
+        "provider": "greenhouse",
+        "token": "delta",
+        "shard_id": "greenhouse-001-bbbbbbbbbb",
+        "source_row": 5
+      },
+      "evidence_hash": "ca9dbfc3bb5302000540dda894e7bdc0501445712668a74139ffeca6ff8169d8",
+      "event_evidence_hash": "0721e2e4264f35abd5aa2e4f45405674407e97e2ed5233d97b5af89c9264559d",
+      "value": null,
+      "threshold": null,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-c9d550c2d132",
+      "kind": "rate_limited",
+      "severity": "warning",
+      "reason": "rate_limited_429",
+      "source_identity": {
+        "board_key": "lever:hotel",
+        "provider": "lever",
+        "token": "hotel",
+        "shard_id": "lever-001-cccccccccc",
+        "source_row": 10
+      },
+      "evidence_hash": "dfad75352e782dc1f45a4130a228c43df4ed9bcccf8af3801fd9bc0395f7d8d9",
+      "event_evidence_hash": "4c32e128075b99717fb40e6d0826a74db3e0520846ee306fe3dc431fab344c8a",
+      "value": 429,
+      "threshold": null,
+      "would_notify": {
+        "target_type": "ops_channel"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-4d2fa9af51a1",
+      "kind": "coverage_gap_country",
+      "severity": "info",
+      "reason": "no arrivals for expected country US",
+      "source_identity": null,
+      "evidence_hash": null,
+      "event_evidence_hash": null,
+      "value": "US",
+      "threshold": null,
+      "would_notify": {
+        "target_type": "weekly_report"
+      },
+      "sent": false
+    },
+    {
+      "alert_id": "ra-508dc573ee30",
+      "kind": "coverage_gap_occupation",
+      "severity": "info",
+      "reason": "no arrivals for expected occupation design",
+      "source_identity": null,
+      "evidence_hash": null,
+      "event_evidence_hash": null,
+      "value": "design",
+      "threshold": null,
+      "would_notify": {
+        "target_type": "weekly_report"
+      },
+      "sent": false
+    }
+  ]
+}

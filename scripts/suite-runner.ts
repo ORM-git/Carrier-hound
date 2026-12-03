@@ -26,6 +26,7 @@ export interface SuiteSpec {
   command: string;
   classification?: "offline" | "db-read" | "db-write" | "db-anon-write-attempt";
   requiresSupabase?: boolean; // Maintained for backward compatibility
+  timeout?: number;
 }
 
 // In-source documented test-project allowlist. Strictly EMPTY by default.
@@ -39,6 +40,13 @@ export { executeSuiteList };
 
 export const SUITES: SuiteSpec[] = [
   // Pure offline unit & regression suites (always safe to run locally and in CI)
+  { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
+  { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
+  { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
+  { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
+  { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
+  { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
+  { name: "scripts/test-remote-eligibility-fallback.ts", command: "npx tsx scripts/test-remote-eligibility-fallback.ts", classification: "offline" },
   { name: "scripts/test-country-eligibility-and-currency.ts", command: "npx tsx scripts/test-country-eligibility-and-currency.ts", classification: "offline" },
   { name: "scripts/test-trust-acceptance.ts", command: "npx tsx scripts/test-trust-acceptance.ts", classification: "offline" },
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
@@ -61,6 +69,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/audit-static-a11y.ts", command: "npx tsx scripts/audit-static-a11y.ts", classification: "offline" },
   { name: "scripts/test-sitemap-lastmod.ts", command: "npx tsx scripts/test-sitemap-lastmod.ts", classification: "offline" },
   { name: "scripts/test-globe-cleanup.ts", command: "npx tsx scripts/test-globe-cleanup.ts", classification: "offline" },
+  { name: "scripts/test-radar-texture-failure.ts", command: "npx tsx scripts/test-radar-texture-failure.ts", classification: "offline" },
   { name: "scripts/test-admin-audit-log.ts", command: "npx tsx scripts/test-admin-audit-log.ts", classification: "offline" },
   { name: "scripts/test-xss-csp-ai-uploads.ts", command: "npx tsx scripts/test-xss-csp-ai-uploads.ts", classification: "offline" },
   { name: "scripts/test-design-tokens.ts", command: "npx tsx scripts/test-design-tokens.ts", classification: "offline" },
@@ -71,6 +80,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-jobs-list-detail.ts", command: "npx tsx scripts/test-jobs-list-detail.ts", classification: "offline" },
   { name: "scripts/test-card-hover-match.ts", command: "npx tsx scripts/test-card-hover-match.ts", classification: "offline" },
   { name: "scripts/test-razorpay-billing.ts", command: "npx tsx scripts/test-razorpay-billing.ts", classification: "offline" },
+  { name: "scripts/test-billing-autorenew.ts", command: "npx tsx scripts/test-billing-autorenew.ts", classification: "offline" },
   { name: "scripts/test-profile-rebuild.ts", command: "npx tsx scripts/test-profile-rebuild.ts", classification: "offline" },
   { name: "scripts/test-auth-presentation.ts", command: "npx tsx scripts/test-auth-presentation.ts", classification: "offline" },
   { name: "scripts/test-tracker-resume-rebuild.ts", command: "npx tsx scripts/test-tracker-resume-rebuild.ts", classification: "offline" },
@@ -121,10 +131,21 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-plan-quota.ts", command: "npx tsx scripts/test-plan-quota.ts", classification: "offline" },
   { name: "scripts/test-landing-top-artifact.ts", command: "npx tsx scripts/test-landing-top-artifact.ts", classification: "offline" },
   { name: "scripts/test-quota-consume-razorpay.ts", command: "npx tsx scripts/test-quota-consume-razorpay.ts", classification: "offline" },
+  { name: "scripts/test-payment-plan-stack-guard.ts", command: "npx tsx scripts/test-payment-plan-stack-guard.ts", classification: "offline" },
   { name: "scripts/test-billing-money-path.ts", command: "npx tsx scripts/test-billing-money-path.ts", classification: "offline" },
   { name: "scripts/test-plan-price-sync.ts", command: "npx tsx scripts/test-plan-price-sync.ts", classification: "offline" },
+  { name: "scripts/test-launch-smoke-pricing-probe.ts", command: "npx tsx scripts/test-launch-smoke-pricing-probe.ts", classification: "offline" },
   { name: "scripts/test-netlify-billing.ts", command: "npx tsx scripts/test-netlify-billing.ts", classification: "offline" },
+  { name: "scripts/test-billing-webhook-route.ts", command: "npx tsx scripts/test-billing-webhook-route.ts", classification: "offline" },
+  { name: "scripts/test-autorenew-persistence.ts", command: "npx tsx scripts/test-autorenew-persistence.ts", classification: "offline" },
+  { name: "scripts/test-624v2-probe.ts", command: "npx tsx scripts/test-624v2-probe.ts", classification: "offline" },
+  { name: "scripts/test-addon-verify-and-expiry.ts", command: "npx tsx scripts/test-addon-verify-and-expiry.ts", classification: "offline" },
   { name: "scripts/test-razorpay-mode-isolation.ts", command: "npx tsx scripts/test-razorpay-mode-isolation.ts", classification: "offline" },
+  { name: "scripts/test-launch-scope-controls.ts", command: "npx tsx scripts/test-launch-scope-controls.ts", classification: "offline" },
+  { name: "scripts/test-internal-route-audit.ts", command: "npx tsx scripts/test-internal-route-audit.ts", classification: "offline" },
+  { name: "scripts/test-resumes-direct-write-block.ts", command: "npx tsx scripts/test-resumes-direct-write-block.ts", classification: "offline" },
+  { name: "scripts/test-onboarding-resume-migration.ts", command: "npx tsx scripts/test-onboarding-resume-migration.ts", classification: "offline" },
+  { name: "scripts/test-onboarding-resume-profiles-migration.ts", command: "npx tsx scripts/test-onboarding-resume-profiles-migration.ts", classification: "offline" },
   { name: "scripts/test-policy-pages.ts", command: "npx tsx scripts/test-policy-pages.ts", classification: "offline" },
   { name: "scripts/test-ticker-paging-and-strip.ts", command: "npx tsx scripts/test-ticker-paging-and-strip.ts", classification: "offline" },
   { name: "scripts/test-lock-page-views-insert.ts", command: "npx tsx scripts/test-lock-page-views-insert.ts", classification: "offline" },
@@ -143,12 +164,17 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-groq-timeout-circuit-breaker.ts", command: "npx tsx scripts/test-groq-timeout-circuit-breaker.ts", classification: "offline" },
   { name: "scripts/test-web-vitals-analytics.ts", command: "npx tsx scripts/test-web-vitals-analytics.ts", classification: "offline" },
   { name: "scripts/test-failed-events-dead-letter.ts", command: "npx tsx scripts/test-failed-events-dead-letter.ts", classification: "offline" },
-  { name: "scripts/test-lint-config.ts", command: "npx tsx scripts/test-lint-config.ts", classification: "offline" },
+  { name: "scripts/test-lint-config.ts", command: "npx tsx scripts/test-lint-config.ts", classification: "offline", timeout: 180000 },
   { name: "scripts/test-security-audit-baseline.ts", command: "npx tsx scripts/test-security-audit-baseline.ts", classification: "offline" },
   { name: "scripts/test-database-safety.ts", command: "npx tsx scripts/test-database-safety.ts", classification: "offline" },
+  { name: "scripts/test-10m-schema-step1-fixtures.ts", command: "npx tsx scripts/test-10m-schema-step1-fixtures.ts", classification: "offline" },
   { name: "scripts/test-seo-structured-data.ts", command: "npx tsx scripts/test-seo-structured-data.ts", classification: "offline" },
   { name: "scripts/test-email-unsubscribe.ts", command: "npx tsx scripts/test-email-unsubscribe.ts", classification: "offline" },
   { name: "scripts/test-incremental-ingestion.ts", command: "npx tsx scripts/test-incremental-ingestion.ts", classification: "offline" },
+  { name: "scripts/test-identity-and-migration-safety.ts", command: "npx tsx scripts/test-identity-and-migration-safety.ts", classification: "offline" },
+  { name: "scripts/test-python-identity-contract.ts", command: "npx tsx scripts/test-python-identity-contract.ts", classification: "offline" },
+  { name: "scripts/test-canonical-dedupe-hash.ts", command: "npx tsx scripts/test-canonical-dedupe-hash.ts", classification: "offline" },
+  { name: "scripts/test-16a-repair-aware.ts", command: "npx tsx scripts/test-16a-repair-aware.ts", classification: "offline", timeout: 600000 },
 
   // DB-capable suites: read operations (BLOCKED by default unless authorized on test project)
   { name: "scripts/test-enhanced-scoring.ts", command: "npx tsx scripts/test-enhanced-scoring.ts", classification: "db-read", requiresSupabase: true },
@@ -275,6 +301,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-reconciliation-workflow-wiring.ts", command: "npx tsx scripts/test-reconciliation-workflow-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-board-scale.ts", command: "npx tsx scripts/test-ingest-board-scale.ts", classification: "offline" },
   { name: "scripts/test-landing-parity.ts", command: "npx tsx scripts/test-landing-parity.ts", classification: "offline" },
+  { name: "tests/landing-ssampe-parity.ts", command: "npx tsx tests/landing-ssampe-parity.ts", classification: "offline" },
   { name: "scripts/test-custom-domain-types.ts", command: "npx tsx scripts/test-custom-domain-types.ts", classification: "offline" },
   { name: "scripts/test-token-generation-guard.ts", command: "npx tsx scripts/test-token-generation-guard.ts", classification: "offline" },
   { name: "scripts/test-token-budget.ts", command: "npx tsx scripts/test-token-budget.ts", classification: "offline" },
@@ -285,6 +312,13 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-lifecycle-cleanup.ts", command: "npx tsx scripts/test-lifecycle-cleanup.ts", classification: "offline" },
   { name: "scripts/test-audit-sweep-db-fe-1.ts", command: "npx tsx scripts/test-audit-sweep-db-fe-1.ts", classification: "offline" },
   { name: "scripts/test-be-sweep-1.ts", command: "npx tsx scripts/test-be-sweep-1.ts", classification: "offline" },
+  { name: "scripts/test-tracing-enablement.ts", command: "npx tsx scripts/test-tracing-enablement.ts", classification: "offline" },
+  { name: "scripts/test-scheduled-jobs-policy.ts", command: "npx tsx scripts/test-scheduled-jobs-policy.ts", classification: "offline" },
+  { name: "scripts/test-onboarding-persistence.ts", command: "npx tsx scripts/test-onboarding-persistence.ts", classification: "offline" },
+  { name: "scripts/test-mobile-onboarding-suite.ts", command: "npx tsx scripts/test-mobile-onboarding-suite.ts", classification: "offline" },
+  { name: "scripts/test-jobs-pro-descriptions.ts", command: "npx tsx scripts/test-jobs-pro-descriptions.ts", classification: "offline" },
+  { name: "scripts/test-pricing-addon-checkout.ts", command: "npx tsx scripts/test-pricing-addon-checkout.ts", classification: "offline" },
+  { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
 ];
 
 export interface RunSummary {

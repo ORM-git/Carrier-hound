@@ -25,6 +25,12 @@ interface AppTopBarProps {
   searchPlaceholder?: string;
   user?: User | null;
   isPro?: boolean;
+  /** Hides the desktop "Free"/"Pro" plan pill next to the avatar. Default false (shown), so
+   * other pages using AppTopBar are unaffected; Jobs passes this true. */
+  hidePlanPill?: boolean;
+  /** Jobs feed only: below sm, the bar becomes one compact hamburger + these tabs row (no page label,
+   * search or account controls; those stay in the hamburger drawer). sm and up are unchanged. */
+  mobileTabs?: TopBarTab[];
 }
 
 export default function AppTopBar({
@@ -35,32 +41,76 @@ export default function AppTopBar({
   searchPlaceholder = "Search by title or company",
   user,
   isPro = false,
+  hidePlanPill = false,
+  mobileTabs,
 }: AppTopBarProps) {
+  // Elements replaced by the compact mobile tab row are hidden below sm.
+  const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname() || "";
   const router = useRouter();
 
-  // Handle Escape key to close mobile drawer and body overflow locking
+  // Mobile drawer focus trapping, initial focus, Escape key to close, and body scroll lock
   useEffect(() => {
+    if (!drawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    // Move focus into the drawer upon opening
+    const timer = setTimeout(() => {
+      if (closeButtonRef.current) {
+        closeButtonRef.current.focus();
+      } else if (drawerRef.current) {
+        const first = drawerRef.current.querySelector<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        first?.focus();
+      }
+    }, 0);
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && drawerOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
         setDrawerOpen(false);
         menuButtonRef.current?.focus();
+        return;
+      }
+
+      if (e.key === "Tab") {
+        if (!drawerRef.current) return;
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => !el.hasAttribute("disabled") && !el.getAttribute("aria-hidden"));
+
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === first || !drawerRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last || !drawerRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       }
     };
 
-    if (drawerOpen) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
-    } else {
-      document.body.style.overflow = "";
-    }
-
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.body.style.overflow = "";
+      clearTimeout(timer);
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [drawerOpen]);
@@ -87,6 +137,41 @@ export default function AppTopBar({
 
   return (
     <>
+      {/* Shared mobile brand row (below md, every app screen): horizontal wordmark left, own-profile icon right.
+          It sits OUTSIDE the sticky bar so the bar keeps its 56px height and every sticky offset below it
+          (filters, detail header) stays as it was; this row scrolls away, the bar below stays. */}
+      <div
+        data-testid="app-mobile-brand-row"
+        className="md:hidden h-12 bg-white border-b border-[#F1F5F9] w-full px-4 flex items-center justify-between gap-3"
+      >
+        <Link
+          href="/jobs"
+          aria-label="Career Monke Jobs"
+          data-testid="app-mobile-brand"
+          className="inline-flex items-center min-h-[44px] shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+        >
+          {/* Single-line wordmark in the logo's own blue (rgb 0,46,216) and its bold "career" / light "monke" weights.
+              The only logo asset is the stacked two-line image, so the horizontal form is set as text. */}
+          <span className="text-[#002ED8] text-[24px] leading-none tracking-tight whitespace-nowrap select-none">
+            <span className="font-extrabold">career</span> <span className="font-light">monke</span>
+          </span>
+        </Link>
+        <div className="flex items-center gap-1 shrink-0">
+          {/* /profile sends a signed-out visitor to login with a return to the profile, so the same link serves guests. */}
+          <Link
+            href="/profile"
+            aria-label="Open my profile"
+            aria-current={pathname === "/profile" ? "page" : undefined}
+            data-testid="app-mobile-profile-link"
+            className="inline-flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-full text-[#0F172A] hover:bg-[#F1F5F9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+          >
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" />
+            </svg>
+          </Link>
+        </div>
+      </div>
       <header
         data-testid="app-top-bar"
         className="sticky top-0 z-30 h-14 bg-white border-b border-[#E2E8F0] w-full"
@@ -95,7 +180,7 @@ export default function AppTopBar({
           {/* =================================================================== */}
           {/* LEFT: Mobile Hamburger + Page Label + Tabs (on /jobs)               */}
           {/* =================================================================== */}
-          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1 sm:flex-initial">
+          <div className={`flex items-center ${mobileTabs ? "gap-1" : "gap-2.5"} sm:gap-4 min-w-0 flex-1 sm:flex-initial`}>
             {/* Mobile Hamburger Button */}
             <button
               ref={menuButtonRef}
@@ -109,10 +194,35 @@ export default function AppTopBar({
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Page Label (bold 18px uppercase) */}
-            <h1 className="font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
+            {/* Page identity remains accessible; mobile shows the brand instead. */}
+            <h1 className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
               {pageLabel}
             </h1>
+
+            {mobileTabs && (
+              <nav aria-label="Job lists" data-testid="mobile-feed-tabs" className="sm:hidden flex flex-1 min-w-0 h-14 items-stretch">
+                {mobileTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={tab.onClick}
+                    aria-current={tab.active ? "page" : undefined}
+                    className={`relative flex-1 min-w-0 flex flex-row items-center justify-center gap-1.5 px-1 text-[13px] leading-tight whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#93C5FD] ${
+                      tab.active
+                        ? "font-bold text-[#2563EB] after:absolute after:bottom-0 after:inset-x-1 after:h-[3px] after:rounded-full after:bg-[#2563EB]"
+                        : "font-medium text-[#475569] hover:text-[#0F172A]"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count !== undefined && (
+                      <span className={`text-[11px] font-bold leading-none px-1.5 py-0.5 rounded-full ${tab.active ? "bg-[#DBEAFE] text-[#1D4ED8]" : "bg-[#F1F5F9] text-[#475569]"}`}>
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+            )}
 
             {/* Breadcrumb separator between Page Label and Tabs */}
             {tabs && tabs.length > 0 && (
@@ -180,7 +290,7 @@ export default function AppTopBar({
           {/* FAR RIGHT: Avatar & Menu (User) OR Log In & Get Started (Guest)    */}
           {/* =================================================================== */}
           {user ? (
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className={`${mobileHide} items-center gap-2.5 sm:gap-3 shrink-0`}>
               {/* Promo pill matching signed-in reference */}
               {!isPro && (
                 <Link
@@ -189,7 +299,7 @@ export default function AppTopBar({
                   className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-xs font-bold text-[#1E3A8A] hover:border-blue-300 transition-colors shadow-2xs shrink-0"
                 >
                   <span className="w-4 h-4 rounded-full bg-[#2563EB] text-white flex items-center justify-center text-[10px]">⚡</span>
-                  <span>Pro: Direct ATS & AI Tailor</span>
+                  <span>Upgrade to Pro</span>
                   <span className="text-[#2563EB] font-bold">›</span>
                 </Link>
               )}
@@ -277,12 +387,14 @@ export default function AppTopBar({
               </div>
 
               {/* Plan Pill ("Free" or "Pro") with neutral outline */}
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
-                {isPro ? "Pro" : "Free"}
-              </span>
+              {!hidePlanPill && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
+                  {isPro ? "Pro" : "Free"}
+                </span>
+              )}
             </div>
           ) : (
-            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <div className={`${mobileHide} items-center gap-2 sm:gap-2.5 shrink-0`}>
               {/* Mobile search toggle if search is enabled */}
               {onSearchChange && (
                 <button
@@ -358,12 +470,13 @@ export default function AppTopBar({
 
       {/* Drawer: raised to z-[61] above backdrop z-[60] and CookieNotice z-50; scrollable on short screens */}
       <div
+        ref={drawerRef}
         id="mobile-nav-drawer"
         role="dialog"
         aria-label="Mobile Navigation"
         aria-modal="true"
         aria-hidden={!drawerOpen}
-        inert={!drawerOpen}
+        inert={(!drawerOpen ? "" : undefined) as any}
         className={`fixed inset-y-0 left-0 z-[61] w-full max-w-[280px] bg-white h-full shadow-2xl flex flex-col justify-between p-5 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] md:hidden overflow-y-auto overscroll-contain ${
           drawerOpen ? "translate-x-0" : "-translate-x-full invisible pointer-events-none"
         }`}
@@ -372,14 +485,15 @@ export default function AppTopBar({
           {/* Header: Brand Logo + Close */}
           <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
             <Link
-              href="/dashboard"
+              href="/jobs"
               onClick={() => setDrawerOpen(false)}
-              aria-label="CareerMonke Dashboard"
+              aria-label="Career Monke Jobs"
               className="flex items-center min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
             >
               <BrandIcon variant="full" width={32} height={39} className="h-8 w-auto" />
             </Link>
             <button
+              ref={closeButtonRef}
               type="button"
               onClick={() => {
                 setDrawerOpen(false);

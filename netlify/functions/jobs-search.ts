@@ -1,10 +1,18 @@
+import { classifyApplyDestination } from "../../src/lib/jobs/applyDestination";
 import { createClient } from "@supabase/supabase-js";
-import { formatSalary } from "../../src/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
+import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "../../src/lib/jobs/searchFts";
 import { COUNTRY_CODE_TO_NAME, getCountryFilterClause } from "../../src/lib/countries";
 import { decodeCursor, encodeCursor } from "../../src/lib/pagination/cursor";
-import { capJobsPerCompany } from "../../src/lib/jobs/capping";
+import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "../../src/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "../../src/lib/jobs/eligibility";
-import { isUserApproved } from "../../src/lib/auth/approval";
+import {
+  detectCompanyCategory,
+  detectRoleCategory,
+  extractTopKeywords,
+} from "../../src/lib/jobs/highVolumeEnrichment";
+import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "../../src/lib/jobs/experienceLevels";
+import { jobTypeOrClause, workModelOrClause } from "../../src/lib/jobs/jobFilters";
 import { safeLog } from "./_logger";
 
 function getSupabaseAdmin() {
@@ -64,6 +72,7 @@ function sanitizeSearchQuery(input: string): string {
 }
 
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
+import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 
 interface RateLimitBucket {
   count: number;
@@ -206,19 +215,6 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       try {
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
         if (user) {
-          const isApproved = await isUserApproved(supabaseAdmin, user);
-          if (!isApproved) {
-            return {
-              statusCode: 403,
-              headers,
-              body: JSON.stringify({
-                error: "Early access only",
-                message: "Invite-only access: your account is pending approval.",
-                jobs: [],
-                total: 0,
-              }),
-            };
-          }
           userId = user.id;
           const { data: sub } = await supabaseAdmin
             .from("subscriptions")
@@ -282,23 +278,23 @@ export function createHandler(deps: JobsSearchDeps = {}) {
     const normalizedUserCountries = normalizeUserCountries(userLocations);
 
     const selectColumns = (isPro && hasServiceKey)
-      ? "*, companies(name, logo_url)"
+      ? "*, companies(name, logo_url, category, canonical_domain, domain)"
       : hasServiceKey
-      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, companies(name, logo_url)"
-      : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at";
+      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
+      : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, role_category, top_keywords, is_remote";
 
     const idParam = params.id;
     if (idParam) {
       const cleanId = sanitizeSearchQuery(idParam).trim();
       const singleColumns = (isPro && hasServiceKey)
-        ? "*, companies(name, logo_url)"
+        ? "*, companies(name, logo_url, category, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, status, is_active, company_id, companies(name, logo_url)"
-        : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, status, is_active";
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
+        : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, status, is_active, role_category, top_keywords, is_remote";
 
       const { data: rawJobRow, error: singleError } = await (supabaseAdmin
         .from(targetTable)
-        .select(singleColumns as any) as any)
+        .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any)
         .eq("id", cleanId)
         .maybeSingle();
 
@@ -320,36 +316,93 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       }
 
       const jobRow: any = rawJobRow;
+
+      // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
+      let singleGroupId: string | null = null;
+      if (!isPro) {
+        try {
+          const groupMap = await buildCompanyGroupIdMap([jobRow.company_id], process.env[COMPANY_GROUP_SECRET_ENV]);
+          singleGroupId = jobRow.company_id ? groupMap.get(jobRow.company_id) ?? null : null;
+        } catch (groupErr: any) {
+          safeLog.error("[Netlify /jobs-search] company group secret unavailable; refusing non-Pro response", groupErr?.message || String(groupErr));
+          return {
+          statusCode: 503,
+          headers,
+          body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+        };
+        }
+      }
+
       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
-      const originalSalary = formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
+        ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
         : originalSalary;
+
+      // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
+      const singleTopKeywords = isPro && Array.isArray(jobRow.top_keywords) && jobRow.top_keywords.length > 0
+        ? jobRow.top_keywords.slice(0, 8)
+        : extractTopKeywords(
+            jobRow.title,
+            isPro && !isInactive ? jobRow.description : null,
+            isPro && !isInactive ? jobRow.skills : null,
+            8
+          );
+      const singleRoleCategory =
+        jobRow.role_category || detectRoleCategory(jobRow.title, jobRow.category, isPro ? jobRow.skills : null);
+      const singleCompanyCategory =
+        isPro && !isInactive
+          ? (jobRow.companies?.category ||
+             detectCompanyCategory(
+               jobRow.company || jobRow.companies?.name,
+               jobRow.company_slug,
+               jobRow.companies?.canonical_domain || jobRow.companies?.domain,
+               jobRow.country_code
+             ))
+          : null;
+
+      const singleDomain =
+        jobRow.canonical_domain ||
+        jobRow.companies?.canonical_domain ||
+        jobRow.companies?.domain ||
+        null;
 
       const formatted = {
         id: jobRow.id,
         title: jobRow.title || "Untitled Position",
         company: isPro && !isInactive ? (jobRow.company || "Verified Employer") : "Verified Employer",
-        companyId: jobRow.company_id || null,
-        company_id: jobRow.company_id || null,
+        ...(isPro
+          ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
+          : { companyGroupId: singleGroupId }),
         location: jobRow.location || (jobRow.remote ? "Remote (Worldwide)" : "Remote"),
         category: jobRow.category || "engineering",
+        role_category: singleRoleCategory,
+        company_category: singleCompanyCategory,
+        ...(isPro && !isInactive ? {
+          company_domain: singleDomain,
+          canonical_domain: singleDomain,
+          domain: singleDomain,
+        } : {}),
+        top_keywords: singleTopKeywords,
         remote: Boolean(jobRow.remote),
+        is_remote: Boolean(jobRow.is_remote ?? jobRow.remote),
         remoteScope: jobRow.remote_scope || undefined,
         remoteEligibility: jobRow.remote_eligibility || undefined,
         country: jobRow.country_code || jobRow.country || "",
         type: jobRow.job_type === "internship" ? "Internship" : "Full-time",
         directSource: Boolean(jobRow.verified),
         applyUrl: isInactive || !isPro ? "" : (jobRow.apply_url || ""),
-        salary: isInactive || !isPro ? "" : (displaySalary || originalSalary || ""),
-        salary_display: isInactive || !isPro ? null : displaySalary,
-        salary_original: isInactive || !isPro ? null : originalSalary,
+        applyDestination: classifyApplyDestination(isInactive || !isPro ? "" : (jobRow.apply_url || "")),
+        salary: isInactive || (!isPro && !userId) ? "" : (displaySalary || originalSalary || ""),
+        salary_display: isInactive || (!isPro && !userId) ? null : displaySalary,
+        salary_original: isInactive || (!isPro && !userId) ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         skills: isPro ? (jobRow.skills || []) : [],
         postedAt: jobRow.posted_at || jobRow.created_at,
         isExpired: isInactive,
         status: isInactive ? "expired" : (jobRow.status || "active"),
+        companyDomain: (isPro && !isInactive) ? (jobRow.companies?.domain || null) : null,
         logoUrl: (isPro && !isInactive) ? resolvedLogo : null,
         logo_url: (isPro && !isInactive) ? resolvedLogo : null,
       };
@@ -374,7 +427,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") ||
       (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") ||
       (jobTypeParam && jobTypeParam.trim() && jobTypeParam.toLowerCase() !== "all") ||
-      (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") ||
+      isExperienceLevelFilterActive(levelParam) ||
       (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all") ||
       (dateParam && dateParam.trim() && dateParam.toLowerCase() !== "all") ||
       (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") ||
@@ -394,6 +447,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
     const sortByParam = params.sortBy || "match";
 
+    let ftsDisabled = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -402,7 +456,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
     ) => {
       let query = supabaseAdmin
         .from(targetTable)
-        .select(selectColumns, countMode ? { count: countMode } : undefined)
+        .select(selectColumns, countMode ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
 
@@ -464,53 +518,15 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         }
       }
 
-      if (jobTypeParam && jobTypeParam.trim() && jobTypeParam.toLowerCase() !== "all") {
-        const jt = jobTypeParam.trim().toLowerCase();
-        if (jt.includes("full")) {
-          query = query.or("job_type.ilike.%full%,job_type.eq.full-time,job_type.eq.full_time");
-        } else if (jt.includes("contract")) {
-          query = query.or("job_type.ilike.%contract%,job_type.eq.contractor");
-        } else if (jt.includes("part")) {
-          query = query.ilike("job_type", "%part%");
-        } else if (jt.includes("intern")) {
-          query = query.or("job_type.ilike.%intern%,job_type.eq.internship");
-        } else {
-          query = query.ilike("job_type", "%" + sanitizeSearchQuery(jobTypeParam) + "%");
-        }
-      }
+      const jobTypeClause = jobTypeOrClause(jobTypeParam);
+      if (jobTypeClause) query = query.or(jobTypeClause);
 
       if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
-        const lvl = levelParam.trim().toLowerCase();
-        if (lvl.includes("lead") || lvl.includes("staff")) {
-          query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
-        } else if (lvl.includes("senior")) {
-          query = query.or("title.ilike.%senior%,title.ilike.%sr.%");
-        } else if (lvl.includes("entry") || lvl.includes("junior")) {
-          query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%");
-        } else if (lvl.includes("mid")) {
-          query = query
-            .not("title", "ilike", "%senior%")
-            .not("title", "ilike", "%sr.%")
-            .not("title", "ilike", "%staff%")
-            .not("title", "ilike", "%principal%")
-            .not("title", "ilike", "%lead%")
-            .not("title", "ilike", "%junior%")
-            .not("title", "ilike", "%entry%");
-        }
+        query = applyExperienceLevelQuery(query, levelParam);
       }
 
-      if (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all") {
-        const wmTokens = workModelParam.toLowerCase().split(",").map((s: string) => s.trim()).filter(Boolean);
-        const orParts: string[] = [];
-        for (const wm of wmTokens) {
-          if (wm === "remote") orParts.push("remote.eq.true", "location.ilike.%remote%");
-          else if (wm === "hybrid") orParts.push("location.ilike.%hybrid%", "remote_scope.eq.hybrid");
-          else if (wm === "onsite") orParts.push("remote.eq.false", "location.ilike.%onsite%");
-        }
-        if (orParts.length > 0) {
-          query = query.or(orParts.join(","));
-        }
-      }
+      const workModelClause = workModelOrClause(workModelParam);
+      if (workModelClause) query = query.or(workModelClause);
 
       if (dateParam && dateParam.trim() && dateParam.toLowerCase() !== "all") {
         const dp = dateParam.trim().toLowerCase();
@@ -567,7 +583,11 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       if (cleanQuery) {
         const parts = cleanQuery.split(" ").filter((p: string) => p.length >= 2);
         if (hasServiceKey) {
-          if (parts.length > 1) {
+          if (shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: 0, ftsDisabled })) {
+            // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate (zero recall regression).
+            // One-shot legacy fallback below if the column is absent.
+            query = query.or(ftsOrClause(cleanQuery));
+          } else if (parts.length > 1) {
             for (const p of parts) {
               query = query.or(
                 `title.ilike.%${p}%,company.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%,description.ilike.%${p}%`
@@ -653,6 +673,11 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         const winLimit = pageSize + 1; // +1 to determine if raw rows have more
 
         let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+          safeLog.warn("[Netlify /jobs-search] search_vector FTS unavailable; falling back to substring matching");
+          ftsDisabled = true;
+          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        }
         if (
           isFirst &&
           queryResult.error &&
@@ -739,6 +764,12 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
     } else {
       let queryResult = await buildSearchQuery(initialCountMode);
+
+      if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+        safeLog.warn("[Netlify /jobs-search] search_vector FTS unavailable; falling back to substring matching");
+        ftsDisabled = true;
+        queryResult = await buildSearchQuery(initialCountMode);
+      }
 
       if (
         queryResult.error &&
@@ -837,15 +868,54 @@ export function createHandler(deps: JobsSearchDeps = {}) {
     // Ensures mass postings are capped even for free users using opaque company_id
     rows = capJobsPerCompany(rows, 3, 30);
 
+    // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
+    let listGroupIds = new Map<string, string>();
+    if (!isPro) {
+      try {
+        listGroupIds = await buildCompanyGroupIdMap(rows.map((r: any) => r.company_id), process.env[COMPANY_GROUP_SECRET_ENV]);
+      } catch (groupErr: any) {
+        safeLog.error("[Netlify /jobs-search] company group secret unavailable; refusing non-Pro response", groupErr?.message || String(groupErr));
+        return {
+          statusCode: 503,
+          headers,
+          body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+        };
+      }
+    }
+
     const formattedJobs = rows.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
+      const resolvedRoleCategory =
+        row.role_category || detectRoleCategory(row.title, row.category, isPro ? row.skills : null);
+      // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
+      const resolvedTopKeywords = isPro && hasServiceKey && Array.isArray(row.top_keywords) && row.top_keywords.length > 0
+        ? row.top_keywords.slice(0, 8)
+        : extractTopKeywords(
+            row.title,
+            isPro ? row.description : null,
+            isPro ? row.skills : null,
+            8
+          );
 
       if (isPro) {
+        const resolvedCompanyCategory =
+          row.companies?.category ||
+          detectCompanyCategory(
+            row.company || row.companies?.name,
+            row.company_slug,
+            row.companies?.canonical_domain || row.companies?.domain,
+            row.country_code
+          );
+        const resolvedDomain =
+          row.canonical_domain ||
+          row.companies?.canonical_domain ||
+          row.companies?.domain ||
+          null;
         return {
           id: row.id,
           title: row.title || "Untitled Position",
@@ -858,16 +928,25 @@ export function createHandler(deps: JobsSearchDeps = {}) {
           salary_display: displaySalary,
           salary_original: originalSalary,
           category: row.category || "engineering",
+          role_category: resolvedRoleCategory,
+          company_category: resolvedCompanyCategory,
+          company_domain: resolvedDomain,
+          canonical_domain: resolvedDomain,
+          domain: resolvedDomain,
+          top_keywords: resolvedTopKeywords,
           remote: Boolean(row.remote),
+          is_remote: Boolean(row.is_remote ?? row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
           country: row.country_code || row.country || "",
-          type: row.job_type === "internship" ? "Internship" : "Full-time",
+          type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
           directSource: Boolean(row.verified ?? true),
           applyUrl: row.apply_url || "",
+          applyDestination: classifyApplyDestination(row.apply_url || ""),
           description: row.description || "",
           skills: row.skills || [],
           postedAt: row.posted_at || row.created_at,
+          companyDomain: row.companies?.domain || null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
         };
@@ -877,21 +956,25 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
-        companyId: row.company_id || null,
-        company_id: row.company_id || null,
+        companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatDate(row.posted_at || row.created_at),
-        salary: "",
-        salary_display: null,
-        salary_original: null,
+        salary: userId ? (displaySalary || originalSalary || "") : "",
+        salary_display: userId ? displaySalary : null,
+        salary_original: userId ? originalSalary : null,
         category: row.category || "engineering",
+        role_category: resolvedRoleCategory,
+        company_category: null,
+        top_keywords: resolvedTopKeywords,
         remote: Boolean(row.remote),
+        is_remote: Boolean(row.is_remote ?? row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
         country: row.country_code || row.country || "",
-        type: row.job_type === "internship" ? "Internship" : "Full-time",
+        type: row.job_type === "internship" ? "Internship" : (row.job_type || "Full-time"),
         directSource: Boolean(row.verified),
         applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
         postedAt: row.posted_at || row.created_at,

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { countRetainedJobsToday } from "@/lib/api/retainedJobsToday";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
@@ -8,11 +9,12 @@ import {
   STATS_RATE_LIMIT,
   statsRateLimitStore,
 } from "@/lib/api/sharedRateLimit";
-import { isUserApproved } from "@/lib/auth/approval";
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { computeWeakEtag, notModifiedResponse } from "@/lib/api/etag";
 
 import { createLogger } from "@/lib/observability/logger";
+import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 const baseLog = createLogger({ context: { route: "/api/stats" } });
 
@@ -92,7 +94,6 @@ async function getHandler(req: Request) {
     const authHeader = req?.headers?.get("authorization") || req?.headers?.get("Authorization");
 
     let isAuthenticated = false;
-    let isApproved = false;
 
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -104,39 +105,20 @@ async function getHandler(req: Request) {
 
         if (user && !userErr) {
           isAuthenticated = true;
-          isApproved = await isUserApproved(supabase, user);
-          if (!isApproved) {
-            return NextResponse.json(
-              {
-                error: "Early access only",
-                message: "Invite-only access: your account is pending approval.",
-              },
-              {
-                status: 403,
-                headers: {
-                  "Cache-Control": "no-store",
-                  Vary: "Authorization",
-                },
-              }
-            );
-          }
         }
       } catch (authErr) {
         log.warn("Token verification error", { error: String(authErr) });
       }
     }
 
-    // 1. Jobs posted/created today (UTC midnight to now) - required for public UI
-    const todayMidnight = new Date();
-    todayMidnight.setUTCHours(0, 0, 0, 0);
-    const { count: recentJobs, error: recentErr } = await supabase
-      .from("jobs_public")
-      .select("id", { count: "exact", head: true })
-      .eq("is_active", true)
-      .eq("status", "active")
-      .gte("created_at", todayMidnight.toISOString());
+    // 1. Retained job records created today (IST), raw public.jobs, no status/active/source filter.
+    // See lib/api/retainedJobsToday.ts: single-flight, hard deadline, rows not unique vacancies.
+    const retained = await countRetainedJobsToday(supabase);
+    const recentJobs = retained.count as number;
+    const isoNow = retained.asOf;
+    const recentErr = !retained.ok;
 
-    if (recentErr) {
+    if (recentErr || typeof recentJobs !== "number" || !Number.isSafeInteger(recentJobs) || recentJobs < 0) {
       return NextResponse.json(
         { error: "Service unavailable" },
         {
@@ -149,14 +131,14 @@ async function getHandler(req: Request) {
       );
     }
 
-    // Anonymous or unapproved: return ONLY fields the public UI needs
+    // Anonymous: return ONLY fields the public UI needs
     // (jobsToday, updatedAt). Strictly DO NOT expose totalJobs, companiesScanned,
     // activeJobs, or companies (zero aggregate job counts).
-    if (!isAuthenticated || !isApproved) {
+    if (!isAuthenticated) {
       // Identical body for every anonymous caller: safe for weak ETag / 304.
       const publicStats = {
-        jobsToday: recentJobs ?? 0,
-        updatedAt: new Date().toISOString(),
+        jobsToday: recentJobs,
+        updatedAt: isoNow,
       };
       // Edge-cacheable ONLY when the request carries no Authorization header at
       // all: any Authorization header, valid or invalid, keeps the response
@@ -179,7 +161,7 @@ async function getHandler(req: Request) {
     // 2. Authenticated + approved callers: return full corpus metrics
     const { count: totalActive, error: activeErr } = await supabase
       .from("jobs_public")
-      .select("id", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -217,10 +199,10 @@ async function getHandler(req: Request) {
       {
         activeJobs: totalActive ?? 0,
         companies: companyCount ?? 0,
-        jobsToday: recentJobs ?? 0,
+        jobsToday: recentJobs,
         totalJobs: totalActive ?? 0,
         companiesScanned: companyCount ?? 0,
-        updatedAt: new Date().toISOString(),
+        updatedAt: isoNow,
       },
       {
         headers: {
@@ -253,5 +235,7 @@ async function getHandler(req: Request) {
 }
 
 export async function GET(req: Request) {
-  return measureRouteBudget("/api/stats", () => getHandler(req));
+  return withRouteSpan("/api/stats", req, () =>
+    measureRouteBudget("/api/stats", () => getHandler(req))
+  );
 }

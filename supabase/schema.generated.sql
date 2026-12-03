@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-11-12
--- Migrations Count: 72
+-- Freshness Header: Generated on 2026-12-03
+-- Migrations Count: 105
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -7606,5 +7606,7603 @@ ALTER FUNCTION public.release_search_alert_window(uuid, timestamptz) SET stateme
 --   ALTER FUNCTION public.check_rate_limit(text, integer, integer) RESET statement_timeout;
 --   ALTER FUNCTION public.claim_search_alert_window(uuid, integer) RESET statement_timeout;
 --   ALTER FUNCTION public.release_search_alert_window(uuid, timestamptz) RESET statement_timeout;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261113a_addon_credit_expiry_subscription_sync.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261113a_addon_credit_expiry_subscription_sync.sql
+-- Status: NOT APPLIED - record-migration.cjs 20261113a_addon_credit_expiry_subscription_sync
+-- Apply manually in Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261113a_addon_credit_expiry_subscription_sync
+--
+-- Purpose:
+--   Tie add-on credit expiry directly to the user's subscription end date
+--   (replacing the previous 60-day independent expiry).
+--   Updates public.fulfil_payment_order(text, uuid, text) so add-on purchases
+--   inherit the user's active subscription current_period_end, and subscription
+--   renewals/extensions keep active add-on credits aligned.
+--
+-- Invariants:
+--   - Security definer with search_path pinned to public, auth.
+--   - Strict mode isolation ('test' vs 'live') preserved.
+--   - Atomic and fail-closed: entitlement grant occurs before marking paid.
+--   - Statement timeout bounded to 15s.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.fulfil_payment_order(
+  p_provider_order_id text,
+  p_user_id uuid,
+  p_expected_mode text default 'live'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_order record;
+  v_existing_sub record;
+  v_existing_credit record;
+  v_duration int := 30;
+  v_sets int := 10;
+  v_validity int := 60;
+  v_sub record;
+  v_credit record;
+  v_base_time timestamptz;
+  v_new_end timestamptz;
+  v_period_start timestamptz;
+BEGIN
+  -- Validate expected mode parameter
+  IF p_expected_mode NOT IN ('test', 'live') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EXPECTED_MODE',
+      'error', 'Expected mode must be either test or live'
+    );
+  END IF;
+
+  -- 1. Lock the order row for update
+  SELECT * INTO v_order
+  FROM public.payment_orders
+  WHERE provider_order_id = p_provider_order_id
+    AND user_id = p_user_id
+  FOR UPDATE;
+
+  IF v_order IS NULL THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'ORDER_NOT_FOUND',
+      'error', 'Payment order not found for user'
+    );
+  END IF;
+
+  -- 2. Provider verification
+  IF v_order.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay provider orders can be fulfilled via this function'
+    );
+  END IF;
+
+  -- 3. Fail-closed Mode Check: Order mode must match expected fulfillment mode
+  IF v_order.mode <> p_expected_mode THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MODE_MISMATCH',
+      'error', format('Order mode (%s) does not match fulfillment mode (%s)', v_order.mode, p_expected_mode)
+    );
+  END IF;
+
+  -- 4. Verify state is valid (created or paid-retry)
+  IF v_order.status NOT IN ('created', 'paid') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'ORDER_INVALID_STATE',
+      'error', 'Payment order is not in created or paid state'
+    );
+  END IF;
+
+  -- 5. TEST MODE ISOLATION: Zero real entitlements granted
+  IF v_order.mode = 'test' THEN
+    IF v_order.status = 'paid' THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'test_mode', true,
+        'is_pro', false,
+        'already_paid', true,
+        'order_id', v_order.id,
+        'message', 'Test order already verified and marked as paid'
+      );
+    END IF;
+
+    -- Mark test order paid, NEVER touch subscriptions or user_addon_credits
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'test_mode', true,
+      'is_pro', false,
+      'order_id', v_order.id,
+      'already_paid', false,
+      'message', 'Test payment verified; zero real entitlements granted'
+    );
+  END IF;
+
+  -- 6. LIVE MODE: Idempotency check for already fulfilled live orders
+  IF v_order.status = 'paid' THEN
+    IF v_order.plan_code IS NOT NULL THEN
+      SELECT * INTO v_existing_sub
+      FROM public.subscriptions
+      WHERE user_id = p_user_id;
+
+      RETURN jsonb_build_object(
+        'success', true,
+        'already_paid', true,
+        'is_pro', true,
+        'type', 'plan',
+        'plan_code', v_order.plan_code,
+        'order_id', v_order.id,
+        'period_end', v_existing_sub.current_period_end,
+        'message', 'Order already fulfilled and marked as paid'
+      );
+    ELSIF v_order.addon_code IS NOT NULL THEN
+      SELECT * INTO v_existing_credit
+      FROM public.user_addon_credits
+      WHERE order_id = v_order.id;
+
+      RETURN jsonb_build_object(
+        'success', true,
+        'already_paid', true,
+        'is_pro', false,
+        'type', 'addon',
+        'addon_code', v_order.addon_code,
+        'order_id', v_order.id,
+        'credit_id', v_existing_credit.id,
+        'expires_at', v_existing_credit.expires_at,
+        'message', 'Order already fulfilled and marked as paid'
+      );
+    END IF;
+  END IF;
+
+  -- 7. Live Fulfillment Path A: Subscription Plan purchase / renewal / upgrade
+  IF v_order.plan_code IS NOT NULL THEN
+    SELECT duration_days INTO v_duration
+    FROM public.plans
+    WHERE code = v_order.plan_code;
+
+    IF v_duration IS NULL OR v_duration <= 0 THEN
+      IF v_order.plan_code = 'weekly' THEN
+        v_duration := 7;
+      ELSIF v_order.plan_code = 'quarterly' THEN
+        v_duration := 90;
+      ELSE
+        v_duration := 30;
+      END IF;
+    END IF;
+
+    -- Look up existing subscription to calculate extension
+    SELECT * INTO v_existing_sub
+    FROM public.subscriptions
+    WHERE user_id = p_user_id;
+
+    IF v_existing_sub IS NOT NULL AND (v_existing_sub.status IN ('active', 'trialing')) AND v_existing_sub.current_period_end IS NOT NULL THEN
+      -- User has an active plan: new period end = max(current_period_end, now) + duration
+      v_base_time := greatest(v_existing_sub.current_period_end, now());
+      v_new_end := v_base_time + (v_duration * interval '1 day');
+      -- Never shorten existing period
+      IF v_new_end < v_existing_sub.current_period_end THEN
+        v_new_end := v_existing_sub.current_period_end;
+      END IF;
+      v_period_start := coalesce(v_existing_sub.current_period_start, now());
+    ELSE
+      -- Expired or no previous subscription: period end = now + duration
+      v_period_start := now();
+      v_new_end := now() + (v_duration * interval '1 day');
+    END IF;
+
+    -- Grant subscription entitlement FIRST
+    INSERT INTO public.subscriptions (
+      user_id,
+      plan_id,
+      provider,
+      currency,
+      amount,
+      status,
+      current_period_start,
+      current_period_end,
+      cancel_at_period_end,
+      metadata,
+      updated_at
+    ) VALUES (
+      p_user_id,
+      v_order.plan_code,
+      'razorpay',
+      v_order.currency,
+      v_order.amount_paise,
+      'active',
+      v_period_start,
+      v_new_end,
+      false,
+      jsonb_build_object(
+        'provider_order_id', p_provider_order_id,
+        'payment_order_id', v_order.id,
+        'mode', v_order.mode
+      ),
+      now()
+    )
+    ON CONFLICT (user_id) DO UPDATE SET
+      plan_id = EXCLUDED.plan_id,
+      currency = EXCLUDED.currency,
+      amount = EXCLUDED.amount,
+      status = 'active',
+      current_period_start = EXCLUDED.current_period_start,
+      current_period_end = EXCLUDED.current_period_end,
+      cancel_at_period_end = false,
+      metadata = EXCLUDED.metadata,
+      updated_at = now()
+    RETURNING * INTO v_sub;
+
+    -- Also extend active unexpired add-on credits to match newly extended subscription period
+    UPDATE public.user_addon_credits
+    SET expires_at = v_new_end
+    WHERE user_id = p_user_id
+      AND expires_at >= now()
+      AND sets_remaining > 0;
+
+    -- Entitlement grant succeeded: ONLY NOW mark the order as paid
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'is_pro', true,
+      'type', 'plan',
+      'plan_code', v_order.plan_code,
+      'order_id', v_order.id,
+      'period_end', v_sub.current_period_end
+    );
+  END IF;
+
+  -- 8. Live Fulfillment Path B: Add-on pack purchase
+  IF v_order.addon_code IS NOT NULL THEN
+    SELECT sets, validity_days INTO v_sets, v_validity
+    FROM public.addon_packs
+    WHERE code = v_order.addon_code;
+
+    IF v_sets IS NULL OR v_sets <= 0 THEN
+      IF v_order.addon_code = 'addon_30' THEN
+        v_sets := 30;
+      ELSIF v_order.addon_code = 'addon_60' THEN
+        v_sets := 60;
+      ELSE
+        v_sets := 10;
+      END IF;
+    END IF;
+
+    -- Look up active subscription to tie add-on expiry to subscription end date
+    SELECT * INTO v_existing_sub
+    FROM public.subscriptions
+    WHERE user_id = p_user_id;
+
+    IF v_existing_sub IS NULL OR v_existing_sub.status NOT IN ('active', 'trialing') OR v_existing_sub.current_period_end IS NULL OR v_existing_sub.current_period_end <= now() THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'PRO_REQUIRED',
+        'error', 'Active Pro subscription required to activate add-on credits'
+      );
+    END IF;
+
+    v_new_end := v_existing_sub.current_period_end;
+
+    -- Grant add-on credit entitlement FIRST
+    INSERT INTO public.user_addon_credits (
+      user_id,
+      pack_code,
+      sets_total,
+      sets_remaining,
+      expires_at,
+      order_id,
+      created_at
+    ) VALUES (
+      p_user_id,
+      v_order.addon_code,
+      v_sets,
+      v_sets,
+      v_new_end,
+      v_order.id,
+      now()
+    )
+    ON CONFLICT (order_id) WHERE order_id IS NOT NULL DO NOTHING
+    RETURNING * INTO v_credit;
+
+    IF v_credit IS NULL THEN
+      SELECT * INTO v_credit
+      FROM public.user_addon_credits
+      WHERE order_id = v_order.id;
+    END IF;
+
+    -- Entitlement grant succeeded: ONLY NOW mark the order as paid
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'is_pro', false,
+      'type', 'addon',
+      'addon_code', v_order.addon_code,
+      'order_id', v_order.id,
+      'sets_granted', v_sets,
+      'credit_id', v_credit.id,
+      'expires_at', v_credit.expires_at
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'success', false,
+    'code', 'ORDER_ITEM_MISSING',
+    'error', 'Order contains neither plan_code nor addon_code'
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM public;
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM anon;
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.fulfil_payment_order(text, uuid, text) TO service_role;
+ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET search_path = public, auth;
+ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET statement_timeout = '15s';
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   NOTE: replaces function public.fulfil_payment_order (defined in 20261104b_payment_order_mode_isolation.sql);
+--   restore the prior definition from that file if this change must be undone.
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261114a_payment_plan_stack_guard.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261114a_payment_plan_stack_guard.sql
+-- Status: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261114a_payment_plan_stack_guard.sql
+--
+-- Purpose (audit B5):
+--   public.fulfil_payment_order upserted subscriptions with
+--   ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id unconditionally and locked
+--   only the order row, so a late or concurrent older order could overwrite the plan label
+--   written by a newer order.
+--
+-- Changes:
+--   1. pg_advisory_xact_lock(hashtext(p_user_id::text)) before the subscription is read
+--      (the order-row FOR UPDATE lock is kept; lock order is order row, then user lock).
+--   2. When an active/trialing subscription exists from a different payment_order_id, the
+--      period extends by this order's duration from max(current_period_end, now()), but
+--      plan_id / currency / amount / metadata are written only from the NEWER order
+--      (payment_orders.created_at). Missing metadata or equal timestamps keep the existing label.
+--   3. An expired or missing subscription is replaced by this order, as before.
+--   4. Existence of row variables is tested with FOUND, never `record IS [NOT] NULL` (which is
+--      false for a real row with any NULL column and sent stacked orders down the expired branch).
+--   Unchanged: already_paid short-circuit, add-on path, test mode, mode checks, ACL revokes,
+--   statement_timeout. search_path is pinned to public (the function body references no auth.* objects).
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.fulfil_payment_order(
+  p_provider_order_id text,
+  p_user_id uuid,
+  p_expected_mode text default 'live'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_order record;
+  v_existing_sub record;
+  v_existing_credit record;
+  v_duration int := 30;
+  v_sets int := 10;
+  v_validity int := 60;
+  v_sub record;
+  v_credit record;
+  v_base_time timestamptz;
+  v_new_end timestamptz;
+  v_period_start timestamptz;
+  v_prev_order_id uuid;
+  v_prev_order_created timestamptz;
+  v_label_plan text;
+  v_label_currency text;
+  v_label_amount numeric;
+  v_label_meta jsonb;
+  v_has_sub boolean;
+BEGIN
+  -- Validate expected mode parameter
+  IF p_expected_mode NOT IN ('test', 'live') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EXPECTED_MODE',
+      'error', 'Expected mode must be either test or live'
+    );
+  END IF;
+
+  -- 1. Lock the order row for update
+  SELECT * INTO v_order
+  FROM public.payment_orders
+  WHERE provider_order_id = p_provider_order_id
+    AND user_id = p_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'ORDER_NOT_FOUND',
+      'error', 'Payment order not found for user'
+    );
+  END IF;
+
+  -- 2. Provider verification
+  IF v_order.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay provider orders can be fulfilled via this function'
+    );
+  END IF;
+
+  -- 3. Fail-closed Mode Check: Order mode must match expected fulfillment mode
+  IF v_order.mode <> p_expected_mode THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MODE_MISMATCH',
+      'error', format('Order mode (%s) does not match fulfillment mode (%s)', v_order.mode, p_expected_mode)
+    );
+  END IF;
+
+  -- 4. Verify state is valid (created or paid-retry)
+  IF v_order.status NOT IN ('created', 'paid') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'ORDER_INVALID_STATE',
+      'error', 'Payment order is not in created or paid state'
+    );
+  END IF;
+
+  -- 5. TEST MODE ISOLATION: Zero real entitlements granted
+  IF v_order.mode = 'test' THEN
+    IF v_order.status = 'paid' THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'test_mode', true,
+        'is_pro', false,
+        'already_paid', true,
+        'order_id', v_order.id,
+        'message', 'Test order already verified and marked as paid'
+      );
+    END IF;
+
+    -- Mark test order paid, NEVER touch subscriptions or user_addon_credits
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'test_mode', true,
+      'is_pro', false,
+      'order_id', v_order.id,
+      'already_paid', false,
+      'message', 'Test payment verified; zero real entitlements granted'
+    );
+  END IF;
+
+  -- 5b. Serialize all live fulfilments for this user (order-row lock above is kept).
+  -- Lock order is always order row -> user advisory lock, so two orders cannot deadlock.
+  PERFORM pg_advisory_xact_lock(hashtext(p_user_id::text));
+
+  -- 6. LIVE MODE: Idempotency check for already fulfilled live orders
+  IF v_order.status = 'paid' THEN
+    IF v_order.plan_code IS NOT NULL THEN
+      SELECT * INTO v_existing_sub
+      FROM public.subscriptions
+      WHERE user_id = p_user_id;
+
+      RETURN jsonb_build_object(
+        'success', true,
+        'already_paid', true,
+        'is_pro', true,
+        'type', 'plan',
+        'plan_code', v_order.plan_code,
+        'order_id', v_order.id,
+        'period_end', v_existing_sub.current_period_end,
+        'message', 'Order already fulfilled and marked as paid'
+      );
+    ELSIF v_order.addon_code IS NOT NULL THEN
+      SELECT * INTO v_existing_credit
+      FROM public.user_addon_credits
+      WHERE order_id = v_order.id;
+
+      RETURN jsonb_build_object(
+        'success', true,
+        'already_paid', true,
+        'is_pro', false,
+        'type', 'addon',
+        'addon_code', v_order.addon_code,
+        'order_id', v_order.id,
+        'credit_id', v_existing_credit.id,
+        'expires_at', v_existing_credit.expires_at,
+        'message', 'Order already fulfilled and marked as paid'
+      );
+    END IF;
+  END IF;
+
+  -- 7. Live Fulfillment Path A: Subscription Plan purchase / renewal / upgrade
+  IF v_order.plan_code IS NOT NULL THEN
+    SELECT duration_days INTO v_duration
+    FROM public.plans
+    WHERE code = v_order.plan_code;
+
+    IF v_duration IS NULL OR v_duration <= 0 THEN
+      IF v_order.plan_code = 'weekly' THEN
+        v_duration := 7;
+      ELSIF v_order.plan_code = 'quarterly' THEN
+        v_duration := 90;
+      ELSE
+        v_duration := 30;
+      END IF;
+    END IF;
+
+    -- Look up existing subscription to calculate extension
+    SELECT * INTO v_existing_sub
+    FROM public.subscriptions
+    WHERE user_id = p_user_id;
+    -- record IS NULL is true only when EVERY column is null; real rows have null columns, so use FOUND.
+    v_has_sub := FOUND;
+
+    -- Default: label (plan/currency/amount/metadata) comes from this order
+    v_label_plan := v_order.plan_code;
+    v_label_currency := v_order.currency;
+    v_label_amount := v_order.amount_paise;
+    v_label_meta := jsonb_build_object(
+      'provider_order_id', p_provider_order_id,
+      'payment_order_id', v_order.id,
+      'mode', v_order.mode
+    );
+
+    IF v_has_sub AND (v_existing_sub.status IN ('active', 'trialing')) AND v_existing_sub.current_period_end IS NOT NULL THEN
+      v_period_start := coalesce(v_existing_sub.current_period_start, now());
+
+      -- Which order produced the current label?
+      v_prev_order_id := NULL;
+      IF (v_existing_sub.metadata->>'payment_order_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        v_prev_order_id := (v_existing_sub.metadata->>'payment_order_id')::uuid;
+      END IF;
+
+      IF v_prev_order_id IS NOT NULL AND v_prev_order_id = v_order.id THEN
+        -- This order already produced the current subscription state: never extend twice
+        v_new_end := v_existing_sub.current_period_end;
+      ELSE
+        -- Different order stacked on an active plan: period extends from max(current_period_end, now)
+        v_base_time := greatest(v_existing_sub.current_period_end, now());
+        v_new_end := v_base_time + (v_duration * interval '1 day');
+        -- Never shorten existing period
+        IF v_new_end < v_existing_sub.current_period_end THEN
+          v_new_end := v_existing_sub.current_period_end;
+        END IF;
+
+        -- plan_id/currency/amount/metadata are written only from the NEWER order (by created_at).
+        -- Missing/unknown previous-order metadata or equal timestamps keep the existing label.
+        v_prev_order_created := NULL;
+        IF v_prev_order_id IS NOT NULL THEN
+          SELECT created_at INTO v_prev_order_created
+          FROM public.payment_orders
+          WHERE id = v_prev_order_id
+            AND user_id = p_user_id;
+        END IF;
+
+        IF v_prev_order_created IS NULL OR NOT (v_order.created_at > v_prev_order_created) THEN
+          v_label_plan := v_existing_sub.plan_id;
+          v_label_currency := v_existing_sub.currency;
+          v_label_amount := v_existing_sub.amount;
+          v_label_meta := v_existing_sub.metadata;
+        END IF;
+      END IF;
+    ELSE
+      -- Expired or no previous subscription: period end = now + duration, label from this order
+      v_period_start := now();
+      v_new_end := now() + (v_duration * interval '1 day');
+    END IF;
+
+    -- Grant subscription entitlement FIRST
+    INSERT INTO public.subscriptions (
+      user_id,
+      plan_id,
+      provider,
+      currency,
+      amount,
+      status,
+      current_period_start,
+      current_period_end,
+      cancel_at_period_end,
+      metadata,
+      updated_at
+    ) VALUES (
+      p_user_id,
+      v_label_plan,
+      'razorpay',
+      v_label_currency,
+      v_label_amount,
+      'active',
+      v_period_start,
+      v_new_end,
+      false,
+      v_label_meta,
+      now()
+    )
+    ON CONFLICT (user_id) DO UPDATE SET
+      plan_id = EXCLUDED.plan_id,
+      currency = EXCLUDED.currency,
+      amount = EXCLUDED.amount,
+      status = 'active',
+      current_period_start = EXCLUDED.current_period_start,
+      current_period_end = EXCLUDED.current_period_end,
+      cancel_at_period_end = false,
+      metadata = EXCLUDED.metadata,
+      updated_at = now()
+    RETURNING * INTO v_sub;
+
+    -- Also extend active unexpired add-on credits to match newly extended subscription period
+    UPDATE public.user_addon_credits
+    SET expires_at = v_new_end
+    WHERE user_id = p_user_id
+      AND expires_at >= now()
+      AND sets_remaining > 0;
+
+    -- Entitlement grant succeeded: ONLY NOW mark the order as paid
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'is_pro', true,
+      'type', 'plan',
+      'plan_code', v_order.plan_code,
+      'order_id', v_order.id,
+      'period_end', v_sub.current_period_end
+    );
+  END IF;
+
+  -- 8. Live Fulfillment Path B: Add-on pack purchase
+  IF v_order.addon_code IS NOT NULL THEN
+    SELECT sets, validity_days INTO v_sets, v_validity
+    FROM public.addon_packs
+    WHERE code = v_order.addon_code;
+
+    IF v_sets IS NULL OR v_sets <= 0 THEN
+      IF v_order.addon_code = 'addon_30' THEN
+        v_sets := 30;
+      ELSIF v_order.addon_code = 'addon_60' THEN
+        v_sets := 60;
+      ELSE
+        v_sets := 10;
+      END IF;
+    END IF;
+
+    -- Look up active subscription to tie add-on expiry to subscription end date
+    SELECT * INTO v_existing_sub
+    FROM public.subscriptions
+    WHERE user_id = p_user_id;
+
+    IF NOT FOUND OR v_existing_sub.status NOT IN ('active', 'trialing') OR v_existing_sub.current_period_end IS NULL OR v_existing_sub.current_period_end <= now() THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'PRO_REQUIRED',
+        'error', 'Active Pro subscription required to activate add-on credits'
+      );
+    END IF;
+
+    v_new_end := v_existing_sub.current_period_end;
+
+    -- Grant add-on credit entitlement FIRST
+    INSERT INTO public.user_addon_credits (
+      user_id,
+      pack_code,
+      sets_total,
+      sets_remaining,
+      expires_at,
+      order_id,
+      created_at
+    ) VALUES (
+      p_user_id,
+      v_order.addon_code,
+      v_sets,
+      v_sets,
+      v_new_end,
+      v_order.id,
+      now()
+    )
+    ON CONFLICT (order_id) WHERE order_id IS NOT NULL DO NOTHING
+    RETURNING * INTO v_credit;
+
+    IF NOT FOUND THEN
+      SELECT * INTO v_credit
+      FROM public.user_addon_credits
+      WHERE order_id = v_order.id;
+    END IF;
+
+    -- Entitlement grant succeeded: ONLY NOW mark the order as paid
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'is_pro', false,
+      'type', 'addon',
+      'addon_code', v_order.addon_code,
+      'order_id', v_order.id,
+      'sets_granted', v_sets,
+      'credit_id', v_credit.id,
+      'expires_at', v_credit.expires_at
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'success', false,
+    'code', 'ORDER_ITEM_MISSING',
+    'error', 'Order contains neither plan_code nor addon_code'
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM public;
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM anon;
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.fulfil_payment_order(text, uuid, text) TO service_role;
+ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET search_path = public;
+ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET statement_timeout = '15s';
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   NOTE: replaces function public.fulfil_payment_order (previously defined in
+--   20261113a_addon_credit_expiry_subscription_sync.sql); restore that definition to undo.
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261114b_profiles_onboarding_completed_at.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261114b_profiles_onboarding_completed_at.sql
+-- Status: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261114b_profiles_onboarding_completed_at.sql
+--
+-- Purpose:
+--   Persist onboarding completion per account in public.profiles (onboarding_completed_at)
+--   so a user sees onboarding questions exactly once.
+--   Backfill existing users who already have substantive profiles or preferences.
+--
+-- Safety & Fail-Fast Guarantees:
+--   1. Wrapped in a single atomic transaction (BEGIN ... COMMIT).
+--   2. Strict pre-flight checks: validates required columns across public.profiles,
+--      public.candidate_profiles, and public.user_preferences before running DDL/DML.
+--   3. Asserts user_id has a PRIMARY KEY or UNIQUE constraint on public.profiles.
+--   4. Asserts pg_policies checks match schemaname = 'public'.
+--   5. Backfills only on substantive data: trimmed non-empty text, non-empty arrays,
+--      and non-empty JSONB arrays (matching runtime helper exactly).
+-- ============================================================================
+
+BEGIN;
+
+-- 1. Ensure public.profiles table exists and has onboarding_completed_at column
+CREATE TABLE IF NOT EXISTS public.profiles (
+  user_id      UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  full_name    TEXT,
+  target_roles TEXT[],
+  created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS onboarding_completed_at TIMESTAMPTZ;
+
+-- 2. Fail-fast safety checks: required columns and constraint verification
+DO $$
+DECLARE
+  missing_col TEXT;
+BEGIN
+  -- 2a. Check public.profiles required columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('user_id'), ('full_name'), ('target_roles'), ('created_at'), ('onboarding_completed_at')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'profiles' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Safety check failed: public.profiles is missing required column: %', missing_col;
+  END LOOP;
+
+  -- 2b. Check public.candidate_profiles required columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('user_id'), ('confirmed_at'), ('updated_at'), ('created_at'), ('skills'), ('raw_resume_text'), ('experience_json')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'candidate_profiles' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Safety check failed: public.candidate_profiles is missing required column: %', missing_col;
+  END LOOP;
+
+  -- 2c. Check public.user_preferences required columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('user_id'), ('onboarding_completed'), ('updated_at'), ('created_at')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'user_preferences' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Safety check failed: public.user_preferences is missing required column: %', missing_col;
+  END LOOP;
+
+  -- 2d. Check user_id unique / primary key requirement on public.profiles:
+  -- Tight check: requires a valid, immediate, non-partial UNIQUE index or constraint on user_id ALONE (not composite or partial).
+  IF NOT EXISTS (
+    -- Unique or primary key constraint on user_id ALONE
+    SELECT 1
+    FROM pg_constraint c
+    JOIN pg_class t ON c.conrelid = t.oid
+    JOIN pg_namespace n ON t.relnamespace = n.oid
+    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = c.conkey[1]
+    WHERE n.nspname = 'public'
+      AND t.relname = 'profiles'
+      AND c.contype IN ('p', 'u')
+      AND array_length(c.conkey, 1) = 1
+      AND c.condeferrable = false
+      AND a.attname = 'user_id'
+  ) AND NOT EXISTS (
+    -- Unique index on user_id ALONE: valid, immediate, non-partial
+    SELECT 1
+    FROM pg_index i
+    JOIN pg_class t ON i.indrelid = t.oid
+    JOIN pg_namespace n ON t.relnamespace = n.oid
+    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(i.indkey)
+    WHERE n.nspname = 'public'
+      AND t.relname = 'profiles'
+      AND i.indisunique = true
+      AND i.indisvalid = true
+      AND i.indimmediate = true
+      AND i.indpred IS NULL
+      AND i.indnkeyatts = 1
+      AND a.attname = 'user_id'
+  ) THEN
+    RAISE EXCEPTION 'Safety check failed: public.profiles must have a valid, immediate, non-partial PRIMARY KEY or UNIQUE constraint on user_id alone';
+  END IF;
+END $$;
+
+-- 3. Ensure RLS is enabled and policies exist on public.profiles (scoped strictly to public schema)
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'public' AND tablename = 'profiles' AND policyname = 'profiles_owner_select'
+  ) THEN
+    CREATE POLICY "profiles_owner_select" ON public.profiles FOR SELECT USING (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'public' AND tablename = 'profiles' AND policyname = 'profiles_owner_insert'
+  ) THEN
+    CREATE POLICY "profiles_owner_insert" ON public.profiles FOR INSERT WITH CHECK (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'public' AND tablename = 'profiles' AND policyname = 'profiles_owner_update'
+  ) THEN
+    CREATE POLICY "profiles_owner_update" ON public.profiles FOR UPDATE USING (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE schemaname = 'public' AND tablename = 'profiles' AND policyname = 'profiles_owner_delete'
+  ) THEN
+    CREATE POLICY "profiles_owner_delete" ON public.profiles FOR DELETE USING (auth.uid() = user_id);
+  END IF;
+END $$;
+
+-- 4. Backfill existing users on substantive data only:
+-- (trimmed non-empty text, non-empty arrays, and jsonb arrays with length > 0)
+
+-- 4a. Backfill from candidate_profiles
+INSERT INTO public.profiles (user_id, onboarding_completed_at, created_at)
+SELECT 
+  cp.user_id,
+  COALESCE(cp.confirmed_at, cp.updated_at, cp.created_at, NOW()) AS onboarding_completed_at,
+  COALESCE(cp.created_at, NOW()) AS created_at
+FROM public.candidate_profiles cp
+WHERE (
+  cp.confirmed_at IS NOT NULL
+  OR (cp.skills IS NOT NULL AND array_length(cp.skills, 1) > 0)
+  OR (cp.raw_resume_text IS NOT NULL AND length(trim(cp.raw_resume_text)) > 0)
+  OR (
+    cp.experience_json IS NOT NULL 
+    AND jsonb_typeof(cp.experience_json) = 'array' 
+    AND jsonb_array_length(cp.experience_json) > 0
+  )
+)
+ON CONFLICT (user_id) DO UPDATE
+SET onboarding_completed_at = COALESCE(public.profiles.onboarding_completed_at, EXCLUDED.onboarding_completed_at);
+
+-- 4b. Backfill from user_preferences (onboarding_completed = true only; partial roles do not count)
+INSERT INTO public.profiles (user_id, onboarding_completed_at, created_at)
+SELECT 
+  up.user_id,
+  COALESCE(up.updated_at, up.created_at, NOW()) AS onboarding_completed_at,
+  COALESCE(up.created_at, NOW()) AS created_at
+FROM public.user_preferences up
+WHERE up.onboarding_completed = true
+ON CONFLICT (user_id) DO UPDATE
+SET onboarding_completed_at = COALESCE(public.profiles.onboarding_completed_at, EXCLUDED.onboarding_completed_at);
+
+-- 4c. Backfill existing profiles rows with trimmed non-empty full_name or non-empty target_roles
+UPDATE public.profiles
+SET onboarding_completed_at = COALESCE(onboarding_completed_at, created_at, NOW())
+WHERE onboarding_completed_at IS NULL
+  AND (
+    (full_name IS NOT NULL AND length(trim(full_name)) > 0)
+    OR (target_roles IS NOT NULL AND array_length(target_roles, 1) > 0)
+  );
+
+-- 4d. Keep user_preferences.onboarding_completed in sync for backfilled users
+UPDATE public.user_preferences up
+SET onboarding_completed = true
+FROM public.profiles p
+WHERE up.user_id = p.user_id
+  AND p.onboarding_completed_at IS NOT NULL
+  AND up.onboarding_completed = false;
+
+COMMIT;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   ALTER TABLE public.profiles DROP COLUMN IF EXISTS onboarding_completed_at;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261115a_autorenew.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261115a_autorenew.sql
+-- Status: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261115a_autorenew.sql
+--
+-- Auto-renewal persistence: SECURITY DEFINER RPCs to fulfil subscription paid cycles
+-- (activated + charged), lifecycle events, and forward-migrates fulfil_payment_order to align lock order.
+-- Applies to: public.subscriptions, public.payment_orders, public.plans, public.blocked_users, public.user_addon_credits, public.webhook_events
+--
+-- Safety & Transactional Guarantees:
+--   1. Wrapped in a single atomic transaction (BEGIN ... COMMIT).
+--   2. Guarded additive DDL: ensures payment_orders.metadata exists in the real schema.
+--   3. Strict pre-flight checks: validates required tables and columns before defining functions.
+--   4. Deadlock prevention: enforces advisory lock on user first, then subscriptions row, then order row everywhere.
+--   5. Fail-closed rebind and monotonic watermark (normalized ms, greatest()) across paid and lifecycle events.
+--   6. Strict mode check: stored mode unknown fails closed against live expected mode.
+--   7. Timestamp gap guard: missing/NULL event timestamp cannot bypass existing watermark.
+-- ============================================================================
+
+BEGIN;
+
+-- 1. Guarded additive DDL: add metadata column to payment_orders if missing in baseline schema
+ALTER TABLE public.payment_orders ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- 2. Pre-flight safety check: assert required tables and columns exist
+DO $$
+DECLARE
+  missing_tbl text;
+  missing_col text;
+BEGIN
+  -- Verify required tables exist
+  FOR missing_tbl IN
+    SELECT tbl
+    FROM (VALUES
+      ('subscriptions'),
+      ('payment_orders'),
+      ('plans'),
+      ('blocked_users'),
+      ('user_addon_credits'),
+      ('webhook_events')
+    ) AS req(tbl)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = req.tbl
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: table public.% does not exist', missing_tbl;
+  END LOOP;
+
+  -- Verify public.subscriptions columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES
+      ('id'), ('user_id'), ('subscription_id'), ('plan_id'), ('provider'),
+      ('status'), ('current_period_start'), ('current_period_end'),
+      ('cancel_at_period_end'), ('grace_period_end'), ('metadata'),
+      ('currency'), ('amount'), ('updated_at')
+    ) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'subscriptions' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.subscriptions.% does not exist', missing_col;
+  END LOOP;
+
+  -- Verify public.payment_orders columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES
+      ('id'), ('user_id'), ('provider_order_id'), ('provider'), ('mode'),
+      ('status'), ('plan_code'), ('amount_paise'), ('paid_at'), ('metadata'), ('created_at')
+    ) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'payment_orders' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.payment_orders.% does not exist', missing_col;
+  END LOOP;
+
+  -- Verify public.plans columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('code'), ('is_active'), ('price_paise'), ('duration_days')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'plans' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.plans.% does not exist', missing_col;
+  END LOOP;
+
+  -- Verify public.blocked_users columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('user_id')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'blocked_users' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.blocked_users.% does not exist', missing_col;
+  END LOOP;
+
+  -- Verify public.user_addon_credits columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('user_id'), ('expires_at'), ('sets_remaining')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'user_addon_credits' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.user_addon_credits.% does not exist', missing_col;
+  END LOOP;
+
+  -- Verify public.webhook_events columns
+  FOR missing_col IN
+    SELECT col
+    FROM (VALUES ('event_id'), ('provider'), ('event_type')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'webhook_events' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.webhook_events.% does not exist', missing_col;
+  END LOOP;
+END;
+$$;
+
+-- Drop previous overloaded signatures
+DROP FUNCTION IF EXISTS public.fulfil_subscription_renewal(text, text);
+DROP FUNCTION IF EXISTS public.fulfil_subscription_renewal(text, text, text);
+DROP FUNCTION IF EXISTS public.fulfil_subscription_renewal(text, text, text, numeric);
+DROP FUNCTION IF EXISTS public.fulfil_subscription_renewal(text, text, text, numeric, numeric);
+
+CREATE OR REPLACE FUNCTION public.fulfil_subscription_renewal(
+  p_razorpay_subscription_id text,
+  p_payment_id text,
+  p_expected_mode text DEFAULT 'live',
+  p_amount_paise numeric DEFAULT NULL,
+  p_event_timestamp numeric DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+SET statement_timeout = '15s'
+AS $$
+DECLARE
+  v_order record;
+  v_sub record;
+  v_updated_sub record;
+  v_plan_row record;
+  v_user_id uuid;
+  v_plan_code text;
+  v_duration int := 30;
+  v_expected_amount int;
+  v_mode text;
+  v_base_time timestamptz;
+  v_new_end timestamptz;
+  v_period_start timestamptz;
+  v_processed_payments jsonb;
+  v_new_meta jsonb;
+  v_has_sub boolean := false;
+  v_curr_order_time timestamptz;
+  v_is_valid_pending boolean := false;
+  v_last_event_time numeric;
+  v_incoming_ms numeric;
+  v_stored_ms numeric;
+  v_is_older_payment boolean := false;
+  v_new_status text;
+  v_new_cancel boolean;
+  v_new_grace timestamptz;
+BEGIN
+  -- 0. Validate subscription ID input
+  IF p_razorpay_subscription_id IS NULL OR trim(p_razorpay_subscription_id) = '' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_SUBSCRIPTION_ID',
+      'error', 'Subscription ID is required'
+    );
+  END IF;
+
+  -- 1. Validate payment ID input (reject missing payment_id for any grant)
+  IF p_payment_id IS NULL OR trim(p_payment_id) = '' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MISSING_PAYMENT_ID',
+      'error', 'Payment ID is required for subscription grant'
+    );
+  END IF;
+
+  p_razorpay_subscription_id := trim(p_razorpay_subscription_id);
+  p_payment_id := trim(p_payment_id);
+
+  -- 2. Validate expected mode parameter (Strict: reject NULL or unknown mode)
+  IF p_expected_mode IS NULL OR p_expected_mode NOT IN ('test', 'live') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EXPECTED_MODE',
+      'error', 'Expected mode must be test or live'
+    );
+  END IF;
+
+  -- 3. Discover user and pending/existing order from payment_orders
+  SELECT * INTO v_order
+  FROM public.payment_orders
+  WHERE provider_order_id = p_razorpay_subscription_id
+  ORDER BY created_at DESC
+  LIMIT 1;
+
+  IF FOUND THEN
+    v_user_id := v_order.user_id;
+  ELSE
+    -- Fallback: check subscriptions table
+    SELECT * INTO v_sub
+    FROM public.subscriptions
+    WHERE subscription_id = p_razorpay_subscription_id
+       OR metadata->>'razorpay_subscription_id' = p_razorpay_subscription_id
+       OR metadata->>'subscription_id' = p_razorpay_subscription_id
+    LIMIT 1;
+
+    IF FOUND THEN
+      v_user_id := v_sub.user_id;
+    END IF;
+  END IF;
+
+  IF v_user_id IS NULL THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'SUBSCRIPTION_NOT_FOUND',
+      'error', format('Subscription order not found for identifier: %s', p_razorpay_subscription_id)
+    );
+  END IF;
+
+  -- 4. Advisory xact lock on user ID FIRST (deadlock prevention across all RPCs)
+  PERFORM pg_advisory_xact_lock(hashtext(v_user_id::text));
+
+  -- 5. Lock and load authoritative subscriptions row for this user SECOND
+  SELECT * INTO v_sub
+  FROM public.subscriptions
+  WHERE user_id = v_user_id
+  FOR UPDATE;
+  v_has_sub := FOUND;
+
+  -- Also lock the payment order if found
+  IF v_order.id IS NOT NULL THEN
+    SELECT * INTO v_order
+    FROM public.payment_orders
+    WHERE id = v_order.id
+    FOR UPDATE;
+  END IF;
+
+  -- 6. Provider Verification
+  IF v_order.id IS NOT NULL AND v_order.provider IS NOT NULL AND v_order.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay subscription orders can be fulfilled'
+    );
+  END IF;
+  IF v_has_sub AND v_sub.provider IS NOT NULL AND v_sub.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay subscription orders can be fulfilled'
+    );
+  END IF;
+
+  -- 7. Mode Isolation Check
+  -- Gap 2: NULL stored payment mode (order mode + subscription metadata both NULL)
+  -- must NOT grant a live entitlement when p_expected_mode = live. Fail closed!
+  v_mode := COALESCE(v_order.mode, v_sub.metadata->>'mode');
+  IF v_mode IS NULL OR trim(v_mode) = '' THEN
+    IF p_expected_mode = 'live' THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'MODE_UNKNOWN',
+        'error', 'Stored payment mode is missing or unknown; cannot grant live entitlement'
+      );
+    END IF;
+  ELSIF v_mode <> p_expected_mode THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MODE_MISMATCH',
+      'error', format('Order mode (%s) does not match expected fulfillment mode (%s)', v_mode, p_expected_mode)
+    );
+  END IF;
+
+  -- 8. Server Ban Check (Fail-closed on blocked_users)
+  IF EXISTS (SELECT 1 FROM public.blocked_users WHERE user_id = v_user_id) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'USER_BANNED',
+      'error', 'Account is suspended'
+    );
+  END IF;
+
+  -- 9. Test Mode Isolation: Mark order paid if needed, never grant live entitlement
+  IF p_expected_mode = 'test' OR v_mode = 'test' THEN
+    IF v_order.id IS NOT NULL AND v_order.status <> 'paid' THEN
+      UPDATE public.payment_orders
+      SET status = 'paid', paid_at = COALESCE(paid_at, now())
+      WHERE id = v_order.id;
+    END IF;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'test_mode', true,
+      'is_pro', false,
+      'already_paid', (v_order.status = 'paid'),
+      'message', 'Test subscription cycle processed; zero real entitlements granted'
+    );
+  END IF;
+
+  -- 10. Rebind Protection (Fail CLOSED):
+  -- If incoming subscription id is not the currently bound mandate, only accept if it is
+  -- a strictly newer single pending created order with verified order timestamp history.
+  IF v_has_sub AND v_sub.subscription_id IS NOT NULL AND v_sub.subscription_id <> p_razorpay_subscription_id THEN
+    v_is_valid_pending := false;
+    IF v_order.id IS NOT NULL AND v_order.status = 'created' THEN
+      SELECT created_at INTO v_curr_order_time
+      FROM public.payment_orders
+      WHERE provider_order_id = v_sub.subscription_id
+      ORDER BY created_at DESC
+      LIMIT 1;
+
+      -- Fail CLOSED: require current order timestamp to be available AND new order strictly newer
+      IF v_curr_order_time IS NOT NULL AND v_order.created_at > v_curr_order_time THEN
+        IF NOT EXISTS (
+          SELECT 1 FROM public.payment_orders
+          WHERE user_id = v_user_id
+            AND status = 'created'
+            AND id <> v_order.id
+            AND created_at > v_order.created_at
+        ) THEN
+          v_is_valid_pending := true;
+        END IF;
+      END IF;
+    END IF;
+
+    IF NOT v_is_valid_pending THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'ignored', true,
+        'code', 'OLD_MANDATE_IGNORED',
+        'reason', 'OLD_MANDATE_IGNORED',
+        'message', format('Mandate %s is not current or pending; ignored', p_razorpay_subscription_id),
+        'current_mandate', v_sub.subscription_id,
+        'attempted_mandate', p_razorpay_subscription_id
+      );
+    END IF;
+  END IF;
+
+  -- 11. Idempotency on payment_id / cycle via payment-cycle ledger
+  v_processed_payments := COALESCE(v_sub.metadata->'processed_payments', '[]'::jsonb);
+  IF (v_has_sub AND (
+        v_processed_payments ? p_payment_id OR
+        v_sub.metadata->>'initial_payment_id' = p_payment_id OR
+        v_sub.metadata->>'last_payment_id' = p_payment_id OR
+        v_sub.metadata->>'last_renewal_payment_id' = p_payment_id
+      ))
+     OR (v_order.id IS NOT NULL AND v_order.status = 'paid' AND COALESCE(v_order.metadata->>'payment_id', '') = p_payment_id)
+  THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'already_processed', true,
+      'is_pro', true,
+      'subscription_id', v_sub.id,
+      'razorpay_subscription_id', p_razorpay_subscription_id,
+      'user_id', v_user_id,
+      'plan_id', v_sub.plan_id,
+      'current_period_end', v_sub.current_period_end,
+      'payment_id', p_payment_id,
+      'amount', v_sub.amount,
+      'message', 'Payment ID already processed for this cycle; zero duplicate extension'
+    );
+  END IF;
+
+  -- 12. Monotonic watermark resolution (normalized to ms)
+  -- A captured payment with an UNSEEN payment id that arrives older than the watermark
+  -- must NOT be discarded. We credit it via the payment-cycle ledger while keeping
+  -- the watermark monotonic with greatest().
+  v_last_event_time := NULL;
+  v_stored_ms := NULL;
+  IF v_has_sub AND v_sub.metadata ? 'last_event_time' AND (v_sub.metadata->>'last_event_time') ~ '^[0-9]+(\.[0-9]+)?$' THEN
+    v_last_event_time := (v_sub.metadata->>'last_event_time')::numeric;
+    v_stored_ms := CASE WHEN v_last_event_time >= 1e11 THEN round(v_last_event_time) ELSE round(v_last_event_time * 1000) END;
+  END IF;
+
+  v_incoming_ms := NULL;
+  IF p_event_timestamp IS NOT NULL AND p_event_timestamp > 0 THEN
+    v_incoming_ms := CASE WHEN p_event_timestamp >= 1e11 THEN round(p_event_timestamp) ELSE round(p_event_timestamp * 1000) END;
+  END IF;
+
+  -- Older or untimestamped payments credit time via ledger, but must NOT reset newer lifecycle state!
+  v_is_older_payment := false;
+  IF v_has_sub THEN
+    IF v_incoming_ms IS NULL THEN
+      v_is_older_payment := true;
+    ELSIF v_stored_ms IS NOT NULL AND v_incoming_ms < v_stored_ms THEN
+      v_is_older_payment := true;
+    END IF;
+  END IF;
+
+  -- 13. Validate plan id and amount against configured plans
+  v_plan_code := COALESCE(v_order.plan_code, v_sub.plan_id);
+  IF v_plan_code IS NULL OR trim(v_plan_code) = '' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MISSING_PLAN_CODE',
+      'error', 'Subscription has no associated plan code'
+    );
+  END IF;
+
+  SELECT * INTO v_plan_row
+  FROM public.plans
+  WHERE code = v_plan_code AND is_active = true;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PLAN_CODE',
+      'error', format('Plan code %s is not a valid active plan in catalog', v_plan_code)
+    );
+  END IF;
+
+  v_expected_amount := v_plan_row.price_paise;
+
+  -- Live cycle requirement: require p_amount_paise > 0 and equal to plan price.
+  -- Zero fallback to pending order amount!
+  IF p_expected_mode = 'live' THEN
+    IF p_amount_paise IS NULL OR p_amount_paise <= 0 THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'INVALID_PAYMENT_AMOUNT',
+        'error', 'Payment amount in paise must be positive for live cycle'
+      );
+    END IF;
+
+    IF p_amount_paise <> v_expected_amount THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'PLAN_AMOUNT_MISMATCH',
+        'error', format('Payment amount %s does not match plan price %s for plan %s', p_amount_paise, v_expected_amount, v_plan_code)
+      );
+    END IF;
+  END IF;
+
+  -- Exact duration from configured plans table (7, 30, or 90 days)
+  v_duration := v_plan_row.duration_days;
+  IF v_duration NOT IN (7, 30, 90) THEN
+    IF v_plan_code = 'weekly' THEN v_duration := 7;
+    ELSIF v_plan_code = 'quarterly' THEN v_duration := 90;
+    ELSE v_duration := 30;
+    END IF;
+  END IF;
+
+  -- 14. Compute Period Extension from max(current_period_end, now())
+  -- Preserve owed prepaid time across active, in_grace_period, past_due, trialing, etc.
+  -- Active entitlement with 20 days left + subscription.pending + 7d renewal must yield 27 days, never 7!
+  IF v_has_sub AND v_sub.current_period_end IS NOT NULL THEN
+    v_base_time := greatest(v_sub.current_period_end, now());
+  ELSE
+    v_base_time := now();
+  END IF;
+
+  v_new_end := v_base_time + (v_duration * interval '1 day');
+  -- Non-shortening guard
+  IF v_has_sub AND v_sub.current_period_end IS NOT NULL AND v_new_end < v_sub.current_period_end THEN
+    v_new_end := v_sub.current_period_end;
+  END IF;
+
+  v_period_start := COALESCE(v_sub.current_period_start, now());
+
+  -- 15. Build updated metadata including monotonic last_event_time (normalized to ms)
+  v_new_meta := COALESCE(v_sub.metadata, '{}'::jsonb);
+  v_new_meta := jsonb_set(
+    v_new_meta,
+    '{processed_payments}',
+    v_processed_payments || jsonb_build_array(p_payment_id),
+    true
+  );
+  v_new_meta := jsonb_set(v_new_meta, '{last_payment_id}', to_jsonb(p_payment_id), true);
+  v_new_meta := jsonb_set(v_new_meta, '{last_renewal_payment_id}', to_jsonb(p_payment_id), true);
+  v_new_meta := jsonb_set(v_new_meta, '{last_paid_at}', to_jsonb(now()), true);
+  v_new_meta := jsonb_set(v_new_meta, '{razorpay_subscription_id}', to_jsonb(p_razorpay_subscription_id), true);
+  IF NOT (v_new_meta ? 'initial_payment_id') THEN
+    v_new_meta := jsonb_set(v_new_meta, '{initial_payment_id}', to_jsonb(p_payment_id), true);
+  END IF;
+
+  -- Monotonic watermark: normalize to milliseconds before greatest() storage
+  IF v_stored_ms IS NOT NULL THEN
+    IF v_incoming_ms IS NOT NULL THEN
+      v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(greatest(v_stored_ms, v_incoming_ms)), true);
+    ELSE
+      v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(v_stored_ms), true);
+    END IF;
+  ELSIF v_incoming_ms IS NOT NULL THEN
+    v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(v_incoming_ms), true);
+  END IF;
+
+  -- 16. Upsert/Update subscriptions row (Store exact paise amount integer: 69200, 149900, 399900)
+  -- Older unseen payments credit time but do NOT reset newer lifecycle state
+  -- (cancel_at_period_end, status, grace_period_end are preserved)
+  IF v_is_older_payment THEN
+    v_new_status := COALESCE(v_sub.status, 'active');
+    v_new_cancel := COALESCE(v_sub.cancel_at_period_end, false);
+    v_new_grace := v_sub.grace_period_end;
+  ELSE
+    v_new_status := 'active';
+    v_new_cancel := false;
+    v_new_grace := NULL;
+  END IF;
+
+  IF v_has_sub THEN
+    UPDATE public.subscriptions
+    SET
+      subscription_id = p_razorpay_subscription_id,
+      plan_id = v_plan_code,
+      provider = 'razorpay',
+      status = v_new_status,
+      current_period_start = v_period_start,
+      current_period_end = v_new_end,
+      cancel_at_period_end = v_new_cancel,
+      grace_period_end = v_new_grace,
+      metadata = v_new_meta,
+      currency = 'INR',
+      amount = v_expected_amount,
+      updated_at = now()
+    WHERE user_id = v_user_id
+    RETURNING * INTO v_updated_sub;
+  ELSE
+    INSERT INTO public.subscriptions (
+      user_id,
+      subscription_id,
+      plan_id,
+      provider,
+      status,
+      current_period_start,
+      current_period_end,
+      cancel_at_period_end,
+      metadata,
+      currency,
+      amount,
+      updated_at
+    ) VALUES (
+      v_user_id,
+      p_razorpay_subscription_id,
+      v_plan_code,
+      'razorpay',
+      'active',
+      v_period_start,
+      v_new_end,
+      false,
+      v_new_meta,
+      'INR',
+      v_expected_amount,
+      now()
+    )
+    RETURNING * INTO v_updated_sub;
+  END IF;
+
+  -- 17. Mark payment_orders row as paid
+  IF v_order.id IS NOT NULL THEN
+    UPDATE public.payment_orders
+    SET
+      status = 'paid',
+      paid_at = COALESCE(paid_at, now()),
+      metadata = jsonb_set(COALESCE(payment_orders.metadata, '{}'::jsonb), '{payment_id}', to_jsonb(p_payment_id), true)
+    WHERE id = v_order.id;
+  END IF;
+
+  -- 18. Extend active unexpired add-on credits to match newly extended subscription period
+  UPDATE public.user_addon_credits
+  SET expires_at = v_new_end
+  WHERE user_id = v_user_id
+    AND expires_at >= now()
+    AND sets_remaining > 0;
+
+  -- 19. Return success payload
+  RETURN jsonb_build_object(
+    'success', true,
+    'already_processed', false,
+    'is_pro', true,
+    'subscription_id', v_updated_sub.id,
+    'razorpay_subscription_id', p_razorpay_subscription_id,
+    'user_id', v_user_id,
+    'plan_id', v_plan_code,
+    'duration_days', v_duration,
+    'current_period_end', v_updated_sub.current_period_end,
+    'payment_id', p_payment_id,
+    'amount', v_updated_sub.amount
+  );
+END;
+$$;
+
+-- Drop previous lifecycle signatures
+DROP FUNCTION IF EXISTS public.handle_subscription_lifecycle_event(text, text);
+DROP FUNCTION IF EXISTS public.handle_subscription_lifecycle_event(text, text, numeric);
+DROP FUNCTION IF EXISTS public.handle_subscription_lifecycle_event(text, text, numeric, text);
+
+CREATE OR REPLACE FUNCTION public.handle_subscription_lifecycle_event(
+  p_razorpay_subscription_id text,
+  p_event_type text,
+  p_event_timestamp numeric DEFAULT NULL,
+  p_expected_mode text DEFAULT 'live'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+SET statement_timeout = '15s'
+AS $$
+DECLARE
+  v_sub record;
+  v_updated_sub record;
+  v_user_id uuid;
+  v_mode text;
+  v_order_mode text;
+  v_last_event_time numeric;
+  v_new_meta jsonb;
+  v_incoming_ms numeric;
+  v_stored_ms numeric;
+BEGIN
+  -- 0. Validate subscription ID
+  IF p_razorpay_subscription_id IS NULL OR trim(p_razorpay_subscription_id) = '' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_SUBSCRIPTION_ID',
+      'error', 'Subscription ID is required'
+    );
+  END IF;
+
+  p_razorpay_subscription_id := trim(p_razorpay_subscription_id);
+
+  -- 1. Validate event type
+  IF p_event_type NOT IN (
+    'subscription.pending',
+    'subscription.halted',
+    'subscription.past_due',
+    'subscription.cancelled',
+    'subscription.canceled',
+    'subscription.completed'
+  ) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EVENT_TYPE',
+      'error', format('Unsupported lifecycle event type: %s', p_event_type)
+    );
+  END IF;
+
+  -- 2. Validate expected mode (Strict: reject NULL or unknown mode)
+  IF p_expected_mode IS NULL OR p_expected_mode NOT IN ('test', 'live') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EXPECTED_MODE',
+      'error', 'Expected mode must be test or live'
+    );
+  END IF;
+
+  -- 3. Discover user_id for this mandate
+  SELECT user_id INTO v_user_id
+  FROM public.subscriptions
+  WHERE subscription_id = p_razorpay_subscription_id
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    SELECT user_id INTO v_user_id
+    FROM public.payment_orders
+    WHERE provider_order_id = p_razorpay_subscription_id
+    LIMIT 1;
+  END IF;
+
+  IF v_user_id IS NULL THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'ignored', true,
+      'reason', 'UNBOUND_MANDATE',
+      'message', format('Mandate %s is not currently bound', p_razorpay_subscription_id)
+    );
+  END IF;
+
+  -- 4. Advisory xact lock on user ID FIRST (deadlock prevention matching renewal lock order)
+  PERFORM pg_advisory_xact_lock(hashtext(v_user_id::text));
+
+  -- 5. Lock and load authoritative subscriptions row strictly matching the currently bound mandate SECOND
+  SELECT * INTO v_sub
+  FROM public.subscriptions
+  WHERE subscription_id = p_razorpay_subscription_id
+  FOR UPDATE;
+
+  -- Old or abandoned mandates must never touch a newer or prepaid entitlement
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'ignored', true,
+      'reason', 'UNBOUND_MANDATE',
+      'message', format('Mandate %s is not currently bound', p_razorpay_subscription_id)
+    );
+  END IF;
+
+  -- 6. Provider check
+  IF v_sub.provider IS NOT NULL AND v_sub.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay subscription events can be handled'
+    );
+  END IF;
+
+  -- 7. Mode isolation check
+  -- Gap 2: NULL stored payment mode must NOT grant a live entitlement or process live lifecycle event. Fail closed!
+  v_mode := v_sub.metadata->>'mode';
+  IF v_mode IS NULL THEN
+    SELECT mode INTO v_order_mode
+    FROM public.payment_orders
+    WHERE provider_order_id = p_razorpay_subscription_id
+    ORDER BY created_at DESC
+    LIMIT 1;
+    v_mode := v_order_mode;
+  END IF;
+
+  IF v_mode IS NULL OR trim(v_mode) = '' THEN
+    IF p_expected_mode = 'live' THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'MODE_UNKNOWN',
+        'error', 'Subscription mode is missing or unknown; cannot process live lifecycle event'
+      );
+    END IF;
+  ELSIF v_mode <> p_expected_mode THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MODE_MISMATCH',
+      'error', format('Subscription mode (%s) does not match expected mode (%s)', v_mode, p_expected_mode)
+    );
+  END IF;
+
+  -- 8. Server ban check
+  IF EXISTS (SELECT 1 FROM public.blocked_users WHERE user_id = v_sub.user_id) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'USER_BANNED',
+      'error', 'Account is suspended'
+    );
+  END IF;
+
+  -- 9. Lifecycle ordering: Durable provider last-event timestamp check
+  -- Gap 1: Missing/NULL event timestamp must NOT bypass the ordering check when a newer watermark exists.
+  -- Gap 3: Normalize event timestamps to milliseconds BEFORE comparison and greatest() storage.
+  v_last_event_time := NULL;
+  IF v_sub.metadata ? 'last_event_time' AND (v_sub.metadata->>'last_event_time') ~ '^[0-9]+(\.[0-9]+)?$' THEN
+    v_last_event_time := (v_sub.metadata->>'last_event_time')::numeric;
+  END IF;
+
+  IF v_last_event_time IS NOT NULL THEN
+    v_stored_ms := CASE WHEN v_last_event_time >= 1e11 THEN round(v_last_event_time) ELSE round(v_last_event_time * 1000) END;
+
+    IF p_event_timestamp IS NULL OR p_event_timestamp <= 0 THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'ignored', true,
+        'code', 'OUT_OF_ORDER_EVENT',
+        'reason', 'OUT_OF_ORDER_EVENT',
+        'message', format('Missing event timestamp cannot bypass existing watermark %s ms', v_stored_ms),
+        'subscription_id', p_razorpay_subscription_id,
+        'last_event_time', v_stored_ms,
+        'event_timestamp', p_event_timestamp
+      );
+    END IF;
+
+    v_incoming_ms := CASE WHEN p_event_timestamp >= 1e11 THEN round(p_event_timestamp) ELSE round(p_event_timestamp * 1000) END;
+
+    IF v_incoming_ms < v_stored_ms THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'ignored', true,
+        'code', 'OUT_OF_ORDER_EVENT',
+        'reason', 'OUT_OF_ORDER_EVENT',
+        'message', format('Event timestamp %s ms is older than stored last event time %s ms', v_incoming_ms, v_stored_ms),
+        'subscription_id', p_razorpay_subscription_id,
+        'last_event_time', v_stored_ms,
+        'event_timestamp', p_event_timestamp
+      );
+    END IF;
+  END IF;
+
+  -- 10. Atomic DB transition with monotonic watermark (normalized ms stored)
+  v_new_meta := COALESCE(v_sub.metadata, '{}'::jsonb);
+  IF p_event_timestamp IS NOT NULL AND p_event_timestamp > 0 THEN
+    v_incoming_ms := CASE WHEN p_event_timestamp >= 1e11 THEN round(p_event_timestamp) ELSE round(p_event_timestamp * 1000) END;
+    IF v_stored_ms IS NOT NULL THEN
+      v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(greatest(v_stored_ms, v_incoming_ms)), true);
+    ELSE
+      v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(v_incoming_ms), true);
+    END IF;
+  END IF;
+  v_new_meta := jsonb_set(v_new_meta, '{last_lifecycle_event}', to_jsonb(p_event_type), true);
+
+  UPDATE public.subscriptions
+  SET
+    status = CASE
+      WHEN p_event_type = 'subscription.pending' THEN 'in_grace_period'
+      WHEN p_event_type IN ('subscription.halted', 'subscription.past_due') THEN 'past_due'
+      ELSE status
+    END,
+    grace_period_end = CASE
+      WHEN p_event_type = 'subscription.pending' THEN now() + interval '7 days'
+      WHEN p_event_type IN ('subscription.halted', 'subscription.past_due') THEN NULL
+      ELSE grace_period_end
+    END,
+    cancel_at_period_end = CASE
+      WHEN p_event_type IN ('subscription.cancelled', 'subscription.canceled', 'subscription.completed') THEN true
+      ELSE cancel_at_period_end
+    END,
+    metadata = v_new_meta,
+    updated_at = now()
+  WHERE id = v_sub.id
+    AND subscription_id = p_razorpay_subscription_id
+  RETURNING * INTO v_updated_sub;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'ignored', true,
+      'reason', 'MANDATE_CHANGED',
+      'message', 'Subscription mandate changed concurrently; ignored'
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'applied', true,
+    'event_type', p_event_type,
+    'subscription_id', v_updated_sub.subscription_id,
+    'status', v_updated_sub.status,
+    'cancel_at_period_end', v_updated_sub.cancel_at_period_end,
+    'grace_period_end', v_updated_sub.grace_period_end,
+    'user_id', v_updated_sub.user_id,
+    'last_event_time', v_updated_sub.metadata->'last_event_time'
+  );
+END;
+$$;
+
+-- Strict ACL: Revoke from public/anon/authenticated and grant only to service_role
+REVOKE ALL ON FUNCTION public.fulfil_subscription_renewal(text, text, text, numeric, numeric) FROM public;
+REVOKE ALL ON FUNCTION public.fulfil_subscription_renewal(text, text, text, numeric, numeric) FROM anon;
+REVOKE ALL ON FUNCTION public.fulfil_subscription_renewal(text, text, text, numeric, numeric) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.fulfil_subscription_renewal(text, text, text, numeric, numeric) TO service_role;
+ALTER FUNCTION public.fulfil_subscription_renewal(text, text, text, numeric, numeric) SET search_path = public;
+ALTER FUNCTION public.fulfil_subscription_renewal(text, text, text, numeric, numeric) SET statement_timeout = '15s';
+
+REVOKE ALL ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) FROM public;
+REVOKE ALL ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) FROM anon;
+REVOKE ALL ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) TO service_role;
+ALTER FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) SET search_path = public;
+ALTER FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) SET statement_timeout = '15s';
+
+-- ============================================================================
+-- FORWARD MIGRATION: Align prepaid fulfil_payment_order lock order
+-- Replaces definition from 20261114a_payment_plan_stack_guard.sql to enforce
+-- the identical global lock order: (1) advisory lock on user, (2) subscriptions,
+-- (3) payment_orders.
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.fulfil_payment_order(
+  p_provider_order_id text,
+  p_user_id uuid,
+  p_expected_mode text DEFAULT 'live'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+SET statement_timeout = '15s'
+AS $$
+DECLARE
+  v_order record;
+  v_existing_sub record;
+  v_sub record;
+  v_existing_credit record;
+  v_credit record;
+  v_duration int;
+  v_sets int;
+  v_validity int;
+  v_new_end timestamptz;
+  v_period_start timestamptz;
+  v_base_time timestamptz;
+  v_prev_order_id uuid;
+  v_prev_order_created timestamptz;
+  v_label_plan text;
+  v_label_currency text;
+  v_label_amount numeric;
+  v_label_meta jsonb;
+  v_has_sub boolean;
+BEGIN
+  -- Validate expected mode parameter
+  IF p_expected_mode NOT IN ('test', 'live') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EXPECTED_MODE',
+      'error', 'Expected mode must be either test or live'
+    );
+  END IF;
+
+  -- 1. Advisory xact lock on user ID FIRST (deadlock prevention across all RPCs)
+  PERFORM pg_advisory_xact_lock(hashtext(p_user_id::text));
+
+  -- 2. Lock authoritative subscriptions row for this user SECOND
+  SELECT * INTO v_existing_sub
+  FROM public.subscriptions
+  WHERE user_id = p_user_id
+  FOR UPDATE;
+  v_has_sub := FOUND;
+
+  -- 3. Lock the order row for update THIRD
+  SELECT * INTO v_order
+  FROM public.payment_orders
+  WHERE provider_order_id = p_provider_order_id
+    AND user_id = p_user_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'ORDER_NOT_FOUND',
+      'error', 'Payment order not found for user'
+    );
+  END IF;
+
+  -- 4. Provider verification
+  IF v_order.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay provider orders can be fulfilled via this function'
+    );
+  END IF;
+
+  -- 5. Fail-closed Mode Check: Order mode must match expected fulfillment mode
+  IF v_order.mode <> p_expected_mode THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MODE_MISMATCH',
+      'error', format('Order mode (%s) does not match fulfillment mode (%s)', v_order.mode, p_expected_mode)
+    );
+  END IF;
+
+  -- 6. Verify state is valid (created or paid-retry)
+  IF v_order.status NOT IN ('created', 'paid') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'ORDER_INVALID_STATE',
+      'error', 'Payment order is not in created or paid state'
+    );
+  END IF;
+
+  -- 7. TEST MODE ISOLATION: Zero real entitlements granted
+  IF v_order.mode = 'test' THEN
+    IF v_order.status = 'paid' THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'test_mode', true,
+        'is_pro', false,
+        'already_paid', true,
+        'order_id', v_order.id,
+        'message', 'Test order already verified and marked as paid'
+      );
+    END IF;
+
+    -- Mark test order paid, NEVER touch subscriptions or user_addon_credits
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'test_mode', true,
+      'is_pro', false,
+      'order_id', v_order.id,
+      'already_paid', false,
+      'message', 'Test payment verified; zero real entitlements granted'
+    );
+  END IF;
+
+  -- 8. LIVE MODE: Idempotency check for already fulfilled live orders
+  IF v_order.status = 'paid' THEN
+    IF v_order.plan_code IS NOT NULL THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'already_paid', true,
+        'is_pro', true,
+        'type', 'plan',
+        'plan_code', v_order.plan_code,
+        'order_id', v_order.id,
+        'period_end', v_existing_sub.current_period_end,
+        'message', 'Order already fulfilled and marked as paid'
+      );
+    ELSIF v_order.addon_code IS NOT NULL THEN
+      SELECT * INTO v_existing_credit
+      FROM public.user_addon_credits
+      WHERE order_id = v_order.id;
+
+      RETURN jsonb_build_object(
+        'success', true,
+        'already_paid', true,
+        'is_pro', false,
+        'type', 'addon',
+        'addon_code', v_order.addon_code,
+        'order_id', v_order.id,
+        'credit_id', v_existing_credit.id,
+        'expires_at', v_existing_credit.expires_at,
+        'message', 'Order already fulfilled and marked as paid'
+      );
+    END IF;
+  END IF;
+
+  -- 9. Live Fulfillment Path A: Subscription Plan purchase / renewal / upgrade
+  IF v_order.plan_code IS NOT NULL THEN
+    SELECT duration_days INTO v_duration
+    FROM public.plans
+    WHERE code = v_order.plan_code;
+
+    IF v_duration IS NULL OR v_duration <= 0 THEN
+      IF v_order.plan_code = 'weekly' THEN
+        v_duration := 7;
+      ELSIF v_order.plan_code = 'quarterly' THEN
+        v_duration := 90;
+      ELSE
+        v_duration := 30;
+      END IF;
+    END IF;
+
+    -- Default: label (plan/currency/amount/metadata) comes from this order
+    v_label_plan := v_order.plan_code;
+    v_label_currency := v_order.currency;
+    v_label_amount := v_order.amount_paise;
+    v_label_meta := jsonb_build_object(
+      'provider_order_id', p_provider_order_id,
+      'payment_order_id', v_order.id,
+      'mode', v_order.mode
+    );
+
+    IF v_has_sub AND (v_existing_sub.status IN ('active', 'trialing')) AND v_existing_sub.current_period_end IS NOT NULL THEN
+      v_period_start := coalesce(v_existing_sub.current_period_start, now());
+
+      -- Which order produced the current label?
+      v_prev_order_id := NULL;
+      IF (v_existing_sub.metadata->>'payment_order_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        v_prev_order_id := (v_existing_sub.metadata->>'payment_order_id')::uuid;
+      END IF;
+
+      IF v_prev_order_id IS NOT NULL AND v_prev_order_id = v_order.id THEN
+        -- This order already produced the current subscription state: never extend twice
+        v_new_end := v_existing_sub.current_period_end;
+      ELSE
+        -- Different order stacked on an active plan: period extends from max(current_period_end, now)
+        v_base_time := greatest(v_existing_sub.current_period_end, now());
+        v_new_end := v_base_time + (v_duration * interval '1 day');
+        -- Never shorten existing period
+        IF v_new_end < v_existing_sub.current_period_end THEN
+          v_new_end := v_existing_sub.current_period_end;
+        END IF;
+
+        -- plan_id/currency/amount/metadata are written only from the NEWER order (by created_at).
+        -- Missing/unknown previous-order metadata or equal timestamps keep the existing label.
+        v_prev_order_created := NULL;
+        IF v_prev_order_id IS NOT NULL THEN
+          SELECT created_at INTO v_prev_order_created
+          FROM public.payment_orders
+          WHERE id = v_prev_order_id
+            AND user_id = p_user_id;
+        END IF;
+
+        IF v_prev_order_created IS NULL OR NOT (v_order.created_at > v_prev_order_created) THEN
+          v_label_plan := v_existing_sub.plan_id;
+          v_label_currency := v_existing_sub.currency;
+          v_label_amount := v_existing_sub.amount;
+          v_label_meta := v_existing_sub.metadata;
+        END IF;
+      END IF;
+    ELSE
+      -- Expired or no previous subscription: period end = now + duration, label from this order
+      v_period_start := now();
+      v_new_end := now() + (v_duration * interval '1 day');
+    END IF;
+
+    -- Grant subscription entitlement FIRST
+    INSERT INTO public.subscriptions (
+      user_id,
+      plan_id,
+      provider,
+      currency,
+      amount,
+      status,
+      current_period_start,
+      current_period_end,
+      cancel_at_period_end,
+      metadata,
+      updated_at
+    ) VALUES (
+      p_user_id,
+      v_label_plan,
+      'razorpay',
+      v_label_currency,
+      v_label_amount,
+      'active',
+      v_period_start,
+      v_new_end,
+      false,
+      v_label_meta,
+      now()
+    )
+    ON CONFLICT (user_id) DO UPDATE SET
+      plan_id = EXCLUDED.plan_id,
+      currency = EXCLUDED.currency,
+      amount = EXCLUDED.amount,
+      status = 'active',
+      current_period_start = EXCLUDED.current_period_start,
+      current_period_end = EXCLUDED.current_period_end,
+      cancel_at_period_end = false,
+      metadata = EXCLUDED.metadata,
+      updated_at = now()
+    RETURNING * INTO v_sub;
+
+    -- Also extend active unexpired add-on credits to match newly extended subscription period
+    UPDATE public.user_addon_credits
+    SET expires_at = v_new_end
+    WHERE user_id = p_user_id
+      AND expires_at >= now()
+      AND sets_remaining > 0;
+
+    -- Entitlement grant succeeded: ONLY NOW mark the order as paid
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'is_pro', true,
+      'type', 'plan',
+      'plan_code', v_order.plan_code,
+      'order_id', v_order.id,
+      'period_end', v_sub.current_period_end
+    );
+  END IF;
+
+  -- 10. Live Fulfillment Path B: Add-on pack purchase
+  IF v_order.addon_code IS NOT NULL THEN
+    SELECT sets, validity_days INTO v_sets, v_validity
+    FROM public.addon_packs
+    WHERE code = v_order.addon_code;
+
+    IF v_sets IS NULL OR v_sets <= 0 THEN
+      IF v_order.addon_code = 'addon_30' THEN
+        v_sets := 30;
+      ELSIF v_order.addon_code = 'addon_60' THEN
+        v_sets := 60;
+      ELSE
+        v_sets := 10;
+      END IF;
+    END IF;
+
+    -- Active subscription check (v_existing_sub already locked at step 2)
+    IF NOT v_has_sub OR v_existing_sub.status NOT IN ('active', 'trialing') OR v_existing_sub.current_period_end IS NULL OR v_existing_sub.current_period_end <= now() THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'PRO_REQUIRED',
+        'error', 'Active Pro subscription required to activate add-on credits'
+      );
+    END IF;
+
+    v_new_end := v_existing_sub.current_period_end;
+
+    -- Grant add-on credit entitlement FIRST
+    INSERT INTO public.user_addon_credits (
+      user_id,
+      pack_code,
+      sets_total,
+      sets_remaining,
+      expires_at,
+      order_id,
+      created_at
+    ) VALUES (
+      p_user_id,
+      v_order.addon_code,
+      v_sets,
+      v_sets,
+      v_new_end,
+      v_order.id,
+      now()
+    )
+    ON CONFLICT (order_id) WHERE order_id IS NOT NULL DO NOTHING
+    RETURNING * INTO v_credit;
+
+    IF NOT FOUND THEN
+      SELECT * INTO v_credit
+      FROM public.user_addon_credits
+      WHERE order_id = v_order.id;
+    END IF;
+
+    -- Entitlement grant succeeded: ONLY NOW mark the order as paid
+    UPDATE public.payment_orders
+    SET status = 'paid',
+        paid_at = coalesce(paid_at, now())
+    WHERE id = v_order.id
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+      'success', true,
+      'is_pro', false,
+      'type', 'addon',
+      'addon_code', v_order.addon_code,
+      'order_id', v_order.id,
+      'sets_granted', v_sets,
+      'credit_id', v_credit.id,
+      'expires_at', v_credit.expires_at
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'success', false,
+    'code', 'ORDER_ITEM_MISSING',
+    'error', 'Order contains neither plan_code nor addon_code'
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM public;
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM anon;
+REVOKE ALL ON FUNCTION public.fulfil_payment_order(text, uuid, text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.fulfil_payment_order(text, uuid, text) TO service_role;
+ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET search_path = public;
+ALTER FUNCTION public.fulfil_payment_order(text, uuid, text) SET statement_timeout = '15s';
+
+COMMIT;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   DROP FUNCTION IF EXISTS public.handle_subscription_lifecycle_event(text, text, numeric, text);
+--   DROP FUNCTION IF EXISTS public.fulfil_subscription_renewal(text, text, text, numeric, numeric);
+--   Restore public.fulfil_payment_order(text, uuid, text) from 20261114a_payment_plan_stack_guard.sql
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116a_high_volume_ingestion_schema.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261116a_high_volume_ingestion_schema.sql
+-- STATUS: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261116a_high_volume_ingestion_schema
+--
+-- Purpose (repair-aware target delta for #642):
+--   Production already carries #645 (20261116d/e/f, full or scoped) and the merged #643 (20261116b),
+--   which own every constraint, index, view, grant, function and backfill this PR relies on. This file
+--   therefore ONLY adds the columns the #642 ingestion code writes, when they are missing. On the
+--   owner-reported scoped #645 state the effective change is one column: public.jobs.canonical_domain.
+--
+--   It deliberately does NOT:
+--     - create or replace any function (compute_job_dedupe_hash keeps its #645 delegation to
+--       compute_job_similarity_hash_v2; no v1 hash is (re)introduced)
+--     - drop, replace or re-add any constraint (validated #643/#645 CHECKs stay validated)
+--     - create, drop or rebuild any index (canonical idx_jobs_source_id_source_job_id_uniq and the live
+--       partial idx_companies_category stay exactly as they are)
+--     - replace public.jobs_public or touch any grant (views, grants and freshness stay as they are)
+--     - UPDATE any row (backfills are owned by 20261116f; last_seen_at / freshness never move)
+--     - add a dedupe_hash unique index or a merge trigger (dedupe_hash is advisory, #643 contract)
+--
+--   Columns it adds are marked with COMMENT 'added by 20261116a' so the rollback can tell them apart
+--   from columns #645/#643 created. Columns that already existed are left byte-for-byte untouched.
+--
+--   Lock: ADD COLUMN takes a brief ACCESS EXCLUSIVE lock (metadata only, no rewrite: no volatile
+--   defaults). lock_timeout = 3s; on a lock-timeout abort nothing changes, retry.
+--
+-- PRE-CHECK SQL (read-only):
+--   SELECT table_name, column_name FROM information_schema.columns
+--    WHERE table_schema = 'public' AND table_name IN ('jobs', 'companies')
+--      AND column_name IN ('source_id', 'source_type', 'source_job_id', 'canonical_domain', 'logo_url',
+--                          'role_category', 'top_keywords', 'dedupe_hash', 'is_remote', 'source_priority',
+--                          'category', 'slug', 'name')
+--    ORDER BY 1, 2;
+--
+-- VERIFY SQL (after applying):
+--   -- every column present (expected: true)
+--   SELECT count(*) = 13 AS ok FROM information_schema.columns
+--    WHERE table_schema = 'public'
+--      AND ((table_name = 'jobs' AND column_name IN ('category', 'role_category', 'top_keywords', 'source_type',
+--             'source_id', 'source_job_id', 'dedupe_hash', 'is_remote', 'source_priority', 'logo_url', 'canonical_domain'))
+--        OR (table_name = 'companies' AND column_name IN ('canonical_domain', 'category')));
+--   -- which columns this migration added
+--   SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+--    WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('jobs', 'companies')
+--      AND col_description(a.attrelid, a.attnum) = 'added by 20261116a';
+--   -- #645 hash delegation still in place (expected: true)
+--   SELECT pg_get_functiondef('public.compute_job_dedupe_hash(text,text,text,text)'::regprocedure)
+--          LIKE '%compute_job_similarity_hash_v2%' AS v2_delegation_intact;
+--
+-- ROLLBACK (data-preserving; tested by scripts/test-16a-repair-aware.ts):
+--   psql -v ON_ERROR_STOP=1 -f supabase/scripts/rollback-20261116a.sql
+--   Drops ONLY columns marked 'added by 20261116a' that hold no data (every value NULL / the column
+--   default) and that nothing depends on. Any other column, and every row, is kept. Re-apply to undo.
+-- ============================================================================
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+DO $$
+BEGIN
+  IF to_regclass('public.jobs') IS NULL OR to_regclass('public.companies') IS NULL THEN
+    RAISE EXCEPTION '20261116a preflight: public.jobs and public.companies must exist';
+  END IF;
+END $$;
+
+CREATE TEMP TABLE _m16a_before ON COMMIT DROP AS
+  SELECT table_name::text AS t, column_name::text AS c
+    FROM information_schema.columns
+   WHERE table_schema = 'public' AND table_name IN ('jobs', 'companies');
+
+-- companies
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS slug text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS name text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS canonical_domain text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS logo_url text;
+
+-- jobs (is_remote has no default: NULL falls back to remote via COALESCE(is_remote, remote))
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS role_category text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS top_keywords text[] DEFAULT '{}'::text[];
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_type text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_id text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_job_id text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS dedupe_hash text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS is_remote boolean;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_priority smallint DEFAULT 2;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS logo_url text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS canonical_domain text;
+
+-- Mark exactly the columns this run added (the rollback only ever considers these)
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT table_name::text AS t, column_name::text AS c FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name IN ('jobs', 'companies')
+    EXCEPT SELECT t, c FROM _m16a_before
+  LOOP
+    EXECUTE format('COMMENT ON COLUMN public.%I.%I IS %L', r.t, r.c, 'added by 20261116a');
+  END LOOP;
+END $$;
+
+COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116b_ten_million_system_design_schema.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261116b_ten_million_system_design_schema.sql
+-- STATUS: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261116b_ten_million_system_design_schema
+--
+-- Purpose:
+--   10M System Design Database Schema (Document 1, Sections 3.1 to 3.5):
+--   3.1 PostgreSQL Enums & Custom Domain Types (ingestion_source_type,
+--       ingestion_status, job_posting_status, role_category_type,
+--       company_category_type, search_outbox_status, user_consent_type)
+--   3.2 Internal Ingestion Schema & Tables (ingestion_sources,
+--       job_source_records, company_aliases, search_outbox, category_overrides)
+--       STRICTLY isolated and hidden from PostgREST (anon/authenticated revoked)
+--   3.3 High-Scale Data Model (companies columns, jobs columns, dedicated
+--       job_postings table, job_postings_public view, expanded job_descriptions)
+--   3.4 High-Throughput Feed Indexes (B-tree, composite, partial, and GIN)
+--   3.5 User Accounting & Privacy Tables (saved_jobs, ai_generations,
+--       consent_logs, user_age_attestations) with strict Row Level Security (RLS)
+--
+-- Current contract (repaired; evidence: docs/10m-schema-step1-rehearsal.md):
+--   - Applies AFTER #645 (20261116d/e/f), which is the production order, and also in fresh filename
+--     order; both were rehearsed and yield identical 16b types, constraints and FKs. No other order
+--     combination (e.g. with any #642 migration) is claimed safe.
+--   - public.jobs.source_id is the LIVE text board key (e.g. 'greenhouse:stripe'); never uuid.
+--     The registry link is the separate nullable jobs.source_registry_id uuid FK
+--     (internal_ingestion.ingestion_sources.slug = jobs.source_id).
+--   - Canonical identity: UNIQUE (source_id, source_job_id) on jobs and (source_id, external_id) on
+--     job_postings. dedupe_hash / similarity hashes are ADVISORY only: no unique dedupe index and no
+--     merge trigger is created (#645 removed merge_job_by_dedupe_priority and its unique index).
+--   - NOT zero-downtime: one transaction holds ACCESS EXCLUSIVE on saved_jobs, job_descriptions, jobs
+--     and companies while plain CREATE INDEX builds run. Apply only in a maintenance window with
+--     lock_timeout set (e.g. 3s) and retry on lock-timeout aborts.
+--   - Records what it created in internal_ingestion.schema_migration_provenance; rollback uses only
+--     that record (see ROLLBACK at the end of this file).
+-- ============================================================================
+
+-- ============================================================================
+-- PRE-CHECK SQL (run before applying migration to verify environment readiness)
+-- ============================================================================
+-- SELECT 'PostgreSQL Version' AS check_item, version() AS status
+-- UNION ALL
+-- SELECT 'pgcrypto Extension', CASE WHEN EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') THEN 'INSTALLED' ELSE 'NOT INSTALLED (will be created)' END
+-- UNION ALL
+-- SELECT 'internal_ingestion Schema', CASE WHEN EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'internal_ingestion') THEN 'ALREADY EXISTS' ELSE 'READY TO CREATE' END
+-- UNION ALL
+-- SELECT 'public.companies Table', CASE WHEN EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'companies') THEN 'EXISTS' ELSE 'MISSING' END
+-- UNION ALL
+-- SELECT 'public.jobs Table', CASE WHEN EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'jobs') THEN 'EXISTS' ELSE 'MISSING' END
+-- UNION ALL
+-- SELECT 'public.job_descriptions Table', CASE WHEN EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'job_descriptions') THEN 'EXISTS' ELSE 'READY TO CREATE' END
+-- UNION ALL
+-- SELECT 'public.saved_jobs Table', CASE WHEN EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'saved_jobs') THEN 'EXISTS' ELSE 'READY TO CREATE' END;
+-- ============================================================================
+
+BEGIN;
+
+-- REPAIR (docs/10m-schema-step1-rehearsal.md, deadlock): take every pre-existing table lock this migration
+-- needs up front, children before parents (saved_jobs, job_descriptions -> jobs -> companies), the same
+-- order live writers take them (a row lock on the referencing table, then a foreign-key check on the
+-- referenced one). Proven only for the probed writer patterns (INSERT into jobs then a FK check on
+-- companies; a saved_jobs write then a read of jobs): with the previous statement-by-statement order both
+-- deadlocked on real PostgreSQL 17, with this prelude both only wait. Other lock orders are not proven.
+-- Always run with lock_timeout set: on contention this fails fast and rolls back. Missing tables are skipped.
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['public.saved_jobs', 'public.job_descriptions', 'public.jobs', 'public.companies'] LOOP
+    IF to_regclass(t) IS NOT NULL THEN
+      EXECUTE format('LOCK TABLE %s IN ACCESS EXCLUSIVE MODE', t);
+    END IF;
+  END LOOP;
+END $$;
+
+-- PROVENANCE (rollback safety): snapshot which candidate objects exist BEFORE this migration, so the
+-- rollback scripts act only on what this migration created and restore the exact prior grants / RLS of
+-- pre-existing tables it changed. Metadata only; no table data is read or written.
+CREATE TEMP VIEW _m16b_catalog AS
+  SELECT 'schema'::text AS kind, n.nspname::text AS schema_name, ''::text AS object_name, ''::text AS sub_name, ''::text AS detail
+    FROM pg_namespace n WHERE n.nspname IN ('public', 'internal_ingestion')
+  UNION ALL
+  SELECT 'type', n.nspname, t.typname, '', t.typtype::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+   WHERE n.nspname IN ('public', 'internal_ingestion') AND t.typtype = 'e'
+  UNION ALL
+  SELECT 'relation', n.nspname, c.relname, '', c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'internal_ingestion') AND c.relkind IN ('r', 'p', 'v', 'm', 'i', 'S')
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+  UNION ALL
+  SELECT 'column', n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod)
+    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'internal_ingestion') AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
+  UNION ALL
+  SELECT 'constraint', n.nspname, c.relname, k.conname, pg_get_constraintdef(k.oid)
+    FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'internal_ingestion') AND k.contype <> 'n'
+  UNION ALL
+  SELECT 'policy', n.nspname, c.relname, p.polname, '' FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'internal_ingestion')
+  UNION ALL
+  SELECT 'function', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), '' FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('public', 'internal_ingestion')
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+  UNION ALL
+  SELECT 'acl', n.nspname, c.relname, '', coalesce(c.relacl::text, '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'internal_ingestion') AND c.relkind IN ('r', 'p', 'v', 'm')
+  UNION ALL
+  SELECT 'rls', n.nspname, c.relname, '', c.relrowsecurity::text || ',' || c.relforcerowsecurity::text FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'internal_ingestion') AND c.relkind IN ('r', 'p');
+CREATE TEMP TABLE _m16b_before ON COMMIT DROP AS SELECT * FROM _m16b_catalog;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ============================================================================
+-- 1. SECTION 3.1: ENUMS & CUSTOM TYPES
+-- ============================================================================
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ingestion_source_type') THEN
+    CREATE TYPE ingestion_source_type AS ENUM (
+      'ats',
+      'aggregator',
+      'board',
+      'career_page',
+      'api'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ingestion_status') THEN
+    CREATE TYPE ingestion_status AS ENUM (
+      'pending',
+      'running',
+      'success',
+      'failed',
+      'rate_limited'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'job_posting_status') THEN
+    CREATE TYPE job_posting_status AS ENUM (
+      'active',
+      'expired',
+      'deleted',
+      'draft',
+      'pending_review'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'role_category_type') THEN
+    CREATE TYPE role_category_type AS ENUM (
+      'SDE',
+      'AI_ML',
+      'CLOUD',
+      'DATA',
+      'OTHER'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'company_category_type') THEN
+    CREATE TYPE company_category_type AS ENUM (
+      'MNC_BIGTECH',
+      'HIGH_PRODUCT_YC',
+      'OTHER_STARTUPS',
+      'INDIAN_IT_AND_OTHER'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'search_outbox_status') THEN
+    CREATE TYPE search_outbox_status AS ENUM (
+      'pending',
+      'processing',
+      'completed',
+      'failed',
+      'dead_letter'
+    );
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'user_consent_type') THEN
+    CREATE TYPE user_consent_type AS ENUM (
+      'cookies',
+      'marketing',
+      'analytics',
+      'data_sharing',
+      'terms_of_service',
+      'privacy_policy'
+    );
+  END IF;
+END $$;
+
+-- ============================================================================
+-- 2. SECTION 3.2: INTERNAL_INGESTION SCHEMA & TABLES (POSTGREST ISOLATED)
+-- ============================================================================
+CREATE SCHEMA IF NOT EXISTS internal_ingestion;
+
+-- Ensure internal_ingestion is NEVER accessible via PostgREST / client APIs:
+-- Revoke all permissions from anon, authenticated, and public roles
+REVOKE ALL ON SCHEMA internal_ingestion FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA internal_ingestion REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA internal_ingestion REVOKE ALL ON ROUTINES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA internal_ingestion REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+
+-- Grant strictly to service_role (backend worker / internal scraper)
+GRANT USAGE, CREATE ON SCHEMA internal_ingestion TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA internal_ingestion GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA internal_ingestion GRANT ALL ON ROUTINES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA internal_ingestion GRANT ALL ON SEQUENCES TO service_role;
+
+-- 2.1 INGESTION SOURCES (Provider configs, rate limits, health)
+CREATE TABLE IF NOT EXISTS internal_ingestion.ingestion_sources (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name                   text NOT NULL,
+  slug                   text UNIQUE NOT NULL,
+  source_type            text NOT NULL,
+  base_url               text,
+  rate_limit_rps         numeric(5, 2) DEFAULT 2.00 NOT NULL,
+  rate_limit_rpm         integer DEFAULT 120 NOT NULL,
+  concurrency_limit      integer DEFAULT 5 NOT NULL,
+  is_active              boolean DEFAULT true NOT NULL,
+  headers                jsonb DEFAULT '{}'::jsonb NOT NULL,
+  credentials_vault_key  text,
+  failure_count          integer DEFAULT 0 NOT NULL,
+  last_run_at            timestamptz,
+  last_success_at        timestamptz,
+  status                 text DEFAULT 'idle' NOT NULL,
+  metadata               jsonb DEFAULT '{}'::jsonb NOT NULL,
+  created_at             timestamptz DEFAULT now() NOT NULL,
+  updated_at             timestamptz DEFAULT now() NOT NULL
+);
+
+-- 2.2 RAW JOB SOURCE RECORDS (Immutable staging before deduplication)
+CREATE TABLE IF NOT EXISTS internal_ingestion.job_source_records (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_id           uuid REFERENCES internal_ingestion.ingestion_sources(id) ON DELETE CASCADE,
+  external_job_id     text NOT NULL,
+  raw_payload         jsonb NOT NULL,
+  dedupe_hash         text,
+  ingestion_batch_id  text,
+  fetched_at          timestamptz DEFAULT now() NOT NULL,
+  processed_at        timestamptz,
+  status              text DEFAULT 'pending' NOT NULL,
+  error_message       text,
+  created_at          timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT job_source_records_source_external_key UNIQUE (source_id, external_job_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_source_records_dedupe_hash
+  ON internal_ingestion.job_source_records (dedupe_hash)
+  WHERE dedupe_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_job_source_records_status_fetched
+  ON internal_ingestion.job_source_records (status, fetched_at);
+
+CREATE INDEX IF NOT EXISTS idx_job_source_records_batch
+  ON internal_ingestion.job_source_records (ingestion_batch_id)
+  WHERE ingestion_batch_id IS NOT NULL;
+
+-- 2.3 COMPANY ALIASES (Feed name normalization to canonical companies)
+CREATE TABLE IF NOT EXISTS internal_ingestion.company_aliases (
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  raw_name              text NOT NULL,
+  normalized_name       text NOT NULL,
+  canonical_company_id  uuid REFERENCES public.companies(id) ON DELETE SET NULL,
+  confidence_score      numeric(3, 2) DEFAULT 1.00 NOT NULL,
+  source                text,
+  created_at            timestamptz DEFAULT now() NOT NULL,
+  updated_at            timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT company_aliases_raw_name_key UNIQUE (raw_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_aliases_normalized_name
+  ON internal_ingestion.company_aliases (normalized_name);
+
+CREATE INDEX IF NOT EXISTS idx_company_aliases_canonical_id
+  ON internal_ingestion.company_aliases (canonical_company_id)
+  WHERE canonical_company_id IS NOT NULL;
+
+-- 2.4 SEARCH OUTBOX (CDC / Outbox table for asynchronous vector and full-text search indexing)
+CREATE TABLE IF NOT EXISTS internal_ingestion.search_outbox (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_type      text NOT NULL,
+  aggregate_type  text NOT NULL,
+  aggregate_id    text NOT NULL,
+  payload         jsonb NOT NULL,
+  status          text DEFAULT 'pending' NOT NULL,
+  retry_count     integer DEFAULT 0 NOT NULL,
+  max_retries     integer DEFAULT 5 NOT NULL,
+  last_error      text,
+  locked_at       timestamptz,
+  locked_by       text,
+  processed_at    timestamptz,
+  created_at      timestamptz DEFAULT now() NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_outbox_pending
+  ON internal_ingestion.search_outbox (status, created_at)
+  WHERE status IN ('pending', 'failed');
+
+CREATE INDEX IF NOT EXISTS idx_search_outbox_aggregate
+  ON internal_ingestion.search_outbox (aggregate_type, aggregate_id);
+
+-- 2.5 CATEGORY OVERRIDES (Deterministic pattern-matching override rules)
+CREATE TABLE IF NOT EXISTS internal_ingestion.category_overrides (
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  pattern               text NOT NULL,
+  match_field           text DEFAULT 'title' NOT NULL,
+  rule_type             text DEFAULT 'regex' NOT NULL,
+  target_category       text,
+  target_role_category  text,
+  priority              integer DEFAULT 100 NOT NULL,
+  is_active             boolean DEFAULT true NOT NULL,
+  created_by            text DEFAULT 'system' NOT NULL,
+  created_at            timestamptz DEFAULT now() NOT NULL,
+  updated_at            timestamptz DEFAULT now() NOT NULL,
+  CONSTRAINT category_overrides_pattern_field_rule_key UNIQUE (pattern, match_field, rule_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_category_overrides_priority
+  ON internal_ingestion.category_overrides (is_active, priority);
+
+-- Enforce zero PostgREST exposure on newly created internal tables
+REVOKE ALL ON ALL TABLES IN SCHEMA internal_ingestion FROM PUBLIC, anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA internal_ingestion TO service_role;
+
+-- ============================================================================
+-- 3. SECTION 3.3: COMPANIES, JOBS, JOB_POSTINGS & JOB_DESCRIPTIONS
+-- ============================================================================
+
+-- 3.1 PUBLIC.COMPANIES UPDATES (Preserves existing data, adds without drop)
+CREATE TABLE IF NOT EXISTS public.companies (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name             text NOT NULL,
+  slug             text UNIQUE NOT NULL,
+  created_at       timestamptz DEFAULT now()
+);
+
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS slug text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS name text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS canonical_domain text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS logo_url text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS headquarters text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS employee_count_range text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS founded_year integer;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS linkedin_url text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS twitter_url text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS is_verified boolean DEFAULT false;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'companies_category_check'
+      AND conrelid = 'public.companies'::regclass
+  ) THEN
+    ALTER TABLE public.companies
+      ADD CONSTRAINT companies_category_check
+      CHECK (category IS NULL OR category IN ('MNC_BIGTECH', 'HIGH_PRODUCT_YC', 'OTHER_STARTUPS', 'INDIAN_IT_AND_OTHER'))
+      NOT VALID;
+  END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_slug_uniq
+  ON public.companies (slug);
+
+CREATE INDEX IF NOT EXISTS idx_companies_category
+  ON public.companies (category)
+  WHERE category IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_companies_canonical_domain
+  ON public.companies (canonical_domain)
+  WHERE canonical_domain IS NOT NULL;
+
+-- 3.2 PUBLIC.JOBS EXPANSION
+-- NOTE ON JOBS.CATEGORY:
+-- Existing public.jobs.category holds job functional disciplines (e.g. 'engineering', 'ai', 'data').
+-- We strictly DO NOT attach company bucket check constraints to jobs.category to prevent breaking
+-- existing production data or application routes. Company buckets are placed on companies.category
+-- and job_postings.company_category (or jobs.company_category).
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS role_category text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS company_category text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS top_keywords text[] DEFAULT '{}'::text[];
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS country text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS country_code text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_type text;
+-- REPAIR (docs/10m-schema-step1-rehearsal.md, blocker 2): jobs.source_id is the LIVE text board key
+-- (e.g. 'greenhouse:stripe'), the same type #645 (20261116d) uses, so every migration order yields text.
+-- It is never cast to uuid. The registry link is a SEPARATE nullable uuid, mapped by
+-- internal_ingestion.ingestion_sources.slug = jobs.source_id (slug is UNIQUE NOT NULL). Not backfilled here.
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_id text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_registry_id uuid REFERENCES internal_ingestion.ingestion_sources(id) ON DELETE SET NULL;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_job_id text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS dedupe_hash text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS is_remote boolean DEFAULT false;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS posted_at timestamptz DEFAULT now();
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS last_seen_at timestamptz DEFAULT now();
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS is_active boolean DEFAULT true;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_priority smallint DEFAULT 2;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS workplace_type text DEFAULT 'onsite';
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS employment_type text DEFAULT 'full-time';
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS department text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS min_experience_years integer;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS max_experience_years integer;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS currency text DEFAULT 'INR';
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS salary_min numeric(12, 2);
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS salary_max numeric(12, 2);
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS salary_period text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS logo_url text;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'jobs_role_category_check'
+      AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_role_category_check
+      CHECK (role_category IS NULL OR role_category IN ('SDE', 'AI_ML', 'CLOUD', 'DATA', 'OTHER'))
+      NOT VALID;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'jobs_company_category_check'
+      AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_company_category_check
+      CHECK (company_category IS NULL OR company_category IN ('MNC_BIGTECH', 'HIGH_PRODUCT_YC', 'OTHER_STARTUPS', 'INDIAN_IT_AND_OTHER'))
+      NOT VALID;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'jobs_source_priority_check'
+      AND conrelid = 'public.jobs'::regclass
+  ) THEN
+    ALTER TABLE public.jobs
+      ADD CONSTRAINT jobs_source_priority_check
+      CHECK (source_priority IS NULL OR source_priority IN (1, 2))
+      NOT VALID;
+  END IF;
+END $$;
+
+-- 3.3 HIGH-VOLUME DEDICATED JOB_POSTINGS TABLE
+CREATE TABLE IF NOT EXISTS public.job_postings (
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_id             uuid REFERENCES internal_ingestion.ingestion_sources(id) ON DELETE SET NULL,
+  company_id            uuid REFERENCES public.companies(id) ON DELETE CASCADE,
+  legacy_job_id         uuid REFERENCES public.jobs(id) ON DELETE SET NULL,
+  title                 text NOT NULL,
+  company_name          text NOT NULL,
+  company_slug          text,
+  role_category         text,
+  company_category      text,
+  category              text,
+  top_keywords          text[] DEFAULT '{}'::text[],
+  location              text,
+  country               text,
+  country_code          text,
+  city                  text,
+  is_remote             boolean DEFAULT false NOT NULL,
+  workplace_type        text DEFAULT 'onsite',
+  employment_type       text DEFAULT 'full-time',
+  seniority             text,
+  min_experience_years  integer,
+  max_experience_years  integer,
+  currency              text DEFAULT 'INR',
+  salary_min            numeric(12, 2),
+  salary_max            numeric(12, 2),
+  salary_period         text,
+  salary_text           text,
+  direct_apply_url      text,
+  source_url            text,
+  source_type           text,
+  source_priority       smallint DEFAULT 2,
+  external_id           text,
+  dedupe_hash           text,
+  raw_payload           jsonb,
+  status                text DEFAULT 'active' NOT NULL,
+  is_active             boolean DEFAULT true NOT NULL,
+  verified              boolean DEFAULT false NOT NULL,
+  first_seen_at         timestamptz DEFAULT now() NOT NULL,
+  last_seen_at          timestamptz DEFAULT now() NOT NULL,
+  posted_at             timestamptz DEFAULT now() NOT NULL,
+  expires_at            timestamptz,
+  created_at            timestamptz DEFAULT now() NOT NULL,
+  updated_at            timestamptz DEFAULT now() NOT NULL,
+  deleted_at            timestamptz
+);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'job_postings_role_category_check'
+      AND conrelid = 'public.job_postings'::regclass
+  ) THEN
+    ALTER TABLE public.job_postings
+      ADD CONSTRAINT job_postings_role_category_check
+      CHECK (role_category IS NULL OR role_category IN ('SDE', 'AI_ML', 'CLOUD', 'DATA', 'OTHER'))
+      NOT VALID;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'job_postings_company_category_check'
+      AND conrelid = 'public.job_postings'::regclass
+  ) THEN
+    ALTER TABLE public.job_postings
+      ADD CONSTRAINT job_postings_company_category_check
+      CHECK (company_category IS NULL OR company_category IN ('MNC_BIGTECH', 'HIGH_PRODUCT_YC', 'OTHER_STARTUPS', 'INDIAN_IT_AND_OTHER'))
+      NOT VALID;
+  END IF;
+END $$;
+
+-- 3.4 JOB DESCRIPTIONS EXPANSION
+CREATE TABLE IF NOT EXISTS public.job_descriptions (
+  job_id           uuid PRIMARY KEY REFERENCES public.jobs(id) ON DELETE CASCADE,
+  description_text text,
+  updated_at       timestamptz DEFAULT now()
+);
+
+-- REPAIR: SET NULL, not CASCADE: deleting a posting must not delete a legacy job's description row.
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS posting_id uuid REFERENCES public.job_postings(id) ON DELETE SET NULL;
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS skills text[] DEFAULT '{}'::text[];
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS requirements text[] DEFAULT '{}'::text[];
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS responsibilities text[] DEFAULT '{}'::text[];
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS benefits text[] DEFAULT '{}'::text[];
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS clean_text text;
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS raw_html text;
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS markdown_text text;
+ALTER TABLE public.job_descriptions ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT now();
+
+CREATE INDEX IF NOT EXISTS idx_job_descriptions_posting_id
+  ON public.job_descriptions (posting_id)
+  WHERE posting_id IS NOT NULL;
+
+-- ============================================================================
+-- 4. SECTION 3.4: HIGH-THROUGHPUT FEED INDEXES & SAFE UNIQUE KEYS
+-- ============================================================================
+
+-- Feed partial indexes on public.jobs
+CREATE INDEX IF NOT EXISTS idx_jobs_active_category
+  ON public.jobs (category)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_role_category
+  ON public.jobs (role_category)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_country
+  ON public.jobs (country, country_code)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_posted_at_desc
+  ON public.jobs (posted_at DESC)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_category_country_posted_at
+  ON public.jobs (category, country, posted_at DESC)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_role_category_posted_at
+  ON public.jobs (role_category, posted_at DESC)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_active_is_remote
+  ON public.jobs (is_remote)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_top_keywords_gin
+  ON public.jobs USING gin (top_keywords)
+  WHERE is_active = TRUE;
+
+-- REHEARSAL REPAIR (docs/10m-schema-step1-rehearsal.md, blocker 1):
+-- idx_jobs_active_dedupe_hash_uniq is intentionally NOT created. Repair #645
+-- (20261116d) drops it as a destructive index: after #645 dedupe_hash is an
+-- advisory similarity hash, and the same posting may be active from two sources.
+-- On the populated post-#645 rehearsal DB this CREATE UNIQUE INDEX failed
+-- ("could not create unique index"), aborting the whole migration; had it
+-- succeeded, it would reject legitimate cross-source rows at ingest time.
+
+-- ----------------------------------------------------------------------------
+-- CROSS-VENDOR UNIQUE CONSTRAINT SAFEGUARD (jobs table)
+-- Why (source_id, source_job_id) instead of (source_type, source_job_id):
+-- source_type is a generic category (e.g. 'ats', 'direct', 'aggregator').
+-- Multiple distinct ATS vendors (Greenhouse, Lever, Ashby) and company boards share
+-- the same source_type and generate overlapping short IDs (e.g. job ID '101'
+-- exists simultaneously on multiple distinct company boards).
+-- Enforcing UNIQUE (source_type, source_job_id) would drop legitimate distinct jobs.
+-- Scoping uniqueness to (source_id, source_job_id) and vendor key (source, source_job_id)
+-- guarantees uniqueness per ingestion source / vendor board without cross-vendor collision.
+-- ----------------------------------------------------------------------------
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source_id_source_job_id_uniq
+  ON public.jobs (source_id, source_job_id)
+  WHERE source_id IS NOT NULL AND source_job_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source_vendor_source_job_id_uniq
+  ON public.jobs (source, source_job_id)
+  WHERE source IS NOT NULL AND source_job_id IS NOT NULL;
+
+-- Feed indexes on dedicated public.job_postings
+CREATE INDEX IF NOT EXISTS idx_job_postings_active_feed
+  ON public.job_postings (role_category, company_category, posted_at DESC)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_job_postings_active_country
+  ON public.job_postings (country_code, posted_at DESC)
+  WHERE is_active = TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_job_postings_active_company
+  ON public.job_postings (company_id, posted_at DESC)
+  WHERE is_active = TRUE;
+
+-- job_postings IDENTITY: one row per (source_id -> internal_ingestion.ingestion_sources.id, external_id),
+-- enforced by idx_job_postings_source_id_external_id_uniq below (writers upsert ON CONFLICT on it).
+-- dedupe_hash is an ADVISORY cross-source similarity hash: two boards with the same hash coexist, so its
+-- index is NOT unique (REPAIR, same rule #645 applies to public.jobs). Nothing is merged or expired here.
+CREATE INDEX IF NOT EXISTS idx_job_postings_active_dedupe_hash
+  ON public.job_postings (dedupe_hash)
+  WHERE is_active = TRUE AND dedupe_hash IS NOT NULL;
+
+-- Cross-vendor unique index on job_postings:
+CREATE UNIQUE INDEX IF NOT EXISTS idx_job_postings_source_id_external_id_uniq
+  ON public.job_postings (source_id, external_id)
+  WHERE source_id IS NOT NULL AND external_id IS NOT NULL;
+
+-- FK lookup index for jobs.source_registry_id (ON DELETE SET NULL on ingestion_sources)
+CREATE INDEX IF NOT EXISTS idx_jobs_source_registry_id
+  ON public.jobs (source_registry_id)
+  WHERE source_registry_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_job_postings_top_keywords_gin
+  ON public.job_postings USING gin (top_keywords)
+  WHERE is_active = TRUE;
+
+-- ============================================================================
+-- 5. SECTION 3.5: USER TABLES & ROW LEVEL SECURITY (RLS) POLICIES
+-- ============================================================================
+
+-- 5.1 SAVED JOBS (Preserves existing table from migration 20261031)
+CREATE TABLE IF NOT EXISTS public.saved_jobs (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  job_id          uuid NOT NULL REFERENCES public.jobs(id) ON DELETE CASCADE,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT saved_jobs_user_id_job_id_key UNIQUE (user_id, job_id)
+);
+
+-- REPAIR: SET NULL, not CASCADE: deleting a posting must not delete a user's saved_jobs row (job_id stays).
+ALTER TABLE public.saved_jobs ADD COLUMN IF NOT EXISTS job_posting_id uuid REFERENCES public.job_postings(id) ON DELETE SET NULL;
+ALTER TABLE public.saved_jobs ADD COLUMN IF NOT EXISTS notes text;
+ALTER TABLE public.saved_jobs ADD COLUMN IF NOT EXISTS updated_at timestamptz DEFAULT now();
+ALTER TABLE public.saved_jobs ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+
+CREATE INDEX IF NOT EXISTS idx_saved_jobs_user_id
+  ON public.saved_jobs (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_saved_jobs_job_posting_id
+  ON public.saved_jobs (job_posting_id)
+  WHERE job_posting_id IS NOT NULL;
+
+-- 5.2 AI GENERATIONS (Accounting, token usage, auditing per user)
+CREATE TABLE IF NOT EXISTS public.ai_generations (
+  id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id            uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  feature            text NOT NULL,
+  prompt_tokens      integer DEFAULT 0 NOT NULL,
+  completion_tokens  integer DEFAULT 0 NOT NULL,
+  total_tokens       integer DEFAULT 0 NOT NULL,
+  model              text NOT NULL,
+  provider           text DEFAULT 'google' NOT NULL,
+  latency_ms         integer,
+  status             text DEFAULT 'completed' NOT NULL,
+  error_message      text,
+  metadata           jsonb DEFAULT '{}'::jsonb NOT NULL,
+  created_at         timestamptz DEFAULT now() NOT NULL,
+  deleted_at         timestamptz,
+  CONSTRAINT ai_generations_tokens_non_negative
+    CHECK (prompt_tokens >= 0 AND completion_tokens >= 0 AND total_tokens >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_generations_user_created
+  ON public.ai_generations (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ai_generations_feature_created
+  ON public.ai_generations (feature, created_at DESC);
+
+-- 5.3 CONSENT LOGS (DPDP / GDPR user consent audit trail)
+CREATE TABLE IF NOT EXISTS public.consent_logs (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id         uuid REFERENCES auth.users(id) ON DELETE CASCADE,
+  session_id      text,
+  consent_type    text NOT NULL,
+  granted         boolean NOT NULL,
+  policy_version  text DEFAULT '2026-v1' NOT NULL,
+  ip_address      text,
+  user_agent      text,
+  metadata        jsonb DEFAULT '{}'::jsonb NOT NULL,
+  created_at      timestamptz DEFAULT now() NOT NULL,
+  deleted_at      timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_consent_logs_user_id
+  ON public.consent_logs (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_consent_logs_session_id
+  ON public.consent_logs (session_id)
+  WHERE session_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_consent_logs_created_at
+  ON public.consent_logs (created_at DESC);
+
+-- 5.4 USER AGE ATTESTATIONS (Age verification compliance record)
+CREATE TABLE IF NOT EXISTS public.user_age_attestations (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id                uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  attested_age_or_above  boolean DEFAULT true NOT NULL,
+  min_age_requirement    integer DEFAULT 18 NOT NULL,
+  ip_address             text,
+  user_agent             text,
+  attested_at            timestamptz DEFAULT now() NOT NULL,
+  deleted_at             timestamptz,
+  CONSTRAINT user_age_attestations_user_id_key UNIQUE (user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_age_attestations_user_id
+  ON public.user_age_attestations (user_id);
+
+-- ----------------------------------------------------------------------------
+-- 5.5 ROW LEVEL SECURITY (RLS) POLICIES & PERMISSIONS (SAFE ADDITIVE ORDER)
+-- ----------------------------------------------------------------------------
+
+-- A. public.saved_jobs RLS
+ALTER TABLE public.saved_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.saved_jobs FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.saved_jobs FROM anon;
+GRANT ALL ON TABLE public.saved_jobs TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.saved_jobs TO authenticated;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'saved_jobs'
+      AND policyname = 'Users can manage own saved_jobs'
+  ) THEN
+    CREATE POLICY "Users can manage own saved_jobs"
+      ON public.saved_jobs
+      FOR ALL
+      TO authenticated
+      USING (auth.uid() = user_id)
+      WITH CHECK (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'saved_jobs'
+      AND policyname = 'service_role_saved_jobs_all'
+  ) THEN
+    CREATE POLICY "service_role_saved_jobs_all"
+      ON public.saved_jobs
+      FOR ALL
+      TO service_role
+      USING (true)
+      WITH CHECK (true);
+  END IF;
+END $$;
+
+-- B. public.ai_generations RLS & SECURITY NOTE:
+-- Client writes are strictly REVOKED. Quota, rate-limiting, and billing must NEVER trust
+-- client-written rows. AI generation accounting records must be written exclusively by trusted
+-- server-side execution paths using service_role. Authenticated users may read their own history.
+ALTER TABLE public.ai_generations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_generations FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.ai_generations FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.ai_generations TO service_role;
+GRANT SELECT ON TABLE public.ai_generations TO authenticated;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'ai_generations'
+      AND policyname = 'Users can view own ai_generations'
+  ) THEN
+    CREATE POLICY "Users can view own ai_generations"
+      ON public.ai_generations
+      FOR SELECT
+      TO authenticated
+      USING (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'ai_generations'
+      AND policyname = 'service_role_ai_generations_all'
+  ) THEN
+    CREATE POLICY "service_role_ai_generations_all"
+      ON public.ai_generations
+      FOR ALL
+      TO service_role
+      USING (true)
+      WITH CHECK (true);
+  END IF;
+END $$;
+
+-- C. public.consent_logs RLS & GUEST IDENTITY PROTECTION
+-- Anonymous guests may ONLY insert consent records where user_id IS NULL.
+-- Authenticated users may ONLY insert consent records for their own auth.uid().
+-- This guarantees anonymous callers cannot forge consent entries for real user IDs.
+ALTER TABLE public.consent_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.consent_logs FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.consent_logs FROM PUBLIC, anon;
+GRANT ALL ON TABLE public.consent_logs TO service_role;
+GRANT SELECT, INSERT ON TABLE public.consent_logs TO authenticated;
+GRANT INSERT ON TABLE public.consent_logs TO anon;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'consent_logs'
+      AND policyname = 'Users can view own consent_logs'
+  ) THEN
+    CREATE POLICY "Users can view own consent_logs"
+      ON public.consent_logs
+      FOR SELECT
+      TO authenticated
+      USING (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'consent_logs'
+      AND policyname = 'Guests can insert consent_logs'
+  ) THEN
+    CREATE POLICY "Guests can insert consent_logs"
+      ON public.consent_logs
+      FOR INSERT
+      TO anon
+      WITH CHECK (user_id IS NULL);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'consent_logs'
+      AND policyname = 'Users can insert own consent_logs'
+  ) THEN
+    CREATE POLICY "Users can insert own consent_logs"
+      ON public.consent_logs
+      FOR INSERT
+      TO authenticated
+      WITH CHECK (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'consent_logs'
+      AND policyname = 'service_role_consent_logs_all'
+  ) THEN
+    CREATE POLICY "service_role_consent_logs_all"
+      ON public.consent_logs
+      FOR ALL
+      TO service_role
+      USING (true)
+      WITH CHECK (true);
+  END IF;
+END $$;
+
+-- D. public.user_age_attestations RLS
+ALTER TABLE public.user_age_attestations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_age_attestations FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.user_age_attestations FROM anon;
+GRANT ALL ON TABLE public.user_age_attestations TO service_role;
+GRANT SELECT, INSERT ON TABLE public.user_age_attestations TO authenticated;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'user_age_attestations'
+      AND policyname = 'Users can view own user_age_attestations'
+  ) THEN
+    CREATE POLICY "Users can view own user_age_attestations"
+      ON public.user_age_attestations
+      FOR SELECT
+      TO authenticated
+      USING (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'user_age_attestations'
+      AND policyname = 'Users can insert own user_age_attestations'
+  ) THEN
+    CREATE POLICY "Users can insert own user_age_attestations"
+      ON public.user_age_attestations
+      FOR INSERT
+      TO authenticated
+      WITH CHECK (auth.uid() = user_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'user_age_attestations'
+      AND policyname = 'service_role_user_age_attestations_all'
+  ) THEN
+    CREATE POLICY "service_role_user_age_attestations_all"
+      ON public.user_age_attestations
+      FOR ALL
+      TO service_role
+      USING (true)
+      WITH CHECK (true);
+  END IF;
+END $$;
+
+-- E. public.job_postings RLS & PAID-FIELD BOUNDARY ENFORCEMENT
+-- The raw table public.job_postings holds sensitive paid fields (company_name, salary_min,
+-- salary_max, direct_apply_url, raw_payload).
+-- Direct SELECT on the raw table is strictly REVOKED from anon and authenticated.
+-- Only service_role can select from or write to public.job_postings directly.
+ALTER TABLE public.job_postings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.job_postings FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.job_postings FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.job_postings TO service_role;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'job_postings'
+      AND policyname = 'service_role_job_postings_all'
+  ) THEN
+    CREATE POLICY "service_role_job_postings_all"
+      ON public.job_postings
+      FOR ALL
+      TO service_role
+      USING (true)
+      WITH CHECK (true);
+  END IF;
+END $$;
+
+-- 5.6 PUBLIC SAFE FEED VIEW (job_postings_public)
+-- Masks company_name, salary, direct_apply_url and raw_payload for anon/auth callers,
+-- perfectly maintaining the paid-field boundary established in 20261010_lock_paid_jobs_data.sql.
+CREATE OR REPLACE VIEW public.job_postings_public AS
+SELECT
+  id,
+  company_id,
+  legacy_job_id,
+  source_id,
+  title,
+  role_category,
+  company_category,
+  category,
+  top_keywords,
+  location,
+  country,
+  country_code,
+  city,
+  is_remote,
+  workplace_type,
+  employment_type,
+  seniority,
+  min_experience_years,
+  max_experience_years,
+  status,
+  is_active,
+  verified,
+  first_seen_at,
+  last_seen_at,
+  posted_at,
+  created_at,
+  updated_at,
+  -- Locked paid fields: Never served to anonymous or free users
+  'Verified Employer'::text AS company_name,
+  NULL::text AS company_slug,
+  NULL::numeric(12, 2) AS salary_min,
+  NULL::numeric(12, 2) AS salary_max,
+  NULL::text AS salary_currency,
+  NULL::text AS salary_period,
+  NULL::text AS salary_text,
+  NULL::text AS direct_apply_url,
+  NULL::text AS source_url,
+  NULL::jsonb AS raw_payload
+FROM public.job_postings
+WHERE is_active = TRUE OR status = 'active';
+
+REVOKE ALL ON public.job_postings_public FROM PUBLIC;
+GRANT SELECT ON public.job_postings_public TO anon, authenticated, service_role;
+
+-- Re-enable path: ADD COLUMN IF NOT EXISTS ... REFERENCES skips the FK when the column already exists
+-- (e.g. re-applying after the documented disable). Recreate each missing FK (validated, so it refuses
+-- dangling values instead of hiding them).
+DO $$
+DECLARE
+  fk record;
+BEGIN
+  FOR fk IN SELECT * FROM (VALUES
+      ('public.jobs', 'source_registry_id', 'jobs_source_registry_id_fkey', 'internal_ingestion.ingestion_sources'),
+      ('public.job_descriptions', 'posting_id', 'job_descriptions_posting_id_fkey', 'public.job_postings'),
+      ('public.saved_jobs', 'job_posting_id', 'saved_jobs_job_posting_id_fkey', 'public.job_postings')
+    ) AS v(tbl, col, con, ref)
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
+       WHERE k.conrelid = fk.tbl::regclass AND k.contype = 'f' AND a.attname = fk.col
+    ) THEN
+      EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES %s(id) ON DELETE SET NULL',
+                     fk.tbl, fk.con, fk.col, fk.ref);
+    END IF;
+  END LOOP;
+END $$;
+
+-- PROVENANCE record: what this migration created, and the prior ACL / RLS of pre-existing relations it
+-- changed. First-apply rows are kept on re-apply (ON CONFLICT DO NOTHING); a re-apply clears the
+-- disabled/removed state marker written by the rollback scripts.
+CREATE TABLE IF NOT EXISTS internal_ingestion.schema_migration_provenance (
+  migration   text NOT NULL,
+  kind        text NOT NULL,
+  schema_name text NOT NULL,
+  object_name text NOT NULL DEFAULT '',
+  sub_name    text NOT NULL DEFAULT '',
+  detail      text NOT NULL DEFAULT '',
+  recorded_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (migration, kind, schema_name, object_name, sub_name)
+);
+REVOKE ALL ON TABLE internal_ingestion.schema_migration_provenance FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE internal_ingestion.schema_migration_provenance TO service_role;
+
+INSERT INTO internal_ingestion.schema_migration_provenance (migration, kind, schema_name, object_name, sub_name, detail)
+SELECT '20261116b', a.kind, a.schema_name, a.object_name, a.sub_name, a.detail
+  FROM _m16b_catalog a
+ WHERE a.kind NOT IN ('acl', 'rls')
+   AND NOT EXISTS (SELECT 1 FROM _m16b_before b WHERE b.kind = a.kind AND b.schema_name = a.schema_name
+                     AND b.object_name = a.object_name AND b.sub_name = a.sub_name)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO internal_ingestion.schema_migration_provenance (migration, kind, schema_name, object_name, sub_name, detail)
+SELECT '20261116b', 'prior_' || b.kind, b.schema_name, b.object_name, b.sub_name, b.detail
+  FROM _m16b_before b
+  JOIN _m16b_catalog a ON a.kind = b.kind AND a.schema_name = b.schema_name AND a.object_name = b.object_name AND a.sub_name = b.sub_name
+ WHERE b.kind IN ('acl', 'rls') AND a.detail IS DISTINCT FROM b.detail
+ON CONFLICT DO NOTHING;
+
+DELETE FROM internal_ingestion.schema_migration_provenance WHERE migration = '20261116b' AND kind = 'state';
+DROP VIEW pg_temp._m16b_catalog;
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFICATION SQL (run after applying migration to verify objects)
+-- ============================================================================
+-- SELECT 'internal_ingestion schema' AS object_name,
+--        CASE WHEN EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'internal_ingestion') THEN 'VERIFIED' ELSE 'FAILED' END AS status
+-- UNION ALL
+-- SELECT 'internal_ingestion PostgREST isolation (0 anon/authenticated grants)',
+--        CASE WHEN (SELECT count(*) FROM information_schema.table_privileges WHERE table_schema = 'internal_ingestion' AND grantee IN ('anon', 'authenticated')) = 0 THEN 'VERIFIED (ISOLATED)' ELSE 'FAILED (LEAKED)' END
+-- UNION ALL
+-- SELECT 'public.job_postings raw table locked from anon/authenticated',
+--        CASE WHEN (SELECT count(*) FROM information_schema.table_privileges WHERE table_schema = 'public' AND table_name = 'job_postings' AND grantee IN ('anon', 'authenticated')) = 0 THEN 'VERIFIED (LOCKED)' ELSE 'FAILED (OPEN)' END
+-- UNION ALL
+-- SELECT 'public.job_postings_public view exists',
+--        CASE WHEN to_regclass('public.job_postings_public') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'internal_ingestion.ingestion_sources', CASE WHEN to_regclass('internal_ingestion.ingestion_sources') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'internal_ingestion.job_source_records', CASE WHEN to_regclass('internal_ingestion.job_source_records') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'internal_ingestion.company_aliases', CASE WHEN to_regclass('internal_ingestion.company_aliases') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'internal_ingestion.search_outbox', CASE WHEN to_regclass('internal_ingestion.search_outbox') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'internal_ingestion.category_overrides', CASE WHEN to_regclass('internal_ingestion.category_overrides') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'public.job_postings table', CASE WHEN to_regclass('public.job_postings') IS NOT NULL THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'public.ai_generations table (RLS enabled)',
+--        CASE WHEN (SELECT rowsecurity FROM pg_tables WHERE schemaname = 'public' AND tablename = 'ai_generations') THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'public.consent_logs table (RLS enabled)',
+--        CASE WHEN (SELECT rowsecurity FROM pg_tables WHERE schemaname = 'public' AND tablename = 'consent_logs') THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'public.user_age_attestations table (RLS enabled)',
+--        CASE WHEN (SELECT rowsecurity FROM pg_tables WHERE schemaname = 'public' AND tablename = 'user_age_attestations') THEN 'VERIFIED' ELSE 'FAILED' END
+-- UNION ALL
+-- SELECT 'public.saved_jobs table (RLS enabled)',
+--        CASE WHEN (SELECT rowsecurity FROM pg_tables WHERE schemaname = 'public' AND tablename = 'saved_jobs') THEN 'VERIFIED' ELSE 'FAILED' END;
+-- ============================================================================
+
+-- ============================================================================
+-- ROLLBACK (data-preserving, provenance-aware, atomic; tested by scripts/test-10m-schema-step1-rehearsal.ts):
+--   Do NOT hand-drop objects: on the post-#645 schema many names this file mentions already existed
+--   (IF NOT EXISTS skipped them), and its new tables / columns may hold data.
+--   Level 1 (always safe, keeps every table, column and row):
+--     psql -v ON_ERROR_STOP=1 -f supabase/scripts/rollback-20261116b-disable.sql
+--     -- drops ONLY the policies, constraints and indexes this migration created on pre-existing tables,
+--     -- restores their exact prior grants and RLS flags from the provenance record, and REVOKEs API access
+--     -- (anon, authenticated, PUBLIC) from the relations this migration created.
+--   Level 2 (optional, after Level 1; refuses unless every created table is empty and nothing still
+--   points into it):
+--     psql -v ON_ERROR_STOP=1 -f supabase/scripts/rollback-20261116b-remove-if-empty.sql
+--     -- drops the created view, then the created tables in FK-dependency order, then unused created types.
+--   Never dropped by either level: pre-existing objects, columns this migration added (data-preserving),
+--   jobs.source_id, #645 objects, the internal_ingestion schema and the provenance record. No CASCADE.
+--   Re-enable: re-apply this migration (it recreates the dropped indexes, constraints, FKs and policies).
+--   NOTE: both scripts run in one transaction with lock_timeout = 3s; on a lock timeout nothing changes.
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116c_launch_scope_coming_soon_gates.sql
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116c_launch_scope_coming_soon_gates.sql
+-- Description: Launch scope database gates for coming-soon features
+--              Blocks direct reads and writes on applications, candidate_profiles,
+--              tailored_resumes, and resumes storage bucket at the DB/RLS level.
+--              Preserves all existing data.
+--
+-- IMPORTANT SECURITY & RLS ARCHITECTURE NOTE ON APPLICATIONS DELETION:
+-- Because applications_coming_soon_block_select sets FOR SELECT USING (false),
+-- direct client queries executed by authenticated owners (e.g. DELETE FROM applications WHERE user_id = auth.uid())
+-- match 0 rows in PostgreSQL (or return 0 rows affected via PostgREST due to disabled SELECT visibility).
+-- Direct client DELETE on applications must NOT be relied upon.
+-- Instead, all GDPR / account deletion workflows are executed strictly server-side
+-- via the authenticated service-role route (/api/account/delete and Netlify account-delete),
+-- which runs under PostgreSQL service_role (BYPASSRLS) and reliably purges application rows.
+-- Status: NOT APPLIED
+-- Record with: node scripts/record-migration.cjs 20261116c_launch_scope_coming_soon_gates
+
+-- ============================================================================
+-- PRE-CHECK SQL (Run independently to verify prerequisites)
+-- ============================================================================
+-- SELECT tablename, policyname, cmd, permissive
+-- FROM pg_policies
+-- WHERE tablename IN ('applications', 'candidate_profiles', 'tailored_resumes');
+
+BEGIN;
+
+-- ----------------------------------------------------------------------------
+-- 1. applications table: Block SELECT, INSERT, UPDATE; preserve DELETE
+-- ----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "applications_owner_select" ON public.applications;
+DROP POLICY IF EXISTS "applications_owner_insert" ON public.applications;
+DROP POLICY IF EXISTS "applications_owner_update" ON public.applications;
+
+DROP POLICY IF EXISTS "applications_coming_soon_block_select" ON public.applications;
+CREATE POLICY "applications_coming_soon_block_select"
+  ON public.applications
+  FOR SELECT
+  TO authenticated, anon
+  USING (false);
+
+DROP POLICY IF EXISTS "applications_coming_soon_block_insert" ON public.applications;
+CREATE POLICY "applications_coming_soon_block_insert"
+  ON public.applications
+  FOR INSERT
+  TO authenticated, anon
+  WITH CHECK (false);
+
+DROP POLICY IF EXISTS "applications_coming_soon_block_update" ON public.applications;
+CREATE POLICY "applications_coming_soon_block_update"
+  ON public.applications
+  FOR UPDATE
+  TO authenticated, anon
+  USING (false)
+  WITH CHECK (false);
+
+-- Owner delete policy retained for schema completeness, but note that direct authenticated
+-- DELETE deletes 0 rows when SELECT visibility is disabled (USING false).
+-- Authoritative deletion is executed via the service-role endpoint (/api/account/delete).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE tablename = 'applications' AND policyname = 'applications_owner_delete'
+  ) THEN
+    CREATE POLICY "applications_owner_delete"
+      ON public.applications
+      FOR DELETE
+      TO authenticated
+      USING (auth.uid() = user_id);
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 2. candidate_profiles table: Block SELECT, INSERT, UPDATE; preserve DELETE
+-- ----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "candidate_profiles_owner_select" ON public.candidate_profiles;
+DROP POLICY IF EXISTS "candidate_profiles_owner_insert" ON public.candidate_profiles;
+DROP POLICY IF EXISTS "candidate_profiles_owner_update" ON public.candidate_profiles;
+
+DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_select" ON public.candidate_profiles;
+CREATE POLICY "candidate_profiles_coming_soon_block_select"
+  ON public.candidate_profiles
+  FOR SELECT
+  TO authenticated, anon
+  USING (false);
+
+DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_insert" ON public.candidate_profiles;
+CREATE POLICY "candidate_profiles_coming_soon_block_insert"
+  ON public.candidate_profiles
+  FOR INSERT
+  TO authenticated, anon
+  WITH CHECK (false);
+
+DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_update" ON public.candidate_profiles;
+CREATE POLICY "candidate_profiles_coming_soon_block_update"
+  ON public.candidate_profiles
+  FOR UPDATE
+  TO authenticated, anon
+  USING (false)
+  WITH CHECK (false);
+
+-- Owner delete policy retained for schema completeness, but note that direct authenticated
+-- DELETE deletes 0 rows when SELECT visibility is disabled (USING false).
+-- Authoritative deletion is executed via the service-role endpoint (/api/account/delete).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE tablename = 'candidate_profiles' AND policyname = 'candidate_profiles_owner_delete'
+  ) THEN
+    CREATE POLICY "candidate_profiles_owner_delete"
+      ON public.candidate_profiles
+      FOR DELETE
+      TO authenticated
+      USING (auth.uid() = user_id);
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 3. tailored_resumes table: Block SELECT, INSERT, UPDATE; preserve DELETE
+-- ----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "tailored_resumes_owner_select" ON public.tailored_resumes;
+DROP POLICY IF EXISTS "tailored_resumes_owner_insert" ON public.tailored_resumes;
+DROP POLICY IF EXISTS "tailored_resumes_owner_update" ON public.tailored_resumes;
+
+DROP POLICY IF EXISTS "tailored_resumes_coming_soon_block_select" ON public.tailored_resumes;
+CREATE POLICY "tailored_resumes_coming_soon_block_select"
+  ON public.tailored_resumes
+  FOR SELECT
+  TO authenticated, anon
+  USING (false);
+
+DROP POLICY IF EXISTS "tailored_resumes_coming_soon_block_insert" ON public.tailored_resumes;
+CREATE POLICY "tailored_resumes_coming_soon_block_insert"
+  ON public.tailored_resumes
+  FOR INSERT
+  TO authenticated, anon
+  WITH CHECK (false);
+
+DROP POLICY IF EXISTS "tailored_resumes_coming_soon_block_update" ON public.tailored_resumes;
+CREATE POLICY "tailored_resumes_coming_soon_block_update"
+  ON public.tailored_resumes
+  FOR UPDATE
+  TO authenticated, anon
+  USING (false)
+  WITH CHECK (false);
+
+-- Owner delete policy retained for schema completeness, but note that direct authenticated
+-- DELETE deletes 0 rows when SELECT visibility is disabled (USING false).
+-- Authoritative deletion is executed via the service-role endpoint (/api/account/delete).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE tablename = 'tailored_resumes' AND policyname = 'tailored_resumes_owner_delete'
+  ) THEN
+    CREATE POLICY "tailored_resumes_owner_delete"
+      ON public.tailored_resumes
+      FOR DELETE
+      TO authenticated
+      USING (auth.uid() = user_id);
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 4. storage.objects resumes bucket: Block SELECT, INSERT, UPDATE; preserve DELETE
+-- ----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "Owner can select own resume files" ON storage.objects;
+DROP POLICY IF EXISTS "Owner can insert own resume files" ON storage.objects;
+DROP POLICY IF EXISTS "Owner can update own resume files" ON storage.objects;
+
+DROP POLICY IF EXISTS "resumes_storage_coming_soon_block_select" ON storage.objects;
+CREATE POLICY "resumes_storage_coming_soon_block_select"
+  ON storage.objects
+  FOR SELECT
+  TO authenticated, anon
+  USING (bucket_id = 'resumes' AND false);
+
+DROP POLICY IF EXISTS "resumes_storage_coming_soon_block_insert" ON storage.objects;
+CREATE POLICY "resumes_storage_coming_soon_block_insert"
+  ON storage.objects
+  FOR INSERT
+  TO authenticated, anon
+  WITH CHECK (bucket_id = 'resumes' AND false);
+
+DROP POLICY IF EXISTS "resumes_storage_coming_soon_block_update" ON storage.objects;
+CREATE POLICY "resumes_storage_coming_soon_block_update"
+  ON storage.objects
+  FOR UPDATE
+  TO authenticated, anon
+  USING (bucket_id = 'resumes' AND false)
+  WITH CHECK (bucket_id = 'resumes' AND false);
+
+-- Ensure owner delete policy on storage.objects for resumes bucket remains
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Owner can delete own resume files'
+  ) THEN
+    CREATE POLICY "Owner can delete own resume files"
+      ON storage.objects
+      FOR DELETE
+      TO authenticated
+      USING (
+        bucket_id = 'resumes'
+        AND (storage.foldername(name))[1] = auth.uid()::text
+      );
+  END IF;
+END $$;
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFY SQL (Run independently to verify correct policy application)
+-- ============================================================================
+-- SELECT tablename, policyname, cmd, qual, with_check
+-- FROM pg_policies
+-- WHERE tablename IN ('applications', 'candidate_profiles', 'tailored_resumes');
+
+-- ============================================================================
+-- ROLLBACK SQL (Restore owner policies)
+-- ============================================================================
+-- BEGIN;
+-- DROP POLICY IF EXISTS "applications_coming_soon_block_select" ON public.applications;
+-- DROP POLICY IF EXISTS "applications_coming_soon_block_insert" ON public.applications;
+-- DROP POLICY IF EXISTS "applications_coming_soon_block_update" ON public.applications;
+-- CREATE POLICY "applications_owner_select" ON public.applications FOR SELECT USING (auth.uid() = user_id);
+-- CREATE POLICY "applications_owner_insert" ON public.applications FOR INSERT WITH CHECK (auth.uid() = user_id);
+-- CREATE POLICY "applications_owner_update" ON public.applications FOR UPDATE USING (auth.uid() = user_id);
+--
+-- DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_select" ON public.candidate_profiles;
+-- DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_insert" ON public.candidate_profiles;
+-- DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_update" ON public.candidate_profiles;
+-- CREATE POLICY "candidate_profiles_owner_select" ON public.candidate_profiles FOR SELECT USING (auth.uid() = user_id);
+-- CREATE POLICY "candidate_profiles_owner_insert" ON public.candidate_profiles FOR INSERT WITH CHECK (auth.uid() = user_id);
+-- CREATE POLICY "candidate_profiles_owner_update" ON public.candidate_profiles FOR UPDATE USING (auth.uid() = user_id);
+--
+-- DROP POLICY IF EXISTS "tailored_resumes_coming_soon_block_select" ON public.tailored_resumes;
+-- DROP POLICY IF EXISTS "tailored_resumes_coming_soon_block_insert" ON public.tailored_resumes;
+-- DROP POLICY IF EXISTS "tailored_resumes_coming_soon_block_update" ON public.tailored_resumes;
+-- CREATE POLICY "tailored_resumes_owner_select" ON public.tailored_resumes FOR SELECT USING (auth.uid() = user_id);
+-- CREATE POLICY "tailored_resumes_owner_insert" ON public.tailored_resumes FOR INSERT WITH CHECK (auth.uid() = user_id);
+-- CREATE POLICY "tailored_resumes_owner_update" ON public.tailored_resumes FOR UPDATE USING (auth.uid() = user_id);
+--
+-- DROP POLICY IF EXISTS "resumes_storage_coming_soon_block_select" ON storage.objects;
+-- DROP POLICY IF EXISTS "resumes_storage_coming_soon_block_insert" ON storage.objects;
+-- DROP POLICY IF EXISTS "resumes_storage_coming_soon_block_update" ON storage.objects;
+-- CREATE POLICY "Owner can select own resume files" ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'resumes' AND (storage.foldername(name))[1] = auth.uid()::text);
+-- CREATE POLICY "Owner can insert own resume files" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'resumes' AND (storage.foldername(name))[1] = auth.uid()::text);
+-- CREATE POLICY "Owner can update own resume files" ON storage.objects FOR UPDATE TO authenticated USING (bucket_id = 'resumes' AND (storage.foldername(name))[1] = auth.uid()::text) WITH CHECK (bucket_id = 'resumes' AND (storage.foldername(name))[1] = auth.uid()::text);
+-- COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116d_repair_642_identity_and_similarity_safety.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261116d_repair_642_identity_and_similarity_safety.sql
+-- STATUS: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261116d_repair_642_identity_and_similarity_safety
+--
+-- Purpose:
+--   Phase 1 of Repair PR #642: Short Additive DDL & Trigger Safety.
+--   1. Strict preflight check that aborts if baseline constraints/tables differ.
+--   2. Authoritative write identity separation: removes harmful triggers & destructive dedupe indexes.
+--   3. Versioned similarity fingerprinting (v2): Unicode-preserving, NFKC normalized (sharp s -> ss),
+--      length-framed UTF-8 serialization, SHA-256 digest (byte-for-byte with TS & Python,
+--      exact normalization for Turkish 'İ', Greek 'ς'->'σ', and NEL 'U+0085').
+--   4. Strictly ADVISORY similarity: No unique constraint on similarity_hash_v2,
+--      no automatic trigger-driven row merging, and no cross-source row replacement.
+--   5. Fixes jobs_touch_last_seen trigger so metadata/enrichment updates (source_priority,
+--      is_remote, role_category, similarity_hash_v2, etc.) do NOT clobber last_seen_at.
+--      Defines liveness explicitly: only caller-provided last_seen_at or explicit scraper
+--      refresh session (careermonke.scraper_refresh = 'on') updates it.
+--   6. Preserves incident recovery tables (public.recovery_642_restore48_20261116) untouched.
+--   7. Updates jobs_public view using CREATE OR REPLACE VIEW (never DROP VIEW),
+--      preserving owner, permissions/grants, RLS, and column order.
+--   8. Uses built-in pg_catalog.sha256 (no CREATE EXTENSION).
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- PREFLIGHT INTEGRITY & SAFETY CHECK (Aborts transaction if baseline differs)
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_dup_source_keys integer := 0;
+BEGIN
+  -- 1. Check required baseline tables exist
+  IF to_regclass('public.jobs') IS NULL THEN
+    RAISE EXCEPTION 'Preflight check failed: public.jobs table does not exist';
+  END IF;
+  IF to_regclass('public.companies') IS NULL THEN
+    RAISE EXCEPTION 'Preflight check failed: public.companies table does not exist';
+  END IF;
+
+  -- 2. Verify expected primary key constraint on public.jobs
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.jobs'::regclass
+      AND conname = 'jobs_pkey'
+      AND contype = 'p'
+  ) THEN
+    RAISE EXCEPTION 'Preflight check failed: expected primary key constraint jobs_pkey on public.jobs missing or definition differs';
+  END IF;
+
+  -- 3. Verify expected primary key constraint on public.companies
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.companies'::regclass
+      AND conname = 'companies_pkey'
+      AND contype = 'p'
+  ) THEN
+    RAISE EXCEPTION 'Preflight check failed: expected primary key constraint companies_pkey on public.companies missing or definition differs';
+  END IF;
+
+  -- 4. Verify expected source uniqueness constraint on public.jobs
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.jobs'::regclass
+      AND conname IN ('jobs_source_source_job_id_unique', 'jobs_source_source_job_id_key')
+      AND contype = 'u'
+  ) THEN
+    RAISE EXCEPTION 'Preflight check failed: expected unique constraint on (source, source_job_id) missing or definition differs';
+  END IF;
+
+  -- 5. Verify expected baseline trigger jobs_touch_last_seen on public.jobs
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.jobs'::regclass
+      AND tgname = 'jobs_touch_last_seen'
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'Preflight check failed: expected trigger jobs_touch_last_seen on public.jobs missing or definition differs';
+  END IF;
+
+  -- 6. Verify incident recovery table is present and uncorrupted if it exists
+  IF to_regclass('public.recovery_642_restore48_20261116') IS NOT NULL THEN
+    RAISE NOTICE 'Preflight: incident recovery table verified intact.';
+  END IF;
+
+  -- 7. Check for existing duplicate (source_id, source_job_id) pairs if column already exists
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'source_id'
+  ) THEN
+    SELECT count(*) INTO v_dup_source_keys FROM (
+      SELECT source_id, source_job_id
+      FROM public.jobs
+      WHERE source_id IS NOT NULL AND source_job_id IS NOT NULL
+      GROUP BY source_id, source_job_id
+      HAVING count(*) > 1
+    ) dups;
+
+    IF v_dup_source_keys > 0 THEN
+      RAISE EXCEPTION 'Preflight check failed: found % duplicate (source_id, source_job_id) pairs in public.jobs', v_dup_source_keys;
+    END IF;
+  END IF;
+
+  RAISE NOTICE 'Preflight checks passed: baseline tables, constraints, triggers, and source key integrity verified.';
+END $$;
+
+BEGIN;
+
+-- Lock and statement execution budgets for zero-downtime additive DDL
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '10s';
+
+-- ----------------------------------------------------------------------------
+-- 1. CONTAINMENT: PERMANENTLY REMOVE HARMFUL TRIGGERS & DESTRUCTIVE INDEXES
+-- ----------------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_jobs_merge_dedupe_priority ON public.jobs;
+DROP FUNCTION IF EXISTS public.merge_job_by_dedupe_priority();
+DROP INDEX IF EXISTS public.idx_jobs_active_dedupe_hash_uniq;
+
+-- ----------------------------------------------------------------------------
+-- 2. REPAIR jobs_touch_last_seen TRIGGER (EXPLICIT LIVENESS CONTRACT)
+-- ----------------------------------------------------------------------------
+-- The legacy trigger unconditionally set NEW.last_seen_at := now() on EVERY update.
+-- This clobbered ranking order during metadata backfills and reversed dry-run winners.
+-- Liveness is now defined explicitly:
+-- 1) If careermonke.skip_touch_last_seen = 'on' -> preserve OLD.last_seen_at.
+-- 2) If caller explicitly provides a distinct last_seen_at -> keep NEW.last_seen_at.
+-- 3) If explicit scraper refresh setting careermonke.scraper_refresh = 'on' -> set now().
+-- 4) All other updates (source_priority, is_remote, role_category, similarity_hash_v2,
+--    top_keywords, backfills, tags, etc.) preserve OLD.last_seen_at.
+CREATE OR REPLACE FUNCTION public.touch_job_last_seen()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  -- 1. Explicit caller update: caller passed a distinct last_seen_at
+  IF NEW.last_seen_at IS DISTINCT FROM OLD.last_seen_at THEN
+    RETURN NEW;
+  END IF;
+
+  -- 2. Explicit skip setting (maintenance or ingestion session)
+  IF current_setting('careermonke.skip_touch_last_seen', true) = 'on' THEN
+    NEW.last_seen_at := OLD.last_seen_at;
+    RETURN NEW;
+  END IF;
+
+  -- 3. Explicit scraper refresh session setting
+  IF current_setting('careermonke.scraper_refresh', true) = 'on' THEN
+    NEW.last_seen_at := now();
+    RETURN NEW;
+  END IF;
+
+  -- 4. Default: all metadata updates (source_priority, is_remote, role_category,
+  --    similarity_hash_v2, top_keywords, etc.) preserve OLD.last_seen_at.
+  NEW.last_seen_at := OLD.last_seen_at;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS jobs_touch_last_seen ON public.jobs;
+CREATE TRIGGER jobs_touch_last_seen
+  BEFORE UPDATE ON public.jobs
+  FOR EACH ROW EXECUTE FUNCTION public.touch_job_last_seen();
+
+-- ----------------------------------------------------------------------------
+-- 3. VERSIONED SIMILARITY HASH FUNCTION (v2 LENGTH-FRAMED UTF-8 SHA-256)
+-- ----------------------------------------------------------------------------
+-- Immutable, deterministic hash function shared with Python and TypeScript.
+-- Preserves all Unicode letters (Japanese, Cyrillic, accented Latin).
+-- Normalization contract matches TS & Python byte-for-byte:
+--   - Turkish 'İ' (U+0130) and 'i\u0307' -> 'i' (U+0069)
+--   - Greek final sigma 'ς' (U+03C2 / chr(962)) -> 'σ' (U+03C3 / chr(963))
+--   - Next Line 'U+0085' (chr(133)) -> ' '
+-- Serializes using length-framed UTF-8 octets:
+--   v2|c:{len}:{comp}|t:{len}:{title}|co:{len}:{co}|loc:{len}:{loc}
+-- Uses built-in pg_catalog.sha256 to avoid search_path or extension resolution bugs.
+CREATE OR REPLACE FUNCTION public.compute_job_similarity_hash_v2(
+  p_company text,
+  p_title text,
+  p_country text,
+  p_location text
+)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_company text;
+  v_title text;
+  v_country text;
+  v_location text;
+  v_c_len integer;
+  v_t_len integer;
+  v_co_len integer;
+  v_loc_len integer;
+  v_payload text;
+BEGIN
+  -- 1. Normalize company: NFKC, sharp s -> ss, lowercase, edge characters, strip legal suffixes, collapse whitespace
+  v_company := lower(COALESCE(normalize(p_company, NFKC), ''));
+  v_company := replace(replace(replace(replace(replace(v_company, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_company := regexp_replace(v_company, '\y(inc|llc|ltd|corp|corporation|limited|pvt|private|gmbh|plc|co)\y\.?', ' ', 'gi');
+  v_company := trim(regexp_replace(v_company, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 2. Normalize title: NFKC, sharp s -> ss, lowercase, edge characters, collapse whitespace (preserves Unicode & punctuation)
+  v_title := lower(COALESCE(normalize(p_title, NFKC), ''));
+  v_title := replace(replace(replace(replace(replace(v_title, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_title := trim(regexp_replace(v_title, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 3. Normalize country: NFKC, sharp s -> ss, lowercase, edge characters, collapse whitespace
+  v_country := lower(COALESCE(normalize(p_country, NFKC), ''));
+  v_country := replace(replace(replace(replace(replace(v_country, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_country := trim(regexp_replace(v_country, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 4. Normalize location: primary city/territory before comma, NFKC, sharp s -> ss, lowercase, edge characters, collapse whitespace
+  v_location := lower(COALESCE(normalize(p_location, NFKC), ''));
+  v_location := replace(replace(replace(replace(replace(v_location, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_location := split_part(v_location, ',', 1);
+  v_location := trim(regexp_replace(v_location, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 5. Length framing in UTF-8 octets
+  v_c_len := octet_length(convert_to(v_company, 'UTF8'));
+  v_t_len := octet_length(convert_to(v_title, 'UTF8'));
+  v_co_len := octet_length(convert_to(v_country, 'UTF8'));
+  v_loc_len := octet_length(convert_to(v_location, 'UTF8'));
+
+  v_payload := 'v2|c:' || v_c_len || ':' || v_company ||
+               '|t:' || v_t_len || ':' || v_title ||
+               '|co:' || v_co_len || ':' || v_country ||
+               '|loc:' || v_loc_len || ':' || v_location;
+
+  RETURN encode(pg_catalog.sha256(pg_catalog.convert_to(v_payload, 'UTF8')), 'hex');
+END;
+$$;
+
+-- Replace legacy compute_job_dedupe_hash to delegate to compute_job_similarity_hash_v2
+CREATE OR REPLACE FUNCTION public.compute_job_dedupe_hash(
+  p_company text,
+  p_title text,
+  p_country text,
+  p_location text
+)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT public.compute_job_similarity_hash_v2(p_company, p_title, p_country, p_location);
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 4. ADDITIVE SCHEMA COLUMNS ON jobs AND companies
+-- ----------------------------------------------------------------------------
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_id text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS canonical_domain text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS logo_url text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS role_category text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS top_keywords text[] DEFAULT '{}'::text[];
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS dedupe_hash text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS similarity_hash_v2 text;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS is_remote boolean;
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS source_priority smallint DEFAULT 2;
+
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS canonical_domain text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE public.companies ADD COLUMN IF NOT EXISTS logo_url text;
+
+-- ----------------------------------------------------------------------------
+-- 5. SAFE CHECK CONSTRAINTS (NOT VALID FOR ZERO TABLE-LOCK DOWNTIME)
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'jobs_role_category_check') THEN
+    ALTER TABLE public.jobs ADD CONSTRAINT jobs_role_category_check
+      CHECK (role_category IN ('SDE', 'AI_ML', 'CLOUD', 'DATA', 'OTHER')) NOT VALID;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'jobs_source_priority_check') THEN
+    ALTER TABLE public.jobs ADD CONSTRAINT jobs_source_priority_check
+      CHECK (source_priority IN (1, 2)) NOT VALID;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'companies_category_check') THEN
+    ALTER TABLE public.companies ADD CONSTRAINT companies_category_check
+      CHECK (category IN ('MNC_BIGTECH', 'HIGH_PRODUCT_YC', 'OTHER_STARTUPS', 'INDIAN_IT_AND_OTHER')) NOT VALID;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'jobs_source_type_check'
+  ) THEN
+    ALTER TABLE public.jobs ADD CONSTRAINT jobs_source_type_check
+      CHECK (source_type IN (
+        'ats', 'api', 'feed', 'direct',
+        'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workday',
+        'amazon', 'microsoft', 'jobspy', 'arbeitnow', 'adzuna'
+      )) NOT VALID;
+  ELSE
+    ALTER TABLE public.jobs DROP CONSTRAINT jobs_source_type_check;
+    ALTER TABLE public.jobs ADD CONSTRAINT jobs_source_type_check
+      CHECK (source_type IN (
+        'ats', 'api', 'feed', 'direct',
+        'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workday',
+        'amazon', 'microsoft', 'jobspy', 'arbeitnow', 'adzuna'
+      )) NOT VALID;
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 6. TRANSACTIONAL jobs_public VIEW UPDATE (CREATE OR REPLACE VIEW)
+-- ----------------------------------------------------------------------------
+-- Preserves view owner, grants, RLS, and column order. NEVER DROP VIEW.
+CREATE OR REPLACE VIEW public.jobs_public AS
+SELECT
+  id,
+  title,
+  location,
+  remote,
+  remote_scope,
+  remote_eligibility,
+  job_type,
+  category,
+  country,
+  country_code,
+  seniority,
+  verified,
+  source_type,
+  first_seen_at,
+  last_seen_at,
+  discovered_at,
+  posted_at,
+  created_at,
+  status,
+  is_active,
+  -- Locked fields: Strictly masked from anon and authenticated non-Pro users
+  'Verified Employer'::text AS company,
+  NULL::text AS salary_text,
+  NULL::text AS description,
+  NULL::text AS apply_url,
+  '{}'::text[] AS skills,
+  -- Appended Phase 3 high-volume fields (non-breaking column order)
+  role_category,
+  COALESCE(top_keywords, '{}'::text[]) AS top_keywords,
+  COALESCE(is_remote, remote, false) AS is_remote
+FROM public.jobs
+WHERE is_active = true OR status = 'active';
+
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+
+COMMIT;
+
+-- ============================================================================
+-- ROLLBACK (Run manually in the Supabase SQL editor if this must be undone):
+--   NON-DESTRUCTIVE ROLLBACK POLICY:
+--   - Restores legacy function definitions without dangling dropped references.
+--   - Uses CREATE OR REPLACE VIEW public.jobs_public (never DROP VIEW).
+--   - Does NOT drop pre-existing source-key unique index (jobs_source_source_job_id_unique).
+--   - Keeps additive columns (jobs.source_id, similarity_hash_v2, etc.) to prevent data loss.
+--   - Does NOT touch incident recovery tables (public.recovery_642_restore48_20261116).
+--
+--   -- 1. Restore ORIGINAL compute_job_dedupe_hash definition from #642
+--   CREATE OR REPLACE FUNCTION public.compute_job_dedupe_hash(
+--     p_company text,
+--     p_title text,
+--     p_country text,
+--     p_location text
+--   )
+--   RETURNS text
+--   LANGUAGE plpgsql
+--   IMMUTABLE
+--   SET search_path = public
+--   AS $$
+--   DECLARE
+--     v_company text;
+--     v_title text;
+--     v_country text;
+--     v_city text;
+--     v_payload text;
+--   BEGIN
+--     v_company := lower(trim(COALESCE(p_company, '')));
+--     v_company := regexp_replace(v_company, '\m(inc|llc|ltd|corp|corporation|limited|pvt|private|gmbh|plc|co)\M\.?', '', 'gi');
+--     v_company := trim(regexp_replace(v_company, '[^a-z0-9]+', ' ', 'g'));
+--
+--     v_title := lower(trim(COALESCE(p_title, '')));
+--     v_title := trim(regexp_replace(v_title, '[^a-z0-9]+', ' ', 'g'));
+--
+--     v_country := lower(trim(COALESCE(NULLIF(trim(p_country), ''), 'any')));
+--     v_country := trim(regexp_replace(v_country, '[^a-z0-9]+', ' ', 'g'));
+--
+--     v_city := lower(trim(split_part(COALESCE(p_location, ''), ',', 1)));
+--     v_city := trim(regexp_replace(v_city, '[^a-z0-9]+', ' ', 'g'));
+--     IF v_city = '' THEN
+--       v_city := 'any';
+--     END IF;
+--
+--     v_payload := v_company || '|' || v_title || '|' || v_country || '|' || v_city;
+--     RETURN encode(pg_catalog.sha256(pg_catalog.convert_to(v_payload, 'UTF8')), 'hex');
+--   END;
+--   $$;
+--
+--   -- 2. Drop similarity_hash_v2 function created by this migration
+--   DROP FUNCTION IF EXISTS public.compute_job_similarity_hash_v2(text, text, text, text);
+--
+--   -- 3. Restore touch_job_last_seen function to baseline behavior
+--   CREATE OR REPLACE FUNCTION public.touch_job_last_seen()
+--   RETURNS trigger
+--   LANGUAGE plpgsql
+--   AS $$
+--   BEGIN
+--     NEW.last_seen_at := now();
+--     RETURN NEW;
+--   END;
+--   $$;
+--
+--   -- 4. Restore legacy jobs_public view using CREATE OR REPLACE VIEW (never DROP VIEW)
+--   CREATE OR REPLACE VIEW public.jobs_public AS
+--   SELECT
+--     id, title, location, remote, remote_scope, remote_eligibility,
+--     job_type, category, country, country_code, seniority, verified,
+--     source_type, first_seen_at, last_seen_at, discovered_at, posted_at,
+--     created_at, status, is_active,
+--     'Verified Employer'::text AS company,
+--     NULL::text AS salary_text,
+--     NULL::text AS description,
+--     NULL::text AS apply_url,
+--     '{}'::text[] AS skills,
+--     NULL::text AS role_category,
+--     '{}'::text[] AS top_keywords,
+--     COALESCE(remote, false) AS is_remote
+--   FROM public.jobs
+--   WHERE is_active = true OR status = 'active';
+--   GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+--
+--   -- 5. Drop indexes created by 20261116e (DO NOT drop pre-existing jobs_source_source_job_id_unique!)
+--   DROP INDEX IF EXISTS public.idx_jobs_source_id_source_job_id_uniq;
+--   DROP INDEX IF EXISTS public.idx_jobs_active_similarity_hash_v2;
+--   DROP INDEX IF EXISTS public.idx_jobs_active_role_category;
+--   DROP INDEX IF EXISTS public.idx_jobs_active_category;
+--   DROP INDEX IF EXISTS public.idx_companies_category;
+--   DROP INDEX IF EXISTS public.idx_companies_slug_uniq;
+--
+--   -- 6. Drop check constraints added by this migration
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_source_priority_check;
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_role_category_check;
+--   ALTER TABLE public.companies DROP CONSTRAINT IF EXISTS companies_category_check;
+--
+--   -- 7. Preserve compatible expanded CHECK on jobs.source_type
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_source_type_check;
+--   ALTER TABLE public.jobs ADD CONSTRAINT jobs_source_type_check
+--     CHECK (source_type IN (
+--       'ats', 'api', 'feed', 'direct',
+--       'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workday',
+--       'amazon', 'microsoft', 'jobspy', 'arbeitnow', 'adzuna'
+--     )) NOT VALID;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116d_resumes_block_direct_writes.sql
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116d_resumes_block_direct_writes.sql
+-- Description: Close the direct-INSERT path on public.resumes.
+--
+-- Problem: 20261031_account_delete_and_private_resumes.sql created ONE policy,
+-- "Users can manage own resumes" (FOR ALL TO authenticated, USING/WITH CHECK auth.uid() = user_id).
+-- FOR ALL includes INSERT, so any signed-in user could insert rows with the Supabase client
+-- (anon key + user JWT), bypassing any server-side resume gate. 20261116c gated applications,
+-- candidate_profiles, tailored_resumes and the storage bucket but missed this table.
+--
+-- Chosen fix (option A): no code path in this repo inserts into public.resumes (resume files go to
+-- the private storage bucket and candidate_profiles, both already gated). So the safest fix is to
+-- remove client INSERT entirely:
+--   * drop every policy that permits INSERT (FOR ALL or FOR INSERT), whatever it is named in an
+--     environment, then recreate owner-only SELECT / UPDATE / DELETE policies;
+--   * REVOKE INSERT from authenticated, anon and PUBLIC (this also blocks INSERT ... ON CONFLICT
+--     upsert, which needs INSERT privilege);
+--   * the UPDATE policy keeps WITH CHECK (auth.uid() = user_id), so user_id cannot be re-pointed.
+-- Future resume creation must go through a gated server route using the service role (BYPASSRLS),
+-- setting user_id from the verified session. A count-in-RLS gate is deliberately not used (racy).
+--
+-- Idempotent: safe to run twice. Status: NOT APPLIED
+-- Record with: node scripts/record-migration.cjs 20261116d_resumes_block_direct_writes
+
+-- ============================================================================
+-- PRE-CHECK SQL (Run independently)
+-- ============================================================================
+-- SELECT policyname, permissive, roles, cmd, qual, with_check
+-- FROM pg_policies WHERE schemaname = 'public' AND tablename = 'resumes';
+-- SELECT grantee, privilege_type FROM information_schema.role_table_grants
+-- WHERE table_schema = 'public' AND table_name = 'resumes';
+
+BEGIN;
+
+ALTER TABLE public.resumes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.resumes FORCE ROW LEVEL SECURITY;
+
+-- 1. Drop every policy that allows INSERT (exact names differ between environments).
+DO $$
+DECLARE
+  p record;
+BEGIN
+  FOR p IN
+    SELECT policyname FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'resumes' AND cmd IN ('ALL', 'INSERT')
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.resumes', p.policyname);
+  END LOOP;
+END $$;
+
+-- 2. Owner-only SELECT / UPDATE / DELETE (same visibility as before, minus INSERT).
+DROP POLICY IF EXISTS "resumes_owner_select" ON public.resumes;
+CREATE POLICY "resumes_owner_select" ON public.resumes
+  FOR SELECT TO authenticated USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "resumes_owner_update" ON public.resumes;
+CREATE POLICY "resumes_owner_update" ON public.resumes
+  FOR UPDATE TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "resumes_owner_delete" ON public.resumes;
+CREATE POLICY "resumes_owner_delete" ON public.resumes
+  FOR DELETE TO authenticated USING (auth.uid() = user_id);
+
+-- 3. Privilege layer: no client INSERT (also blocks upsert-as-insert).
+REVOKE INSERT ON TABLE public.resumes FROM authenticated, anon, PUBLIC;
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFY SQL (Run independently)
+-- ============================================================================
+-- SELECT policyname, cmd, qual, with_check FROM pg_policies
+-- WHERE schemaname = 'public' AND tablename = 'resumes';   -- expect select/update/delete only
+-- SELECT has_table_privilege('authenticated', 'public.resumes', 'INSERT');  -- expect false
+
+-- ============================================================================
+-- ROLLBACK SQL (Restores the previous FOR ALL policy, i.e. re-opens direct INSERT)
+-- ============================================================================
+-- BEGIN;
+-- DROP POLICY IF EXISTS "resumes_owner_select" ON public.resumes;
+-- DROP POLICY IF EXISTS "resumes_owner_update" ON public.resumes;
+-- DROP POLICY IF EXISTS "resumes_owner_delete" ON public.resumes;
+-- GRANT INSERT ON TABLE public.resumes TO authenticated;
+-- CREATE POLICY "Users can manage own resumes" ON public.resumes
+--   FOR ALL TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+-- COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116e_repair_642_concurrent_indexes.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261116e_repair_642_concurrent_indexes.sql
+-- STATUS: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261116e_repair_642_concurrent_indexes
+--
+-- Purpose:
+--   Phase 2 of Repair PR #642: CREATE INDEX CONCURRENTLY.
+--   Must be executed OUTSIDE of a transaction block (do NOT wrap in BEGIN / COMMIT),
+--   one statement at a time.
+--   Builds indexes concurrently without table locks:
+--   1. Authoritative write identity unique partial index (board-scoped source_id + requisition source_job_id).
+--   2. Advisory similarity index (STANDARD INDEX - NOT UNIQUE! NO TRIGGER MERGING!).
+--   3. Category and taxonomy filter indexes.
+--
+-- Repair safety (CREATE INDEX ... IF NOT EXISTS only checks the NAME):
+--   a. Preflight fails loudly when duplicate authoritative keys exist (the unique build would fail anyway).
+--   b. A same-name index that is invalid, not ready (left by a failed CONCURRENTLY build) or has a
+--      different definition (e.g. non-unique) is renamed to <name>_broken and dropped concurrently,
+--      so the CREATE below rebuilds it. The rename takes only a SHARE UPDATE EXCLUSIVE lock.
+--   c. Postflight fails loudly unless every index exists, is valid and ready, with the exact definition.
+-- ============================================================================
+
+-- Expected indexes and their exact pg_get_indexdef() text (dropped again at the end).
+CREATE OR REPLACE FUNCTION public.repair_645_expected_indexes()
+RETURNS TABLE (index_name text, index_def text)
+LANGUAGE sql IMMUTABLE
+AS $$
+  VALUES
+    ('idx_jobs_source_id_source_job_id_uniq',
+     'CREATE UNIQUE INDEX idx_jobs_source_id_source_job_id_uniq ON public.jobs USING btree (source_id, source_job_id) WHERE ((source_id IS NOT NULL) AND (source_job_id IS NOT NULL))'),
+    ('idx_jobs_active_similarity_hash_v2',
+     'CREATE INDEX idx_jobs_active_similarity_hash_v2 ON public.jobs USING btree (similarity_hash_v2) WHERE (is_active = true)'),
+    ('idx_jobs_active_role_category',
+     'CREATE INDEX idx_jobs_active_role_category ON public.jobs USING btree (role_category) WHERE (is_active = true)'),
+    ('idx_jobs_active_category',
+     'CREATE INDEX idx_jobs_active_category ON public.jobs USING btree (category) WHERE (is_active = true)'),
+    ('idx_companies_category',
+     'CREATE INDEX idx_companies_category ON public.companies USING btree (category)'),
+    ('idx_companies_slug_uniq',
+     'CREATE UNIQUE INDEX idx_companies_slug_uniq ON public.companies USING btree (slug)')
+$$;
+REVOKE ALL ON FUNCTION public.repair_645_expected_indexes() FROM PUBLIC, anon, authenticated;
+
+-- 0. Leftovers from an earlier interrupted repair run
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_source_id_source_job_id_uniq_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_similarity_hash_v2_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_role_category_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_category_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_companies_category_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_companies_slug_uniq_broken;
+
+-- a + b. Preflight: duplicate authoritative keys, then move aside any wrong same-name index
+DO $$
+DECLARE
+  v_dups bigint;
+  r record;
+  v_def text;
+  v_valid boolean;
+  v_ready boolean;
+BEGIN
+  SELECT count(*) INTO v_dups FROM (
+    SELECT 1 FROM public.jobs
+    WHERE source_id IS NOT NULL AND source_job_id IS NOT NULL
+    GROUP BY source_id, source_job_id HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION 'Index repair aborted: % duplicate (source_id, source_job_id) keys in public.jobs. Resolve them before building idx_jobs_source_id_source_job_id_uniq.', v_dups;
+  END IF;
+
+  SELECT count(*) INTO v_dups FROM (
+    SELECT 1 FROM public.companies WHERE slug IS NOT NULL GROUP BY slug HAVING count(*) > 1
+  ) d;
+  IF v_dups > 0 THEN
+    RAISE EXCEPTION 'Index repair aborted: % duplicate slugs in public.companies. Resolve them before building idx_companies_slug_uniq.', v_dups;
+  END IF;
+
+  FOR r IN SELECT * FROM public.repair_645_expected_indexes() LOOP
+    SELECT pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready
+      INTO v_def, v_valid, v_ready
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = r.index_name;
+
+    IF FOUND AND NOT (v_valid AND v_ready AND v_def = r.index_def) THEN
+      RAISE WARNING 'Index public.% is invalid/not ready or has a wrong definition (valid=%, ready=%, def=%). Moving it aside for rebuild.',
+        r.index_name, v_valid, v_ready, v_def;
+      EXECUTE format('ALTER INDEX public.%I RENAME TO %I', r.index_name, r.index_name || '_broken');
+    END IF;
+  END LOOP;
+END $$;
+
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_source_id_source_job_id_uniq_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_similarity_hash_v2_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_role_category_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_category_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_companies_category_broken;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_companies_slug_uniq_broken;
+
+-- 1. Authoritative write identity unique partial index
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_source_id_source_job_id_uniq
+ON public.jobs (source_id, source_job_id)
+WHERE source_id IS NOT NULL AND source_job_id IS NOT NULL;
+
+-- 2. Advisory similarity index (STANDARD INDEX - NOT UNIQUE!)
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_similarity_hash_v2
+ON public.jobs (similarity_hash_v2)
+WHERE is_active = TRUE;
+
+-- 3. Taxonomy & Filtering Indexes
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_role_category
+ON public.jobs (role_category)
+WHERE is_active = TRUE;
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_category
+ON public.jobs (category)
+WHERE is_active = TRUE;
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_companies_category
+ON public.companies (category);
+
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_companies_slug_uniq
+ON public.companies (slug);
+
+-- c. Postflight: every index exists, is valid and ready, with the exact expected definition
+DO $$
+DECLARE
+  r record;
+  v_def text;
+  v_valid boolean;
+  v_ready boolean;
+BEGIN
+  FOR r IN SELECT * FROM public.repair_645_expected_indexes() LOOP
+    SELECT pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready
+      INTO v_def, v_valid, v_ready
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = r.index_name;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Index repair failed: public.% does not exist as an index.', r.index_name;
+    END IF;
+    IF NOT (v_valid AND v_ready AND v_def = r.index_def) THEN
+      RAISE EXCEPTION 'Index repair failed: public.% (valid=%, ready=%) has definition % but expected %. Re-run this migration.',
+        r.index_name, v_valid, v_ready, v_def, r.index_def;
+    END IF;
+  END LOOP;
+END $$;
+
+DROP FUNCTION IF EXISTS public.repair_645_expected_indexes();
+
+-- ============================================================================
+-- ROLLBACK (Run manually outside transaction if indexes must be undone):
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_source_id_source_job_id_uniq;
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_similarity_hash_v2;
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_role_category;
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_category;
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_companies_category;
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_companies_slug_uniq;
+--   DROP FUNCTION IF EXISTS public.repair_645_expected_indexes();
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261116f_repair_642_batch_backfill.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261116f_repair_642_batch_backfill.sql
+-- STATUS: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261116f_repair_642_batch_backfill
+--
+-- Purpose:
+--   Phase 3 of Repair PR #642: Bounded, Resumable Batch Backfill.
+--   - Bounded, resumable batch processing committing after EACH batch (no single DO transaction).
+--   - LIMIT 500 loop per batch with FOR UPDATE SKIP LOCKED.
+--   - Batched updates for all three target fields:
+--       1) public.companies.canonical_domain
+--       2) public.jobs.source_priority
+--       3) public.jobs.similarity_hash_v2
+--   - Tracks progress in public.repair_645_backfill_progress so a rerun resumes automatically.
+--   - Sets careermonke.skip_touch_last_seen = 'on' to preserve last_seen_at.
+-- ============================================================================
+
+-- 1. Create progress tracking table if it does not already exist
+CREATE TABLE IF NOT EXISTS public.repair_645_backfill_progress (
+  phase text PRIMARY KEY,
+  total_rows_updated integer NOT NULL DEFAULT 0,
+  last_batch_rows integer NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- 2. Define resumable batch coordinator procedure
+CREATE OR REPLACE PROCEDURE public.repair_645_run_resumable_backfill(p_batch_size integer DEFAULT 500)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_batch_count integer := 0;
+  v_phase_total integer := 0;
+BEGIN
+  IF p_batch_size IS NULL OR p_batch_size < 1 OR p_batch_size > 5000 THEN
+    RAISE EXCEPTION 'repair_645_run_resumable_backfill: p_batch_size must be between 1 and 5000, got %', p_batch_size;
+  END IF;
+
+  SET careermonke.skip_touch_last_seen = 'on';
+
+  -- Phase 1: Bounded batched backfill of companies.canonical_domain
+  LOOP
+    WITH batch AS (
+      SELECT id, lower(trim(domain)) AS new_canon
+      FROM public.companies
+      WHERE canonical_domain IS NULL AND domain IS NOT NULL
+      LIMIT p_batch_size
+      FOR UPDATE SKIP LOCKED
+    )
+    UPDATE public.companies c
+    SET canonical_domain = b.new_canon
+    FROM batch b
+    WHERE c.id = b.id;
+
+    GET DIAGNOSTICS v_batch_count = ROW_COUNT;
+    EXIT WHEN v_batch_count = 0;
+
+    v_phase_total := v_phase_total + v_batch_count;
+    INSERT INTO public.repair_645_backfill_progress (phase, total_rows_updated, last_batch_rows, updated_at)
+    VALUES ('companies_canonical_domain', v_phase_total, v_batch_count, now())
+    ON CONFLICT (phase) DO UPDATE
+    SET total_rows_updated = repair_645_backfill_progress.total_rows_updated + EXCLUDED.last_batch_rows,
+        last_batch_rows = EXCLUDED.last_batch_rows,
+        updated_at = EXCLUDED.updated_at;
+
+    COMMIT;
+  END LOOP;
+
+  -- Phase 2: Bounded batched backfill of jobs.source_priority.
+  -- 20261116d adds the column with DEFAULT 2, so existing ATS rows already read 2 (not NULL):
+  -- also pick up ATS rows not yet at 1. Only ever upgrades to 1; never downgrades a row.
+  v_phase_total := 0;
+  LOOP
+    WITH batch AS (
+      SELECT j.id, p.new_priority
+      FROM public.jobs j
+      CROSS JOIN LATERAL (
+        SELECT CASE
+          WHEN j.source_type IN ('ats', 'direct', 'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workday', 'amazon', 'microsoft')
+            OR lower(COALESCE(j.source, '')) IN ('greenhouse', 'lever', 'ashby', 'smartrecruiters', 'recruitee', 'workable', 'breezy', 'teamtailor', 'personio', 'bamboohr', 'join')
+          THEN 1
+          ELSE 2
+        END AS new_priority
+      ) p
+      WHERE j.source_priority IS NULL OR (p.new_priority = 1 AND j.source_priority <> 1)
+      LIMIT p_batch_size
+      FOR UPDATE OF j SKIP LOCKED
+    )
+    UPDATE public.jobs j
+    SET source_priority = b.new_priority
+    FROM batch b
+    WHERE j.id = b.id;
+
+    GET DIAGNOSTICS v_batch_count = ROW_COUNT;
+    EXIT WHEN v_batch_count = 0;
+
+    v_phase_total := v_phase_total + v_batch_count;
+    INSERT INTO public.repair_645_backfill_progress (phase, total_rows_updated, last_batch_rows, updated_at)
+    VALUES ('jobs_source_priority', v_phase_total, v_batch_count, now())
+    ON CONFLICT (phase) DO UPDATE
+    SET total_rows_updated = repair_645_backfill_progress.total_rows_updated + EXCLUDED.last_batch_rows,
+        last_batch_rows = EXCLUDED.last_batch_rows,
+        updated_at = EXCLUDED.updated_at;
+
+    COMMIT;
+  END LOOP;
+
+  -- Phase 3: Bounded batched backfill of jobs.similarity_hash_v2
+  v_phase_total := 0;
+  LOOP
+    WITH batch AS (
+      SELECT id,
+        public.compute_job_similarity_hash_v2(
+          company,
+          title,
+          COALESCE(country_code, country),
+          location
+        ) AS new_hash
+      FROM public.jobs
+      WHERE is_active = TRUE AND similarity_hash_v2 IS NULL
+      LIMIT p_batch_size
+      FOR UPDATE SKIP LOCKED
+    )
+    UPDATE public.jobs j
+    SET similarity_hash_v2 = b.new_hash
+    FROM batch b
+    WHERE j.id = b.id;
+
+    GET DIAGNOSTICS v_batch_count = ROW_COUNT;
+    EXIT WHEN v_batch_count = 0;
+
+    v_phase_total := v_phase_total + v_batch_count;
+    INSERT INTO public.repair_645_backfill_progress (phase, total_rows_updated, last_batch_rows, updated_at)
+    VALUES ('jobs_similarity_hash_v2', v_phase_total, v_batch_count, now())
+    ON CONFLICT (phase) DO UPDATE
+    SET total_rows_updated = repair_645_backfill_progress.total_rows_updated + EXCLUDED.last_batch_rows,
+        last_batch_rows = EXCLUDED.last_batch_rows,
+        updated_at = EXCLUDED.updated_at;
+
+    COMMIT;
+  END LOOP;
+
+  RESET careermonke.skip_touch_last_seen;
+END;
+$$;
+
+-- 3. Execute batch backfill in bounded chunks of 500 rows with per-batch commits
+CALL public.repair_645_run_resumable_backfill(500);
+
+-- ============================================================================
+-- ROLLBACK (Run manually if batch backfill data or tracking must be reset):
+--   DROP PROCEDURE IF EXISTS public.repair_645_run_resumable_backfill(integer);
+--   DROP TABLE IF EXISTS public.repair_645_backfill_progress;
+--   -- NOTE: Backfilled columns (canonical_domain, source_priority, similarity_hash_v2)
+--   -- are non-destructive and can safely remain populated. To reset if desired:
+--   -- UPDATE public.jobs SET similarity_hash_v2 = NULL;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261117_user_preferences_country.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: Add country and country_code to user_preferences
+-- Description: Supports explicit user country persistence from mobile onboarding.
+-- ============================================================================
+
+ALTER TABLE public.user_preferences
+ADD COLUMN IF NOT EXISTS country TEXT,
+ADD COLUMN IF NOT EXISTS country_code VARCHAR(2);
+
+-- ============================================================================
+-- ROLLBACK:
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS country_code;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS country;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261117a_update_plan_prices_399_499_2199.sql
+-- ------------------------------------------------------------------------------
+-- Migration: 20261117a_update_plan_prices_399_499_2199.sql
+-- Description: Update public.plans table to server-authoritative prepaid price points:
+--   1. weekly: Rs 399 (39900 paise), 7 days access
+--   2. monthly: Rs 499 (49900 paise), 30 days access
+--   3. quarterly: Rs 2,199 (219900 paise), 90 days access
+
+BEGIN;
+
+SET LOCAL statement_timeout = '10s';
+SET LOCAL lock_timeout = '5s';
+
+-- Preflight: verify that all three required plan rows (weekly, monthly, quarterly) exist before applying updates
+DO $$
+DECLARE
+  v_count integer;
+BEGIN
+  SELECT count(*) INTO v_count
+  FROM public.plans
+  WHERE code IN ('weekly', 'monthly', 'quarterly');
+
+  IF v_count < 3 THEN
+    RAISE EXCEPTION 'Preflight failed: public.plans must contain weekly, monthly, and quarterly rows before price update (found %)', v_count;
+  END IF;
+END $$;
+
+UPDATE public.plans SET price_paise = 39900, duration_days = 7 WHERE code = 'weekly';
+UPDATE public.plans SET price_paise = 49900, duration_days = 30 WHERE code = 'monthly';
+UPDATE public.plans SET price_paise = 219900, duration_days = 90 WHERE code = 'quarterly';
+
+COMMIT;
+
+-- Post-apply verification query:
+-- SELECT code, name, price_paise, duration_days FROM public.plans WHERE code IN ('weekly', 'monthly', 'quarterly') ORDER BY duration_days;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+-- NOTE: Manual restore instructions to re-apply previous price points (69200, 149900, 399900 paise):
+--   BEGIN;
+--   SET LOCAL statement_timeout = '10s';
+--   SET LOCAL lock_timeout = '5s';
+--   UPDATE public.plans SET price_paise = 69200, duration_days = 7 WHERE code = 'weekly';
+--   UPDATE public.plans SET price_paise = 149900, duration_days = 30 WHERE code = 'monthly';
+--   UPDATE public.plans SET price_paise = 399900, duration_days = 90 WHERE code = 'quarterly';
+--   COMMIT;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261118_onboarding_resume_uploads.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261118_onboarding_resume_uploads.sql
+-- Description: Pointer table + orphan finder for the onboarding resume upload (PR #655).
+--   * Additive only. Does NOT modify the existing private `resumes` bucket row
+--     (size limit / allowed MIME types), its storage.objects policies, or any object.
+--   * The 5 MB, PDF/DOCX-only rule is enforced by /api/onboarding/resume.
+--   * Uploads run server-side with the service role; clients get no write path.
+--   * Rate limiting reuses public.check_rate_limit (20261020).
+--   * Objects this migration creates are stamped with the marker comment
+--     'created-by:20261118_onboarding_resume_uploads'; the rollback only touches
+--     objects carrying that marker.
+-- Transactional: preflight + DDL + post-checks run in one transaction; any
+-- failure rolls everything back. Idempotent: safe to re-run.
+-- Status: NOT APPLIED. Record with:
+--   node scripts/record-migration.cjs 20261118_onboarding_resume_uploads
+-- ============================================================================
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+
+-- ----------------------------------------------------------------------------
+-- PREFLIGHT (read-only). Any RAISE EXCEPTION aborts and rolls back everything.
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_marker   constant text := 'created-by:20261118_onboarding_resume_uploads';
+  v_table    regclass := to_regclass('public.onboarding_resume_uploads');
+  v_cols     text;
+  v_expected constant text :=
+    'file_name:text:NO,mime_type:text:NO,size_bytes:integer:NO,storage_path:text:NO,'
+    || 'uploaded_at:timestamp with time zone:NO,user_id:uuid:NO';
+  v_bad      text;
+  v_pol      record;
+  v_exprs    text[];
+  v_expr     text;
+  v_queue    text[];
+  v_parts    text[];
+  v_part     text;
+  v_ch       text;
+  v_excluded boolean;
+  v_inq      boolean;
+  v_has_or   boolean;
+  v_depth    integer;
+  v_close    integer;
+  v_start    integer;
+  v_i        integer;
+  v_old_path text;
+BEGIN
+  -- 1. Bucket prerequisites (read only; never modified here).
+  IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'resumes') THEN
+    RAISE EXCEPTION 'preflight: storage bucket "resumes" does not exist';
+  END IF;
+  IF EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'resumes' AND public IS DISTINCT FROM false) THEN
+    RAISE EXCEPTION 'preflight: storage bucket "resumes" is not private';
+  END IF;
+  IF EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'resumes'
+             AND file_size_limit IS NOT NULL AND file_size_limit < 5242880) THEN
+    RAISE EXCEPTION 'preflight: "resumes" size limit is below 5 MB';
+  END IF;
+  IF EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'resumes'
+             AND allowed_mime_types IS NOT NULL
+             AND NOT allowed_mime_types @> ARRAY[
+               'application/pdf',
+               'application/vnd.openxmlformats-officedocument.wordprocessingml.document']) THEN
+    RAISE EXCEPTION 'preflight: "resumes" does not allow both PDF and DOCX';
+  END IF;
+  IF to_regprocedure('public.check_rate_limit(text,integer,integer)') IS NULL THEN
+    RAISE EXCEPTION 'preflight: public.check_rate_limit(text,integer,integer) is missing';
+  END IF;
+
+  -- 2. Refuse if ANY effective client write path on storage.objects can reach
+  --    resumes/<uid>/onboarding/... (second path segment = 'onboarding', the same
+  --    rule as the table CHECK and the orphan finder). No allow-listing by name.
+  --    * If RLS is off on storage.objects, any INSERT/UPDATE grant to anon or
+  --      authenticated is a write path: refuse.
+  --    * Every PERMISSIVE INSERT/UPDATE/ALL policy whose roles reach anon or
+  --      authenticated (PUBLIC, the role itself, or any role either one inherits)
+  --      must PROVABLY exclude the prefix. Each expression Postgres evaluates for
+  --      the command (INSERT: WITH CHECK; UPDATE: USING and WITH CHECK; a missing
+  --      WITH CHECK falls back to USING; a missing expression means "true") needs
+  --      a top-level AND conjunct that is one of:
+  --        false
+  --        bucket_id = '<a bucket other than resumes>'
+  --        (storage.foldername(name))[2] <> 'onboarding'
+  --        (storage.foldername(name))[2] IS DISTINCT FROM 'onboarding'
+  --      Anything else (a top-level OR, other functions, NOT, ...) counts as
+  --      reaching the prefix. Restrictive policies cannot grant access and are
+  --      not credited as exclusions.
+  --    search_path is pinned so pg_get_expr deparses schema-qualified names.
+  v_old_path := current_setting('search_path');
+  PERFORM set_config('search_path', 'pg_catalog', true);
+
+  IF NOT (SELECT c.relrowsecurity FROM pg_class c WHERE c.oid = 'storage.objects'::regclass)
+     AND (   has_table_privilege('anon', 'storage.objects', 'INSERT')
+          OR has_table_privilege('anon', 'storage.objects', 'UPDATE')
+          OR has_table_privilege('authenticated', 'storage.objects', 'INSERT')
+          OR has_table_privilege('authenticated', 'storage.objects', 'UPDATE')) THEN
+    RAISE EXCEPTION 'preflight: storage.objects has RLS disabled while anon/authenticated can INSERT or UPDATE it';
+  END IF;
+
+  v_bad := NULL;
+  FOR v_pol IN
+    SELECT pol.polname::text AS polname,
+           pol.polcmd,
+           pg_get_expr(pol.polqual, pol.polrelid)      AS qual,
+           pg_get_expr(pol.polwithcheck, pol.polrelid) AS wcheck
+      FROM pg_policy pol
+     WHERE pol.polrelid = 'storage.objects'::regclass
+       AND pol.polpermissive
+       AND pol.polcmd IN ('a', 'w', '*')
+       AND EXISTS (
+             SELECT 1 FROM unnest(pol.polroles) AS r(roid)
+              WHERE CASE WHEN r.roid = 0 THEN true
+                         ELSE pg_has_role('anon', r.roid, 'MEMBER')
+                           OR pg_has_role('authenticated', r.roid, 'MEMBER') END)
+     ORDER BY pol.polname
+  LOOP
+    v_exprs := CASE WHEN v_pol.polcmd = 'a'
+                    THEN ARRAY[coalesce(v_pol.wcheck, v_pol.qual, 'true')]
+                    ELSE ARRAY[coalesce(v_pol.qual, 'true'),
+                               coalesce(v_pol.wcheck, v_pol.qual, 'true')] END;
+    FOREACH v_expr IN ARRAY v_exprs LOOP
+      v_excluded := false;
+      v_queue := ARRAY[v_expr];
+      WHILE NOT v_excluded AND cardinality(v_queue) > 0 LOOP
+        v_part := btrim(v_queue[1]);
+        v_queue := v_queue[2:];
+
+        -- Strip outer parentheses that wrap the whole expression.
+        LOOP
+          EXIT WHEN left(v_part, 1) <> '(' OR right(v_part, 1) <> ')';
+          v_depth := 0; v_inq := false; v_close := 0;
+          FOR v_i IN 1..length(v_part) LOOP
+            v_ch := substr(v_part, v_i, 1);
+            IF v_ch = '''' THEN v_inq := NOT v_inq;
+            ELSIF NOT v_inq AND v_ch = '(' THEN v_depth := v_depth + 1;
+            ELSIF NOT v_inq AND v_ch = ')' THEN
+              v_depth := v_depth - 1;
+              IF v_depth = 0 THEN v_close := v_i; EXIT; END IF;
+            END IF;
+          END LOOP;
+          EXIT WHEN v_close <> length(v_part);
+          v_part := btrim(substr(v_part, 2, length(v_part) - 2));
+        END LOOP;
+
+        -- Split on top-level AND; a top-level OR proves nothing.
+        v_parts := ARRAY[]::text[]; v_depth := 0; v_inq := false; v_start := 1; v_has_or := false;
+        v_i := 1;
+        WHILE v_i <= length(v_part) LOOP
+          v_ch := substr(v_part, v_i, 1);
+          IF v_ch = '''' THEN v_inq := NOT v_inq;
+          ELSIF NOT v_inq AND v_ch = '(' THEN v_depth := v_depth + 1;
+          ELSIF NOT v_inq AND v_ch = ')' THEN v_depth := v_depth - 1;
+          ELSIF NOT v_inq AND v_depth = 0 AND substr(v_part, v_i, 4) = ' OR ' THEN v_has_or := true;
+          ELSIF NOT v_inq AND v_depth = 0 AND substr(v_part, v_i, 5) = ' AND ' THEN
+            v_parts := v_parts || substr(v_part, v_start, v_i - v_start);
+            v_start := v_i + 5;
+            v_i := v_i + 4;
+          END IF;
+          v_i := v_i + 1;
+        END LOOP;
+        CONTINUE WHEN v_has_or;
+        IF cardinality(v_parts) > 0 THEN
+          v_queue := v_queue || v_parts || substr(v_part, v_start);
+          CONTINUE;
+        END IF;
+
+        -- Atomic conjunct: is it one of the proven exclusions?
+        v_part := regexp_replace(v_part, '\s+', ' ', 'g');
+        IF v_part = 'false'
+           OR (v_part ~ '^bucket_id = ''[^'']*''::text$' AND v_part <> 'bucket_id = ''resumes''::text')
+           OR v_part IN ('(storage.foldername(name))[2] <> ''onboarding''::text',
+                         '(storage.foldername(name))[2] IS DISTINCT FROM ''onboarding''::text') THEN
+          v_excluded := true;
+        END IF;
+      END LOOP;
+
+      IF NOT v_excluded THEN
+        v_bad := concat_ws('; ', v_bad,
+                   format('%s [%s] using=%s check=%s', v_pol.polname,
+                          CASE v_pol.polcmd WHEN 'a' THEN 'INSERT' WHEN 'w' THEN 'UPDATE' ELSE 'ALL' END,
+                          coalesce(v_pol.qual, '-'), coalesce(v_pol.wcheck, '-')));
+        EXIT;
+      END IF;
+    END LOOP;
+  END LOOP;
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'preflight: unexpected client write policy on storage.objects can reach resumes/<uid>/onboarding/: %', v_bad
+      USING HINT = 'Each such policy must provably exclude the onboarding/ prefix; this migration does not change storage policies.';
+  END IF;
+  PERFORM set_config('search_path', v_old_path, true);
+
+  -- 3. Refuse an incompatible or foreign pre-existing table.
+  IF v_table IS NOT NULL THEN
+    IF obj_description(v_table, 'pg_class') IS DISTINCT FROM v_marker THEN
+      RAISE EXCEPTION 'preflight: public.onboarding_resume_uploads exists but was not created by this migration';
+    END IF;
+    SELECT string_agg(column_name || ':' || data_type || ':' || is_nullable, ',' ORDER BY column_name)
+      INTO v_cols
+      FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'onboarding_resume_uploads';
+    IF v_cols IS DISTINCT FROM v_expected THEN
+      RAISE EXCEPTION 'preflight: public.onboarding_resume_uploads has incompatible columns: % (expected %)',
+        v_cols, v_expected;
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_index i
+      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)
+      WHERE i.indrelid = v_table AND i.indisprimary AND a.attname = 'user_id' AND i.indnatts = 1
+    ) THEN
+      RAISE EXCEPTION 'preflight: public.onboarding_resume_uploads primary key is not (user_id)';
+    END IF;
+  END IF;
+
+  -- 4. Refuse an incompatible or foreign pre-existing function of the same name.
+  SELECT string_agg(format('%s(%s) -> %s [%s]', p.proname,
+                           pg_get_function_identity_arguments(p.oid),
+                           pg_get_function_result(p.oid),
+                           coalesce(obj_description(p.oid, 'pg_proc'), 'no marker')), '; ')
+    INTO v_bad
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public'
+     AND p.proname = 'list_onboarding_resume_orphans'
+     AND (   pg_get_function_identity_arguments(p.oid) <> 'p_older_than interval, p_limit integer'
+          OR pg_get_function_result(p.oid) <> 'TABLE(object_name text)'
+          OR obj_description(p.oid, 'pg_proc') IS DISTINCT FROM v_marker);
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'preflight: incompatible or foreign public.list_onboarding_resume_orphans: %', v_bad;
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 1. Additive table: one current onboarding resume per user (pointer to the private object).
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.onboarding_resume_uploads (
+  user_id      uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  storage_path text NOT NULL UNIQUE
+               CHECK (storage_path LIKE user_id::text || '/onboarding/%'),
+  file_name    text NOT NULL CHECK (char_length(file_name) BETWEEN 1 AND 255),
+  mime_type    text NOT NULL CHECK (mime_type IN (
+                 'application/pdf',
+                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')),
+  size_bytes   integer NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 5242880),
+  uploaded_at  timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE public.onboarding_resume_uploads IS 'created-by:20261118_onboarding_resume_uploads';
+
+-- 2. Owner may read own row; writes are service_role only.
+ALTER TABLE public.onboarding_resume_uploads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.onboarding_resume_uploads FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.onboarding_resume_uploads FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.onboarding_resume_uploads TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.onboarding_resume_uploads TO service_role;
+
+DROP POLICY IF EXISTS "onboarding_resume_uploads_owner_select" ON public.onboarding_resume_uploads;
+CREATE POLICY "onboarding_resume_uploads_owner_select"
+  ON public.onboarding_resume_uploads
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+-- 3. Orphan finder: onboarding objects older than N with no pointer row.
+--    Only LISTS names; deletion goes through the Storage API so blobs are really removed.
+CREATE OR REPLACE FUNCTION public.list_onboarding_resume_orphans(
+  p_older_than interval DEFAULT interval '1 hour',
+  p_limit      integer  DEFAULT 500
+)
+RETURNS TABLE (object_name text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT o.name
+  FROM storage.objects o
+  WHERE o.bucket_id = 'resumes'
+    AND (storage.foldername(o.name))[2] = 'onboarding'
+    AND o.created_at < now() - p_older_than
+    AND NOT EXISTS (
+      SELECT 1 FROM public.onboarding_resume_uploads u WHERE u.storage_path = o.name
+    )
+  ORDER BY o.created_at
+  LIMIT LEAST(GREATEST(p_limit, 1), 1000);
+$$;
+COMMENT ON FUNCTION public.list_onboarding_resume_orphans(interval, integer)
+  IS 'created-by:20261118_onboarding_resume_uploads';
+ALTER FUNCTION public.list_onboarding_resume_orphans(interval, integer) SET statement_timeout = '5s';
+REVOKE ALL ON FUNCTION public.list_onboarding_resume_orphans(interval, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.list_onboarding_resume_orphans(interval, integer) TO service_role;
+
+-- ----------------------------------------------------------------------------
+-- POST-CHECK (inside the transaction): clients cannot write, service_role can.
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  r text;
+  p text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    FOREACH p IN ARRAY ARRAY['INSERT', 'UPDATE', 'DELETE', 'REFERENCES', 'TRIGGER'] LOOP
+      IF has_table_privilege(r, 'public.onboarding_resume_uploads', p) THEN
+        RAISE EXCEPTION 'post-check: role % still holds % on public.onboarding_resume_uploads', r, p;
+      END IF;
+    END LOOP;
+    IF has_function_privilege(r, 'public.list_onboarding_resume_orphans(interval,integer)', 'EXECUTE') THEN
+      RAISE EXCEPTION 'post-check: role % can EXECUTE public.list_onboarding_resume_orphans', r;
+    END IF;
+  END LOOP;
+  -- Every ACL entry: PUBLIC and anon hold nothing; authenticated holds SELECT only.
+  IF EXISTS (
+    SELECT 1
+      FROM pg_class c
+     CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+      LEFT JOIN pg_roles g ON g.oid = a.grantee
+     WHERE c.oid = 'public.onboarding_resume_uploads'::regclass
+       AND (a.grantee = 0 OR g.rolname IN ('anon', 'authenticated'))
+       AND NOT (g.rolname = 'authenticated' AND a.privilege_type = 'SELECT')
+  ) THEN
+    RAISE EXCEPTION 'post-check: PUBLIC/anon/authenticated hold a privilege beyond owner SELECT on public.onboarding_resume_uploads';
+  END IF;
+  IF has_table_privilege('anon', 'public.onboarding_resume_uploads', 'SELECT') THEN
+    RAISE EXCEPTION 'post-check: anon can SELECT public.onboarding_resume_uploads';
+  END IF;
+  FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE'] LOOP
+    IF NOT has_table_privilege('service_role', 'public.onboarding_resume_uploads', p) THEN
+      RAISE EXCEPTION 'post-check: service_role lacks % on public.onboarding_resume_uploads', p;
+    END IF;
+  END LOOP;
+  IF NOT has_function_privilege('service_role', 'public.list_onboarding_resume_orphans(interval,integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'post-check: service_role cannot EXECUTE public.list_onboarding_resume_orphans';
+  END IF;
+END $$;
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFY (run separately after applying):
+-- -- Bucket unchanged:
+-- SELECT public, file_size_limit, allowed_mime_types FROM storage.buckets WHERE id = 'resumes';
+-- -- Client write is false (expect every column false):
+-- SELECT r AS role,
+--        has_table_privilege(r, 'public.onboarding_resume_uploads', 'INSERT') AS can_insert,
+--        has_table_privilege(r, 'public.onboarding_resume_uploads', 'UPDATE') AS can_update,
+--        has_table_privilege(r, 'public.onboarding_resume_uploads', 'DELETE') AS can_delete,
+--        has_function_privilege(r, 'public.list_onboarding_resume_orphans(interval,integer)', 'EXECUTE') AS can_exec
+--   FROM unnest(ARRAY['anon', 'authenticated']) AS r;
+-- -- Service write is true (expect every column true):
+-- SELECT has_table_privilege('service_role', 'public.onboarding_resume_uploads', 'INSERT') AS can_insert,
+--        has_table_privilege('service_role', 'public.onboarding_resume_uploads', 'UPDATE') AS can_update,
+--        has_table_privilege('service_role', 'public.onboarding_resume_uploads', 'DELETE') AS can_delete,
+--        has_function_privilege('service_role', 'public.list_onboarding_resume_orphans(interval,integer)', 'EXECUTE') AS can_exec;
+-- -- Only the owner-select policy on the new table:
+-- SELECT policyname, cmd, roles FROM pg_policies WHERE tablename = 'onboarding_resume_uploads';
+-- ============================================================================
+-- ROLLBACK (guarded, non-destructive). Acts only on objects carrying this
+-- migration's marker comment; keeps every row and every storage object; never
+-- touches the bucket or storage policies.
+-- BEGIN;
+-- SET LOCAL lock_timeout = '5s';
+-- SET LOCAL statement_timeout = '60s';
+-- DO $$
+-- DECLARE
+--   v_marker constant text := 'created-by:20261118_onboarding_resume_uploads';
+--   v_fn regprocedure := to_regprocedure('public.list_onboarding_resume_orphans(interval,integer)');
+--   v_tb regclass := to_regclass('public.onboarding_resume_uploads');
+-- BEGIN
+--   IF v_fn IS NOT NULL AND obj_description(v_fn, 'pg_proc') = v_marker THEN
+--     DROP FUNCTION public.list_onboarding_resume_orphans(interval, integer);
+--   ELSE
+--     RAISE NOTICE 'rollback: skipping list_onboarding_resume_orphans (absent or not created by this migration)';
+--   END IF;
+--   IF v_tb IS NOT NULL AND obj_description(v_tb, 'pg_class') = v_marker THEN
+--     REVOKE SELECT ON TABLE public.onboarding_resume_uploads FROM authenticated;
+--     ALTER TABLE public.onboarding_resume_uploads RENAME TO onboarding_resume_uploads_rolled_back_20261118;
+--   ELSE
+--     RAISE NOTICE 'rollback: skipping onboarding_resume_uploads (absent or not created by this migration)';
+--   END IF;
+-- END $$;
+-- COMMIT;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261119_onboarding_resume_profiles.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261119_onboarding_resume_profiles.sql
+-- Description: Private store for the structured profile parsed from a user's
+--   onboarding resume (or LinkedIn "Save to PDF" export) so /api/jobs/recommended
+--   can use it for ranking.
+--   * Additive only. Depends on 20261118_onboarding_resume_uploads (one row per
+--     user there; this row is deleted with it, and with the account).
+--   * Stores parsed fields only (job titles, skills, years of experience,
+--     education, location, preferred roles). No raw resume text, no contact data.
+--   * Writes are service_role only (POST /api/onboarding/resume). The owner may
+--     read their own row; nobody else can.
+--   * Objects this migration creates carry the marker comment
+--     'created-by:20261119_onboarding_resume_profiles'; the rollback only touches
+--     objects carrying that marker.
+-- Transactional: preflight + DDL + post-checks run in one transaction; any
+-- failure rolls everything back. Idempotent: safe to re-run.
+-- Status: NOT APPLIED. Record with:
+--   node scripts/record-migration.cjs 20261119_onboarding_resume_profiles
+-- ============================================================================
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+
+-- ----------------------------------------------------------------------------
+-- PREFLIGHT (read-only). Any RAISE EXCEPTION aborts and rolls back everything.
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_marker   constant text := 'created-by:20261119_onboarding_resume_profiles';
+  v_parent   regclass := to_regclass('public.onboarding_resume_uploads');
+  v_table    regclass := to_regclass('public.onboarding_resume_profiles');
+  v_cols     text;
+  v_expected constant text :=
+    'failure_reason:text:YES,parse_source:text:YES,parse_status:text:NO,parsed_at:timestamp with time zone:NO,'
+    || 'profile:jsonb:NO,source_storage_path:text:NO,user_id:uuid:NO';
+BEGIN
+  -- 1. Parent table from 20261118 must exist and be the one that migration created.
+  IF v_parent IS NULL THEN
+    RAISE EXCEPTION 'preflight: public.onboarding_resume_uploads is missing (apply 20261118_onboarding_resume_uploads first)';
+  END IF;
+  IF obj_description(v_parent, 'pg_class') IS DISTINCT FROM 'created-by:20261118_onboarding_resume_uploads' THEN
+    RAISE EXCEPTION 'preflight: public.onboarding_resume_uploads was not created by 20261118_onboarding_resume_uploads';
+  END IF;
+
+  -- 2. Refuse an incompatible or foreign pre-existing table.
+  IF v_table IS NOT NULL THEN
+    IF obj_description(v_table, 'pg_class') IS DISTINCT FROM v_marker THEN
+      RAISE EXCEPTION 'preflight: public.onboarding_resume_profiles exists but was not created by this migration';
+    END IF;
+    SELECT string_agg(column_name || ':' || data_type || ':' || is_nullable, ',' ORDER BY column_name)
+      INTO v_cols
+      FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'onboarding_resume_profiles';
+    IF v_cols IS DISTINCT FROM v_expected THEN
+      RAISE EXCEPTION 'preflight: public.onboarding_resume_profiles has incompatible columns: % (expected %)',
+        v_cols, v_expected;
+    END IF;
+  END IF;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 1. Additive table: one parsed profile per user, tied to the current upload.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.onboarding_resume_profiles (
+  user_id             uuid PRIMARY KEY
+                      REFERENCES public.onboarding_resume_uploads(user_id) ON DELETE CASCADE,
+  -- The upload this profile was parsed from. Readers ignore the row when it no
+  -- longer matches onboarding_resume_uploads.storage_path (a newer upload).
+  source_storage_path text NOT NULL
+                      CHECK (source_storage_path LIKE user_id::text || '/onboarding/%'),
+  parse_status        text NOT NULL CHECK (parse_status IN ('parsed', 'failed')),
+  parse_source        text CHECK (parse_source IN ('ai', 'rules')),
+  failure_reason      text CHECK (failure_reason IN ('no_text', 'scanned_pdf', 'parse_error')),
+  profile             jsonb NOT NULL DEFAULT '{}'::jsonb
+                      CHECK (jsonb_typeof(profile) = 'object' AND octet_length(profile::text) <= 32768),
+  parsed_at           timestamptz NOT NULL DEFAULT now(),
+  CHECK ((parse_status = 'parsed' AND parse_source IS NOT NULL AND failure_reason IS NULL)
+      OR (parse_status = 'failed' AND failure_reason IS NOT NULL))
+);
+COMMENT ON TABLE public.onboarding_resume_profiles IS 'created-by:20261119_onboarding_resume_profiles';
+
+-- 2. Owner may read own row; writes are service_role only.
+ALTER TABLE public.onboarding_resume_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.onboarding_resume_profiles FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.onboarding_resume_profiles FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.onboarding_resume_profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.onboarding_resume_profiles TO service_role;
+
+DROP POLICY IF EXISTS "onboarding_resume_profiles_owner_select" ON public.onboarding_resume_profiles;
+CREATE POLICY "onboarding_resume_profiles_owner_select"
+  ON public.onboarding_resume_profiles
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+-- 3. Atomic conditional save: locks the pointer row so a newer upload wins atomically.
+CREATE OR REPLACE FUNCTION public.save_onboarding_resume_profile(
+  p_user_id             uuid,
+  p_storage_path        text,
+  p_parse_status        text,
+  p_parse_source        text,
+  p_failure_reason      text,
+  p_profile             jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_current_path text;
+BEGIN
+  -- Lock the pointer row to serialize saves for this user
+  SELECT storage_path INTO v_current_path
+    FROM public.onboarding_resume_uploads
+   WHERE user_id = p_user_id
+     FOR UPDATE;
+
+  -- Stale save: pointer moved or does not exist
+  IF v_current_path IS DISTINCT FROM p_storage_path THEN
+    RETURN false;
+  END IF;
+
+  INSERT INTO public.onboarding_resume_profiles (
+    user_id, source_storage_path, parse_status, parse_source, failure_reason, profile, parsed_at
+  ) VALUES (
+    p_user_id, p_storage_path, p_parse_status, p_parse_source, p_failure_reason, p_profile, now()
+  )
+  ON CONFLICT (user_id) DO UPDATE SET
+    source_storage_path = excluded.source_storage_path,
+    parse_status        = excluded.parse_status,
+    parse_source        = excluded.parse_source,
+    failure_reason      = excluded.failure_reason,
+    profile             = excluded.profile,
+    parsed_at           = excluded.parsed_at;
+
+  RETURN true;
+END;
+$$;
+COMMENT ON FUNCTION public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb)
+  IS 'created-by:20261119_onboarding_resume_profiles';
+REVOKE ALL ON FUNCTION public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb) TO service_role;
+
+-- ----------------------------------------------------------------------------
+-- POST-CHECK (inside the transaction): clients cannot write, service_role can.
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  r text;
+  p text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'public'] LOOP
+    FOREACH p IN ARRAY ARRAY['TRUNCATE', 'INSERT', 'UPDATE', 'DELETE', 'REFERENCES', 'TRIGGER'] LOOP
+      IF has_table_privilege(r, 'public.onboarding_resume_profiles', p) THEN
+        RAISE EXCEPTION 'post-check: role % still holds % on public.onboarding_resume_profiles', r, p;
+      END IF;
+    END LOOP;
+  END LOOP;
+  IF EXISTS (
+    SELECT 1
+      FROM pg_class c
+     CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+      LEFT JOIN pg_roles g ON g.oid = a.grantee
+     WHERE c.oid = 'public.onboarding_resume_profiles'::regclass
+       AND (a.grantee = 0 OR g.rolname IN ('anon', 'authenticated'))
+       AND NOT (g.rolname = 'authenticated' AND a.privilege_type = 'SELECT')
+  ) THEN
+    RAISE EXCEPTION 'post-check: PUBLIC/anon/authenticated hold a privilege beyond owner SELECT on public.onboarding_resume_profiles';
+  END IF;
+  IF has_table_privilege('anon', 'public.onboarding_resume_profiles', 'SELECT') THEN
+    RAISE EXCEPTION 'post-check: anon can SELECT public.onboarding_resume_profiles';
+  END IF;
+  IF has_table_privilege('public', 'public.onboarding_resume_profiles', 'SELECT') THEN
+    RAISE EXCEPTION 'post-check: public can SELECT public.onboarding_resume_profiles';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_policy pol
+     WHERE pol.polrelid = 'public.onboarding_resume_profiles'::regclass
+       AND pol.polname <> 'onboarding_resume_profiles_owner_select'
+  ) THEN
+    RAISE EXCEPTION 'post-check: unexpected extra policy on public.onboarding_resume_profiles';
+  END IF;
+  FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+    IF NOT has_table_privilege('service_role', 'public.onboarding_resume_profiles', p) THEN
+      RAISE EXCEPTION 'post-check: service_role lacks % on public.onboarding_resume_profiles', p;
+    END IF;
+  END LOOP;
+  IF has_function_privilege('anon', 'public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'post-check: anon can EXECUTE save_onboarding_resume_profile';
+  END IF;
+  IF has_function_privilege('authenticated', 'public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'post-check: authenticated can EXECUTE save_onboarding_resume_profile';
+  END IF;
+  IF has_function_privilege('public', 'public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'post-check: public can EXECUTE save_onboarding_resume_profile';
+  END IF;
+  IF NOT has_function_privilege('service_role', 'public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'post-check: service_role lacks EXECUTE on save_onboarding_resume_profile';
+  END IF;
+END $$;
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFY (run separately after applying):
+-- -- Client write is false (expect every column false):
+-- SELECT r AS role,
+--        has_table_privilege(r, 'public.onboarding_resume_profiles', 'INSERT') AS can_insert,
+--        has_table_privilege(r, 'public.onboarding_resume_profiles', 'UPDATE') AS can_update,
+--        has_table_privilege(r, 'public.onboarding_resume_profiles', 'DELETE') AS can_delete,
+--        has_table_privilege(r, 'public.onboarding_resume_profiles', 'TRUNCATE') AS can_truncate
+--   FROM unnest(ARRAY['anon', 'authenticated', 'public']) AS r;
+-- -- anon cannot read (expect false):
+-- SELECT has_table_privilege('anon', 'public.onboarding_resume_profiles', 'SELECT') AS anon_can_select;
+-- -- Service write is true (expect every column true):
+-- SELECT has_table_privilege('service_role', 'public.onboarding_resume_profiles', 'INSERT') AS can_insert,
+--        has_table_privilege('service_role', 'public.onboarding_resume_profiles', 'UPDATE') AS can_update,
+--        has_table_privilege('service_role', 'public.onboarding_resume_profiles', 'DELETE') AS can_delete,
+--        has_table_privilege('service_role', 'public.onboarding_resume_profiles', 'TRUNCATE') AS can_truncate;
+-- -- Only the owner-select policy:
+-- SELECT policyname, cmd, roles, qual FROM pg_policies WHERE tablename = 'onboarding_resume_profiles';
+-- ============================================================================
+-- ROLLBACK (guarded). Acts only on the table carrying this migration's marker.
+-- Keeps the rows (renames the table); never touches onboarding_resume_uploads.
+-- BEGIN;
+-- SET LOCAL lock_timeout = '5s';
+-- SET LOCAL statement_timeout = '60s';
+-- DO $$
+-- DECLARE
+--   v_marker constant text := 'created-by:20261119_onboarding_resume_profiles';
+--   v_tb regclass := to_regclass('public.onboarding_resume_profiles');
+-- BEGIN
+--   DROP FUNCTION IF EXISTS public.save_onboarding_resume_profile(uuid, text, text, text, text, jsonb);
+--   IF v_tb IS NOT NULL AND obj_description(v_tb, 'pg_class') = v_marker THEN
+--     REVOKE SELECT ON TABLE public.onboarding_resume_profiles FROM authenticated;
+--     ALTER TABLE public.onboarding_resume_profiles RENAME TO onboarding_resume_profiles_rolled_back_20261119;
+--   ELSE
+--     RAISE NOTICE 'rollback: skipping onboarding_resume_profiles (absent or not created by this migration)';
+--   END IF;
+-- END $$;
+-- COMMIT;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261120a_restore_tracker_profile_owner_policies.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261120a_restore_tracker_profile_owner_policies.sql
+-- STATUS: NOT APPLIED - owner reviews and applies manually in the Supabase SQL editor, then records:
+--   node scripts/record-migration.cjs 20261120a_restore_tracker_profile_owner_policies
+--
+-- Why: the product restore (Tracker, Resume confirm, Profile save, Jobs save/applied and match
+-- scores) needs owner-only client access to public.applications and public.candidate_profiles.
+-- 20261116c_launch_scope_coming_soon_gates.sql (if applied) dropped the owner SELECT/INSERT/UPDATE
+-- policies on those tables and left only USING(false) "coming soon" policies.
+--
+-- Scope (forward-only, additive in effect, data-preserving):
+--   * public.applications, public.candidate_profiles: owner-only SELECT / INSERT / UPDATE for
+--     `authenticated` (auth.uid() = user_id); UPDATE also has WITH CHECK so user_id cannot be
+--     re-pointed. The existing owner DELETE policies are left as they are.
+--   * The matching *_coming_soon_block_* policies on these two tables are dropped (they would be
+--     no-ops next to the owner policies because permissive policies are OR-ed).
+-- NOT changed (intentionally):
+--   * public.tailored_resumes and the private `resumes` storage bucket stay blocked: no reachable
+--     product path uses them after AI tool entry points were removed. No owner-folder storage write
+--     is re-opened, so resumes/<uid>/onboarding/ isolation (#655) is untouched.
+--   * public.resumes (20261116d: no client INSERT) is untouched.
+--   * #660 onboarding_resume_profiles / its atomic save RPC are untouched.
+-- No rows are read, written or deleted. Transactional and idempotent: safe to run twice.
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- READ-ONLY PRECHECKS (run first, independently)
+-- ----------------------------------------------------------------------------
+-- -- Current policies on the two tables:
+-- SELECT tablename, policyname, permissive, roles, cmd, qual, with_check
+--   FROM pg_policies
+--  WHERE schemaname = 'public' AND tablename IN ('applications', 'candidate_profiles')
+--  ORDER BY tablename, policyname;
+-- -- RLS must be enabled on both:
+-- SELECT relname, relrowsecurity, relforcerowsecurity
+--   FROM pg_class WHERE oid IN ('public.applications'::regclass, 'public.candidate_profiles'::regclass);
+-- -- Effective role ACLs (table privileges must exist for policies to matter):
+-- SELECT t, p, has_table_privilege('authenticated', t, p) AS authenticated_has,
+--        has_table_privilege('anon', t, p) AS anon_has
+--   FROM unnest(ARRAY['public.applications', 'public.candidate_profiles']) AS t,
+--        unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p;
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+
+-- ----------------------------------------------------------------------------
+-- Effective-policy guard (pre and post): every PERMISSIVE policy on the two tables that reaches
+-- PUBLIC, anon, authenticated, or any role they inherit (pg_has_role USAGE) must have each
+-- expression (USING and WITH CHECK) be exactly an owner key (auth.uid() = user_id, either order,
+-- incl. the (SELECT auth.uid()) form) or false. Anything else (USING (true), OR-ed conditions,
+-- user_id IS NOT NULL, ...) could let a non-owner read or write rows, so the migration fails.
+-- Session-temporary; dropped before COMMIT.
+-- ----------------------------------------------------------------------------
+CREATE FUNCTION pg_temp.cm_20261120a_assert_owner_only(p_phase text) RETURNS void
+LANGUAGE plpgsql AS $fn$
+DECLARE
+  r record;
+  v_uid  constant text := '(\(\s*SELECT auth\.uid\(\) AS uid\)|auth\.uid\(\))';
+  v_ok   constant text[] := ARRAY[
+    '^\(*\s*' || v_uid || '\s*=\s*user_id\s*\)*$',
+    '^\(*\s*user_id\s*=\s*' || v_uid || '\s*\)*$',
+    '^\(*\s*false\s*\)*$'
+  ];
+BEGIN
+  FOR r IN
+    SELECT p.tablename, p.policyname, p.cmd, p.roles, e.expr
+      FROM pg_policies p
+      CROSS JOIN LATERAL (VALUES (p.qual), (p.with_check)) AS e(expr)
+     WHERE p.schemaname = 'public'
+       AND p.tablename IN ('applications', 'candidate_profiles')
+       AND p.permissive = 'PERMISSIVE'
+       AND e.expr IS NOT NULL
+       AND EXISTS (
+         SELECT 1 FROM unnest(p.roles) AS pr(role_name)
+          WHERE CASE WHEN pr.role_name = 'public' THEN true
+                     ELSE pg_has_role('anon', pr.role_name, 'USAGE')
+                       OR pg_has_role('authenticated', pr.role_name, 'USAGE')
+                END)
+       AND NOT (e.expr ~* v_ok[1] OR e.expr ~* v_ok[2] OR e.expr ~* v_ok[3])
+  LOOP
+    RAISE EXCEPTION '%: permissive policy public.%.% (% TO %) can let a non-owner reach rows: %',
+      p_phase, r.tablename, r.policyname, r.cmd, r.roles, r.expr;
+  END LOOP;
+END
+$fn$;
+
+-- ----------------------------------------------------------------------------
+-- PREFLIGHT: abort (and roll back) if the baseline is not what this migration expects.
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_tbl text;
+BEGIN
+  FOREACH v_tbl IN ARRAY ARRAY['applications', 'candidate_profiles'] LOOP
+    IF to_regclass('public.' || v_tbl) IS NULL THEN
+      RAISE EXCEPTION 'preflight: public.% does not exist', v_tbl;
+    END IF;
+    IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = ('public.' || v_tbl)::regclass) THEN
+      RAISE EXCEPTION 'preflight: RLS is disabled on public.%; refusing to change policies', v_tbl;
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = v_tbl
+         AND column_name = 'user_id' AND data_type = 'uuid'
+    ) THEN
+      RAISE EXCEPTION 'preflight: public.%.user_id (uuid) is missing', v_tbl;
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.cm_20261120a_assert_owner_only('preflight');
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- public.applications
+-- ----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "applications_coming_soon_block_select" ON public.applications;
+DROP POLICY IF EXISTS "applications_coming_soon_block_insert" ON public.applications;
+DROP POLICY IF EXISTS "applications_coming_soon_block_update" ON public.applications;
+
+DROP POLICY IF EXISTS "applications_owner_select" ON public.applications;
+CREATE POLICY "applications_owner_select" ON public.applications
+  FOR SELECT TO authenticated USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "applications_owner_insert" ON public.applications;
+CREATE POLICY "applications_owner_insert" ON public.applications
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "applications_owner_update" ON public.applications;
+CREATE POLICY "applications_owner_update" ON public.applications
+  FOR UPDATE TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- public.candidate_profiles
+-- ----------------------------------------------------------------------------
+DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_select" ON public.candidate_profiles;
+DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_insert" ON public.candidate_profiles;
+DROP POLICY IF EXISTS "candidate_profiles_coming_soon_block_update" ON public.candidate_profiles;
+
+DROP POLICY IF EXISTS "candidate_profiles_owner_select" ON public.candidate_profiles;
+CREATE POLICY "candidate_profiles_owner_select" ON public.candidate_profiles
+  FOR SELECT TO authenticated USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "candidate_profiles_owner_insert" ON public.candidate_profiles;
+CREATE POLICY "candidate_profiles_owner_insert" ON public.candidate_profiles
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "candidate_profiles_owner_update" ON public.candidate_profiles;
+CREATE POLICY "candidate_profiles_owner_update" ON public.candidate_profiles
+  FOR UPDATE TO authenticated USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- POST-CHECK inside the transaction: owner policies present, no non-owner reach for any client role.
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM pg_policies
+       WHERE schemaname = 'public' AND tablename IN ('applications', 'candidate_profiles')
+         AND policyname ~ '_owner_(select|insert|update)$') <> 6 THEN
+    RAISE EXCEPTION 'postcheck: expected 6 owner select/insert/update policies';
+  END IF;
+  PERFORM pg_temp.cm_20261120a_assert_owner_only('postcheck');
+END $$;
+
+DROP FUNCTION pg_temp.cm_20261120a_assert_owner_only(text);
+
+COMMIT;
+
+-- ============================================================================
+-- VERIFY (run independently after applying)
+-- ============================================================================
+-- SELECT tablename, policyname, roles, cmd, qual, with_check FROM pg_policies
+--  WHERE schemaname = 'public' AND tablename IN ('applications', 'candidate_profiles')
+--  ORDER BY tablename, policyname;
+--   -- expect *_owner_select / *_owner_insert / *_owner_update / *_owner_delete, TO authenticated,
+--   -- all keyed on auth.uid() = user_id; no *_coming_soon_block_* rows.
+-- -- Cross-user check with two test accounts (A and B), as each user's JWT via the client:
+-- --   A: insert into applications/candidate_profiles with user_id = A  -> succeeds
+-- --   A: insert with user_id = B                                         -> rejected (RLS)
+-- --   A: select ... where user_id = B                                    -> 0 rows
+-- --   A: update own row set user_id = B                                  -> rejected (WITH CHECK)
+
+-- ============================================================================
+-- ROLLBACK (data-preserving: policies only, no rows touched)
+-- ============================================================================
+-- BEGIN;
+-- DROP POLICY IF EXISTS "applications_owner_select" ON public.applications;
+-- DROP POLICY IF EXISTS "applications_owner_insert" ON public.applications;
+-- DROP POLICY IF EXISTS "applications_owner_update" ON public.applications;
+-- CREATE POLICY "applications_coming_soon_block_select" ON public.applications FOR SELECT TO authenticated, anon USING (false);
+-- CREATE POLICY "applications_coming_soon_block_insert" ON public.applications FOR INSERT TO authenticated, anon WITH CHECK (false);
+-- CREATE POLICY "applications_coming_soon_block_update" ON public.applications FOR UPDATE TO authenticated, anon USING (false) WITH CHECK (false);
+-- DROP POLICY IF EXISTS "candidate_profiles_owner_select" ON public.candidate_profiles;
+-- DROP POLICY IF EXISTS "candidate_profiles_owner_insert" ON public.candidate_profiles;
+-- DROP POLICY IF EXISTS "candidate_profiles_owner_update" ON public.candidate_profiles;
+-- CREATE POLICY "candidate_profiles_coming_soon_block_select" ON public.candidate_profiles FOR SELECT TO authenticated, anon USING (false);
+-- CREATE POLICY "candidate_profiles_coming_soon_block_insert" ON public.candidate_profiles FOR INSERT TO authenticated, anon WITH CHECK (false);
+-- CREATE POLICY "candidate_profiles_coming_soon_block_update" ON public.candidate_profiles FOR UPDATE TO authenticated, anon USING (false) WITH CHECK (false);
+-- COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261120b_autorenew_paused_resumed.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261120b_autorenew_paused_resumed.sql
+-- Status: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261120b_autorenew_paused_resumed.sql
+--
+-- Auto-renew for weekly (Rs 399) and quarterly (Rs 2,199): lifecycle handling for
+-- subscription.paused and subscription.resumed. Replaces only
+-- public.handle_subscription_lifecycle_event from 20261115a_autorenew.sql; same signature,
+-- same locks, watermark and mode/ban checks. Two changes:
+--   - paused:  cancel_at_period_end = true  (no new charges; paid time runs to current_period_end)
+--   - resumed: cancel_at_period_end = false (renewal back on; next charged event extends the period)
+-- Paid cycles for every plan still go through fulfil_subscription_renewal, which already reads
+-- price and duration (7 / 30 / 90 days) from public.plans, so it is unchanged.
+-- ============================================================================
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+
+-- Pre-flight: the 20261115a function must exist with this exact signature
+DO $$
+BEGIN
+  IF to_regprocedure('public.handle_subscription_lifecycle_event(text, text, numeric, text)') IS NULL THEN
+    RAISE EXCEPTION 'Precondition failed: apply 20261115a_autorenew.sql first';
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.handle_subscription_lifecycle_event(
+  p_razorpay_subscription_id text,
+  p_event_type text,
+  p_event_timestamp numeric DEFAULT NULL,
+  p_expected_mode text DEFAULT 'live'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+SET statement_timeout = '15s'
+AS $$
+DECLARE
+  v_sub record;
+  v_updated_sub record;
+  v_user_id uuid;
+  v_mode text;
+  v_order_mode text;
+  v_last_event_time numeric;
+  v_new_meta jsonb;
+  v_incoming_ms numeric;
+  v_stored_ms numeric;
+BEGIN
+  -- 0. Validate subscription ID
+  IF p_razorpay_subscription_id IS NULL OR trim(p_razorpay_subscription_id) = '' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_SUBSCRIPTION_ID',
+      'error', 'Subscription ID is required'
+    );
+  END IF;
+
+  p_razorpay_subscription_id := trim(p_razorpay_subscription_id);
+
+  -- 1. Validate event type
+  IF p_event_type NOT IN (
+    'subscription.pending',
+    'subscription.halted',
+    'subscription.past_due',
+    'subscription.cancelled',
+    'subscription.canceled',
+    'subscription.completed',
+    'subscription.paused',
+    'subscription.resumed'
+  ) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EVENT_TYPE',
+      'error', format('Unsupported lifecycle event type: %s', p_event_type)
+    );
+  END IF;
+
+  -- 2. Validate expected mode (Strict: reject NULL or unknown mode)
+  IF p_expected_mode IS NULL OR p_expected_mode NOT IN ('test', 'live') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_EXPECTED_MODE',
+      'error', 'Expected mode must be test or live'
+    );
+  END IF;
+
+  -- 3. Discover user_id for this mandate
+  SELECT user_id INTO v_user_id
+  FROM public.subscriptions
+  WHERE subscription_id = p_razorpay_subscription_id
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    SELECT user_id INTO v_user_id
+    FROM public.payment_orders
+    WHERE provider_order_id = p_razorpay_subscription_id
+    LIMIT 1;
+  END IF;
+
+  IF v_user_id IS NULL THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'ignored', true,
+      'reason', 'UNBOUND_MANDATE',
+      'message', format('Mandate %s is not currently bound', p_razorpay_subscription_id)
+    );
+  END IF;
+
+  -- 4. Advisory xact lock on user ID FIRST (deadlock prevention matching renewal lock order)
+  PERFORM pg_advisory_xact_lock(hashtext(v_user_id::text));
+
+  -- 5. Lock and load authoritative subscriptions row strictly matching the currently bound mandate SECOND
+  SELECT * INTO v_sub
+  FROM public.subscriptions
+  WHERE subscription_id = p_razorpay_subscription_id
+  FOR UPDATE;
+
+  -- Old or abandoned mandates must never touch a newer or prepaid entitlement
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'ignored', true,
+      'reason', 'UNBOUND_MANDATE',
+      'message', format('Mandate %s is not currently bound', p_razorpay_subscription_id)
+    );
+  END IF;
+
+  -- 6. Provider check
+  IF v_sub.provider IS NOT NULL AND v_sub.provider <> 'razorpay' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'INVALID_PROVIDER',
+      'error', 'Only razorpay subscription events can be handled'
+    );
+  END IF;
+
+  -- 7. Mode isolation check
+  -- Gap 2: NULL stored payment mode must NOT grant a live entitlement or process live lifecycle event. Fail closed!
+  v_mode := v_sub.metadata->>'mode';
+  IF v_mode IS NULL THEN
+    SELECT mode INTO v_order_mode
+    FROM public.payment_orders
+    WHERE provider_order_id = p_razorpay_subscription_id
+    ORDER BY created_at DESC
+    LIMIT 1;
+    v_mode := v_order_mode;
+  END IF;
+
+  IF v_mode IS NULL OR trim(v_mode) = '' THEN
+    IF p_expected_mode = 'live' THEN
+      RETURN jsonb_build_object(
+        'success', false,
+        'code', 'MODE_UNKNOWN',
+        'error', 'Subscription mode is missing or unknown; cannot process live lifecycle event'
+      );
+    END IF;
+  ELSIF v_mode <> p_expected_mode THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'MODE_MISMATCH',
+      'error', format('Subscription mode (%s) does not match expected mode (%s)', v_mode, p_expected_mode)
+    );
+  END IF;
+
+  -- 8. Server ban check
+  IF EXISTS (SELECT 1 FROM public.blocked_users WHERE user_id = v_sub.user_id) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'USER_BANNED',
+      'error', 'Account is suspended'
+    );
+  END IF;
+
+  -- 9. Lifecycle ordering: Durable provider last-event timestamp check
+  -- Gap 1: Missing/NULL event timestamp must NOT bypass the ordering check when a newer watermark exists.
+  -- Gap 3: Normalize event timestamps to milliseconds BEFORE comparison and greatest() storage.
+  v_last_event_time := NULL;
+  IF v_sub.metadata ? 'last_event_time' AND (v_sub.metadata->>'last_event_time') ~ '^[0-9]+(\.[0-9]+)?$' THEN
+    v_last_event_time := (v_sub.metadata->>'last_event_time')::numeric;
+  END IF;
+
+  IF v_last_event_time IS NOT NULL THEN
+    v_stored_ms := CASE WHEN v_last_event_time >= 1e11 THEN round(v_last_event_time) ELSE round(v_last_event_time * 1000) END;
+
+    IF p_event_timestamp IS NULL OR p_event_timestamp <= 0 THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'ignored', true,
+        'code', 'OUT_OF_ORDER_EVENT',
+        'reason', 'OUT_OF_ORDER_EVENT',
+        'message', format('Missing event timestamp cannot bypass existing watermark %s ms', v_stored_ms),
+        'subscription_id', p_razorpay_subscription_id,
+        'last_event_time', v_stored_ms,
+        'event_timestamp', p_event_timestamp
+      );
+    END IF;
+
+    v_incoming_ms := CASE WHEN p_event_timestamp >= 1e11 THEN round(p_event_timestamp) ELSE round(p_event_timestamp * 1000) END;
+
+    IF v_incoming_ms < v_stored_ms THEN
+      RETURN jsonb_build_object(
+        'success', true,
+        'ignored', true,
+        'code', 'OUT_OF_ORDER_EVENT',
+        'reason', 'OUT_OF_ORDER_EVENT',
+        'message', format('Event timestamp %s ms is older than stored last event time %s ms', v_incoming_ms, v_stored_ms),
+        'subscription_id', p_razorpay_subscription_id,
+        'last_event_time', v_stored_ms,
+        'event_timestamp', p_event_timestamp
+      );
+    END IF;
+  END IF;
+
+  -- 10. Atomic DB transition with monotonic watermark (normalized ms stored)
+  v_new_meta := COALESCE(v_sub.metadata, '{}'::jsonb);
+  IF p_event_timestamp IS NOT NULL AND p_event_timestamp > 0 THEN
+    v_incoming_ms := CASE WHEN p_event_timestamp >= 1e11 THEN round(p_event_timestamp) ELSE round(p_event_timestamp * 1000) END;
+    IF v_stored_ms IS NOT NULL THEN
+      v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(greatest(v_stored_ms, v_incoming_ms)), true);
+    ELSE
+      v_new_meta := jsonb_set(v_new_meta, '{last_event_time}', to_jsonb(v_incoming_ms), true);
+    END IF;
+  END IF;
+  v_new_meta := jsonb_set(v_new_meta, '{last_lifecycle_event}', to_jsonb(p_event_type), true);
+
+  UPDATE public.subscriptions
+  SET
+    status = CASE
+      WHEN p_event_type = 'subscription.pending' THEN 'in_grace_period'
+      WHEN p_event_type IN ('subscription.halted', 'subscription.past_due') THEN 'past_due'
+      ELSE status
+    END,
+    grace_period_end = CASE
+      WHEN p_event_type = 'subscription.pending' THEN now() + interval '7 days'
+      WHEN p_event_type IN ('subscription.halted', 'subscription.past_due') THEN NULL
+      ELSE grace_period_end
+    END,
+    cancel_at_period_end = CASE
+      WHEN p_event_type IN ('subscription.cancelled', 'subscription.canceled', 'subscription.completed', 'subscription.paused') THEN true
+      WHEN p_event_type = 'subscription.resumed' THEN false
+      ELSE cancel_at_period_end
+    END,
+    metadata = v_new_meta,
+    updated_at = now()
+  WHERE id = v_sub.id
+    AND subscription_id = p_razorpay_subscription_id
+  RETURNING * INTO v_updated_sub;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'ignored', true,
+      'reason', 'MANDATE_CHANGED',
+      'message', 'Subscription mandate changed concurrently; ignored'
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'applied', true,
+    'event_type', p_event_type,
+    'subscription_id', v_updated_sub.subscription_id,
+    'status', v_updated_sub.status,
+    'cancel_at_period_end', v_updated_sub.cancel_at_period_end,
+    'grace_period_end', v_updated_sub.grace_period_end,
+    'user_id', v_updated_sub.user_id,
+    'last_event_time', v_updated_sub.metadata->'last_event_time'
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) FROM public;
+REVOKE ALL ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) FROM anon;
+REVOKE ALL ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) TO service_role;
+ALTER FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) SET search_path = public;
+ALTER FUNCTION public.handle_subscription_lifecycle_event(text, text, numeric, text) SET statement_timeout = '15s';
+
+COMMIT;
+
+-- Verify (expect true, true):
+--   SELECT pg_get_functiondef('public.handle_subscription_lifecycle_event(text, text, numeric, text)'::regprocedure) LIKE '%subscription.paused%',
+--          pg_get_functiondef('public.handle_subscription_lifecycle_event(text, text, numeric, text)'::regprocedure) LIKE '%subscription.resumed%';
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   Re-run the handle_subscription_lifecycle_event definition and its ACL block from
+--   20261115a_autorenew.sql. paused/resumed events then return INVALID_EVENT_TYPE again.
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261120c_payment_orders_one_pending_mandate.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261120c_payment_orders_one_pending_mandate.sql
+-- Status: NOT APPLIED
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261120c_payment_orders_one_pending_mandate.sql
+--
+-- One pending recurring checkout per user, enforced by the database across all server instances.
+-- A partial unique index allows at most one public.payment_orders row per user with
+-- status = 'created' and a Razorpay subscription id (provider_order_id starting 'sub_').
+-- One-time orders (order_...), paid, failed and expired rows are not affected.
+-- The subscription route treats a 23505 on this index as "another plan's checkout is pending" (409)
+-- and only returns the existing mandate when plan, mode and provider all match.
+-- ============================================================================
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+
+-- Pre-flight: required columns exist, and no user already has more than one pending sub_ order
+DO $$
+DECLARE
+  missing_col text;
+  dup_users int;
+BEGIN
+  FOR missing_col IN
+    SELECT col FROM (VALUES ('user_id'), ('status'), ('provider_order_id')) AS req(col)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'payment_orders' AND column_name = req.col
+    )
+  LOOP
+    RAISE EXCEPTION 'Precondition failed: column public.payment_orders.% does not exist', missing_col;
+  END LOOP;
+
+  SELECT count(*) INTO dup_users
+  FROM (
+    SELECT user_id
+    FROM public.payment_orders
+    WHERE status = 'created' AND left(provider_order_id, 4) = 'sub_'
+    GROUP BY user_id
+    HAVING count(*) > 1
+  ) d;
+
+  IF dup_users > 0 THEN
+    RAISE EXCEPTION 'Precondition failed: % user(s) have more than one pending sub_ order; expire the older ones first', dup_users;
+  END IF;
+END;
+$$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_one_pending_mandate_per_user
+  ON public.payment_orders (user_id)
+  WHERE status = 'created' AND left(provider_order_id, 4) = 'sub_';
+
+COMMIT;
+
+-- Verify (expect one row, indisunique = true):
+--   SELECT indexrelid::regclass, indisunique, pg_get_indexdef(indexrelid)
+--   FROM pg_index WHERE indexrelid = 'public.payment_orders_one_pending_mandate_per_user'::regclass;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   DROP INDEX IF EXISTS public.payment_orders_one_pending_mandate_per_user;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261121a_canonical_job_dedupe_hash.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261121a_canonical_job_dedupe_hash.sql
+-- STATUS: NOT APPLIED - apply manually in Supabase SQL editor, then record:
+--   node scripts/record-migration.cjs 20261121a_canonical_job_dedupe_hash
+--
+-- Agent Z: Job Dedupe Hash Contract & Production Transition
+--
+-- Purpose:
+--   1. Defines one canonical job dedupe hash contract producing identical output
+--      in PostgreSQL SQL, TypeScript ingest, and the Python scraper.
+--   2. Ensures public.compute_job_dedupe_hash(company, title, country, location)
+--      delegates to the length-framed UTF-8 SHA-256 v2 hash (public.compute_job_similarity_hash_v2).
+--   3. Provides public.compute_legacy_job_dedupe_hash for backward-compatibility
+--      audits and verification of pre-v2 plain hash rows.
+--   4. Provides a bounded, resumable, zero-downtime batch backfill stored procedure
+--      (public.backfill_canonical_job_dedupe_hashes) that updates existing active rows
+--      in chunks of 500 rows with per-batch COMMIT, FOR UPDATE SKIP LOCKED, and
+--      careermonke.skip_touch_last_seen = 'on' to preserve last_seen_at ranking order.
+--   5. Retains advisory similarity contract: dedupe_hash has NO unique constraint,
+--      no automatic destructive expiration trigger, and no data loss.
+--
+-- PRE-CHECK SQL (read-only):
+--   -- Verify table and dedupe_hash column exist
+--   SELECT table_name, column_name, data_type
+--   FROM information_schema.columns
+--   WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'dedupe_hash';
+--
+--   -- Inspect count of active rows needing canonical dedupe hash update
+--   SELECT count(*) AS pending_canonical_backfill
+--   FROM public.jobs
+--   WHERE is_active = TRUE
+--     AND (dedupe_hash IS NULL OR dedupe_hash IS DISTINCT FROM public.compute_job_dedupe_hash(company, title, COALESCE(country_code, country), location));
+--
+-- VERIFICATION SQL (after applying and running backfill):
+--   -- 1. Check canonical function definition delegates to v2
+--   SELECT pg_get_functiondef('public.compute_job_dedupe_hash(text,text,text,text)'::regprocedure)
+--          LIKE '%compute_job_similarity_hash_v2%' AS delegates_to_v2;
+--
+--   -- 2. Verify sample test vector matches expected hash
+--   SELECT public.compute_job_dedupe_hash('Google Inc.', 'Staff Software Engineer', 'US', 'Mountain View, CA') =
+--          '14c69420611ec43c96858f7f83a496f656388c4b698b3bac6d19a8559996939a' AS test_vector_ok;
+--
+--   -- 3. Check backfill progress
+--   SELECT * FROM public.canonical_dedupe_hash_backfill_progress;
+--
+--   -- 4. Verify 0 pending active rows
+--   SELECT count(*) AS remaining_outdated_hashes
+--   FROM public.jobs
+--   WHERE is_active = TRUE
+--     AND (dedupe_hash IS NULL OR dedupe_hash IS DISTINCT FROM public.compute_job_dedupe_hash(company, title, COALESCE(country_code, country), location));
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1. PREFLIGHT SAFETY CHECK
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF to_regclass('public.jobs') IS NULL THEN
+    RAISE EXCEPTION 'Preflight check failed: public.jobs table does not exist';
+  END IF;
+  -- The SQL hash relies on lower() folding non-ASCII like TS/Python do. A C/POSIX-ctype database only folds ASCII
+  -- (measured: 22/25 shared vectors on a C-locale PG17), so refuse rather than write hashes that disagree.
+  IF lower(chr(931) || chr(196)) <> chr(963) || chr(228) THEN
+    RAISE EXCEPTION 'Preflight check failed: lower() does not fold non-ASCII in this database (ctype %); SQL dedupe hashes would not match TS/Python',
+      (SELECT datctype FROM pg_database WHERE datname = current_database());
+  END IF;
+END $$;
+
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '10s';
+
+-- Ensure dedupe_hash column exists
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS dedupe_hash text;
+
+-- ----------------------------------------------------------------------------
+-- 2. SELF-CONTAINED CANONICAL v2 SIMILARITY HASH FUNCTION
+-- ----------------------------------------------------------------------------
+-- Normalization contract matches TypeScript and Python byte-for-byte:
+--   - Unicode NFKC normalization + lowercase
+--   - Turkish 'İ' (U+0130) and combining dot -> 'i' (U+0069)
+--   - Greek final sigma 'ς' (U+03C2 / chr(962)) -> 'σ' (U+03C3 / chr(963))
+--   - German sharp s 'ß' (U+00DF / chr(223)) -> 'ss'
+--   - Next Line 'U+0085' (chr(133)) -> ' '
+--   - Legal entity suffixes stripped on company at word boundaries
+--   - All whitespace sequences collapsed to single space ' ' and trimmed
+--   - Location takes primary segment before comma
+--   - Length-framed UTF-8 serialization:
+--       v2|c:{len}:{comp}|t:{len}:{title}|co:{len}:{co}|loc:{len}:{loc}
+--   - SHA-256 hex digest via built-in pg_catalog.sha256
+CREATE OR REPLACE FUNCTION public.compute_job_similarity_hash_v2(
+  p_company text,
+  p_title text,
+  p_country text,
+  p_location text
+)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_company text;
+  v_title text;
+  v_country text;
+  v_location text;
+  v_c_len integer;
+  v_t_len integer;
+  v_co_len integer;
+  v_loc_len integer;
+  v_payload text;
+BEGIN
+  -- 1. Normalize company: NFKC, sharp s -> ss, lowercase, edge characters, strip legal suffixes, collapse whitespace
+  v_company := lower(COALESCE(normalize(p_company, NFKC), ''));
+  v_company := replace(replace(replace(replace(replace(v_company, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_company := regexp_replace(v_company, '\y(inc|llc|ltd|corp|corporation|limited|pvt|private|gmbh|plc|co)\y\.?', ' ', 'gi');
+  v_company := trim(regexp_replace(v_company, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 2. Normalize title: NFKC, sharp s -> ss, lowercase, edge characters, collapse whitespace (preserves Unicode & punctuation)
+  v_title := lower(COALESCE(normalize(p_title, NFKC), ''));
+  v_title := replace(replace(replace(replace(replace(v_title, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_title := trim(regexp_replace(v_title, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 3. Normalize country: NFKC, sharp s -> ss, lowercase, edge characters, collapse whitespace
+  v_country := lower(COALESCE(normalize(p_country, NFKC), ''));
+  v_country := replace(replace(replace(replace(replace(v_country, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_country := trim(regexp_replace(v_country, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 4. Normalize location: primary city/territory before comma, NFKC, sharp s -> ss, lowercase, edge characters, collapse whitespace
+  v_location := lower(COALESCE(normalize(p_location, NFKC), ''));
+  v_location := replace(replace(replace(replace(replace(v_location, 'İ', 'i'), 'i' || chr(775), 'i'), chr(133), ' '), chr(962), chr(963)), chr(223), 'ss');
+  v_location := split_part(v_location, ',', 1);
+  v_location := trim(regexp_replace(v_location, '[ \t\n\r\f\v\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+', ' ', 'g'));
+
+  -- 5. Length framing in UTF-8 octets
+  v_c_len := octet_length(convert_to(v_company, 'UTF8'));
+  v_t_len := octet_length(convert_to(v_title, 'UTF8'));
+  v_co_len := octet_length(convert_to(v_country, 'UTF8'));
+  v_loc_len := octet_length(convert_to(v_location, 'UTF8'));
+
+  v_payload := 'v2|c:' || v_c_len || ':' || v_company ||
+               '|t:' || v_t_len || ':' || v_title ||
+               '|co:' || v_co_len || ':' || v_country ||
+               '|loc:' || v_loc_len || ':' || v_location;
+
+  RETURN encode(pg_catalog.sha256(pg_catalog.convert_to(v_payload, 'UTF8')), 'hex');
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 3. CANONICAL DEDUPE HASH FUNCTION (Points to v2 contract)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.compute_job_dedupe_hash(
+  p_company text,
+  p_title text,
+  p_country text,
+  p_location text
+)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT public.compute_job_similarity_hash_v2(p_company, p_title, p_country, p_location);
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 4. LEGACY PLAIN DEDUPE HASH FUNCTION (Retained for audit and backfill verification)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.compute_legacy_job_dedupe_hash(
+  p_company text,
+  p_title text,
+  p_country text,
+  p_location text
+)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_company text;
+  v_title text;
+  v_country text;
+  v_city text;
+  v_payload text;
+BEGIN
+  -- 'İ' (chr 304) is expanded BEFORE lower() to what JS/Python full case mapping gives ('i' + U+0307); libc/
+  -- C.UTF-8 simple mapping would give plain 'i' and diverge from the legacy TS writer ('i̇skele' -> 'i skele').
+  v_company := lower(replace(trim(COALESCE(p_company, '')), chr(304), 'i' || chr(775)));
+  -- Mirrors the legacy TS writer: JS \b is an ASCII word boundary, so 'Inc東京' strips 'inc'.
+  v_company := regexp_replace(v_company, '(^|[^a-z0-9_])(inc|llc|ltd|corp|corporation|limited|pvt|private|gmbh|plc|co)(?![a-z0-9_])\.?', '\1', 'gi');
+  v_company := trim(regexp_replace(v_company, '[^a-z0-9]+', ' ', 'g'));
+
+  v_title := lower(replace(trim(COALESCE(p_title, '')), chr(304), 'i' || chr(775)));
+  v_title := trim(regexp_replace(v_title, '[^a-z0-9]+', ' ', 'g'));
+
+  v_country := lower(replace(trim(COALESCE(NULLIF(trim(p_country), ''), 'any')), chr(304), 'i' || chr(775)));
+  v_country := trim(regexp_replace(v_country, '[^a-z0-9]+', ' ', 'g'));
+  IF v_country = '' THEN
+    v_country := 'any';  -- TS: `|| 'any'` after stripping (e.g. full-width 'ＪＰ')
+  END IF;
+
+  v_city := lower(replace(trim(split_part(COALESCE(p_location, ''), ',', 1)), chr(304), 'i' || chr(775)));
+  v_city := trim(regexp_replace(v_city, '[^a-z0-9]+', ' ', 'g'));
+  IF v_city = '' THEN
+    v_city := 'any';
+  END IF;
+
+  v_payload := v_company || '|' || v_title || '|' || v_country || '|' || v_city;
+  RETURN encode(pg_catalog.sha256(pg_catalog.convert_to(v_payload, 'UTF8')), 'hex');
+END;
+$$;
+
+-- Permissions: functions are safe for general invocation
+GRANT EXECUTE ON FUNCTION public.compute_job_similarity_hash_v2(text, text, text, text) TO authenticated, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.compute_job_dedupe_hash(text, text, text, text) TO authenticated, anon, service_role;
+GRANT EXECUTE ON FUNCTION public.compute_legacy_job_dedupe_hash(text, text, text, text) TO authenticated, anon, service_role;
+
+-- ----------------------------------------------------------------------------
+-- 5. RESUMABLE BATCH BACKFILL INFRASTRUCTURE
+-- ----------------------------------------------------------------------------
+-- last_id is the keyset cursor: NULL = start a new pass; set after every committed window.
+CREATE TABLE IF NOT EXISTS public.canonical_dedupe_hash_backfill_progress (
+  phase text PRIMARY KEY,
+  last_id uuid,
+  batches integer NOT NULL DEFAULT 0,
+  total_rows_updated integer NOT NULL DEFAULT 0,
+  last_batch_rows integer NOT NULL DEFAULT 0,
+  passes_completed integer NOT NULL DEFAULT 0,
+  completed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+REVOKE ALL ON public.canonical_dedupe_hash_backfill_progress FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.canonical_dedupe_hash_backfill_progress TO service_role;
+
+-- Resumable, bounded backfill of jobs.dedupe_hash for ACTIVE rows only. Contract:
+--   - Walks jobs in primary-key (id) windows of p_batch_size and COMMITs after each window, storing the cursor,
+--     so each batch does bounded work and a cancelled/failed run resumes from the last committed window.
+--   - Updates only rows whose hash differs: a second pass rewrites nothing (idempotent).
+--   - Never changes last_seen_at, is_active, status, row counts, inactive rows or other columns.
+--   - skip_touch_last_seen and lock_timeout are TRANSACTION-local (set_config(..., true)) and re-set per window,
+--     so neither can leak into a pooled session after an error.
+--   - No SKIP LOCKED: a row held by a writer makes the window wait up to lock_timeout (2s) and then fail loudly;
+--     the cursor stays at the last committed window and a re-run finishes it. Rows are never silently skipped.
+--   - A transaction-scoped advisory lock serializes concurrent runs window by window (nothing to leak).
+--   - Must be CALLed as its own top-level statement (not inside BEGIN ... COMMIT), because it commits per window.
+--   - No SET clause on the procedure: PostgreSQL forbids COMMIT in procedures that have one; names are qualified.
+CREATE OR REPLACE PROCEDURE public.backfill_canonical_job_dedupe_hashes(p_batch_size integer DEFAULT 500)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_last uuid;
+  v_max uuid;
+  v_rows integer;
+BEGIN
+  IF p_batch_size IS NULL OR p_batch_size < 1 OR p_batch_size > 5000 THEN
+    RAISE EXCEPTION 'backfill_canonical_job_dedupe_hashes: p_batch_size must be between 1 and 5000, got %', p_batch_size;
+  END IF;
+
+  INSERT INTO public.canonical_dedupe_hash_backfill_progress (phase)
+  VALUES ('jobs_canonical_dedupe_hash')
+  ON CONFLICT (phase) DO NOTHING;
+  COMMIT;
+
+  LOOP
+    PERFORM pg_catalog.set_config('careermonke.skip_touch_last_seen', 'on', true);
+    PERFORM pg_catalog.set_config('lock_timeout', '2s', true);
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('public.backfill_canonical_job_dedupe_hashes'));
+
+    SELECT p.last_id INTO v_last
+    FROM public.canonical_dedupe_hash_backfill_progress p
+    WHERE p.phase = 'jobs_canonical_dedupe_hash'
+    FOR UPDATE;
+
+    -- Last id of the next window (PostgreSQL has no max(uuid)).
+    SELECT w.id INTO v_max
+    FROM (
+      SELECT j.id FROM public.jobs j
+      WHERE v_last IS NULL OR j.id > v_last
+      ORDER BY j.id
+      LIMIT p_batch_size
+    ) w
+    ORDER BY w.id DESC
+    LIMIT 1;
+
+    IF v_max IS NULL THEN
+      -- Pass finished: reset the cursor so a later CALL starts a fresh (idempotent) verification pass.
+      UPDATE public.canonical_dedupe_hash_backfill_progress
+      SET last_id = NULL, passes_completed = passes_completed + 1, completed_at = now(), updated_at = now()
+      WHERE phase = 'jobs_canonical_dedupe_hash';
+      COMMIT;
+      EXIT;
+    END IF;
+
+    UPDATE public.jobs j
+    SET dedupe_hash = h.new_hash
+    FROM (
+      SELECT s.id, public.compute_job_dedupe_hash(s.company, s.title, COALESCE(s.country_code, s.country), s.location) AS new_hash
+      FROM public.jobs s
+      WHERE (v_last IS NULL OR s.id > v_last) AND s.id <= v_max AND s.is_active = TRUE
+    ) h
+    WHERE j.id = h.id
+      AND j.dedupe_hash IS DISTINCT FROM h.new_hash;
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+    UPDATE public.canonical_dedupe_hash_backfill_progress
+    SET last_id = v_max,
+        batches = batches + 1,
+        total_rows_updated = total_rows_updated + v_rows,
+        last_batch_rows = v_rows,
+        completed_at = NULL,
+        updated_at = now()
+    WHERE phase = 'jobs_canonical_dedupe_hash';
+
+    COMMIT;
+  END LOOP;
+END;
+$$;
+
+REVOKE ALL ON PROCEDURE public.backfill_canonical_job_dedupe_hashes(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON PROCEDURE public.backfill_canonical_job_dedupe_hashes(integer) TO service_role;
+
+COMMIT;
+
+-- ============================================================================
+-- PROD EXECUTION STEP (Run manually after migration commits):
+--   CALL public.backfill_canonical_job_dedupe_hashes(500);
+--
+-- ROLLBACK (Run manually in SQL editor if reverting to legacy plain hash):
+--   -- 1. Restore legacy plain compute_job_dedupe_hash definition
+--   CREATE OR REPLACE FUNCTION public.compute_job_dedupe_hash(
+--     p_company text,
+--     p_title text,
+--     p_country text,
+--     p_location text
+--   )
+--   RETURNS text
+--   LANGUAGE plpgsql
+--   IMMUTABLE
+--   SET search_path = public
+--   AS $$
+--   BEGIN
+--     RETURN public.compute_legacy_job_dedupe_hash(p_company, p_title, p_country, p_location);
+--   END;
+--   $$;
+--   DROP PROCEDURE IF EXISTS public.backfill_canonical_job_dedupe_hashes(integer);
+--   DROP TABLE IF EXISTS public.canonical_dedupe_hash_backfill_progress;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261121a_error_events.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261121a_error_events.sql
+-- Purpose:   In-product view of server request errors for the owner
+--            (/admin/errors). reportRequestErrorToSentry also writes one row
+--            per error here, best-effort; the admin route groups the last
+--            7 days by (route, stack_hash) and sums count.
+-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
+--            node scripts/record-migration.cjs 20261121a_error_events
+-- Notes:     Until applied, the reporter's insert fails silently (fail-open)
+--            and /api/admin/errors returns 500 with the PostgREST error.
+--            error_message is truncated to 500 chars by the writer; route is
+--            the URL pathname only (no query string). Service role only.
+-- Rollback:  DROP TABLE IF EXISTS public.error_events;
+-- ============================================================================
+
+create table if not exists public.error_events (
+  id             bigint generated always as identity primary key,
+  occurred_at    timestamptz not null default now(),
+  route          text not null,
+  error_message  text not null,
+  stack_hash     text not null,
+  user_id        uuid null references auth.users (id) on delete set null,
+  count          integer not null default 1 check (count > 0)
+);
+
+create index if not exists idx_error_events_occurred_at
+  on public.error_events (occurred_at desc);
+
+alter table public.error_events enable row level security;
+
+revoke all on table public.error_events from anon, authenticated;
+grant all on table public.error_events to service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261122_company_logo_contract.sql
+-- ------------------------------------------------------------------------------
+-- =============================================================================
+-- Migration: 20261122_company_logo_contract.sql   (NOT APPLIED - apply only after owner approval)
+--
+-- Purpose: durable, race-free company-logo repair loop shared by the TS ingest, the Python ingest
+-- and the scheduled sweep. Additive only: no existing column, row, object or policy is changed.
+--
+--   1. companies.logo_* state columns (status, source, reason, attempts, backoff, content hash,
+--      claim lease) + indexes.
+--   2. company_logo_eligible(url, origin) - THE eligibility rule in SQL, identical to
+--      src/lib/companies/logoEligibility.ts: this project's origin + public company-logos bucket +
+--      id-scoped raster key (<company_id>.<ext> or <company_id>/<sha256>.<ext>). Callers pass their
+--      own project origin (NEXT_PUBLIC_SUPABASE_URL), so a foreign project/host never counts.
+--   3. enqueue_company_logos(ids, origin) - ingest paths mark new / ineligible companies pending.
+--   4. claim_company_logo_batch(limit, origin, ...) - FOR UPDATE SKIP LOCKED + lease; explicit cap
+--      1..200, never unlimited. One writer per company at a time. Pending rows (incl. hosted logos the
+--      sweep verified broken) are always claimable and are repaired, never re-blessed by URL shape.
+--   5. company_logo_runs - per-run summary history (stall / no-progress / backlog alerts).
+--   6. company_logo_coverage(origin) - counts for every ingest/sweep summary; a hosted URL counts as
+--      healthy only when it is eligible AND not pending (verified-broken assets are pending).
+-- All functions are SECURITY INVOKER and executable by service_role only.
+-- =============================================================================
+
+ALTER TABLE public.companies
+  ADD COLUMN IF NOT EXISTS logo_status          text,
+  ADD COLUMN IF NOT EXISTS logo_source          text,
+  ADD COLUMN IF NOT EXISTS logo_failure_reason  text,
+  ADD COLUMN IF NOT EXISTS logo_attempts        integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS logo_last_attempt_at timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_next_attempt_at timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_verified_at     timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_hash            text,
+  ADD COLUMN IF NOT EXISTS logo_claimed_until   timestamptz,
+  ADD COLUMN IF NOT EXISTS logo_claim_token     uuid;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'companies_logo_status_check') THEN
+    ALTER TABLE public.companies
+      ADD CONSTRAINT companies_logo_status_check
+      CHECK (logo_status IS NULL OR logo_status IN ('pending', 'hosted', 'missing', 'failed'));
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS companies_logo_queue_idx ON public.companies (logo_status, logo_next_attempt_at);
+CREATE INDEX IF NOT EXISTS companies_logo_hash_idx ON public.companies (logo_hash) WHERE logo_hash IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.company_logo_runs (
+  id                         bigserial PRIMARY KEY,
+  trigger                    text NOT NULL CHECK (trigger IN ('ingest-ts', 'ingest-python', 'sweep', 'backfill')),
+  started_at                 timestamptz NOT NULL DEFAULT now(),
+  finished_at                timestamptz,
+  ok                         boolean,
+  cap                        integer NOT NULL CHECK (cap BETWEEN 1 AND 200),
+  companies_with_active_jobs integer,
+  eligible_hosted            integer,
+  missing_or_ineligible      integer,
+  failed                     integer,
+  repaired                   integer,
+  queued_retries             integer,
+  orphan_links               integer,
+  details                    jsonb
+);
+ALTER TABLE public.company_logo_runs ENABLE ROW LEVEL SECURITY;  -- no policies: service_role only
+
+CREATE OR REPLACE FUNCTION public.company_logo_eligible(p_url text, p_origin text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public
+AS $$
+  SELECT p_url IS NOT NULL
+     AND p_origin ~ '^https://[^/?#]+$'
+     AND left(p_url, length(p_origin) + 40) = p_origin || '/storage/v1/object/public/company-logos/'
+     AND substr(p_url, length(p_origin) + 41)
+         ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.(png|jpe?g|webp|gif)|/[0-9a-f]{64}\.(png|jpe?g|webp|gif))$';
+$$;
+
+-- Ingest paths: mark companies whose logo is not eligible as pending, without resetting an active
+-- backoff (failed/missing rows keep their next_attempt_at) and without touching hosted rows.
+CREATE OR REPLACE FUNCTION public.enqueue_company_logos(p_ids uuid[], p_origin text)
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH upd AS (
+    UPDATE public.companies c
+       SET logo_status = 'pending',
+           logo_next_attempt_at = COALESCE(c.logo_next_attempt_at, now())
+     WHERE c.id = ANY (COALESCE(p_ids, '{}'::uuid[]))
+       AND NOT public.company_logo_eligible(c.logo_url, p_origin)
+       AND (c.logo_status IS NULL OR c.logo_status = 'hosted')
+    RETURNING 1
+  )
+  SELECT count(*)::integer FROM upd;
+$$;
+
+-- Workers: lease up to p_limit due companies, highest active-job count first. Rows already leased
+-- by another worker are skipped (SKIP LOCKED + unexpired lease), so TS ingest, Python ingest and the
+-- sweep can never process the same company concurrently. p_ids restricts to a reviewed manifest.
+CREATE OR REPLACE FUNCTION public.claim_company_logo_batch(
+  p_limit integer,
+  p_origin text,
+  p_lease_seconds integer DEFAULT 600,
+  p_ids uuid[] DEFAULT NULL
+)
+RETURNS TABLE (
+  id uuid, name text, slug text, domain text, careers_url text, ats_type text,
+  logo_url text, logo_status text, logo_attempts integer, logo_hash text, claim_token uuid
+)
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 200 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_limit must be between 1 and 200 (got %)', p_limit;
+  END IF;
+  IF p_lease_seconds IS NULL OR p_lease_seconds < 30 OR p_lease_seconds > 3600 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_lease_seconds must be between 30 and 3600 (got %)', p_lease_seconds;
+  END IF;
+  IF p_origin IS NULL OR p_origin !~ '^https://[^/?#]+$' THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_origin must be the project origin (got %)', p_origin;
+  END IF;
+
+  RETURN QUERY
+  WITH due AS (
+    SELECT c.id
+      FROM public.companies c
+     WHERE (c.logo_claimed_until IS NULL OR c.logo_claimed_until < now())
+       AND (
+             (p_ids IS NOT NULL AND c.id = ANY (p_ids))
+          OR (p_ids IS NULL AND (
+                c.logo_status = 'pending'
+             OR (c.logo_status IN ('failed', 'missing') AND c.logo_next_attempt_at <= now())
+             OR (c.logo_status IS NULL AND NOT public.company_logo_eligible(c.logo_url, p_origin))
+             ))
+           )
+     ORDER BY (SELECT count(*) FROM public.jobs j
+                WHERE j.company_id = c.id AND j.status = 'active' AND j.is_active = true) DESC,
+              c.logo_next_attempt_at NULLS FIRST, c.id
+     LIMIT p_limit
+       FOR UPDATE OF c SKIP LOCKED
+  )
+  UPDATE public.companies c
+     SET logo_claimed_until = now() + make_interval(secs => p_lease_seconds),
+         logo_claim_token = gen_random_uuid()
+    FROM due
+   WHERE c.id = due.id
+  RETURNING c.id, c.name, c.slug, c.domain, c.careers_url, c.ats_type,
+            c.logo_url, c.logo_status, c.logo_attempts, c.logo_hash, c.logo_claim_token;
+END;
+$$;
+
+-- Counts for run summaries (one round trip, same eligibility rule; pending = queued or verified-broken).
+CREATE OR REPLACE FUNCTION public.company_logo_coverage(p_origin text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH live AS (
+    SELECT j.company_id, count(*) AS n
+      FROM public.jobs j
+     WHERE j.status = 'active' AND j.is_active = true AND j.company_id IS NOT NULL
+     GROUP BY j.company_id
+  ), lc AS (
+    SELECT c.*, public.company_logo_eligible(c.logo_url, p_origin)
+                AND c.logo_status IS DISTINCT FROM 'pending' AS healthy
+      FROM public.companies c JOIN live ON live.company_id = c.id
+  )
+  SELECT jsonb_build_object(
+    'companies_with_active_jobs', (SELECT count(*) FROM lc),
+    'eligible_hosted', (SELECT count(*) FROM lc WHERE healthy),
+    'missing_or_ineligible', (SELECT count(*) FROM lc WHERE NOT healthy),
+    'pending', (SELECT count(*) FROM lc WHERE logo_status = 'pending'),
+    'failed', (SELECT count(*) FROM lc WHERE logo_status = 'failed'),
+    'missing', (SELECT count(*) FROM lc WHERE logo_status = 'missing'),
+    'queued_retries', (SELECT count(*) FROM lc WHERE logo_status IN ('failed', 'missing') AND logo_next_attempt_at IS NOT NULL),
+    'orphan_links', (SELECT count(*) FROM public.jobs j
+                      WHERE j.status = 'active' AND j.is_active = true
+                        AND (j.company_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.companies c WHERE c.id = j.company_id)))
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.company_logo_eligible(text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enqueue_company_logos(uuid[], text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.company_logo_coverage(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.company_logo_eligible(text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.enqueue_company_logos(uuid[], text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public.company_logo_coverage(text) TO service_role;
+
+-- ============================================================================
+-- ROLLBACK (manual, after disabling LOGO_REPAIR_ENABLED). Drops only what this migration added;
+-- companies.logo_url values and storage objects are untouched:
+--   DROP FUNCTION IF EXISTS public.company_logo_coverage(text);
+--   DROP FUNCTION IF EXISTS public.claim_company_logo_batch(integer, text, integer, uuid[]);
+--   DROP FUNCTION IF EXISTS public.enqueue_company_logos(uuid[], text);
+--   DROP FUNCTION IF EXISTS public.company_logo_eligible(text, text);
+--   DROP TABLE IF EXISTS public.company_logo_runs;
+--   DROP INDEX IF EXISTS public.companies_logo_hash_idx;
+--   DROP INDEX IF EXISTS public.companies_logo_queue_idx;
+--   ALTER TABLE public.companies DROP CONSTRAINT IF EXISTS companies_logo_status_check;
+--   ALTER TABLE public.companies
+--     DROP COLUMN IF EXISTS logo_claim_token, DROP COLUMN IF EXISTS logo_claimed_until,
+--     DROP COLUMN IF EXISTS logo_hash, DROP COLUMN IF EXISTS logo_verified_at,
+--     DROP COLUMN IF EXISTS logo_next_attempt_at, DROP COLUMN IF EXISTS logo_last_attempt_at,
+--     DROP COLUMN IF EXISTS logo_attempts, DROP COLUMN IF EXISTS logo_failure_reason,
+--     DROP COLUMN IF EXISTS logo_source, DROP COLUMN IF EXISTS logo_status;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261122a_company_profile_data.sql
+-- ------------------------------------------------------------------------------
+-- Company profile storage for the Company tab. Additive; do not apply automatically.
+-- ROLLBACK (manual, data-preserving): revert the API/UI first and leave these profile
+-- tables in place. No existing rows are updated here. Before any later manual DROP,
+-- export and hash each table, verify the export, then remove only these three tables
+-- and their indexes after confirming no reader or writer depends on them.
+-- NOTE: retaining the additive tables is the recovery path; never discard populated data.
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+CREATE TABLE IF NOT EXISTS public.company_profile_facts (
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  fact_key text NOT NULL CHECK (fact_key IN ('overview','website','headquarters','founded_year','employee_count_range','linkedin_url','twitter_url')),
+  fact_value text NOT NULL CHECK (length(fact_value) <= 700),
+  source_url text NOT NULL,
+  source_kind text NOT NULL CHECK (source_kind IN ('official_site','official_report','official_announcement')),
+  observed_at timestamptz,
+  fact_status text NOT NULL DEFAULT 'fresh' CHECK (fact_status IN ('fresh','stale','conflict')),
+  conflict_value text,
+  conflict_source_url text,
+  conflict_source_kind text CHECK (conflict_source_kind IS NULL OR conflict_source_kind IN ('official_site','official_report','official_announcement')),
+  conflict_retrieved_at timestamptz,
+  conflict_observed_at timestamptz,
+  retrieved_at timestamptz NOT NULL,
+  PRIMARY KEY (company_id, fact_key)
+);
+
+ALTER TABLE public.company_profile_facts ADD COLUMN IF NOT EXISTS fact_status text NOT NULL DEFAULT 'fresh';
+ALTER TABLE public.company_profile_facts ADD COLUMN IF NOT EXISTS conflict_value text;
+ALTER TABLE public.company_profile_facts ADD COLUMN IF NOT EXISTS conflict_source_url text;
+ALTER TABLE public.company_profile_facts ADD COLUMN IF NOT EXISTS conflict_source_kind text;
+ALTER TABLE public.company_profile_facts ADD COLUMN IF NOT EXISTS conflict_retrieved_at timestamptz;
+ALTER TABLE public.company_profile_facts ADD COLUMN IF NOT EXISTS conflict_observed_at timestamptz;
+DO $$ BEGIN
+  ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_status_check CHECK (fact_status IN ('fresh','stale','conflict'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE TABLE IF NOT EXISTS public.company_profile_leadership (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  name text NOT NULL CHECK (length(name) <= 100),
+  role text NOT NULL CHECK (length(role) <= 120),
+  role_as_of date,
+  source_url text NOT NULL,
+  retrieved_at timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.company_profile_news (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  headline text NOT NULL CHECK (length(headline) <= 220),
+  published_at timestamptz NOT NULL,
+  source_url text NOT NULL,
+  excerpt text CHECK (length(excerpt) <= 300),
+  retrieved_at timestamptz NOT NULL,
+  UNIQUE (company_id, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS public.company_profile_refresh_state (
+  company_id uuid PRIMARY KEY REFERENCES public.companies(id) ON DELETE CASCADE,
+  status text NOT NULL CHECK (status IN ('fresh','stale','conflict')),
+  last_attempted_at timestamptz NOT NULL,
+  last_succeeded_at timestamptz,
+  next_refresh_at timestamptz NOT NULL,
+  last_error text CHECK (length(last_error) <= 500)
+);
+
+CREATE INDEX IF NOT EXISTS company_profile_leadership_company_idx ON public.company_profile_leadership(company_id, role_as_of DESC);
+ALTER TABLE public.company_profile_leadership DROP CONSTRAINT IF EXISTS company_profile_leadership_company_id_name_role_role_as_of_key;
+CREATE UNIQUE INDEX IF NOT EXISTS company_profile_leadership_identity_idx ON public.company_profile_leadership(company_id, name, role, role_as_of) NULLS NOT DISTINCT;
+CREATE INDEX IF NOT EXISTS company_profile_news_company_idx ON public.company_profile_news(company_id, published_at DESC);
+CREATE INDEX IF NOT EXISTS jobs_company_active_posted_idx ON public.jobs(company_id, posted_at DESC NULLS LAST, id DESC) WHERE is_active = true AND status = 'active';
+
+CREATE OR REPLACE FUNCTION public.record_company_profile_leadership_observation(p_observations jsonb)
+RETURNS void
+LANGUAGE sql
+SET search_path = ''
+AS $function$
+  INSERT INTO public.company_profile_leadership(company_id,name,role,role_as_of,source_url,retrieved_at)
+  SELECT observation.company_id, observation.name, observation.role, observation.role_as_of, observation.source_url, observation.retrieved_at
+  FROM pg_catalog.jsonb_to_recordset(p_observations) AS observation(
+    company_id uuid, name text, role text, role_as_of date, source_url text, retrieved_at timestamptz
+  )
+  ON CONFLICT (company_id,name,role,role_as_of)
+  DO UPDATE SET retrieved_at = EXCLUDED.retrieved_at;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.record_company_profile_news_observation(p_observations jsonb)
+RETURNS void
+LANGUAGE sql
+SET search_path = ''
+AS $function$
+  INSERT INTO public.company_profile_news(company_id,headline,published_at,source_url,excerpt,retrieved_at)
+  SELECT observation.company_id, observation.headline, observation.published_at, observation.source_url, observation.excerpt, observation.retrieved_at
+  FROM pg_catalog.jsonb_to_recordset(p_observations) AS observation(
+    company_id uuid, headline text, published_at timestamptz, source_url text, excerpt text, retrieved_at timestamptz
+  )
+  ON CONFLICT (company_id,source_url)
+  DO UPDATE SET retrieved_at = EXCLUDED.retrieved_at;
+$function$;
+
+REVOKE ALL ON FUNCTION public.record_company_profile_leadership_observation(jsonb), public.record_company_profile_news_observation(jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_company_profile_leadership_observation(jsonb), public.record_company_profile_news_observation(jsonb) TO service_role;
+
+ALTER TABLE public.company_profile_facts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_profile_leadership ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_profile_news ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_profile_refresh_state ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.company_profile_facts, public.company_profile_leadership, public.company_profile_news, public.company_profile_refresh_state FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.company_profile_facts, public.company_profile_leadership, public.company_profile_news, public.company_profile_refresh_state TO service_role;
+COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261123_company_logo_review_state.sql
+-- ------------------------------------------------------------------------------
+-- =============================================================================
+-- Migration: 20261123_company_logo_review_state.sql   (NOT APPLIED - owner applies after approval)
+-- Requires:  20261122_company_logo_contract.sql (applied first; this file does not modify it)
+--
+-- Persistent owner review state for company logos, honoured by EVERY automatic path:
+--   1. company_logo_reviews        - per company (stable id): 'hold' (do not touch), 'initials'
+--                                    (deliberately keep initials), 'approved' (owner approved automatic
+--                                    repair). No row = unreviewed: automatic repair may run, but it is
+--                                    never reported as an owner approval.
+--   2. company_logo_rejected_hashes - per company image fingerprints (sha256) the owner rejected, with a
+--                                    reason. The worker never re-selects them, whatever source returns them.
+--   Rows are never deleted: clearing sets cleared_at/cleared_by/cleared_note, so history is the audit trail.
+--   Clearing or changing a decision is only possible through set_company_logo_review /
+--   set_company_logo_hash_rejection (explicit reviewer + reason), executable by service_role only.
+--   3. companies_logo_review_guard trigger - any UPDATE that changes logo_url / logo_hash / logo_status of
+--      a held or initials company, or points it at a rejected image, is refused. This backstops the TS
+--      worker, the verification pass, both ingest paths and any future writer (a lease race included).
+--   4. enqueue_company_logos / claim_company_logo_batch / company_logo_coverage re-created with the SAME
+--      signatures: held and initials companies are never enqueued or claimed (manifest claims included),
+--      and coverage reports held / intentional_initials / approved separately from the repair backlog.
+--   5. Seeds the reviewed #698 exclusions (Appen, Glossier) as holds + rejected hashes. Ids, hashes and
+--      reasons come from the review records (evidence commits 5f61f24b and 4be15678); a hold that was later
+--      cleared is NOT re-created when this file is re-run.
+-- Idempotent: safe to run twice. Rollback: docs/company-logo-auto-repair-rollout.md.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.company_logo_reviews (
+  id                bigserial PRIMARY KEY,
+  company_id        uuid NOT NULL REFERENCES public.companies (id) ON DELETE CASCADE,
+  decision          text NOT NULL CHECK (decision IN ('hold', 'initials', 'approved')),
+  reason            text NOT NULL CHECK (btrim(reason) <> ''),
+  reviewed_by       text NOT NULL CHECK (btrim(reviewed_by) <> ''),
+  reviewed_at       timestamptz NOT NULL DEFAULT now(),
+  previous_logo_url text,
+  cleared_at        timestamptz,
+  cleared_by        text,
+  cleared_note      text,
+  CHECK ((cleared_at IS NULL) = (cleared_by IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS company_logo_reviews_active_uniq ON public.company_logo_reviews (company_id) WHERE cleared_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.company_logo_rejected_hashes (
+  id           bigserial PRIMARY KEY,
+  company_id   uuid NOT NULL REFERENCES public.companies (id) ON DELETE CASCADE,
+  sha256       text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  reason       text NOT NULL CHECK (btrim(reason) <> ''),
+  rejected_by  text NOT NULL CHECK (btrim(rejected_by) <> ''),
+  rejected_at  timestamptz NOT NULL DEFAULT now(),
+  cleared_at   timestamptz,
+  cleared_by   text,
+  cleared_note text,
+  CHECK ((cleared_at IS NULL) = (cleared_by IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS company_logo_rejected_hashes_active_uniq ON public.company_logo_rejected_hashes (company_id, sha256) WHERE cleared_at IS NULL;
+
+-- Service-only: no client role can read or write; service_role may only READ (mutations go through the
+-- reviewed functions below, so a hold/rejection can't be dropped by a stray UPDATE/DELETE).
+ALTER TABLE public.company_logo_reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_logo_rejected_hashes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.company_logo_reviews, public.company_logo_rejected_hashes FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON SEQUENCE public.company_logo_reviews_id_seq, public.company_logo_rejected_hashes_id_seq FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.company_logo_reviews, public.company_logo_rejected_hashes TO service_role;
+
+-- SECURITY DEFINER so the guard sees review rows whatever role runs the UPDATE.
+CREATE OR REPLACE FUNCTION public.company_logo_blocked(p_company_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.company_logo_reviews r
+     WHERE r.company_id = p_company_id AND r.cleared_at IS NULL AND r.decision IN ('hold', 'initials')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.company_logo_hash_rejected(p_company_id uuid, p_sha256 text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.company_logo_rejected_hashes h
+     WHERE h.company_id = p_company_id AND h.sha256 = lower(p_sha256) AND h.cleared_at IS NULL
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.companies_logo_review_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_sha text;
+BEGIN
+  IF public.company_logo_blocked(NEW.id) THEN
+    RAISE EXCEPTION 'company % logo is under owner review (hold/initials); change it only via set_company_logo_review', NEW.id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.logo_url IS NOT NULL AND (NEW.logo_url IS DISTINCT FROM OLD.logo_url OR NEW.logo_hash IS DISTINCT FROM OLD.logo_hash) THEN
+    -- versioned keys carry the content hash; legacy <id>.<ext> keys rely on logo_hash
+    v_sha := COALESCE(substring(NEW.logo_url FROM '/([0-9a-fA-F]{64})\.[A-Za-z]+$'), NEW.logo_hash);
+    IF v_sha IS NOT NULL AND public.company_logo_hash_rejected(NEW.id, v_sha) THEN
+      RAISE EXCEPTION 'company % logo image % was rejected by owner review', NEW.id, lower(v_sha)
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS companies_logo_review_guard ON public.companies;
+CREATE TRIGGER companies_logo_review_guard
+  BEFORE UPDATE OF logo_url, logo_hash, logo_status ON public.companies
+  FOR EACH ROW
+  WHEN (OLD.logo_url IS DISTINCT FROM NEW.logo_url OR OLD.logo_hash IS DISTINCT FROM NEW.logo_hash OR OLD.logo_status IS DISTINCT FROM NEW.logo_status)
+  EXECUTE FUNCTION public.companies_logo_review_guard();
+
+-- Reviewed operation: p_decision 'hold' | 'initials' | 'approved' | 'clear'. Any previous active decision is
+-- cleared (kept as history). 'initials' clears logo_url (previous value kept in the review row for rollback);
+-- every decision releases an in-flight lease so a running worker's conditional commit can't land.
+CREATE OR REPLACE FUNCTION public.set_company_logo_review(p_company_id uuid, p_decision text, p_reason text, p_reviewed_by text)
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_prev text;
+  v_id bigint;
+BEGIN
+  IF p_decision IS NULL OR p_decision NOT IN ('hold', 'initials', 'approved', 'clear') THEN
+    RAISE EXCEPTION 'set_company_logo_review: decision must be hold|initials|approved|clear (got %)', p_decision;
+  END IF;
+  IF coalesce(btrim(p_reason), '') = '' OR coalesce(btrim(p_reviewed_by), '') = '' THEN
+    RAISE EXCEPTION 'set_company_logo_review: a reason and a reviewer are required';
+  END IF;
+  SELECT logo_url INTO v_prev FROM public.companies WHERE id = p_company_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'set_company_logo_review: unknown company %', p_company_id;
+  END IF;
+
+  UPDATE public.company_logo_reviews
+     SET cleared_at = now(), cleared_by = p_reviewed_by, cleared_note = p_reason
+   WHERE company_id = p_company_id AND cleared_at IS NULL;
+  UPDATE public.companies SET logo_claimed_until = NULL, logo_claim_token = NULL WHERE id = p_company_id;
+  IF p_decision = 'clear' THEN
+    RETURN NULL;
+  END IF;
+  IF p_decision = 'initials' THEN
+    UPDATE public.companies
+       SET logo_url = NULL, logo_status = 'missing', logo_failure_reason = 'owner review: keep initials', logo_next_attempt_at = NULL
+     WHERE id = p_company_id;
+  END IF;
+  INSERT INTO public.company_logo_reviews (company_id, decision, reason, reviewed_by, previous_logo_url)
+  VALUES (p_company_id, p_decision, p_reason, p_reviewed_by, v_prev)
+  RETURNING id INTO v_id;
+  RETURN v_id;
+END;
+$$;
+
+-- Reviewed operation: p_action 'reject' | 'clear' for one image fingerprint of one company.
+CREATE OR REPLACE FUNCTION public.set_company_logo_hash_rejection(p_company_id uuid, p_sha256 text, p_action text, p_reason text, p_reviewed_by text)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_n integer;
+BEGIN
+  IF p_action IS NULL OR p_action NOT IN ('reject', 'clear') THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: action must be reject|clear (got %)', p_action;
+  END IF;
+  IF p_sha256 IS NULL OR lower(p_sha256) !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: sha256 must be 64 hex characters';
+  END IF;
+  IF coalesce(btrim(p_reason), '') = '' OR coalesce(btrim(p_reviewed_by), '') = '' THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: a reason and a reviewer are required';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.companies WHERE id = p_company_id) THEN
+    RAISE EXCEPTION 'set_company_logo_hash_rejection: unknown company %', p_company_id;
+  END IF;
+  IF p_action = 'clear' THEN
+    UPDATE public.company_logo_rejected_hashes
+       SET cleared_at = now(), cleared_by = p_reviewed_by, cleared_note = p_reason
+     WHERE company_id = p_company_id AND sha256 = lower(p_sha256) AND cleared_at IS NULL;
+  ELSE
+    INSERT INTO public.company_logo_rejected_hashes (company_id, sha256, reason, rejected_by)
+    SELECT p_company_id, lower(p_sha256), p_reason, p_reviewed_by
+     WHERE NOT public.company_logo_hash_rejected(p_company_id, p_sha256);
+  END IF;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RETURN v_n;
+END;
+$$;
+
+-- Same signatures and behaviour as 20261122, plus: held / initials companies are never enqueued.
+CREATE OR REPLACE FUNCTION public.enqueue_company_logos(p_ids uuid[], p_origin text)
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH upd AS (
+    UPDATE public.companies c
+       SET logo_status = 'pending',
+           logo_next_attempt_at = COALESCE(c.logo_next_attempt_at, now())
+     WHERE c.id = ANY (COALESCE(p_ids, '{}'::uuid[]))
+       AND NOT public.company_logo_eligible(c.logo_url, p_origin)
+       AND (c.logo_status IS NULL OR c.logo_status = 'hosted')
+       AND NOT public.company_logo_blocked(c.id)
+    RETURNING 1
+  )
+  SELECT count(*)::integer FROM upd;
+$$;
+
+-- ... and never claimed, including through a manifest's p_ids.
+CREATE OR REPLACE FUNCTION public.claim_company_logo_batch(
+  p_limit integer,
+  p_origin text,
+  p_lease_seconds integer DEFAULT 600,
+  p_ids uuid[] DEFAULT NULL
+)
+RETURNS TABLE (
+  id uuid, name text, slug text, domain text, careers_url text, ats_type text,
+  logo_url text, logo_status text, logo_attempts integer, logo_hash text, claim_token uuid
+)
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 200 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_limit must be between 1 and 200 (got %)', p_limit;
+  END IF;
+  IF p_lease_seconds IS NULL OR p_lease_seconds < 30 OR p_lease_seconds > 3600 THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_lease_seconds must be between 30 and 3600 (got %)', p_lease_seconds;
+  END IF;
+  IF p_origin IS NULL OR p_origin !~ '^https://[^/?#]+$' THEN
+    RAISE EXCEPTION 'claim_company_logo_batch: p_origin must be the project origin (got %)', p_origin;
+  END IF;
+
+  RETURN QUERY
+  WITH due AS (
+    SELECT c.id
+      FROM public.companies c
+     WHERE (c.logo_claimed_until IS NULL OR c.logo_claimed_until < now())
+       AND NOT public.company_logo_blocked(c.id)
+       AND (
+             (p_ids IS NOT NULL AND c.id = ANY (p_ids))
+          OR (p_ids IS NULL AND (
+                c.logo_status = 'pending'
+             OR (c.logo_status IN ('failed', 'missing') AND c.logo_next_attempt_at <= now())
+             OR (c.logo_status IS NULL AND NOT public.company_logo_eligible(c.logo_url, p_origin))
+             ))
+           )
+     ORDER BY (SELECT count(*) FROM public.jobs j
+                WHERE j.company_id = c.id AND j.status = 'active' AND j.is_active = true) DESC,
+              c.logo_next_attempt_at NULLS FIRST, c.id
+     LIMIT p_limit
+       FOR UPDATE OF c SKIP LOCKED
+  )
+  UPDATE public.companies c
+     SET logo_claimed_until = now() + make_interval(secs => p_lease_seconds),
+         logo_claim_token = gen_random_uuid()
+    FROM due
+   WHERE c.id = due.id
+  RETURNING c.id, c.name, c.slug, c.domain, c.careers_url, c.ats_type,
+            c.logo_url, c.logo_status, c.logo_attempts, c.logo_hash, c.logo_claim_token;
+END;
+$$;
+
+-- Separate counts: hosted/readable, intentional initials, held, approved, pending, failed. Held and
+-- initials companies are owner decisions, so they are not part of the repair backlog (missing_or_ineligible).
+CREATE OR REPLACE FUNCTION public.company_logo_coverage(p_origin text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  WITH live AS (
+    SELECT j.company_id, count(*) AS n
+      FROM public.jobs j
+     WHERE j.status = 'active' AND j.is_active = true AND j.company_id IS NOT NULL
+     GROUP BY j.company_id
+  ), lc AS (
+    SELECT c.*, r.decision,
+           public.company_logo_eligible(c.logo_url, p_origin) AND c.logo_status IS DISTINCT FROM 'pending' AS healthy,
+           COALESCE(r.decision IN ('hold', 'initials'), false) AS blocked
+      FROM public.companies c
+      JOIN live ON live.company_id = c.id
+      LEFT JOIN public.company_logo_reviews r ON r.company_id = c.id AND r.cleared_at IS NULL
+  )
+  SELECT jsonb_build_object(
+    'companies_with_active_jobs', (SELECT count(*) FROM lc),
+    'eligible_hosted', (SELECT count(*) FROM lc WHERE healthy),
+    'missing_or_ineligible', (SELECT count(*) FROM lc WHERE NOT healthy AND NOT blocked),
+    'held', (SELECT count(*) FROM lc WHERE decision = 'hold'),
+    'intentional_initials', (SELECT count(*) FROM lc WHERE decision = 'initials'),
+    'approved', (SELECT count(*) FROM lc WHERE decision = 'approved'),
+    'pending', (SELECT count(*) FROM lc WHERE logo_status = 'pending' AND NOT blocked),
+    'failed', (SELECT count(*) FROM lc WHERE logo_status = 'failed' AND NOT blocked),
+    'missing', (SELECT count(*) FROM lc WHERE logo_status = 'missing' AND NOT blocked),
+    'queued_retries', (SELECT count(*) FROM lc WHERE logo_status IN ('failed', 'missing') AND logo_next_attempt_at IS NOT NULL AND NOT blocked),
+    'orphan_links', (SELECT count(*) FROM public.jobs j
+                      WHERE j.status = 'active' AND j.is_active = true
+                        AND (j.company_id IS NULL OR NOT EXISTS (SELECT 1 FROM public.companies c WHERE c.id = j.company_id)))
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.company_logo_blocked(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.company_logo_hash_rejected(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.companies_logo_review_guard() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.set_company_logo_review(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.set_company_logo_hash_rejection(uuid, text, text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enqueue_company_logos(uuid[], text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.company_logo_coverage(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.company_logo_blocked(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.company_logo_hash_rejected(uuid, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.set_company_logo_review(uuid, text, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.set_company_logo_hash_rejection(uuid, text, text, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.enqueue_company_logos(uuid[], text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.claim_company_logo_batch(integer, text, integer, uuid[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public.company_logo_coverage(text) TO service_role;
+
+-- Reviewed #698 exclusions (removed from the reviewed manifest; left untouched by that backfill).
+-- Only seeded for companies that exist, and never re-created once a reviewer cleared them.
+INSERT INTO public.company_logo_reviews (company_id, decision, reason, reviewed_by, previous_logo_url)
+SELECT c.id, 'hold', v.reason, 'owner review of #698 (' || v.evidence || ')', c.logo_url
+  FROM (VALUES
+    ('c89af545-4a0d-463d-bcad-f15e796bdfe8'::uuid, 'white mark invisible on light tile', 'evidence 5f61f24b'),
+    ('44f03f3c-899b-488c-a589-cb20c4081cf7'::uuid, 'faint white logo on light tile', 'evidence 4be15678')
+  ) AS v (id, reason, evidence)
+  JOIN public.companies c ON c.id = v.id
+ WHERE NOT EXISTS (SELECT 1 FROM public.company_logo_reviews r WHERE r.company_id = v.id AND r.reviewed_by LIKE 'owner review of #698 %');
+
+INSERT INTO public.company_logo_rejected_hashes (company_id, sha256, reason, rejected_by)
+SELECT c.id, v.sha256, v.reason, 'owner review of #698 (' || v.evidence || ')'
+  FROM (VALUES
+    ('c89af545-4a0d-463d-bcad-f15e796bdfe8'::uuid, '57677de07919ebf8437ed532471f09c1573fc872787665eb5cd97f4a4fefb821', 'white mark invisible on light tile (homepage-icon, review-d90fe55c)', 'evidence 5f61f24b'),
+    ('44f03f3c-899b-488c-a589-cb20c4081cf7'::uuid, '186020c47f9bb6aa6cbd8b18ee7824d1644342a8366fe84456bc147aa76c6cca', 'faint white logo on light tile (homepage-icon, review-d4f688b7)', 'evidence 4be15678')
+  ) AS v (id, sha256, reason, evidence)
+  JOIN public.companies c ON c.id = v.id
+ WHERE NOT EXISTS (SELECT 1 FROM public.company_logo_rejected_hashes h WHERE h.company_id = v.id AND h.sha256 = v.sha256);
+
+-- ============================================================================
+-- ROLLBACK (manual; LOGO_REPAIR_ENABLED must already be off). companies.logo_url values and storage objects
+-- are untouched. Keep the review history first as evidence, e.g.
+--   SELECT * FROM public.company_logo_reviews;  SELECT * FROM public.company_logo_rejected_hashes;
+-- Step 1: re-run 20261122_company_logo_contract.sql (idempotent): its CREATE OR REPLACE restores
+--         enqueue_company_logos / claim_company_logo_batch / company_logo_coverage without review checks.
+-- Step 2:
+--   DROP TRIGGER IF EXISTS companies_logo_review_guard ON public.companies;
+--   DROP FUNCTION IF EXISTS public.companies_logo_review_guard();
+--   DROP FUNCTION IF EXISTS public.set_company_logo_hash_rejection(uuid, text, text, text, text);
+--   DROP FUNCTION IF EXISTS public.set_company_logo_review(uuid, text, text, text);
+--   DROP FUNCTION IF EXISTS public.company_logo_hash_rejected(uuid, text);
+--   DROP FUNCTION IF EXISTS public.company_logo_blocked(uuid);
+--   DROP TABLE IF EXISTS public.company_logo_rejected_hashes;
+--   DROP TABLE IF EXISTS public.company_logo_reviews;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261123a_grant_tombstone_delete_to_service_role.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261123a_grant_tombstone_delete_to_service_role.sql
+-- STATUS: NOT APPLIED - apply this standalone statement in autocommit mode,
+-- outside BEGIN/COMMIT, DO blocks, functions or transactional migration runners.
+-- Review docs/ops/account-deletion-preflight.md before applying, then record:
+--   node scripts/record-migration.cjs 20261123a_grant_tombstone_delete_to_service_role
+--
+-- Account Deletion Tombstone Permissions:
+-- Grants DELETE on public.deleted_account_tombstones to service_role to support
+-- account deletion cancellation and cleanup.
+--
+-- Rollback: see the commented block at the bottom.
+-- ============================================================================
+
+GRANT DELETE ON public.deleted_account_tombstones TO service_role;
+
+-- ============================================================================
+-- ROLLBACK (run manually as one autocommit statement, never in a transaction):
+--   REVOKE DELETE ON public.deleted_account_tombstones FROM service_role;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261124a_company_profile_wikidata.sql
+-- ------------------------------------------------------------------------------
+-- 20261124a: company_profile_facts allowlists gain source_kind 'wikidata' and fact_key 'funding_stage' (Step D). OWNER-RUN; the agent never applies migrations.
+-- Only widens the company_profile_facts allowlists: source_kind 'wikidata' and fact_key 'funding_stage'.
+-- Owner decisions 2026-11-24: News dropped (Google News robots.txt disallows /rss), H-1B skipped, Wikidata API allowed.
+-- Leaders need no change: their source_url (https://www.wikidata.org/wiki/Q...) and retrieved_at already carry provenance.
+-- The three single-column CHECK constraints are replaced with the same values plus the new ones; nothing else changes.
+
+BEGIN;
+
+-- Optional, look first:
+-- SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+--  WHERE conrelid = 'public.company_profile_facts'::regclass AND contype = 'c';
+
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.conname
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+     WHERE c.conrelid = 'public.company_profile_facts'::regclass
+       AND c.contype = 'c'
+       AND array_length(c.conkey, 1) = 1
+       AND a.attname IN ('fact_key', 'source_kind', 'conflict_source_kind')
+  LOOP
+    EXECUTE format('ALTER TABLE public.company_profile_facts DROP CONSTRAINT %I', r.conname);
+  END LOOP;
+END $$;
+
+ALTER TABLE public.company_profile_facts
+  ADD CONSTRAINT company_profile_facts_fact_key_check CHECK (fact_key IN (
+    'overview','website','headquarters','founded_year','employee_count_range','linkedin_url','twitter_url','funding_stage')),
+  ADD CONSTRAINT company_profile_facts_source_kind_check CHECK (source_kind IN (
+    'official_site','official_report','official_announcement','wikidata')),
+  ADD CONSTRAINT company_profile_facts_conflict_source_kind_check CHECK (conflict_source_kind IS NULL OR conflict_source_kind IN (
+    'official_site','official_report','official_announcement','wikidata'));
+
+-- Read-only preflight the canary runs before any plan or row write: it refuses unless every CHECK listed here
+-- allows 'funding_stage' / 'wikidata'. Catalog reads only; service_role only.
+CREATE OR REPLACE FUNCTION public.company_profile_fact_allowlists()
+RETURNS TABLE(column_name text, definition text)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $$
+  SELECT a.attname::text, pg_get_constraintdef(c.oid)
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+   WHERE c.conrelid = 'public.company_profile_facts'::regclass
+     AND c.contype = 'c'
+     AND array_length(c.conkey, 1) = 1
+     AND a.attname IN ('fact_key', 'source_kind', 'conflict_source_kind')
+$$;
+REVOKE ALL ON FUNCTION public.company_profile_fact_allowlists() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.company_profile_fact_allowlists() TO service_role;
+
+COMMIT;
+
+-- Verify afterwards (read-only):
+-- SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+--  WHERE conrelid = 'public.company_profile_facts'::regclass AND contype = 'c' ORDER BY conname;
+
+-- ROLLBACK (run manually, only after the Wikidata rows are gone, e.g. via the canary's journaled --rollback;
+-- the original allowlists refuse any remaining 'wikidata' or 'funding_stage' row):
+-- BEGIN;
+-- DROP FUNCTION public.company_profile_fact_allowlists();
+-- ALTER TABLE public.company_profile_facts DROP CONSTRAINT company_profile_facts_fact_key_check;
+-- ALTER TABLE public.company_profile_facts DROP CONSTRAINT company_profile_facts_source_kind_check;
+-- ALTER TABLE public.company_profile_facts DROP CONSTRAINT company_profile_facts_conflict_source_kind_check;
+-- ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_fact_key_check CHECK (fact_key IN ('overview','website','headquarters','founded_year','employee_count_range','linkedin_url','twitter_url'));
+-- ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_source_kind_check CHECK (source_kind IN ('official_site','official_report','official_announcement'));
+-- ALTER TABLE public.company_profile_facts ADD CONSTRAINT company_profile_facts_conflict_source_kind_check CHECK (conflict_source_kind IS NULL OR conflict_source_kind IN ('official_site','official_report','official_announcement'));
+-- COMMIT;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261125a_user_preferences_feed_constraints.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: saved feed constraints on user_preferences (Preferences sheet)
+-- Description: Columns the Preferences sheet persists beyond the original contract.
+--   work_models          multi-select Onsite/Hybrid/Remote. remote_preference stays the
+--                        legacy single value (the one selection, or 'any' for 0 or 2+).
+--   date_posted          saved recency window for the recommended feed.
+--   excluded_titles      case-insensitive title substrings hidden from the recommended feed.
+--   included_companies   company names (case-insensitive exact) the recommended feed is limited to.
+--   excluded_companies   company names (case-insensitive exact) hidden; exclusion wins a conflict.
+-- NULL means "never saved" (legacy rows); readers fall back to remote_preference for work_models.
+-- Owner-applied. Until applied, the app reads without these columns and shows the
+-- affected controls as unavailable; saves that set them fail loudly.
+-- ============================================================================
+
+ALTER TABLE public.user_preferences
+ADD COLUMN IF NOT EXISTS work_models TEXT[],
+ADD COLUMN IF NOT EXISTS date_posted TEXT,
+ADD COLUMN IF NOT EXISTS excluded_titles TEXT[],
+ADD COLUMN IF NOT EXISTS included_companies TEXT[],
+ADD COLUMN IF NOT EXISTS excluded_companies TEXT[];
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_preferences_date_posted_check') THEN
+    ALTER TABLE public.user_preferences
+      ADD CONSTRAINT user_preferences_date_posted_check
+      CHECK (date_posted IS NULL OR date_posted IN ('24h', '3d', '7d', '30d'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_preferences_work_models_check') THEN
+    ALTER TABLE public.user_preferences
+      ADD CONSTRAINT user_preferences_work_models_check
+      CHECK (work_models IS NULL OR work_models <@ ARRAY['onsite', 'hybrid', 'remote']::text[]);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_preferences_constraint_list_sizes_check') THEN
+    ALTER TABLE public.user_preferences
+      ADD CONSTRAINT user_preferences_constraint_list_sizes_check
+      CHECK (
+        coalesce(cardinality(excluded_titles), 0) <= 50
+        AND coalesce(cardinality(included_companies), 0) <= 50
+        AND coalesce(cardinality(excluded_companies), 0) <= 50
+      );
+  END IF;
+END $$;
+
+-- ============================================================================
+-- ROLLBACK:
+--   ALTER TABLE public.user_preferences DROP CONSTRAINT IF EXISTS user_preferences_constraint_list_sizes_check;
+--   ALTER TABLE public.user_preferences DROP CONSTRAINT IF EXISTS user_preferences_work_models_check;
+--   ALTER TABLE public.user_preferences DROP CONSTRAINT IF EXISTS user_preferences_date_posted_check;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS excluded_companies;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS included_companies;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS excluded_titles;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS date_posted;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS work_models;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261130a_raw_source_snapshots.sql
+-- ------------------------------------------------------------------------------
+-- =============================================================================
+-- Migration: 20261130a_raw_source_snapshots.sql   (NOT APPLIED - owner applies after approval)
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261130a_raw_source_snapshots
+--
+-- Checklist row 25 (first slice): immutable raw source snapshots, so parser / dedupe changes can be
+-- replayed from the exact bytes a source returned.
+--
+-- Why a new table and not internal_ingestion.job_source_records (20261116b, also NOT APPLIED):
+--   job_source_records is a mutable staging record: UNIQUE (source_id, external_job_id) keeps one row
+--   per job (a changed payload cannot become a new version), status/processed_at/error_message are
+--   meant to change, raw_payload is jsonb (re-ordered keys, no HTML, not byte-faithful), there is no
+--   hash, byte cap or retention, and source_id is a uuid FK to a registry that is not live (the live
+--   board key is text, e.g. 'greenhouse:stripe'). internal_ingestion is also hidden from PostgREST,
+--   while both ingestion writers (supabase-js, Python httpx) go through PostgREST with the service
+--   role. This table therefore lives in public, with every client role revoked.
+--
+-- Contract:
+--   public.raw_source_snapshots   one row per distinct payload per (source_key, external_job_id).
+--     * Immutable: a BEFORE UPDATE trigger refuses every UPDATE; no role is granted UPDATE/DELETE.
+--     * Idempotent: identical bytes for the same source/job return the existing row (unique index).
+--     * Versioned: changed bytes are a new row; the old row is never touched.
+--     * Bounded: payload_bytes <= 1048576 (1 MiB). Writers skip larger payloads; nothing is truncated.
+--     * Byte-faithful: payload bytea with sha256 + length CHECKs computed from the bytes themselves.
+--     * No request material: there is no headers/cookies column; source_url may not carry userinfo or
+--       credential-looking query parameters (CHECK); writers strip them first.
+--     * Retention: retention_expires_at = fetched_at + p_retention_days. PROPOSED default 30 days
+--       (bounded 1..180), not owner policy. Change the DEFAULT below before applying if the owner wants
+--       another window; writers may also pass RAW_SOURCE_SNAPSHOT_RETENTION_DAYS.
+--   record_raw_source_snapshot(...)  service_role only; the only write path.
+--   purge_raw_source_snapshots(dry_run default true, batch_size default 1000)  service_role only;
+--     deletes ONLY expired rows of this table, bounded per call.
+--   anon / authenticated: no table or function privileges; RLS enabled with no policies.
+--
+-- Idempotent: safe to run twice. Rollback at the end of this file (drops all snapshots).
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS public.raw_source_snapshots (
+  id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_key           text NOT NULL CHECK (char_length(source_key) BETWEEN 1 AND 200),
+  external_job_id      text CHECK (external_job_id IS NULL OR char_length(external_job_id) BETWEEN 1 AND 200),
+  ingestion_run_id     text CHECK (ingestion_run_id IS NULL OR char_length(ingestion_run_id) BETWEEN 1 AND 200),
+  source_url           text NOT NULL,
+  content_type         text NOT NULL,
+  fetched_at           timestamptz NOT NULL,
+  mapping_version      text NOT NULL CHECK (char_length(mapping_version) BETWEEN 1 AND 64),
+  payload_sha256       text NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}$'),
+  payload_bytes        integer NOT NULL CHECK (payload_bytes BETWEEN 1 AND 1048576),
+  payload              bytea NOT NULL,
+  retention_expires_at timestamptz NOT NULL,
+  created_at           timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT raw_source_snapshots_bytes_match CHECK (octet_length(payload) = payload_bytes),
+  CONSTRAINT raw_source_snapshots_hash_match CHECK (payload_sha256 = encode(sha256(payload), 'hex')),
+  CONSTRAINT raw_source_snapshots_retention_window
+    CHECK (retention_expires_at > fetched_at AND retention_expires_at <= fetched_at + interval '180 days'),
+  -- http(s) only, no userinfo, no credential-looking query parameters
+  CONSTRAINT raw_source_snapshots_url_safe CHECK (
+    char_length(source_url) <= 2048
+    AND source_url ~* '^https?://[^/@[:space:]]+(/|$)'
+    AND source_url !~* '[?&][^=&]*(key|token|secret|sig|auth|pass|session|cookie|credential|app_id)[^=&]*='
+  ),
+  CONSTRAINT raw_source_snapshots_content_type_safe CHECK (
+    char_length(content_type) <= 200 AND content_type ~* '^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+'
+  )
+);
+
+-- Idempotency key: same bytes for the same source/job are one snapshot. A board-level payload has no
+-- external_job_id and is keyed on the empty string.
+CREATE UNIQUE INDEX IF NOT EXISTS raw_source_snapshots_identity
+  ON public.raw_source_snapshots (source_key, (coalesce(external_job_id, '')), payload_sha256);
+CREATE INDEX IF NOT EXISTS raw_source_snapshots_retention
+  ON public.raw_source_snapshots (retention_expires_at);
+CREATE INDEX IF NOT EXISTS raw_source_snapshots_source_fetched
+  ON public.raw_source_snapshots (source_key, fetched_at DESC);
+
+CREATE OR REPLACE FUNCTION public.raw_source_snapshots_immutable()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'raw_source_snapshots rows are immutable; insert a new snapshot instead'
+    USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS raw_source_snapshots_no_update ON public.raw_source_snapshots;
+CREATE TRIGGER raw_source_snapshots_no_update
+  BEFORE UPDATE ON public.raw_source_snapshots
+  FOR EACH ROW EXECUTE FUNCTION public.raw_source_snapshots_immutable();
+
+ALTER TABLE public.raw_source_snapshots ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.raw_source_snapshots FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.raw_source_snapshots TO service_role; -- replay reads only
+
+-- The only write path. Hash and length are computed here from the bytes, never trusted from the caller.
+CREATE OR REPLACE FUNCTION public.record_raw_source_snapshot(
+  p_source_key      text,
+  p_source_url      text,
+  p_content_type    text,
+  p_fetched_at      timestamptz,
+  p_mapping_version text,
+  p_payload         bytea,
+  p_external_job_id text DEFAULT NULL,
+  p_ingestion_run_id text DEFAULT NULL,
+  p_retention_days  integer DEFAULT 30   -- PROPOSED default, not owner policy (bounded 1..180)
+)
+RETURNS TABLE (snapshot_id uuid, sha256_hex text, payload_size integer, created boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  v_sha text;
+  v_id  uuid;
+BEGIN
+  IF p_retention_days IS NULL OR p_retention_days < 1 OR p_retention_days > 180 THEN
+    RAISE EXCEPTION 'p_retention_days must be between 1 and 180' USING ERRCODE = '22023';
+  END IF;
+  IF p_payload IS NULL OR octet_length(p_payload) < 1 OR octet_length(p_payload) > 1048576 THEN
+    RAISE EXCEPTION 'p_payload must be 1..1048576 bytes' USING ERRCODE = '22023';
+  END IF;
+  v_sha := encode(sha256(p_payload), 'hex');
+
+  INSERT INTO public.raw_source_snapshots AS s (
+    source_key, external_job_id, ingestion_run_id, source_url, content_type, fetched_at,
+    mapping_version, payload_sha256, payload_bytes, payload, retention_expires_at
+  ) VALUES (
+    p_source_key, p_external_job_id, p_ingestion_run_id, p_source_url, p_content_type, p_fetched_at,
+    p_mapping_version, v_sha, octet_length(p_payload), p_payload,
+    p_fetched_at + make_interval(days => p_retention_days)
+  )
+  ON CONFLICT (source_key, (coalesce(external_job_id, '')), payload_sha256) DO NOTHING
+  RETURNING s.id INTO v_id;
+
+  IF v_id IS NOT NULL THEN
+    RETURN QUERY SELECT v_id, v_sha, octet_length(p_payload), true;
+    RETURN;
+  END IF;
+  RETURN QUERY
+    SELECT s.id, s.payload_sha256, s.payload_bytes, false
+    FROM public.raw_source_snapshots s
+    WHERE s.source_key = p_source_key
+      AND coalesce(s.external_job_id, '') = coalesce(p_external_job_id, '')
+      AND s.payload_sha256 = v_sha;
+END;
+$$;
+
+-- Deletes ONLY expired rows of public.raw_source_snapshots, at most batch_size per call.
+-- dry_run defaults to true (and NULL is treated as dry run), matching purge_operational_logs.
+CREATE OR REPLACE FUNCTION public.purge_raw_source_snapshots(dry_run boolean DEFAULT true, batch_size integer DEFAULT 1000)
+RETURNS TABLE (cutoff timestamptz, rows_matched bigint, rows_deleted bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  v_now     timestamptz := now();
+  v_matched bigint;
+  v_deleted bigint := 0;
+BEGIN
+  IF batch_size IS NULL OR batch_size < 1 OR batch_size > 5000 THEN
+    RAISE EXCEPTION 'batch_size must be between 1 and 5000' USING ERRCODE = '22023';
+  END IF;
+  SELECT count(*) INTO v_matched FROM public.raw_source_snapshots WHERE retention_expires_at <= v_now;
+  IF NOT coalesce(dry_run, true) THEN
+    WITH doomed AS (
+      SELECT id FROM public.raw_source_snapshots
+      WHERE retention_expires_at <= v_now
+      ORDER BY retention_expires_at
+      LIMIT batch_size
+    )
+    DELETE FROM public.raw_source_snapshots s USING doomed WHERE s.id = doomed.id;
+    GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  END IF;
+  RETURN QUERY SELECT v_now, v_matched, v_deleted;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.raw_source_snapshots_immutable() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.record_raw_source_snapshot(text, text, text, timestamptz, text, bytea, text, text, integer)
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.purge_raw_source_snapshots(boolean, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_raw_source_snapshot(text, text, text, timestamptz, text, bytea, text, text, integer)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION public.purge_raw_source_snapshots(boolean, integer) TO service_role;
+
+COMMENT ON TABLE public.raw_source_snapshots IS
+  'Row 25: immutable raw source payloads for parser/dedupe replay. Service role only. Proposed retention 30 days (not owner policy). See docs/raw-source-snapshots.md.';
+
+-- =============================================================================
+-- ROLLBACK (owner, manual). Irreversible: drops every stored snapshot.
+--   DROP FUNCTION IF EXISTS public.purge_raw_source_snapshots(boolean, integer);
+--   DROP FUNCTION IF EXISTS public.record_raw_source_snapshot(text, text, text, timestamptz, text, bytea, text, text, integer);
+--   DROP TABLE IF EXISTS public.raw_source_snapshots;   -- also drops its trigger and indexes
+--   DROP FUNCTION IF EXISTS public.raw_source_snapshots_immutable();
+-- =============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202a_user_events.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202a_user_events.sql
+-- Purpose:   Per-user behaviour events for the admin user record: jobs shown per page (impressions), logins, filter and
+--            search choices, job clicks. Written only by POST /api/events for SIGNED-IN users after cookie consent.
+-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
+--            node scripts/record-migration.cjs 20261202a_user_events
+-- Notes:     Additive: a new table only. Service role only (RLS on, no policies, no grants to anon/authenticated).
+--            Until applied, the API insert fails silently (fail-open) and the admin page shows the section as unavailable.
+--            Deleting an auth user deletes their events.
+-- Rollback:  DROP TABLE IF EXISTS public.user_events;
+-- ============================================================================
+
+create table if not exists public.user_events (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  event_type  text not null check (event_type in ('feed_impression', 'login', 'job_click', 'filter_change', 'search')),
+  path        text,
+  session_id  text,
+  properties  jsonb not null default '{}'::jsonb,
+  client_ts   timestamptz,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists idx_user_events_user_created on public.user_events (user_id, created_at desc);
+create index if not exists idx_user_events_type_created on public.user_events (event_type, created_at desc);
+
+alter table public.user_events enable row level security;
+revoke all on public.user_events from anon, authenticated;
+grant select, insert, delete on public.user_events to service_role;
+
+-- Optional retention (keeps the table bounded; 180 days):
+-- delete from public.user_events where created_at < now() - interval '180 days';
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202b_revoke_anon_rate_limit_fns.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202b_revoke_anon_rate_limit_fns.sql
+-- Purpose:   check_rate_limit was granted to anon/authenticated (20261020_rate_limits.sql:87), so any visitor could
+--            call it with arbitrary keys and exhaust another user's or IP's bucket. The app only calls it through the
+--            service-role client (src/lib/api/sharedRateLimit.ts:35-39). cleanup_expired_rate_limits is
+--            SECURITY DEFINER with default PUBLIC execute. touch_job_last_seen is handled in 20261202c.
+-- Status:    check_rate_limit and cleanup_expired_rate_limits already showed no anon/authenticated execute in the 2 Dec audit; this makes the repo match. Idempotent.
+-- Effect:    Additive hardening. Service role keeps execute. Triggers are unaffected (they run as the table owner).
+-- Rollback:  GRANT EXECUTE ON FUNCTION public.check_rate_limit(text, integer, integer) TO anon, authenticated;
+-- ============================================================================
+do $$
+begin
+  if to_regprocedure('public.check_rate_limit(text,integer,integer)') is not null then
+    revoke all on function public.check_rate_limit(text, integer, integer) from public, anon, authenticated;
+    grant execute on function public.check_rate_limit(text, integer, integer) to service_role;
+  end if;
+  if to_regprocedure('public.cleanup_expired_rate_limits()') is not null then
+    revoke all on function public.cleanup_expired_rate_limits() from public, anon, authenticated;
+    grant execute on function public.cleanup_expired_rate_limits() to service_role;
+  end if;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202c_revoke_trigger_fns_execute.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202c_revoke_trigger_fns_execute.sql
+-- Purpose:   touch_job_last_seen and merge_job_by_dedupe_priority are trigger functions that anon and authenticated
+--            could execute directly (2 Dec 2026 audit, block C). Trigger functions cannot be called as RPC, so the
+--            exposure was low, but nothing needs the grant.
+-- Status:    ALREADY APPLIED on prod by the owner on 2 Dec 2026 (same statement). Idempotent: re-running changes nothing.
+-- Effect:    Postgres checks EXECUTE only when a trigger is created, not when it fires, so writes to public.jobs keep
+--            working. Only functions that RETURN trigger are touched.
+-- Rollback:  GRANT EXECUTE ON FUNCTION public.touch_job_last_seen() TO PUBLIC, anon, authenticated;
+-- ============================================================================
+do $$
+declare r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('merge_job_by_dedupe_priority', 'touch_job_last_seen')
+      and p.prorettype = 'trigger'::regtype
+  loop
+    execute format('revoke all on function %s from public, anon, authenticated', r.sig);
+  end loop;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202d_lockdown_backup_and_progress_tables.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202d_lockdown_backup_and_progress_tables.sql
+-- Purpose:   2 Dec 2026 audit (block A): ad hoc backup and map tables and the backfill progress tables had anon and
+--            authenticated table grants. repair_645_backfill_progress and canonical_dedupe_hash_backfill_progress were
+--            created without ENABLE ROW LEVEL SECURITY. user_events is service-role only by design; make sure the
+--            default Supabase privileges do not leave anon/authenticated grants on it.
+-- Status:    The backup/map tables and repair_645_backfill_progress were ALREADY locked down on prod by the owner on
+--            2 Dec 2026 (same predicate). Idempotent. Tables that do not exist are skipped.
+-- Effect:    ENABLE ROW LEVEL SECURITY and REVOKE ALL from PUBLIC, anon, authenticated. service_role and the table
+--            owner keep access. No data change. No app or client code reads these tables (checked 2 Dec).
+-- Rollback:  GRANT ALL ON TABLE public.<table> TO anon, authenticated;  (not recommended)
+-- ============================================================================
+do $$
+declare r record;
+begin
+  for r in
+    select c.oid::regclass as tbl
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p')
+      and ( c.relname in ('repair_645_backfill_progress', 'canonical_dedupe_hash_backfill_progress', 'user_events')
+         or c.relname ~ '(^|_)backup(_|$)'
+         or c.relname ~ '^(country_iso3_map|country_name_map|jobs_country_backfill2?)_20261202$' )
+  loop
+    execute format('alter table %s enable row level security', r.tbl);
+    execute format('revoke all on table %s from public, anon, authenticated', r.tbl);
+  end loop;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261203a_jobs_public_signed_in_salary.sql
+-- ------------------------------------------------------------------------------
+-- ==============================================================================
+-- Migration: jobs_public serves salary to signed-in users only (row 9, #1037 finding F4)
+-- Date: 2026-12-03
+-- Policy: owner 24 Nov salary decision (signed-in Free and Pro see salary when present,
+--         "Not disclosed" when absent; guests masked). Owner chose a view change on 3 Dec.
+--
+-- Why: jobs_public hard-coded NULL salary_text, so signed-in Free users reading the view
+-- (client fallbacks, globe drawer, search without a service key) saw "Not disclosed" for jobs
+-- that have a salary.
+--
+-- What changes: salary_text is returned only when the request carries a real (non-anonymous)
+-- signed-in JWT; salary_min, salary_max, currency, salary_period are appended with the same gate.
+-- Requests with the anon key alone (guests) still get NULL in every salary column.
+-- Nothing else changes: company, description, apply_url, skills stay masked constants.
+--
+-- PRE-CHECK (owner, before running): SELECT pg_get_viewdef('public.jobs_public'::regclass, true);
+-- must list exactly the columns below up to is_remote, in this order. If production differs,
+-- stop: CREATE OR REPLACE VIEW would fail (it cannot reorder or drop columns) and nothing changes.
+-- Preserves view owner, grants, and column order. NEVER DROP VIEW.
+-- ==============================================================================
+
+BEGIN;
+
+CREATE OR REPLACE VIEW public.jobs_public AS
+SELECT
+  id,
+  title,
+  location,
+  remote,
+  remote_scope,
+  remote_eligibility,
+  job_type,
+  category,
+  country,
+  country_code,
+  seniority,
+  verified,
+  source_type,
+  first_seen_at,
+  last_seen_at,
+  discovered_at,
+  posted_at,
+  created_at,
+  status,
+  is_active,
+  -- Locked fields: Strictly masked from anon and authenticated non-Pro users
+  'Verified Employer'::text AS company,
+  -- Salary: signed-in users only. (select ...) is evaluated once per query, not per row.
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_text END::text AS salary_text,
+  NULL::text AS description,
+  NULL::text AS apply_url,
+  '{}'::text[] AS skills,
+  -- Appended Phase 3 high-volume fields (non-breaking column order)
+  role_category,
+  COALESCE(top_keywords, '{}'::text[]) AS top_keywords,
+  COALESCE(is_remote, remote, false) AS is_remote,
+  -- Appended 2026-12-03: structured salary, same signed-in gate as salary_text
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_min END AS salary_min,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_max END AS salary_max,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN currency END AS currency,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_period END AS salary_period
+FROM public.jobs
+WHERE is_active = true OR status = 'active';
+
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+
+COMMIT;
+
+-- ==============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+-- CREATE OR REPLACE VIEW cannot drop the four appended columns, so the rollback keeps them
+-- and returns NULL in all five salary columns (the previous behavior for every caller):
+--
+-- BEGIN;
+-- CREATE OR REPLACE VIEW public.jobs_public AS
+-- SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, category, country,
+--   country_code, seniority, verified, source_type, first_seen_at, last_seen_at, discovered_at, posted_at,
+--   created_at, status, is_active, 'Verified Employer'::text AS company, NULL::text AS salary_text,
+--   NULL::text AS description, NULL::text AS apply_url, '{}'::text[] AS skills, role_category,
+--   COALESCE(top_keywords, '{}'::text[]) AS top_keywords, COALESCE(is_remote, remote, false) AS is_remote,
+--   -- CASE WHEN false keeps each column's exact type (numeric(12,2) etc.), which REPLACE requires
+--   CASE WHEN false THEN salary_min END AS salary_min, CASE WHEN false THEN salary_max END AS salary_max,
+--   CASE WHEN false THEN currency END AS currency, CASE WHEN false THEN salary_period END AS salary_period
+-- FROM public.jobs
+-- WHERE is_active = true OR status = 'active';
+-- GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+-- COMMIT;
+-- ==============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261203b_lockdown_company_boards.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261203b_lockdown_company_boards.sql
+-- Purpose:   3 Dec 2026 security finding: public.company_boards (ATS type, board slug, company_id, last_job_count,
+--            health) was readable by the anon key through PostgREST, via the policy "company_boards_public_read"
+--            (20261001) and default table grants. That bypasses company masking.
+-- Check:     No src/ route, page or browser client reads company_boards. Only service-role code does:
+--            scripts/ingest.ts, scripts/discovery.ts, scripts/enrich-company-profiles.ts,
+--            scripts/inventory-company-profiles.ts (src/lib/company-profile/inventoryStore.ts, called only from
+--            that script with the service key). Python scraper and workflows do not touch it.
+-- Effect:    Drop the anon-readable policy, keep RLS enabled, REVOKE ALL from PUBLIC, anon, authenticated.
+--            service_role keeps access (it bypasses RLS and keeps its grants). No data change.
+-- Idempotent.
+-- ============================================================================
+do $$
+begin
+  if to_regclass('public.company_boards') is not null then
+    alter table public.company_boards enable row level security;
+    drop policy if exists "company_boards_public_read" on public.company_boards;
+    revoke all on table public.company_boards from public, anon, authenticated;
+  end if;
+end $$;
+
+-- ============================================================================
+-- ROLLBACK (not recommended; it re-exposes the table to the anon key):
+-- GRANT SELECT ON public.company_boards TO anon, authenticated;
+-- CREATE POLICY "company_boards_public_read" ON public.company_boards FOR SELECT USING (enabled = true);
 -- ============================================================================
 

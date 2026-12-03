@@ -11,6 +11,12 @@ export type SubscriptionStatus =
   | "loading"
   | "unknown";
 
+export interface AutoRenewConsent {
+  agreed: boolean;
+  version: string;
+  timestamp: string;
+}
+
 export interface BillingPlan {
   id: string;
   name: string;
@@ -27,12 +33,13 @@ export interface UserSubscription {
   id: string;
   userId: string;
   provider: BillingProvider;
-  planId: string;
+  subscriptionId?: string;
+  planId?: string;
   currency: string;
-  amount: number;
+  amount?: number;
   status: SubscriptionStatus;
   currentPeriodStart: string;
-  currentPeriodEnd: string;
+  currentPeriodEnd?: string;
   gracePeriodEnd?: string | null;
   cancelAtPeriodEnd: boolean;
   metadata?: Record<string, any>;

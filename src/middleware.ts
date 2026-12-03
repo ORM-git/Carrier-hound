@@ -4,6 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 import { isVerifiedAdminUser } from "@/lib/admin/constants";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
+import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
+import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "middleware" } });
@@ -13,16 +15,12 @@ const log = createLogger({ context: { module: "middleware" } });
  * Any guest or expired session accessing these will be redirected to /login with ?returnTo=...
  */
 export const PROTECTED_ROUTES: readonly string[] = [
-  "/dashboard",
-  "/jobs",
   "/resume",
   "/tracker",
   "/profile",
   "/radar",
   "/settings",
   "/applications",
-  "/job-search",
-  "/job-detail",
   "/onboarding",
 ];
 
@@ -31,6 +29,9 @@ export const PROTECTED_ROUTES: readonly string[] = [
  */
 export const PUBLIC_ROUTES: readonly string[] = [
   "/",
+  "/jobs",
+  "/job-search",
+  "/job-detail",
   "/remote",
   "/worldwide",
   "/login",
@@ -84,7 +85,7 @@ function isStaticAssetPath(pathname: string): boolean {
   );
 }
 
-function isLegalPath(pathname: string): boolean {
+function _isLegalPath(pathname: string): boolean {
   return (
     pathname === "/about" ||
     pathname.startsWith("/about/") ||
@@ -143,33 +144,11 @@ function getAllowedEarlyAccessEmails(): Set<string> {
 }
 
 /**
- * Rule 5: Google login only, no magic links.
- * Allows when the user has a linked Google identity (identities[].provider === "google",
- * app_metadata.providers includes "google", or app_metadata.provider === "google")
- * AND user.email_confirmed_at is set.
- * Email-only accounts with no Google identity stay blocked.
+ * Session rule: Google and email (password or link) sign-in are both allowed.
+ * A session is accepted only when user.email_confirmed_at is set.
  */
-function isGoogleProvider(user: any): boolean {
-  if (!user) return false;
-
-  const isEmailConfirmed =
-    typeof user.email_confirmed_at === "string" &&
-    user.email_confirmed_at.trim().length > 0;
-  if (!isEmailConfirmed) {
-    return false;
-  }
-
-  const hasGoogleIdentity =
-    Array.isArray(user.identities) &&
-    user.identities.some((id: any) => id?.provider === "google");
-
-  const hasGoogleInProviders =
-    Array.isArray(user.app_metadata?.providers) &&
-    user.app_metadata.providers.includes("google");
-
-  const hasGoogleProvider = user.app_metadata?.provider === "google";
-
-  return Boolean(hasGoogleIdentity || hasGoogleInProviders || hasGoogleProvider);
+function hasConfirmedEmail(user: any): boolean {
+  return Boolean(user) && typeof user.email_confirmed_at === "string" && user.email_confirmed_at.trim().length > 0;
 }
 
 export interface EarlyAccessCacheEntry {
@@ -195,37 +174,32 @@ export function _getEarlyAccessCacheForTesting(): Map<string, EarlyAccessCacheEn
   return earlyAccessApprovalCache;
 }
 
-async function queryEarlyAccessApprovalFromDb(
-  normalizedEmail: string
-): Promise<{ status: "definitive"; approved: boolean } | { status: "error"; error: any }> {
-  // 1. Test-mode mock client support (strictly gated by NODE_ENV === "test")
+export function getAdminSupabaseClient(): any {
   if (process.env.NODE_ENV === "test" && (globalThis as any).__mockSupabaseClient) {
-    try {
-      const mockClient = (globalThis as any).__mockSupabaseClient;
-      if (typeof mockClient.from === "function") {
-        const { data, error } = await mockClient
-          .from("early_access_approved")
-          .select("approved")
-          .eq("email", normalizedEmail)
-          .maybeSingle();
-
-        if (error) {
-          return { status: "error", error };
-        }
-        return { status: "definitive", approved: data?.approved === true };
-      }
-    } catch (err) {
-      return { status: "error", error: err };
+    const mock = (globalThis as any).__mockSupabaseClient;
+    if (typeof mock.from === "function") {
+      return mock;
     }
+    return null;
   }
-
-  // 2. Live server-side query with service role
   const supabaseUrl =
     getServerEnv("NEXT_PUBLIC_SUPABASE_URL") || getServerEnv("SUPABASE_URL");
   const serviceKey =
     getServerEnv("SUPABASE_SERVICE_ROLE_KEY") || getServerEnv("SUPABASE_SERVICE_KEY");
 
   if (!supabaseUrl || !serviceKey) {
+    return null;
+  }
+  return createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false },
+  });
+}
+
+async function queryEarlyAccessApprovalFromDb(
+  normalizedEmail: string
+): Promise<{ status: "definitive"; approved: boolean } | { status: "error"; error: any }> {
+  const adminClient = getAdminSupabaseClient();
+  if (!adminClient) {
     return {
       status: "error",
       error: new Error("Missing required Supabase service role environment variables"),
@@ -233,9 +207,6 @@ async function queryEarlyAccessApprovalFromDb(
   }
 
   try {
-    const adminClient = createClient(supabaseUrl, serviceKey, {
-      auth: { persistSession: false },
-    });
     const { data, error } = await adminClient
       .from("early_access_approved")
       .select("approved")
@@ -319,7 +290,7 @@ export async function checkEarlyAccessApproval(
   return { approved: false, shouldSignOut: false };
 }
 
-function clearAuthCookiesOnResponse(request: NextRequest, response: NextResponse): void {
+function _clearAuthCookiesOnResponse(request: NextRequest, response: NextResponse): void {
   for (const cookie of request.cookies.getAll()) {
     if (
       cookie.name.startsWith("sb-") ||
@@ -339,6 +310,7 @@ interface AuthVerificationResult {
   isVerifiedAdmin: boolean;
   signedOutNonAllowedUser: boolean;
   response: NextResponse;
+  userId?: string;
 }
 
 /**
@@ -433,16 +405,17 @@ async function verifyAuthenticatedRequest(
         const mockAuth = (globalThis as any).__mockSupabaseClient.auth;
         const { data, error } = await mockAuth.getUser(bearerToken);
         if (!error && data?.user) {
-          const userEmail = String(data.user.email || "").trim().toLowerCase();
+          const _userEmail = String(data.user.email || "").trim().toLowerCase();
           const verifiedAdmin = isVerifiedAdminUser(data.user);
 
-          // Rule 5: Google login only, no magic links
-          if (!isGoogleProvider(data.user)) {
+          // Unconfirmed email sessions are signed out
+          if (!hasConfirmedEmail(data.user)) {
             if (typeof mockAuth.signOut === "function") {
               await mockAuth.signOut().catch(() => {});
             }
+            _clearAuthCookiesOnResponse(request, response);
             return {
-              hasValidSession: true,
+              hasValidSession: false,
               isAllowedEarlyAccess: false,
               isVerifiedAdmin: false,
               signedOutNonAllowedUser: true,
@@ -450,26 +423,13 @@ async function verifyAuthenticatedRequest(
             };
           }
 
-          const verdict = await checkEarlyAccessApproval(userEmail);
-          if (verdict.approved) {
-            return {
-              hasValidSession: true,
-              isAllowedEarlyAccess: true,
-              isVerifiedAdmin: verifiedAdmin,
-              signedOutNonAllowedUser: false,
-              response,
-            };
-          }
-
-          if (verdict.shouldSignOut && typeof mockAuth.signOut === "function") {
-            await mockAuth.signOut().catch(() => {});
-          }
           return {
             hasValidSession: true,
-            isAllowedEarlyAccess: false,
+            isAllowedEarlyAccess: true,
             isVerifiedAdmin: verifiedAdmin,
-            signedOutNonAllowedUser: verdict.shouldSignOut,
+            signedOutNonAllowedUser: false,
             response,
+            userId: data.user.id,
           };
         }
       }
@@ -521,14 +481,15 @@ async function verifyAuthenticatedRequest(
       }
 
       if (verifiedUser) {
-        const userEmail = String(verifiedUser.email || "").trim().toLowerCase();
+        const _userEmail = String(verifiedUser.email || "").trim().toLowerCase();
         const verifiedAdmin = isVerifiedAdminUser(verifiedUser);
 
-        // Rule 5: Google login only, no magic links
-        if (!isGoogleProvider(verifiedUser)) {
+        // Unconfirmed email sessions are signed out
+        if (!hasConfirmedEmail(verifiedUser)) {
           await supabase.auth.signOut().catch(() => {});
+          _clearAuthCookiesOnResponse(request, response);
           return {
-            hasValidSession: true,
+            hasValidSession: false,
             isAllowedEarlyAccess: false,
             isVerifiedAdmin: false,
             signedOutNonAllowedUser: true,
@@ -536,27 +497,13 @@ async function verifyAuthenticatedRequest(
           };
         }
 
-        const verdict = await checkEarlyAccessApproval(userEmail);
-        if (verdict.approved) {
-          return {
-            hasValidSession: true,
-            isAllowedEarlyAccess: true,
-            isVerifiedAdmin: verifiedAdmin,
-            signedOutNonAllowedUser: false,
-            response,
-          };
-        }
-
-        // Signed-in user is definitively NOT approved -> sign out
-        if (verdict.shouldSignOut) {
-          await supabase.auth.signOut().catch(() => {});
-        }
         return {
           hasValidSession: true,
-          isAllowedEarlyAccess: false,
+          isAllowedEarlyAccess: true,
           isVerifiedAdmin: verifiedAdmin,
-          signedOutNonAllowedUser: verdict.shouldSignOut,
+          signedOutNonAllowedUser: false,
           response,
+          userId: verifiedUser.id,
         };
       }
     } catch {
@@ -587,6 +534,25 @@ async function middlewareImpl(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // 1a. Early access redirect: permanently redirect /early-access to /signup (HTTP 301)
+  if (pathname === "/early-access" || pathname.startsWith("/early-access/")) {
+    return NextResponse.redirect(new URL("/signup", request.url), 301);
+  }
+
+  // 1a'. Retired Dashboard: legacy /dashboard and /dashboard/* links land on Jobs, the
+  // signed-in home. /jobs is public, so no protected content is exposed and it never loops back.
+  if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+    return NextResponse.redirect(new URL("/jobs", request.url), 301);
+  }
+
+  // 1a''. Retired features: redirect old Interview Pack and Skill What-If URLs to /jobs
+  if (
+    pathname.includes("/interview-pack") ||
+    pathname.includes("/skill-what-if")
+  ) {
+    return NextResponse.redirect(new URL("/jobs", request.url), 301);
+  }
+
   // 1b. CSRF same-origin barrier (Backend sheet rank 60): reject mutating
   // /api requests whose Origin header names a different host. Browsers always
   // send Origin on cross-site POSTs; Origin-less requests (webhooks, cron,
@@ -611,8 +577,8 @@ async function middlewareImpl(request: NextRequest) {
   // 2. Server-side Admin Route & API Gate:
   // Signed-in user's email must be in the admin list AND email must be verified; otherwise 403.
   if (isAdminRouteOrApi(pathname)) {
-    const { hasValidSession, isVerifiedAdmin } = await verifyAuthenticatedRequest(request);
-    if (!hasValidSession || !isVerifiedAdmin) {
+    const { hasValidSession, isVerifiedAdmin, signedOutNonAllowedUser } = await verifyAuthenticatedRequest(request);
+    if (!hasValidSession || !isVerifiedAdmin || signedOutNonAllowedUser) {
       return NextResponse.json(
         { error: "Forbidden: Admin access only." },
         { status: 403 }
@@ -625,75 +591,13 @@ async function middlewareImpl(request: NextRequest) {
     });
   }
 
-  // Legacy unlock flag strictly gated to NODE_ENV === "test" for negative control & legacy auth-guard tests
-  const isLegacyUnlock =
-    process.env.NODE_ENV === "test" &&
-    process.env.__CAREERMONKE_LEGACY_EARLY_ACCESS_UNLOCK === "true";
-
-  if (isLegacyUnlock) {
-    if (
-      pathname.startsWith("/api") ||
-      pathname.startsWith("/.netlify") ||
-      pathname.includes(".")
-    ) {
-      return NextResponse.next();
-    }
-
-    if (!isProtectedRoute(pathname)) {
-      return NextResponse.next();
-    }
-
-    const { hasValidSession, response } = await verifyAuthenticatedRequest(request);
-    if (hasValidSession) {
-      return response;
-    }
-
-    const returnTo = `${pathname}${search}`;
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("returnTo", returnTo);
-
-    return NextResponse.redirect(loginUrl);
-  }
-
-  // ── Early Access Gate (Default Mode) ──
-
-  // Exact public endpoints (no broad wildcards)
-  if (pathname === "/api/health" || pathname.startsWith("/api/health/")) {
-    return NextResponse.next();
-  }
-
+  // 3. API & Netlify endpoints pass through to route handlers
+  // (Handlers enforce their own specific authentication, authorization, or rate limiting)
   if (
-    request.method === "GET" &&
-    (pathname === "/api/stats" || pathname === "/.netlify/functions/stats")
+    pathname.startsWith("/api") ||
+    pathname.startsWith("/.netlify") ||
+    pathname.includes(".")
   ) {
-    return NextResponse.next();
-  }
-
-  if (
-    request.method === "GET" &&
-    (pathname === "/api/ticker" || pathname === "/.netlify/functions/ticker")
-  ) {
-    return NextResponse.next();
-  }
-
-  if (
-    pathname === "/api/early-access" ||
-    pathname.startsWith("/api/early-access/") ||
-    pathname === "/.netlify/functions/early-access"
-  ) {
-    return NextResponse.next();
-  }
-
-  if (
-    isLegalPath(pathname) ||
-    pathname === "/pricing" ||
-    pathname.startsWith("/pricing/")
-  ) {
-    return NextResponse.next();
-  }
-
-  // Scoped smoke-test early-access bypass for read-only non-personal APIs
-  if (isEarlyAccessSecretBypassAllowed(request) && (await isValidAdminSecret(request))) {
     return NextResponse.next({
       request: {
         headers: request.headers,
@@ -701,69 +605,120 @@ async function middlewareImpl(request: NextRequest) {
     });
   }
 
-  // Server-side authentication and early-access approval check
-  const { hasValidSession, isAllowedEarlyAccess, signedOutNonAllowedUser, response } =
-    await verifyAuthenticatedRequest(request);
-
-  // 1. Logged-in + approved = straight to the dashboard (skip the early-access page)
-  if (hasValidSession && isAllowedEarlyAccess) {
+  // 4. Guest-facing public routes (/, /remote, /login, /signup, /pricing, legal pages, etc.)
+  if (!isProtectedRoute(pathname)) {
+    // Password-recovery links must reach /auth/reset-password even for an already signed-in browser.
+    const isPasswordRecoveryCallback =
+      pathname === "/auth/callback" &&
+      request.nextUrl.searchParams.has("code") &&
+      request.nextUrl.searchParams.get("returnTo") === "/auth/reset-password";
     if (
-      pathname === "/early-access" ||
-      pathname.startsWith("/early-access/") ||
-      pathname === "/" ||
-      pathname === "/login" ||
-      pathname === "/auth/callback"
+      (pathname === "/login" || pathname === "/auth/callback") &&
+      !isPasswordRecoveryCallback
     ) {
-      return NextResponse.redirect(new URL("/dashboard", request.url));
+      const { hasValidSession, signedOutNonAllowedUser, response: authResponse, userId } =
+        await verifyAuthenticatedRequest(request);
+      if (hasValidSession && !signedOutNonAllowedUser) {
+        let destination = getValidReturnUrl(
+          request.nextUrl.searchParams.get("returnTo") || request.nextUrl.searchParams.get("return_to") || request.nextUrl.searchParams.get("next"),
+          "/jobs"
+        );
+        let completedDestination = false;
+        if (userId) {
+          const adminClient = getAdminSupabaseClient();
+          if (adminClient) {
+            try {
+              const { data: tombstone } = await adminClient
+                .from("deleted_account_tombstones")
+                .select("user_id")
+                .eq("user_id", userId)
+                .is("purged_at", null)
+                .maybeSingle();
+              if (tombstone?.user_id) {
+                const redirect = NextResponse.redirect(new URL("/settings?tab=privacy&state=deletion_pending", request.url));
+                for (const cookie of authResponse.cookies.getAll()) redirect.cookies.set(cookie);
+                return redirect;
+              }
+            } catch {}
+            const completed = await checkAccountOnboardingCompleted(adminClient, userId);
+            completedDestination = completed;
+          }
+        }
+        if (!completedDestination) destination = `/onboarding?next=${encodeURIComponent(destination)}`;
+        const redirect = NextResponse.redirect(new URL(destination, request.url));
+        for (const cookie of authResponse.cookies.getAll()) redirect.cookies.set(cookie);
+        return redirect;
+      }
+      if (signedOutNonAllowedUser) {
+        return authResponse;
+      }
+    }
+    return NextResponse.next();
+  }
+
+  // 4a. Onboarding route guard: authenticated users who already completed onboarding
+  // must never see onboarding questions again; redirect them server-side to /jobs.
+  if (pathname === "/onboarding") {
+    const { hasValidSession, signedOutNonAllowedUser, response, userId } =
+      await verifyAuthenticatedRequest(request);
+    if (!hasValidSession || signedOutNonAllowedUser) {
+      const loginUrl = new URL("/login", request.url);
+      const next = getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs");
+      loginUrl.searchParams.set("returnTo", `/onboarding?next=${encodeURIComponent(next)}`);
+      const redirect = NextResponse.redirect(loginUrl);
+      for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+      return redirect;
+    }
+    if (userId) {
+      const adminClient = getAdminSupabaseClient();
+      if (adminClient) {
+        try {
+          const { data: tombstone } = await adminClient
+            .from("deleted_account_tombstones")
+            .select("user_id")
+            .eq("user_id", userId)
+            .is("purged_at", null)
+            .maybeSingle();
+          if (tombstone?.user_id) {
+            const redirect = NextResponse.redirect(new URL("/settings?tab=privacy&state=deletion_pending", request.url));
+            for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+            return redirect;
+          }
+        } catch {}
+      }
+      const modeParam = request.nextUrl.searchParams.get("mode") || request.nextUrl.searchParams.get("edit");
+      const isEditMode = modeParam === "edit" || modeParam === "true";
+      if (!isEditMode) {
+        if (adminClient) {
+          const completed = await checkAccountOnboardingCompleted(adminClient, userId);
+          if (completed) {
+            const destination = getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs");
+            const redirect = NextResponse.redirect(new URL(destination, request.url));
+            for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+            return redirect;
+          }
+        }
+      }
     }
     return response;
   }
 
-  // 2. Logged-in + not approved = early-access page
-  if (hasValidSession && !isAllowedEarlyAccess) {
-    if (pathname === "/early-access" || pathname.startsWith("/early-access/")) {
-      return NextResponse.next();
-    }
-    if (pathname.startsWith("/api") || pathname.startsWith("/.netlify")) {
-      const apiRes = NextResponse.json(
-        { error: "Early access only" },
-        { status: 403 }
-      );
-      if (signedOutNonAllowedUser) {
-        clearAuthCookiesOnResponse(request, apiRes);
-      }
-      return apiRes;
-    }
-    const earlyAccessUrl = new URL("/early-access", request.url);
-    const redirectRes = NextResponse.redirect(earlyAccessUrl);
-    if (signedOutNonAllowedUser) {
-      clearAuthCookiesOnResponse(request, redirectRes);
-    }
-    return redirectRes;
+  // 5. Protected pages require an active session
+  const { hasValidSession, signedOutNonAllowedUser, response } = await verifyAuthenticatedRequest(request);
+  if (hasValidSession && !signedOutNonAllowedUser) {
+    return response;
   }
 
-  // 3. Logged-out = existing behaviour
-  if (
-    pathname === "/" ||
-    pathname === "/early-access" ||
-    pathname.startsWith("/early-access/") ||
-    pathname === "/login" ||
-    pathname === "/auth/callback" ||
-    pathname === "/pricing" ||
-    pathname.startsWith("/pricing/")
-  ) {
-    return NextResponse.next();
+  const returnTo = `${pathname}${search}`;
+  const loginUrl = new URL("/login", request.url);
+  loginUrl.searchParams.set("returnTo", returnTo);
+
+  const redirectResponse = NextResponse.redirect(loginUrl);
+  for (const cookie of response.cookies.getAll()) {
+    redirectResponse.cookies.set(cookie);
   }
 
-  if (pathname.startsWith("/api") || pathname.startsWith("/.netlify")) {
-    return NextResponse.json(
-      { error: "Early access only" },
-      { status: 403 }
-    );
-  }
-
-  const earlyAccessUrl = new URL("/early-access", request.url);
-  return NextResponse.redirect(earlyAccessUrl);
+  return redirectResponse;
 }
 
 export const config = {

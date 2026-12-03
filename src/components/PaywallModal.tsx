@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
+import { PLAN_PRICING, formatPriceINR } from "@/config/plans";
 
 interface PaywallModalProps {
   open: boolean;
@@ -28,8 +29,8 @@ interface PaywallModalProps {
 export default function PaywallModal({
   open,
   onOpenChange,
-  title = "Unlock CareerMonke Pro Access",
-  subtitle = "Direct access to unlisted company career endpoints, verified compensation bands, and ATS links.",
+  title = "Unlock Career Monke Pro",
+  subtitle = "Jobs straight from company career pages that you won't find on job boards, with verified salary ranges and official apply links.",
   user: initialUser,
   redirectUrl,
 }: PaywallModalProps) {
@@ -130,9 +131,9 @@ export default function PaywallModal({
                       : "border-line hover:border-line-strong bg-surface"
                   }`}
                 >
-                  <div className="text-xs font-bold text-brand-900 mb-0.5">Weekly</div>
-                  <div className="text-sm font-black text-ink">₹692</div>
-                  <p className="text-[10px] text-ink-muted mt-0.5">7 days</p>
+                  <div className="text-xs font-bold text-brand-900 mb-0.5">{PLAN_PRICING.weekly.name}</div>
+                  <div className="text-sm font-black text-ink">{formatPriceINR(PLAN_PRICING.weekly.price_inr)}</div>
+                  <p className="text-[10px] text-ink-muted mt-0.5">{PLAN_PRICING.weekly.duration_days} days</p>
                 </div>
 
                 {/* Monthly Plan */}
@@ -144,9 +145,12 @@ export default function PaywallModal({
                       : "border-line hover:border-line-strong bg-surface"
                   }`}
                 >
-                  <div className="text-xs font-bold text-brand-900 mb-0.5">Monthly</div>
-                  <div className="text-sm font-black text-ink">₹1,499</div>
-                  <p className="text-[10px] text-brand-600 font-semibold mt-0.5">₹346/wk</p>
+                  <div className="text-xs font-bold text-brand-900 mb-0.5">{PLAN_PRICING.monthly.name}</div>
+                  <div className="text-sm font-black text-ink">{formatPriceINR(PLAN_PRICING.monthly.price_inr)}</div>
+                  <p className="text-[10px] text-brand-600 font-semibold mt-0.5">{PLAN_PRICING.monthly.duration_days} days</p>
+                  {PLAN_PRICING.monthly.intro_price_inr !== undefined && (
+                    <p className="text-[10px] text-ink-muted mt-0.5">First {PLAN_PRICING.monthly.duration_days} days {formatPriceINR(PLAN_PRICING.monthly.intro_price_inr)}</p>
+                  )}
                 </div>
 
                 {/* Quarterly Plan */}
@@ -158,9 +162,9 @@ export default function PaywallModal({
                       : "border-line hover:border-line-strong bg-surface"
                   }`}
                 >
-                  <div className="text-xs font-bold text-brand-900 mb-0.5">Quarterly</div>
-                  <div className="text-sm font-black text-ink">₹3,999</div>
-                  <p className="text-[10px] text-brand-600 font-semibold mt-0.5">₹308/wk</p>
+                  <div className="text-xs font-bold text-brand-900 mb-0.5">{PLAN_PRICING.quarterly.name}</div>
+                  <div className="text-sm font-black text-ink">{formatPriceINR(PLAN_PRICING.quarterly.price_inr)}</div>
+                  <p className="text-[10px] text-brand-600 font-semibold mt-0.5">{PLAN_PRICING.quarterly.duration_days} days</p>
                 </div>
               </div>
             </div>
@@ -169,26 +173,20 @@ export default function PaywallModal({
             <div className="bg-surface-subtle p-4 rounded-tk-xl border border-line">
               <div className="text-xs font-bold text-ink uppercase tracking-wider mb-2 flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-brand-600" />
-                Included in Your Membership:
+                Pro includes:
               </div>
               <ul className="space-y-1.5 text-xs text-ink-muted">
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-ink">Direct ATS Endpoints:</strong> Apply directly on official Greenhouse, Lever, and Ashby portals.
-                  </span>
+                  <span>Full job descriptions from the employer.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-ink">Unmasked Compensation:</strong> View verified salary bands and equity packages from real listings.
-                  </span>
+                  <span>Verified salary details where listed.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-ink">Full Job Descriptions:</strong> Comprehensive responsibilities and qualifications directly from employers.
-                  </span>
+                  <span>Apply links to the company's own site.</span>
                 </li>
               </ul>
             </div>

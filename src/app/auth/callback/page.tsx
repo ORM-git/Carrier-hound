@@ -1,44 +1,101 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { getValidReturnUrl } from "@/lib/auth/session";
+import { getValidReturnUrl } from "@/lib/auth/returnTo";
+import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import BrandIcon from "@/components/BrandIcon";
 import { Card } from "@/components/ui/card";
+import { buttonClasses } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
+
+// Hard ceiling for the whole callback: it always ends in a redirect or the error state, never a spinner.
+const CALLBACK_DEADLINE_MS = 10_000;
 
 export default function AuthCallbackPage() {
   const router = useRouter();
+  // The callback runs exactly once per mount: showing the error state must not restart it.
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let resolved = false;
     let cancelled = false;
+    let navigated = false;
+    let signedIn = false;
 
     // Read search params via window.location (safe for static export)
     const search = typeof window !== "undefined" ? window.location.search : "";
     const params = new URLSearchParams(search);
     const next = getValidReturnUrl(
       params.get("returnTo") || params.get("return_to") || params.get("next"),
-      "/onboarding"
+      "/jobs"
     );
     const code = params.get("code");
+    // Email confirmation links can carry a token_hash instead of a PKCE code: that form
+    // verifies without the initiating browser's storage, so it works across browsers.
+    const tokenHash = params.get("token_hash");
+    const otpType = params.get("type");
 
     const supabase = createClient();
 
+    // Raw SDK errors (e.g. a missing PKCE verifier) are meaningless to users. The link is
+    // genuinely unusable, so fail closed with copy that explains why and where to recover.
+    const LINK_UNUSABLE_MESSAGE =
+      "This sign-in link has expired or was opened in a different browser than the one you signed up in. Please request a new verification link.";
+    const isLinkUnusable = (err: any) => {
+      const msg = String(err?.message || err || "");
+      return /code verifier/i.test(msg) || /expired|invalid/i.test(msg);
+    };
+    // The code branch also serves Google OAuth: only a verifier-specific failure means the
+    // signup confirmation link itself is unusable. Other exchange errors are not signup problems.
+    const isVerifierMissing = (err: any) => /code verifier/i.test(String(err?.message || err || ""));
+    // verifyOtp is accepted only for email-confirmation types this callback serves (signup
+    // confirmation and its resend); invite/recovery/magic-link flows keep their own paths.
+    const EMAIL_OTP_TYPES = new Set(["signup", "email"]);
+
+    let deferTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const navigate = (destination: string) => {
+      if (cancelled || navigated) return;
+      navigated = true;
+      clearCandidateProfileMemoryCache();
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("careermonke_candidate_profile");
+        } catch {}
+      }
+      const router = routerRef.current;
+      router.replace(destination);
+    };
+
+    // Error paths: one navigation, no onboarding check.
     const finish = (destination: string) => {
       if (!cancelled && !resolved) {
         resolved = true;
-        clearCandidateProfileMemoryCache();
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.removeItem("careermonke_candidate_profile");
-          } catch {}
-        }
-        router.replace(destination);
+        navigate(destination);
       }
+    };
+
+    // Every successful sign-in path: claim the single navigation now, then send accounts that have not
+    // completed onboarding to /onboarding (keeping `next` for afterwards). `defer` keeps Supabase queries
+    // out of the onAuthStateChange callback.
+    const finishSignedIn = (userId: string | null | undefined, defer = false) => {
+      if (cancelled || resolved) return;
+      resolved = true;
+      signedIn = true;
+      const run = () => {
+        if (cancelled) return;
+        resolvePostAuthDestination(supabase, userId, next)
+          .catch(() => onboardingRedirectFor(next))
+          .then(navigate);
+      };
+      if (defer) deferTimeoutId = setTimeout(run, 0);
+      else run();
     };
 
     // 1. Listen for auth state changes (automatically catches hash token / magic link)
@@ -50,25 +107,81 @@ export default function AuthCallbackPage() {
         if (event === "SIGNED_IN") {
           trackFunnelEvent("signup_completed", { path: "/auth/callback" });
         }
-        finish(next);
+        finishSignedIn(session.user?.id, true);
       }
     });
 
     let hashTimeoutId: ReturnType<typeof setTimeout> | null = null;
     let fallbackTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
+    // Anything that stalls or throws (code exchange, session read, the post-sign-in status lookup) ends here:
+    // a signed-in user fails closed to onboarding (same as a failed status lookup), everyone else sees the error.
+    const deadlineId = setTimeout(() => {
+      if (cancelled || navigated) return;
+      if (signedIn) navigate(onboardingRedirectFor(next));
+      else {
+        resolved = true;
+        setFailed(true);
+      }
+    }, CALLBACK_DEADLINE_MS);
+
     const handleAuth = async () => {
+      // 1. token_hash confirmation (works from any browser; no stored verifier needed)
+      if (tokenHash && otpType) {
+        if (!EMAIL_OTP_TYPES.has(otpType)) {
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
+          return;
+        }
+        const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: otpType } as any);
+        if (cancelled || resolved) return;
+        if (!error && data?.session) {
+          trackFunnelEvent("signup_completed", { path: "/auth/callback", metadata: { method: "token_hash" } });
+          finishSignedIn(data.session.user?.id);
+          return;
+        }
+        if (!error) {
+          // verifyOtp succeeded but returned no session: fail closed, never route as signed in.
+          console.error("[Auth Callback] verifyOtp returned no session");
+          finish(`/login?error=${encodeURIComponent("Could not authenticate session. Please try again.")}`);
+          return;
+        }
+        // Never log the token_hash itself; only the error message.
+        console.error("[Auth Callback] verifyOtp error:", error.message || error);
+        if (isLinkUnusable(error)) {
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
+        } else {
+          finish(`/login?error=${encodeURIComponent(error.message || "Could not authenticate session. Please try again.")}`);
+        }
+        return;
+      }
+
       // 2. PKCE code exchange
       if (code) {
-        const { error } = await supabase.auth.exchangeCodeForSession(code);
+        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
         if (cancelled || resolved) return;
         if (!error) {
-          finish(next);
+          finishSignedIn(data?.session?.user?.id);
+          return;
+        }
+        // The client may already have exchanged this single-use code itself (detectSessionInUrl); then the
+        // second exchange fails although the user is signed in.
+        const {
+          data: { session: existing },
+        } = await supabase.auth.getSession();
+        if (cancelled || resolved) return;
+        if (existing) {
+          finishSignedIn(existing.user?.id);
           return;
         }
         console.error("[Auth Callback] exchangeCodeForSession error:", error.message || error);
-        const safeErrorMessage = error.message || "Could not authenticate session. Please try again.";
-        finish(`/login?error=${encodeURIComponent(safeErrorMessage)}`);
+        if (isVerifierMissing(error)) {
+          // Confirmation link opened without the initiating browser's verifier (different
+          // browser, or an older email after a resend): recover on /signup where resend lives.
+          finish(`/signup?error=${encodeURIComponent(LINK_UNUSABLE_MESSAGE)}&reason=link_unusable`);
+        } else {
+          const safeErrorMessage = error.message || "Could not authenticate session. Please try again.";
+          finish(`/login?error=${encodeURIComponent(safeErrorMessage)}`);
+        }
         return;
       }
 
@@ -78,7 +191,7 @@ export default function AuthCallbackPage() {
       } = await supabase.auth.getSession();
       if (cancelled || resolved) return;
       if (session) {
-        finish(next);
+        finishSignedIn(session.user?.id);
         return;
       }
 
@@ -87,15 +200,18 @@ export default function AuthCallbackPage() {
         if (cancelled || resolved) return;
         hashTimeoutId = setTimeout(() => {
           if (cancelled || resolved) return;
-          supabase.auth.getSession().then(({ data }: any) => {
-            if (cancelled || resolved) return;
-            const hashSession = data?.session;
-            if (hashSession) {
-              finish(next);
-            } else {
-              finish(`/login?error=${encodeURIComponent("Could not authenticate magic link. Please try again.")}`);
-            }
-          });
+          supabase.auth
+            .getSession()
+            .then(({ data }: any) => {
+              if (cancelled || resolved) return;
+              const hashSession = data?.session;
+              if (hashSession) {
+                finishSignedIn(hashSession.user?.id);
+              } else {
+                finish(`/login?error=${encodeURIComponent("Could not complete sign-in. Please try again.")}`);
+              }
+            })
+            .catch(onUnexpected);
         }, 1500);
         return;
       }
@@ -109,16 +225,25 @@ export default function AuthCallbackPage() {
       }, 1000);
     };
 
-    handleAuth();
+    function onUnexpected(err: unknown) {
+      console.error("[Auth Callback] sign-in did not complete:", err instanceof Error ? err.message : err);
+      if (cancelled || navigated || signedIn) return; // a signed-in user is still routed by the deadline
+      resolved = true;
+      setFailed(true);
+    }
+
+    handleAuth().catch(onUnexpected);
 
     return () => {
       cancelled = true;
       resolved = true;
+      clearTimeout(deadlineId);
       if (hashTimeoutId !== null) clearTimeout(hashTimeoutId);
       if (fallbackTimeoutId !== null) clearTimeout(fallbackTimeoutId);
+      if (deferTimeoutId !== null) clearTimeout(deferTimeoutId);
       subscription.unsubscribe();
     };
-  }, [router]);
+  }, []);
 
   return (
     <div
@@ -133,13 +258,25 @@ export default function AuthCallbackPage() {
         <div className="w-14 h-14 rounded-tk-xl bg-surface-muted border border-line flex items-center justify-center mx-auto p-2">
           <BrandIcon className="w-10 h-10" />
         </div>
-        <div className="space-y-1.5" role="status" aria-label="Signing you in">
-          <Loader2 aria-hidden="true" className="w-6 h-6 text-brand-600 animate-spin mx-auto" />
-          <h1 className="text-tk-body font-bold text-ink">Signing you in to CareerMonke…</h1>
-          <p className="text-tk-caption text-ink-muted">
-            Verifying your secure credentials. This only takes a moment.
-          </p>
-        </div>
+        {failed ? (
+          <div className="space-y-3" role="alert" data-testid="auth-callback-error">
+            <h1 className="text-tk-body font-bold text-ink">We couldn&apos;t sign you in</h1>
+            <p className="text-tk-caption text-ink-muted">
+              The sign-in link may have expired or was opened in a different browser. Please try again.
+            </p>
+            <a href="/login" className={buttonClasses({ variant: "primary", fullWidth: true })}>
+              Back to sign in
+            </a>
+          </div>
+        ) : (
+          <div className="space-y-1.5" role="status" aria-label="Signing you in">
+            <Loader2 aria-hidden="true" className="w-6 h-6 text-brand-600 animate-spin mx-auto" />
+            <h1 className="text-tk-body font-bold text-ink">Signing you in to Career Monke…</h1>
+            <p className="text-tk-caption text-ink-muted">
+              Verifying your secure credentials. This only takes a moment.
+            </p>
+          </div>
+        )}
       </Card>
       <footer className="py-2 text-center text-xs text-ink-subtle">
         © 2026 Olive Ridley Media Private Limited. All rights reserved.

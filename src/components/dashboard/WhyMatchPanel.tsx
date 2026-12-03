@@ -139,6 +139,8 @@ export function computePopoverDiagnostics(
       remote_scope: job.remoteScope || (job.remote ? "worldwide" : undefined),
       category: job.category,
       skills: job.skills,
+      evidencedSkills: job.evidencedSkills,
+      lean: job.lean,
       description: job.description,
       salary_text: job.salary,
       apply_url: job.applyUrl,
@@ -675,7 +677,7 @@ export default function WhyMatchPanel({
               </button>
             )}
 
-            {/* Apply button (CareerMonke signature blue brand pill) */}
+            {/* Apply button (Career Monke signature blue brand pill) */}
             <Link
               href={job.applyUrl || `/job-detail?id=${encodeURIComponent(job.id)}`}
               target={job.applyUrl ? "_blank" : undefined}
@@ -712,7 +714,7 @@ export default function WhyMatchPanel({
               </div>
               <div className="flex items-center gap-1.5 truncate">
                 <span className="text-[#34D399] font-bold">✓</span>
-                <span className="truncate">{job.directSource ? "Direct Feed" : "Active Ingestion"}</span>
+                <span className="truncate">{job.directSource ? "Direct Feed" : "Active Feed"}</span>
               </div>
             </div>
           </>

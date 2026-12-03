@@ -16,6 +16,8 @@ function run() {
   }
 
   let code = fs.readFileSync(jobsPath, "utf-8");
+  let cardCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx"), "utf-8");
+  if (!/<JobCardContent\b[\s\S]*?matchScore=\{matchScore\}/.test(code)) throw new Error("Jobs must adopt shared renderer");
 
   if (isNegativeControl) {
     // Inject corruptions
@@ -23,8 +25,8 @@ function run() {
     code = code.replace(/data-testid="job-card"/g, "");
     code = code.replace(/useReducedMotion/g, "badMotion");
     code = code.replace(/aria-label="Sort by"/g, "");
-    code = code.replace(/matchScore !== null/g, "true");
-    code = code.replace(/Upload your resume to see your real match/g, "Corrupted CTA Text");
+    cardCode = cardCode.replace(/matchScore !== null/g, "true");
+    cardCode = cardCode.replace(/Upload your resume to see your real match/g, "Corrupted CTA Text");
     code = code.replace("return null;", "return 62 + (hash % 33);");
     code = code + '\nimport { useSearchParams } from "next/navigation";';
   }
@@ -67,8 +69,9 @@ function run() {
     console.log('  [PASS] a11y: sort select has aria-label="Sort by"');
   }
 
-  // Check 6: Accessible search input
-  if (!code.includes('aria-label="Search by job title, company, or keyword"')) {
+  // Check 6: Accessible search input (rendered by AppTopBar since CM mobile item 15 removed the mobile feed copy)
+  const topBarCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/shell/AppTopBar.tsx"), "utf-8");
+  if (!topBarCode.includes('aria-label="Search by job title, company, or keyword"')) {
     failures.push('A11Y FAIL: Search <input> missing accessible aria-label.');
   } else {
     console.log('  [PASS] a11y: search input has accessible aria-label');
@@ -133,19 +136,25 @@ function run() {
     console.log("  [PASS] match score: zero unbacked hash/random score fallback in getJobMatchScore");
   }
 
-  // Check 14: Fit Match panel & CircularMatchRing conditioned strictly on real score
-  const hasConditionedFitPanel = code.includes("matchScore !== null ?");
-  const hasUploadResumeCta =
-    code.includes("Upload your resume to see your real match") &&
-    code.includes('href="/resume"');
-  if (!hasConditionedFitPanel || !hasUploadResumeCta) {
-    failures.push('FIT MATCH FAIL: Fit Match panel must be conditioned on matchScore !== null, with "Upload your resume to see your real match" CTA linking to /resume.');
+  // Check 14: the Listing Facts panel was reverted (no prior git history ever had it); the
+  // card's right panel is back to the single match-score/upload-CTA panel, shown at every
+  // width (no lg:hidden split between a facts panel and a separately-hidden score panel).
+  const hasListingFactsPanel = cardCode.includes("Listing facts") || cardCode.includes("job-card-facts") || cardCode.includes("tour-job-facts");
+  const scorePanels = cardCode.match(/className="[^"]*bg-gradient-to-b from-\[#09151E\][^"]*"/g) || [];
+  const hasDesktopHiddenScorePanel = scorePanels.some((c) => c.includes("lg:hidden"));
+
+  if (hasListingFactsPanel || hasDesktopHiddenScorePanel || scorePanels.length === 0) {
+    failures.push(
+      "LISTING FACTS FAIL: Desktop card must not render a Listing Facts panel; the match-score/upload-CTA panel must be present and not lg:hidden."
+    );
   } else {
-    console.log('  [PASS] fit match: Fit Match panel and CircularMatchRing strictly gated; "Upload your resume to see your real match" rendered when null');
+    console.log(
+      "  [PASS] listing facts panel reverted; match-score/upload-CTA panel is the only right-side panel and renders at every width"
+    );
   }
 
   // Check 15: Exact layout and card size preservation for CTA
-  const hasMatchingCardSize = code.includes("w-44 shrink-0") && code.includes("rounded-[16px]");
+  const hasMatchingCardSize = cardCode.includes("w-44 shrink-0") && cardCode.includes("rounded-[16px]");
   if (!hasMatchingCardSize) {
     failures.push("LAYOUT SHIFT FAIL: Upload resume CTA must match desktop Fit Match panel size (w-44 shrink-0 rounded-[16px]).");
   } else {
@@ -161,6 +170,7 @@ function run() {
       const jsFn = fnMatch[0]
         .replace(/:\s*LiveJob/g, "")
         .replace(/:\s*CandidateProfile\s*\|\s*null/g, "")
+        .replace(/:\s*boolean/g, "")
         .replace(/\):\s*number\s*\|\s*null/g, ")");
 
       const scoringCode = `
@@ -168,6 +178,10 @@ function run() {
           if (!cand || !cand.confirmedAt) return null;
           return { score: 88, breakdown: {} };
         };
+        const toFitInput = (j) => j;
+        const clampMatchScore = (n) => Math.max(10, Math.min(99, Math.round(n)));
+        // real displayMatchScore semantics (src/lib/matcher/scoring.ts)
+        const displayMatchScore = (j, fb) => typeof j.matchScore === "number" ? clampMatchScore(j.matchScore) : (fb && typeof fb.score === "number" ? clampMatchScore(fb.score) : null);
         ${jsFn}
         return getJobMatchScore;
       `;
@@ -177,7 +191,12 @@ function run() {
       const unauthScore = fn(dummyJob, null);
       const unconfirmedScore = fn(dummyJob, { confirmedAt: null, skills: ["React"] });
       const emptyConfirmedScore = fn(dummyJob, { confirmedAt: "", skills: ["React"] });
-      const confirmedScore = fn(dummyJob, { confirmedAt: "2026-10-01T00:00:00Z", skills: ["React"] });
+      const confirmedScore = fn(dummyJob, { confirmedAt: "2026-10-01T00:00:00Z", skills: ["React"] }, true);
+      // Numeric score is paid-only (owner, 24 Nov): a Free user with a confirmed resume gets none.
+      const freeConfirmedScore = fn(dummyJob, { confirmedAt: "2026-10-01T00:00:00Z", skills: ["React"] }, false);
+      if (freeConfirmedScore !== null) {
+        failures.push(`SCORE LEAK: Free user with confirmed resume got score ${freeConfirmedScore}% instead of null.`);
+      }
 
       if (unauthScore !== null) {
         failures.push(`SCORE LEAK: User without candidate profile got score ${unauthScore}% instead of null.`);

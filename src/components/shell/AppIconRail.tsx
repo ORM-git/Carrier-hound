@@ -5,9 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import BrandIcon from "@/components/BrandIcon";
 import { useSidebarMode } from "@/lib/sidebar";
-import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import {
-  LayoutDashboard,
   Briefcase,
   FileText,
   User as UserIcon,
@@ -28,13 +26,6 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  {
-    id: "dashboard",
-    label: "Dashboard",
-    href: "/dashboard",
-    icon: LayoutDashboard,
-    isActive: (p) => p === "/dashboard",
-  },
   {
     id: "jobs",
     label: "Jobs",
@@ -86,16 +77,6 @@ interface AppIconRailProps {
 export default function AppIconRail({ currentRoute }: AppIconRailProps) {
   const pathname = usePathname() || currentRoute || "/jobs";
   const { isExpanded, toggle } = useSidebarMode();
-  const cookieNoticeHeight = useCookieNoticeHeight();
-  const [isDetailOpen, setIsDetailOpen] = React.useState(false);
-
-  React.useEffect(() => {
-    const handleDetailToggle = (e: any) => {
-      setIsDetailOpen(Boolean(e.detail?.isOpen));
-    };
-    window.addEventListener("careermonke_detail_open", handleDetailToggle);
-    return () => window.removeEventListener("careermonke_detail_open", handleDetailToggle);
-  }, []);
 
   return (
     <>
@@ -107,7 +88,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
       <aside
         data-testid="app-icon-rail"
         data-sidebar-mode={isExpanded ? "expanded" : "narrow"}
-        className={`fixed left-0 top-0 bottom-0 bg-white border-r border-[#E2E8F0] z-40 hidden md:flex flex-col justify-between select-none transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
+        className={`fixed left-0 top-0 bottom-[var(--cm-cookie-notice-height,0px)] bg-white border-r border-[#E2E8F0] z-40 hidden md:flex flex-col justify-between select-none transition-[width] duration-300 ease-[cubic-bezier(0.2,0,0,1)] ${
           isExpanded ? "w-[240px] py-3 px-3" : "w-[72px] py-3 items-center"
         }`}
       >
@@ -116,18 +97,18 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           {/* SIDEBAR HEADER: LOGO + ACCESSIBLE EXPAND / COLLAPSE TOGGLE         */}
           {/* =================================================================== */}
           {isExpanded ? (
-            /* Expanded Mode Header: Brand Mark + CareerMonke Text + Collapse Button */
+            /* Expanded Mode Header: Brand Mark + Career Monke Text + Collapse Button */
             <div className="flex items-center justify-between w-full pb-3 border-b border-[#E2E8F0] px-1">
               <Link
-                href="/dashboard"
-                aria-label="CareerMonke Dashboard"
+                href="/jobs"
+                aria-label="Career Monke Jobs"
                 className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center p-0.5 border border-[#E2E8F0] shadow-xs shrink-0">
                   <BrandIcon className="w-6 h-6" />
                 </div>
                 <span className="text-[17px] font-bold text-[#090E34] tracking-tight truncate">
-                  Career<span className="text-[#2563EB]">Monke</span>
+                  Career <span className="text-[#2563EB]">Monke</span>
                 </span>
               </Link>
 
@@ -145,9 +126,9 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
             /* Narrow Mode Header: Logo Mark + Expand Button */
             <div className="flex flex-col items-center gap-2 w-full">
               <Link
-                href="/dashboard"
-                aria-label="CareerMonke Dashboard"
-                className="w-12 h-12 flex items-center justify-center rounded-xl hover:bg-[#F8FAFC] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                href="/jobs"
+                aria-label="Career Monke Jobs"
+                className="w-[48px] h-[48px] flex items-center justify-center rounded-xl hover:bg-[#F8FAFC] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center p-0.5 border border-[#E2E8F0] shadow-xs shrink-0">
                   <BrandIcon className="w-6 h-6" />
@@ -167,7 +148,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           )}
 
           {/* =================================================================== */}
-          {/* PRIMARY NAVIGATION ITEMS (Dashboard, Jobs, Resume, Tracker, Profile, Radar, Pricing) */}
+          {/* PRIMARY NAVIGATION ITEMS (Jobs, Resume, Tracker, Profile, Radar, Pricing) */}
           {/* =================================================================== */}
           <nav
             aria-label="Application Rail"
@@ -275,45 +256,6 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
         </div>
       </aside>
 
-      {/* ========================================================================= */}
-      {/* MOBILE BOTTOM NAVIGATION BAR (Full-width, >=44px tap targets, offset by   */}
-      {/* CookieNotice actual height and safe-area-inset-bottom, hidden on desktop) */}
-      {/* ========================================================================= */}
-      <nav
-        aria-label="Mobile Navigation"
-        data-testid="app-mobile-nav"
-        style={{
-          bottom: `${cookieNoticeHeight}px`,
-        }}
-        className={`fixed inset-x-0 h-16 bg-white border-t border-[#E2E8F0] z-40 items-center justify-around px-2 shadow-sm transition-[bottom] duration-200 ${
-          isDetailOpen ? "hidden" : "flex md:hidden"
-        }`}
-      >
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = item.isActive(pathname);
-          return (
-            <Link
-              key={item.id}
-              href={item.href}
-              aria-label={item.label}
-              aria-current={active ? "page" : undefined}
-              className={`flex-1 min-h-[44px] min-w-[44px] flex flex-col items-center justify-center py-1 rounded-[12px] transition-all duration-200 ${
-                active
-                  ? "bg-[#EFF6FF] text-[#2563EB] font-bold ring-1 ring-[#93C5FD]/60"
-                  : "text-[#090E34] hover:text-[#2563EB]"
-              }`}
-            >
-              <Icon className="w-6 h-6 stroke-[1.75]" />
-              <span className={`text-[11px] font-medium leading-none mt-1 tracking-tight ${
-                active ? "font-bold text-[#1D4ED8]" : "font-medium text-[#090E34]"
-              }`}>
-                {item.label}
-              </span>
-            </Link>
-          );
-        })}
-      </nav>
     </>
   );
 }

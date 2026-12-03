@@ -1,19 +1,24 @@
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { NextResponse } from "next/server";
+import { wireJobType } from "@/lib/jobs/formatJobType";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { computeFitDiagnostics, StandardJobScoringInput } from "@/lib/matcher/scoring";
-import { formatSalary } from "@/lib/salary/parser";
+import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
+import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { isJobEligible } from "@/lib/jobs/eligibility";
-import { isUserApproved } from "@/lib/auth/approval";
 
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
+import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/top10" } });
 
@@ -43,23 +48,6 @@ function getSupabaseAdmin() {
   return createClient(supabaseUrl, serviceKey!, {
     auth: { persistSession: false },
   });
-}
-
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
 }
 
 interface Top10CacheEntry {
@@ -93,8 +81,9 @@ function getTop10CacheKey(
  * only the top N results with full unlocked Pro data.
  */
 export async function POST(req: Request) {
-  const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
-  try {
+  return withRouteSpan("/api/jobs/top10", req, async () => {
+    const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
+    try {
     // 1. Verify Authorization Header (Bearer Supabase access token)
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -119,18 +108,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // Invite-only early-access approval check
-    const isApproved = await isUserApproved(supabaseAdmin, user);
-    if (!isApproved) {
-      return NextResponse.json(
-        {
-          error: "Early access only",
-          message: "Invite-only access: your account is pending approval.",
-          jobs: [],
-        },
-        { status: 403 }
-      );
-    }
 
     // Ban check (fails closed on lookup error)
     const banCheck = await verifyUserNotBanned(supabaseAdmin, user.id, user.user_metadata);
@@ -219,7 +196,7 @@ export async function POST(req: Request) {
       .from("jobs")
       .select(
         "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
-      )
+      ).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -252,7 +229,7 @@ export async function POST(req: Request) {
         .from("jobs")
         .select(
           "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
-        )
+        ).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active")
         .order("posted_at", { ascending: false, nullsFirst: false })
@@ -268,13 +245,17 @@ export async function POST(req: Request) {
       }
     }
 
-    // 5. Score Candidates with Shared Unified Scoring Function
-    const scoredJobs = jobsToScore.map((row) => {
+    // 5. Score with the shared recommendation scorer (relevance gate included); computeFitDiagnostics only
+    // explains the match (matched/missing skills) and carries the shared score.
+    const sharedAnswers = answersFromCandidate(candidate, null);
+    const scoredJobs = jobsToScore.flatMap((row) => {
+      const shared = scoreJobRecommendation(row, sharedAnswers);
+      if (shared.score <= 0) return [];
       const originalSalary =
-        formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
+        formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
         row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
 
       const standardizedJob: StandardJobScoringInput = {
@@ -290,14 +271,14 @@ export async function POST(req: Request) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const diagnostics = computeFitDiagnostics(candidate, standardizedJob);
+      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), shared.score);
 
       const liveJob: LiveJob = {
         id: row.id,
         title: row.title || "Untitled Position",
         company: row.company || "Verified Employer",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.first_seen_at),
+        date: formatPostedDate(row.posted_at || row.first_seen_at),
         salary: displaySalary || originalSalary || "",
         salary_display: displaySalary,
         salary_original: originalSalary,
@@ -306,15 +287,16 @@ export async function POST(req: Request) {
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
         country: row.country_code || row.country || "",
-        type: row.job_type === "internship" ? "Internship" : "Full-time",
+        type: wireJobType(row.job_type),
         directSource: Boolean(row.apply_url),
         applyUrl: row.apply_url || "",
+        applyDestination: classifyApplyDestination(row.apply_url || ""),
         description: row.description || "",
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
       };
 
-      return { job: liveJob, diagnostics };
+      return [{ job: liveJob, diagnostics }];
     });
 
     // 6. Sort by Match Score descending, then Recency descending
@@ -363,7 +345,7 @@ export async function POST(req: Request) {
     // Query exact active count for totalCorpus (same source as /api/stats)
     const { count: totalActiveCount } = await supabaseAdmin
       .from("jobs_public")
-      .select("id", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
     const totalCorpus = totalActiveCount ?? dedupedScoredJobs.length;
@@ -393,4 +375,5 @@ export async function POST(req: Request) {
     reportRequestErrorToSentry(req, err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
+  });
 }

@@ -1,12 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
+import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { rpcWithRetry } from "@/lib/db/rpcRetry";
-import {
-  PLAN_DEFINITIONS,
-  ADDON_PACK_DEFINITIONS,
-  type PlanCode,
-} from "@/lib/billing/quota";
+import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 
@@ -15,6 +12,25 @@ import { createLogger } from "@/lib/observability/logger";
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/verify" } });
 
 export const runtime = "edge";
+
+async function getCloudflareEnv(deps?: any): Promise<Record<string, any> | undefined> {
+  if (deps?.cfEnv) return deps.cfEnv;
+  if (deps?.env) return deps.env;
+  try {
+    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
+    const ctx = mod?.getRequestContext?.();
+    if (ctx?.env) {
+      return ctx.env as Record<string, any>;
+    }
+  } catch {}
+  try {
+    const cfContext = (globalThis as any)[Symbol.for("__cloudflare-request-context__")];
+    if (cfContext?.env) {
+      return cfContext.env as Record<string, any>;
+    }
+  } catch {}
+  return undefined;
+}
 
 interface VerifyPayload {
   order_id?: string;
@@ -88,8 +104,9 @@ async function verifySignature(
 export async function POST(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const deps = (req as any).__testDeps || {};
+  const cfEnv = await getCloudflareEnv(deps);
   try {
-    if (process.env.NEXT_PUBLIC_BILLING_ENABLED !== "true") {
+    if (getRuntimeEnv("NEXT_PUBLIC_BILLING_ENABLED", cfEnv) !== "true") {
       return NextResponse.json(
         { error: "Billing is currently unavailable", code: "BILLING_DISABLED" },
         { status: 503 }
@@ -108,11 +125,12 @@ export async function POST(req: Request) {
       supabaseAdmin = deps.getSupabaseAdmin();
     } else {
       const supabaseUrl =
-        process.env.NEXT_PUBLIC_SUPABASE_URL ||
-        process.env.SUPABASE_URL ||
+        getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", cfEnv) ||
+        getRuntimeEnv("SUPABASE_URL", cfEnv) ||
         "https://szakevhxhwpeskidvtfs.supabase.co";
       const serviceRoleKey =
-        process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+        getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
+        getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
 
       if (!supabaseUrl || !serviceRoleKey) {
         return NextResponse.json({ error: "Supabase service configuration missing" }, { status: 500 });
@@ -133,8 +151,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid user session token" }, { status: 401 });
     }
 
-    const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID || "";
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    const keyId =
+      getRuntimeEnv("NEXT_PUBLIC_RAZORPAY_KEY_ID", cfEnv) ||
+      getRuntimeEnv("RAZORPAY_KEY_ID", cfEnv) ||
+      "";
+    const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", cfEnv);
 
     if (!keySecret || !keyId) {
       return NextResponse.json(
@@ -175,7 +196,7 @@ export async function POST(req: Request) {
     // Look up order in payment_orders table belonging to user (REQUIRED - Fail closed)
     const { data: orderRow, error: orderErr } = await supabaseAdmin
       .from("payment_orders")
-      .select("id, provider, mode, provider_order_id, plan_code, addon_code, amount_paise, status")
+      .select("id, provider, mode, provider_order_id, plan_code, addon_code, amount_paise, currency, status")
       .eq("provider_order_id", orderId)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -209,6 +230,7 @@ export async function POST(req: Request) {
 
     // Fail closed on payload vs order row mismatch (null-safe and symmetric)
     const payloadPlan = (body as any).planCode ?? (body as any).plan_code;
+    const payloadPlanId = (body as any).planId ?? (body as any).plan_id;
     const payloadAddon = (body as any).addonCode ?? (body as any).addon_code;
     const payloadAmount = (body as any).amount;
 
@@ -222,24 +244,23 @@ export async function POST(req: Request) {
       }
     }
 
-    if (payloadPlan !== undefined && payloadPlan !== null) {
-      const recordedPlan = orderRow.plan_code ?? null;
-      if (payloadPlan !== recordedPlan) {
-        return NextResponse.json(
-          { error: "Plan code does not match recorded order", code: "PLAN_MISMATCH" },
-          { status: 400 }
-        );
-      }
+    const isAddonOrder = Boolean(orderRow.addon_code);
+    if (payloadAddon !== undefined && payloadAddon !== null && payloadAddon !== (orderRow.addon_code ?? null)) {
+      return NextResponse.json({ error: "Addon code does not match recorded order", code: "ADDON_MISMATCH" }, { status: 400 });
+    }
+    const expectedItem = isAddonOrder ? orderRow.addon_code : (orderRow.plan_code ?? null);
+    if (payloadPlan !== undefined && payloadPlan !== null && payloadPlan !== expectedItem) {
+      return NextResponse.json(
+        { error: "Plan code does not match recorded order", code: "PLAN_MISMATCH" },
+        { status: 400 }
+      );
     }
 
-    if (payloadAddon !== undefined && payloadAddon !== null) {
-      const recordedAddon = orderRow.addon_code ?? null;
-      if (payloadAddon !== recordedAddon) {
-        return NextResponse.json(
-          { error: "Addon code does not match recorded order", code: "ADDON_MISMATCH" },
-          { status: 400 }
-        );
-      }
+    if (payloadPlanId !== undefined && payloadPlanId !== null && payloadPlanId !== expectedItem) {
+      return NextResponse.json(
+        { error: "Plan ID does not match recorded order", code: "PLAN_MISMATCH" },
+        { status: 400 }
+      );
     }
 
     if (!orderRow.plan_code && !orderRow.addon_code) {
@@ -261,29 +282,192 @@ export async function POST(req: Request) {
       });
     }
 
-    // Test mode safety: strictly NEVER grant Pro or add-on sets for test payments.
-    // The RPC alone must mark test orders.
-    if (serverMode === "test") {
-      const { data: fulfilRes, error: fulfilErr } = await rpcWithRetry(() => supabaseAdmin.rpc("fulfil_payment_order", {
+    // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)
+    // Fetch payment from Razorpay and require captured status with matching amount and currency
+    const fetchCaller = deps.fetchFn;
+    const rzpCreds = btoa(`${keyId}:${keySecret}`);
+    let rzpPayment: any = null;
+
+    if (deps.fetchRazorpayPayment) {
+      rzpPayment = await deps.fetchRazorpayPayment(paymentId);
+    } else if (fetchCaller) {
+      try {
+        const rzpPayRes = await fetchCaller(`https://api.razorpay.com/v1/payments/${paymentId}`, {
+          method: "GET",
+          headers: {
+            Authorization: `Basic ${rzpCreds}`,
+          },
+        });
+        if (!rzpPayRes.ok) {
+          const errData = await rzpPayRes.json().catch(() => ({}));
+          log.error("Razorpay payment fetch failed", { status: rzpPayRes.status, err: errData });
+          return NextResponse.json(
+            { error: "Payment verification failed with provider", code: "PAYMENT_VERIFICATION_FAILED" },
+            { status: 400 }
+          );
+        }
+        rzpPayment = await rzpPayRes.json();
+      } catch (fetchErr: any) {
+        log.error("Network error during Razorpay payment fetch", { error: fetchErr?.message || String(fetchErr) });
+        return NextResponse.json(
+          { error: "Payment verification failed with provider", code: "PAYMENT_VERIFICATION_FAILED" },
+          { status: 502 }
+        );
+      }
+    } else {
+      try {
+        const rzpPayRes = await fetch(`https://api.razorpay.com/v1/payments/${paymentId}`, {
+          method: "GET",
+          headers: {
+            Authorization: `Basic ${rzpCreds}`,
+          },
+        });
+        if (!rzpPayRes.ok) {
+          const errData = await rzpPayRes.json().catch(() => ({}));
+          log.error("Razorpay payment fetch failed", { status: rzpPayRes.status, err: errData });
+          return NextResponse.json(
+            { error: "Payment verification failed with provider", code: "PAYMENT_VERIFICATION_FAILED" },
+            { status: 400 }
+          );
+        }
+        rzpPayment = await rzpPayRes.json();
+      } catch (fetchErr: any) {
+        log.error("Network error during Razorpay payment fetch", { error: fetchErr?.message || String(fetchErr) });
+        return NextResponse.json(
+          { error: "Payment verification failed with provider", code: "PAYMENT_VERIFICATION_FAILED" },
+          { status: 502 }
+        );
+      }
+    }
+
+    if (!rzpPayment || typeof rzpPayment !== "object") {
+      return NextResponse.json(
+        { error: "Unable to retrieve payment details from provider", code: "PAYMENT_NOT_FOUND" },
+        { status: 400 }
+      );
+    }
+
+    // Require exact non-empty payment ID matching request paymentId
+    const rzpId = typeof rzpPayment.id === "string" ? rzpPayment.id.trim() : "";
+    if (!rzpId || rzpId !== paymentId) {
+      log.warn("Payment ID mismatch or missing from provider response", { rzpId, paymentId });
+      return NextResponse.json(
+        { error: "Payment verification failed with provider: invalid payment ID", code: "PAYMENT_ID_MISMATCH" },
+        { status: 400 }
+      );
+    }
+
+    // Require exact non-empty order_id matching request orderId
+    const rzpOrderId = typeof rzpPayment.order_id === "string" ? rzpPayment.order_id.trim() : "";
+    if (!rzpOrderId || rzpOrderId !== orderId) {
+      log.warn("Payment order_id mismatch with request", { paymentOrderId: rzpPayment.order_id, expected: orderId });
+      return NextResponse.json(
+        { error: "Payment order mismatch", code: "ORDER_MISMATCH" },
+        { status: 400 }
+      );
+    }
+
+    // Require captured status
+    if (rzpPayment.status !== "captured") {
+      log.warn("Payment rejected: status is not captured", { paymentId, status: rzpPayment.status });
+      return NextResponse.json(
+        { error: `Payment is not captured (status: ${rzpPayment.status})`, code: "PAYMENT_NOT_CAPTURED" },
+        { status: 400 }
+      );
+    }
+
+    // Require finite exact amount matching orderRow.amount_paise
+    const rzpAmount = Number(rzpPayment.amount);
+    if (
+      rzpPayment.amount === null ||
+      rzpPayment.amount === undefined ||
+      !Number.isFinite(rzpAmount) ||
+      rzpAmount <= 0 ||
+      rzpAmount !== Number(orderRow.amount_paise)
+    ) {
+      log.warn("Payment amount mismatch with orderRow", { rzpAmount, orderPaise: orderRow.amount_paise });
+      return NextResponse.json(
+        { error: "Payment amount does not match recorded order amount", code: "AMOUNT_MISMATCH" },
+        { status: 400 }
+      );
+    }
+
+    // Require exact non-empty currency matching orderRow.currency
+    const rzpCurrency = typeof rzpPayment.currency === "string" ? rzpPayment.currency.trim().toUpperCase() : "";
+    const expectedCurrency = (orderRow.currency || "INR").trim().toUpperCase();
+    if (!rzpCurrency || rzpCurrency !== expectedCurrency) {
+      log.warn("Payment currency mismatch with orderRow", { rzpCurrency, expectedCurrency });
+      return NextResponse.json(
+        { error: "Payment currency does not match recorded order currency", code: "CURRENCY_MISMATCH" },
+        { status: 400 }
+      );
+    }
+
+    // Fulfillment happens only through the atomic SQL RPC fulfil_payment_order
+    const { data: fulfilRes, error: fulfilErr } = await rpcWithRetry(() =>
+      supabaseAdmin.rpc("fulfil_payment_order", {
         p_provider_order_id: orderId,
         p_user_id: user.id,
-        p_expected_mode: "test",
-      }));
+        p_expected_mode: serverMode,
+      })
+    );
 
-      if (fulfilErr) {
-        return NextResponse.json(
-          { error: "Payment fulfillment failed", code: "FULFILLMENT_FAILED" },
-          { status: 500 }
-        );
+    if (fulfilErr) {
+      log.error("Payment fulfillment RPC error", { error: fulfilErr.message });
+      // Record-only incident: a captured payment whose fulfilment RPC threw must not be lost.
+      // Recorder failure NEVER changes this response (same shape as the webhook handler).
+      try {
+        await recordFailedEvent({
+          source: "razorpay_verify",
+          eventId: `verify:${serverMode}:${paymentId}`,
+          payload: {
+            order_id: orderId,
+            user_id: user.id,
+            mode: serverMode,
+            plan_code: orderRow.plan_code,
+            addon_code: orderRow.addon_code,
+          },
+          error: fulfilErr,
+          supabaseClient: supabaseAdmin,
+        });
+      } catch (_) {}
+      return NextResponse.json(
+        { error: "Payment fulfillment failed", code: "FULFILLMENT_FAILED" },
+        { status: 500 }
+      );
+    }
+
+    if (!fulfilRes || !fulfilRes.success) {
+      // Genuinely-paid short-circuit: never recorded. already_paid is an idempotent success,
+      // and ORDER_INVALID_STATE with the in-scope order row already "paid" means a sibling
+      // path (webhook) fulfilled first - not an incident.
+      const genuinelyPaid =
+        Boolean(fulfilRes?.already_paid) ||
+        (fulfilRes?.code === "ORDER_INVALID_STATE" && orderRow.status === "paid");
+      if (!genuinelyPaid) {
+        try {
+          await recordFailedEvent({
+            source: "razorpay_verify",
+            eventId: `verify:${serverMode}:${paymentId}`,
+            payload: {
+              order_id: orderId,
+              user_id: user.id,
+              mode: serverMode,
+              plan_code: orderRow.plan_code,
+              addon_code: orderRow.addon_code,
+            },
+            error: fulfilRes?.error || "fulfil_payment_order returned unsuccessful",
+            supabaseClient: supabaseAdmin,
+          });
+        } catch (_) {}
       }
+      return NextResponse.json(
+        { error: fulfilRes?.error || "Payment fulfillment failed", code: fulfilRes?.code || "FULFILLMENT_FAILED" },
+        { status: fulfilRes?.code === "PRO_REQUIRED" ? 403 : 400 }
+      );
+    }
 
-      if (!fulfilRes || !fulfilRes.success) {
-        return NextResponse.json(
-          { error: fulfilRes?.error || "Payment fulfillment failed", code: fulfilRes?.code || "FULFILLMENT_FAILED" },
-          { status: 400 }
-        );
-      }
-
+    if (serverMode === "test") {
       return NextResponse.json({
         ...fulfilRes,
         success: true,
@@ -294,289 +478,7 @@ export async function POST(req: Request) {
       });
     }
 
-    // Attempt atomic fulfillment via Postgres RPC function for live mode
-    try {
-      const { data: fulfilRes, error: fulfilErr } = await rpcWithRetry(() => supabaseAdmin.rpc("fulfil_payment_order", {
-        p_provider_order_id: orderId,
-        p_user_id: user.id,
-        p_expected_mode: "live",
-      }));
-
-      if (!fulfilErr && fulfilRes) {
-        if (fulfilRes.success) {
-          return NextResponse.json(fulfilRes);
-        }
-        return NextResponse.json(
-          { error: fulfilRes.error || "Payment fulfillment failed", code: fulfilRes.code || "FULFILLMENT_FAILED" },
-          { status: 400 }
-        );
-      }
-    } catch {
-      // Fall through to atomic conditional update if RPC is not registered
-    }
-
-    // Next fallback: Fail-closed and atomic (LIVE MODE ONLY).
-    // NEVER mark an order paid before the entitlement grant succeeds.
-    // Retries re-attempt the grant if previously incomplete.
-    if (serverMode !== "live" || orderRow.mode !== "live") {
-      return NextResponse.json(
-        { error: "Cannot fulfil non-live order in live fallback", code: "MODE_MISMATCH" },
-        { status: 400 }
-      );
-    }
-
-    if (orderRow.status === "paid") {
-      if (orderRow.addon_code) {
-        const { data: existingCredit } = await supabaseAdmin
-          .from("user_addon_credits")
-          .select("*")
-          .eq("order_id", orderRow.id)
-          .maybeSingle();
-
-        if (existingCredit) {
-          return NextResponse.json({
-            success: true,
-            alreadyPaid: true,
-            type: "addon",
-            addonCode: orderRow.addon_code,
-            credit: existingCredit,
-          });
-        }
-      } else if (orderRow.plan_code) {
-        const { data: existingSub } = await supabaseAdmin
-          .from("subscriptions")
-          .select("*")
-          .eq("user_id", user.id)
-          .maybeSingle();
-
-        if (
-          existingSub &&
-          (existingSub.metadata?.payment_order_id === orderRow.id ||
-            existingSub.metadata?.provider_order_id === orderId)
-        ) {
-          return NextResponse.json({
-            success: true,
-            alreadyPaid: true,
-            type: "plan",
-            planCode: orderRow.plan_code,
-            isPro: true,
-            subscription: existingSub,
-          });
-        }
-      }
-      // If order was marked paid but entitlement grant is missing, retry re-attempts the grant below!
-    } else if (orderRow.status !== "created") {
-      return NextResponse.json(
-        { error: "Payment order is not in created or paid state", code: "ORDER_INVALID_STATE" },
-        { status: 400 }
-      );
-    }
-
-    // Fulfill based strictly on orderRow (never defaulting to monthly)
-    if (orderRow.addon_code) {
-      const addonCode = orderRow.addon_code;
-
-      // Query addon_packs table to grant exactly what fulfil_payment_order grants
-      let sets: number | undefined;
-      let validityDays: number | undefined;
-
-      try {
-        const { data: dbAddon } = await supabaseAdmin
-          .from("addon_packs")
-          .select("sets, validity_days")
-          .eq("code", addonCode)
-          .maybeSingle();
-
-        if (dbAddon?.sets && dbAddon.sets > 0) {
-          sets = dbAddon.sets;
-        }
-        if (dbAddon?.validity_days && dbAddon.validity_days > 0) {
-          validityDays = dbAddon.validity_days;
-        }
-      } catch {
-        // Fallback to in-code definition if addon_packs table query fails
-      }
-
-      if (!sets) {
-        sets = ADDON_PACK_DEFINITIONS[addonCode]?.sets;
-      }
-      if (!validityDays) {
-        validityDays = ADDON_PACK_DEFINITIONS[addonCode]?.validity_days;
-      }
-
-      if (!sets || !validityDays) {
-        return NextResponse.json({ error: "Unknown add-on pack", code: "UNKNOWN_ADDON" }, { status: 400 });
-      }
-
-      const expiresAt = new Date(Date.now() + validityDays * 86400000).toISOString();
-
-      // Grant add-on credit entitlement FIRST (fail-closed: do NOT mark order paid before this succeeds)
-      const { data: creditRow, error: creditErr } = await supabaseAdmin
-        .from("user_addon_credits")
-        .insert({
-          user_id: user.id,
-          pack_code: addonCode,
-          sets_total: sets,
-          sets_remaining: sets,
-          expires_at: expiresAt,
-          order_id: orderRow.id,
-        })
-        .select()
-        .single();
-
-      if (creditErr) {
-        if (creditErr.code === "23505") {
-          return NextResponse.json({ success: true, alreadyPaid: true });
-        }
-        log.error("Add-on credit persistence error", { error: creditErr?.message || String(creditErr) });
-        // Fail closed: order is NOT marked paid!
-        return NextResponse.json({ error: creditErr.message }, { status: 500 });
-      }
-
-      // Entitlement grant succeeded: ONLY NOW mark the order as paid
-      await supabaseAdmin
-        .from("payment_orders")
-        .update({
-          status: "paid",
-          paid_at: new Date().toISOString(),
-        })
-        .eq("id", orderRow.id);
-
-      return NextResponse.json({
-        success: true,
-        type: "addon",
-        addonCode,
-        setsGranted: sets,
-        expiresAt,
-        credit: creditRow,
-      });
-    } else if (orderRow.plan_code) {
-      const planCode = orderRow.plan_code as PlanCode;
-
-      // Query plans table to grant exactly what fulfil_payment_order grants
-      let durationDays: number | undefined;
-      let pricePaise: number | undefined;
-
-      try {
-        const { data: dbPlan } = await supabaseAdmin
-          .from("plans")
-          .select("duration_days, price_paise")
-          .eq("code", planCode)
-          .maybeSingle();
-
-        if (dbPlan?.duration_days && dbPlan.duration_days > 0) {
-          durationDays = dbPlan.duration_days;
-        }
-        if (dbPlan?.price_paise && dbPlan.price_paise > 0) {
-          pricePaise = dbPlan.price_paise;
-        }
-      } catch {
-        // Fallback to in-code definition if plans table query fails
-      }
-
-      if (!durationDays) {
-        durationDays = PLAN_DEFINITIONS[planCode]?.duration_days;
-      }
-      if (!pricePaise) {
-        pricePaise = PLAN_DEFINITIONS[planCode]?.price_paise;
-      }
-
-      if (!durationDays) {
-        return NextResponse.json({ error: "Unknown plan code", code: "UNKNOWN_PLAN" }, { status: 400 });
-      }
-
-      // Query existing subscription for renewal/upgrade logic:
-      // When a user with an active plan buys any plan,
-      // new period end = max(current_period_end, now) + new plan duration; never shorten an existing period.
-      const { data: existingSub } = await supabaseAdmin
-        .from("subscriptions")
-        .select("status, current_period_start, current_period_end")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      const now = new Date();
-      let currentPeriodStart = now.toISOString();
-      let currentPeriodEnd: string;
-
-      if (
-        existingSub &&
-        (existingSub.status === "active" || existingSub.status === "trialing") &&
-        existingSub.current_period_end
-      ) {
-        const existingEnd = new Date(existingSub.current_period_end);
-        const baseDate = existingEnd.getTime() > now.getTime() ? existingEnd : now;
-        currentPeriodEnd = new Date(baseDate.getTime() + durationDays * 86400000).toISOString();
-        if (existingSub.current_period_start) {
-          currentPeriodStart = existingSub.current_period_start;
-        }
-      } else {
-        currentPeriodEnd = new Date(now.getTime() + durationDays * 86400000).toISOString();
-      }
-
-      // Guarantee never shorten an existing period
-      if (existingSub?.current_period_end) {
-        const existingEnd = new Date(existingSub.current_period_end);
-        if (new Date(currentPeriodEnd).getTime() < existingEnd.getTime()) {
-          currentPeriodEnd = existingSub.current_period_end;
-        }
-      }
-
-      // Grant subscription entitlement FIRST (fail-closed: do NOT mark order paid before this succeeds)
-      const { data: sub, error: subError } = await supabaseAdmin
-        .from("subscriptions")
-        .upsert(
-          {
-            user_id: user.id,
-            plan_id: planCode,
-            provider: "razorpay",
-            currency: "INR",
-            amount: pricePaise || orderRow.amount_paise,
-            status: "active",
-            current_period_start: currentPeriodStart,
-            current_period_end: currentPeriodEnd,
-            cancel_at_period_end: false,
-            metadata: {
-              provider_order_id: orderId,
-              payment_order_id: orderRow.id,
-              verified_at: new Date().toISOString(),
-              mode: "live",
-              source: "razorpay_standard_checkout",
-            },
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" }
-        )
-        .select()
-        .single();
-
-      if (subError) {
-        log.error("Subscription persistence error", { error: subError?.message || String(subError) });
-        // Fail closed: order is NOT marked paid!
-        return NextResponse.json({ error: subError.message }, { status: 500 });
-      }
-
-      // Entitlement grant succeeded: ONLY NOW mark the order as paid
-      await supabaseAdmin
-        .from("payment_orders")
-        .update({
-          status: "paid",
-          paid_at: new Date().toISOString(),
-        })
-        .eq("id", orderRow.id);
-
-      return NextResponse.json({
-        success: true,
-        isPro: true,
-        type: "plan",
-        planCode,
-        subscription: sub,
-      });
-    } else {
-      return NextResponse.json(
-        { error: "Order record missing valid item", code: "INVALID_ORDER" },
-        { status: 400 }
-      );
-    }
+    return NextResponse.json(fulfilRes);
   } catch (err: any) {
     reportRequestErrorToSentry(req, err);
     return NextResponse.json(
