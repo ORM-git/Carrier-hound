@@ -1,0 +1,117 @@
+From c7667cc6eb0d35cf3fba1460691e14d49c682755 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 19:46:31 +0530
+Subject: [PATCH] feat(company-profile): row 30 record the JSON-LD source field
+ on each official-site fact (in memory), plus NOT_APPLIED column proposal
+
+---
+ ..._company_fact_source_field.NOT_APPLIED.sql | 12 +++++++++++
+ .../__tests__/enrichment.test.ts              | 17 ++++++++++++++++
+ src/lib/company-profile/enrichment.ts         | 20 +++++++++----------
+ src/lib/company-profile/types.ts              |  2 ++
+ 4 files changed, 41 insertions(+), 10 deletions(-)
+ create mode 100644 docs/proposed/20261204d_company_fact_source_field.NOT_APPLIED.sql
+
+diff --git a/docs/proposed/20261204d_company_fact_source_field.NOT_APPLIED.sql b/docs/proposed/20261204d_company_fact_source_field.NOT_APPLIED.sql
+new file mode 100644
+index 00000000..69af6dd0
+--- /dev/null
++++ b/docs/proposed/20261204d_company_fact_source_field.NOT_APPLIED.sql
+@@ -0,0 +1,12 @@
++-- ============================================================================
++-- PROPOSAL ONLY. STATUS: NOT APPLIED. Checklist row #30 (employer facts and provenance).
++-- Owner applies after review. One nullable column: which source field supplied the fact
++-- (e.g. 'jsonld:Organization.headquarters'). Additive, no default, no data change.
++-- NOT written by anything yet: enrichment now sets CompanyFact.sourceField in memory only. Persisting it needs a
++-- canary-spec change (the canary asserts the exact column set), which is a separate reviewed patch.
++-- ============================================================================
++ALTER TABLE public.company_profile_facts
++  ADD COLUMN IF NOT EXISTS source_field text;
++
++-- ROLLBACK:
++--   ALTER TABLE public.company_profile_facts DROP COLUMN IF EXISTS source_field;
+diff --git a/src/lib/company-profile/__tests__/enrichment.test.ts b/src/lib/company-profile/__tests__/enrichment.test.ts
+index bd3b61cd..f332e061 100644
+--- a/src/lib/company-profile/__tests__/enrichment.test.ts
++++ b/src/lib/company-profile/__tests__/enrichment.test.ts
+@@ -7,6 +7,23 @@ import type { CanaryJournal, CanaryPlan, CanaryRow, CanaryStore, CanaryTable, Fe
+ import { extractOfficialCompanyPage, isAllowedCompanyProfileWriteTarget, parseEnrichmentOptions, reconcileCompanyFacts } from "../enrichment";
+ import fixture from "@/../scripts/fixtures/company-profile/official-pages.json";
+ 
++describe("official company enrichment: source field provenance (row 30)", () => {
++  it("names the JSON-LD field each stored fact was read from, and only registered ones", () => {
++    const SOURCE_FIELDS: Record<string, string[]> = {
++      overview: ["jsonld:Organization.description", "html:meta[name=description]"], website: ["jsonld:Organization.url"],
++      headquarters: ["jsonld:Organization.headquarters"], founded_year: ["jsonld:Organization.foundingDate"],
++      employee_count_range: ["jsonld:Organization.numberOfEmployees"], linkedin_url: ["jsonld:Organization.sameAs"], twitter_url: ["jsonld:Organization.sameAs"],
++    };
++    const result = extractOfficialCompanyPage({ ...fixture.affirm, retrievedAt: "2026-11-22T10:00:00Z", atsBoards: [{ ats_type: "greenhouse", slug: "affirm" }] });
++    const entries = Object.entries(result.facts);
++    expect(entries.length).toBeGreaterThan(0);
++    for (const [key, fact] of entries) {
++      expect(fact!.sourceField, key).toBeTruthy();
++      expect(SOURCE_FIELDS[key], key).toContain(fact!.sourceField);
++    }
++  });
++});
++
+ describe("official company enrichment", () => {
+   it("defaults to dry-run and requires an explicit positive bounded cap", () => {
+     expect(parseEnrichmentOptions(["--max-rows", "8"])).toEqual({ write: false, cap: 8 });
+diff --git a/src/lib/company-profile/enrichment.ts b/src/lib/company-profile/enrichment.ts
+index 2c495b12..eb625653 100644
+--- a/src/lib/company-profile/enrichment.ts
++++ b/src/lib/company-profile/enrichment.ts
+@@ -287,26 +287,26 @@ function extractOfficialCompanyPageInternal(input: {
+   const organization = parsed.find((o) => isOrg(o) && clean(o.name, 120).toLowerCase().replace(/[^a-z0-9]/g, "") === expectedName);
+   if (!organization) return { verified: false, facts: {}, leadership: [], news: [] };
+   const facts: OfficialPageExtraction["facts"] = {};
+-  const add = (key: CompanyFactKey, value: unknown, sourceKind: CompanyFact["sourceKind"] = "official_site", observedAt?: string | null) => {
++  const add = (key: CompanyFactKey, value: unknown, sourceKind: CompanyFact["sourceKind"] = "official_site", observedAt?: string | null, sourceField?: string) => {
+     const text = clean(value, key === "overview" ? 700 : 180);
+-    if (text) facts[key] = { value: text, sourceUrl: pageUrl, sourceKind, retrievedAt, observedAt: observedAt || null };
++    if (text) facts[key] = { value: text, sourceUrl: pageUrl, sourceKind, retrievedAt, observedAt: observedAt || null, ...(sourceField ? { sourceField } : {}) };
+   };
+   const website = safeCompanySourceUrl(typeof organization.url === "string" ? organization.url : `https://${expectedHost}/`);
+-  if (website && normalizedHost(website) === expectedHost) facts.website = { value: website, sourceUrl: pageUrl, sourceKind: "official_site", retrievedAt };
++  if (website && normalizedHost(website) === expectedHost) facts.website = { value: website, sourceUrl: pageUrl, sourceKind: "official_site", retrievedAt, sourceField: "jsonld:Organization.url" };
+   const metaDescription = input.html.match(/<meta\b(?=[^>]*\bname=["']description["'])(?=[^>]*\bcontent=["']([^"']*)["'])[^>]*>/i)?.[1];
+-  add("overview", organization.description || metaDescription);
++  add("overview", organization.description || metaDescription, "official_site", null, clean(organization.description, 700) ? "jsonld:Organization.description" : "html:meta[name=description]");
+   const address = organization.headquarters;
+   if (address && typeof address === "object") {
+-    add("headquarters", [address.addressLocality, address.addressRegion, address.addressCountry].filter(Boolean).join(", "));
++    add("headquarters", [address.addressLocality, address.addressRegion, address.addressCountry].filter(Boolean).join(", "), "official_site", null, "jsonld:Organization.headquarters");
+   }
+   const founded = iso(organization.foundingDate);
+-  if (founded) add("founded_year", founded.slice(0, 4), "official_site", founded);
++  if (founded) add("founded_year", founded.slice(0, 4), "official_site", founded, "jsonld:Organization.foundingDate");
+   const employees = organization.numberOfEmployees;
+-  if (typeof employees === "string") add("employee_count_range", employees);
+-  else if (employees && typeof employees === "object" && typeof employees.value === "number" && employees.value > 0) add("employee_count_range", `${employees.value}`);
++  if (typeof employees === "string") add("employee_count_range", employees, "official_site", null, "jsonld:Organization.numberOfEmployees");
++  else if (employees && typeof employees === "object" && typeof employees.value === "number" && employees.value > 0) add("employee_count_range", `${employees.value}`, "official_site", null, "jsonld:Organization.numberOfEmployees");
+   const socialLinks = verifiedSocialLinks(organization, expectedName);
+-  if (socialLinks.linkedin_url) add("linkedin_url", socialLinks.linkedin_url);
+-  if (socialLinks.twitter_url) add("twitter_url", socialLinks.twitter_url);
++  if (socialLinks.linkedin_url) add("linkedin_url", socialLinks.linkedin_url, "official_site", null, "jsonld:Organization.sameAs");
++  if (socialLinks.twitter_url) add("twitter_url", socialLinks.twitter_url, "official_site", null, "jsonld:Organization.sameAs");
+   const leadership: CompanyLeader[] = (/(?:about|leadership|team|management)/i.test(pagePath) ? parsed : []).filter((o) => {
+     const types = Array.isArray(o["@type"]) ? o["@type"] : [o["@type"]];
+     return types.includes("Person") && clean(o.name) && (o.jobTitle || o.hasOccupation) && personAffiliatedWithOrganization(o, organization, expectedName, expectedHost);
+diff --git a/src/lib/company-profile/types.ts b/src/lib/company-profile/types.ts
+index 2ddd0ad2..ec51f59c 100644
+--- a/src/lib/company-profile/types.ts
++++ b/src/lib/company-profile/types.ts
+@@ -9,6 +9,8 @@ export interface CompanyFact<T = string> {
+   sourceKind: (typeof COMPANY_FACT_SOURCE_KINDS)[number];
+   retrievedAt: string;
+   observedAt?: string | null;
++  /** Which source field supplied the value (row 30), e.g. "jsonld:Organization.headquarters". Absent when not recorded; never guessed. */
++  sourceField?: string;
+   status?: "fresh" | "stale" | "conflict";
+   conflict?: { value: string; sourceUrl: string; sourceKind: CompanyFact["sourceKind"]; retrievedAt: string; observedAt?: string | null } | null;
+ }
+-- 
+2.34.1
+
