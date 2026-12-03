@@ -11,6 +11,8 @@ import {
   readBodyWithLimit,
   sanitizeResumeFileName,
   validateResumeFile,
+  hasUnsafeFileNameChars,
+  verifyDocxInflation,
 } from "@/lib/onboarding/step2Resume";
 import { parseOnboardingResume, saveResumeProfile, summarizeOutcome } from "@/lib/onboarding/resumeParse";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
@@ -166,12 +168,20 @@ export async function POST(req: Request) {
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const fileName = sanitizeResumeFileName(file.name || "resume");
-    const check = validateResumeFile(bytes, file.type, fileName);
+    // Validate the name as the client sent it: sanitizing first would turn a NUL or bidi override into "_" and hide it.
+    const rawName = file.name || "resume";
+    const fileName = sanitizeResumeFileName(rawName);
+    const check = hasUnsafeFileNameChars(rawName)
+      ? { ok: false, kind: undefined, error: "That file name isn't allowed." }
+      : validateResumeFile(bytes, file.type, fileName);
     if (!check.ok || !check.kind) {
       return json({ error: check.error || "Please upload a PDF or DOCX file." }, 400);
     }
     const kind = check.kind;
+    // Declared sizes in a ZIP can lie: count the real inflated bytes (capped, never buffered) before any parser sees it.
+    if (kind === "docx" && !(await verifyDocxInflation(bytes))) {
+      return json({ error: "That file's contents don't match a PDF or DOCX." }, 400);
+    }
 
     // Read the current pointer first so we know which object to retire on success.
     const { data: previous, error: readError } = await supabaseAdmin
