@@ -1,0 +1,18 @@
+[
+  {
+    "id": "case:explicit-degree",
+    "description": "Requirements\n- Bachelor's or Master's degree in Computer Science\n- 3+ years with MS Office and Python\n\nEducation\n- PhD in Statistics preferred"
+  },
+  {
+    "id": "case:explicit-language",
+    "description": "Languages\n- Fluent German\n- English (C1)\n\nRequirements\n- Excellent written French and Spanish communication\n- Proficiency in German tax law"
+  },
+  {
+    "id": "case:absent",
+    "description": "We value people with a university degree. Our office language is English and most of the team speaks fluent Spanish.\n\nResponsibilities\n- Present to German clients\n- Mentor Master's students"
+  },
+  {
+    "id": "case:negated-and-vague",
+    "description": "Qualifications\n- No degree required\n- A relevant degree or equivalent experience"
+  }
+]
