@@ -31,29 +31,13 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
 export const runtime = "edge";
 
 
-
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -914,7 +898,7 @@ async function getHandler(req: Request) {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at || row.created_at),
           salary: displaySalary || originalSalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -954,7 +938,7 @@ async function getHandler(req: Request) {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at || row.created_at),
         salary: userId ? (displaySalary || originalSalary || "") : "",
         salary_display: userId ? displaySalary : null,
         salary_original: userId ? originalSalary : null,
