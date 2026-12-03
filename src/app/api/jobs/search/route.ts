@@ -391,7 +391,9 @@ async function getHandler(req: Request) {
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
     const isEligibilityFilterActive = Boolean(isEligibilityActive && normalizedUserCountries.codes.length > 0);
-    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive) ? "exact" : "estimated";
+    // A keyword search ORs unindexed substring branches, so an exact count scans every row and runs into the
+    // 15s statement timeout (then re-runs). Keyword searches take the planner estimate; the page itself is still exact.
+    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive && !cleanQuery) ? "exact" : "estimated";
     const fetchLimit = pageSize + 1; // fetch 1 extra to determine hasNextPage
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
