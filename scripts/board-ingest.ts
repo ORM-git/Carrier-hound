@@ -48,6 +48,7 @@ import {
   detectCategory,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from './utils/sanitizer';
 import {
   addRoleSource,
@@ -589,7 +590,7 @@ export function normalizeAtsJob(
         salaryPeriod = 'hourly';
       }
       if (salaryMin != null || salaryMax != null) {
-        salaryText = formatSalary(salaryMin, salaryMax, currency, salaryPeriod);
+        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency, salaryPeriod);
       }
     }
 
@@ -693,7 +694,7 @@ export function normalizeAtsJob(
         if (interval.includes('hour')) salaryPeriod = 'hourly';
         else if (interval.includes('month')) salaryPeriod = 'monthly';
         else if (interval.includes('year') || interval.includes('annu')) salaryPeriod = 'yearly';
-        salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
       }
     }
 
@@ -813,7 +814,7 @@ export function normalizeAtsJob(
         if (interval.includes('hour')) salaryPeriod = 'hourly';
         else if (interval.includes('month')) salaryPeriod = 'monthly';
         else if (interval.includes('year')) salaryPeriod = 'yearly';
-        salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+        salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
       } else if (comp.scrapeableCompensationSalarySummary) {
         const parsed = parseSalary(comp.scrapeableCompensationSalarySummary, { title, location, isExplicitSalaryField: true });
         if (parsed.salary_min != null || parsed.salary_max != null) {

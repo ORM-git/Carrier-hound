@@ -13,6 +13,7 @@ import {
   normalizeDate,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 
 export interface SmartRecruitersJob {
@@ -301,7 +302,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
           salaryPeriodStated = salaryPeriod !== undefined; // native period field only
 
           if (currency) {
-            salaryText = formatSalary(salaryMin, salaryMax, currency, salaryPeriod || 'yearly');
+            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency, salaryPeriod);
           }
         }
       }

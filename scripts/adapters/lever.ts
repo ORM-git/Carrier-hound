@@ -14,6 +14,7 @@ import {
   normalizeDate,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 
 export interface LeverSalaryRange {
@@ -203,7 +204,7 @@ export class LeverAdapter implements SourceAdapter {
           }
 
           if (salaryMin != null || salaryMax != null) {
-            salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
           }
         }
 
