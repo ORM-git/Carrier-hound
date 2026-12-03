@@ -1,0 +1,50 @@
+From a47bead23cd4714b71c06061f34b5d55b0f239d5 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 10:23:13 +0530
+Subject: [PATCH] s20 four recovered boards
+
+---
+ scripts/config/companies-scheduled.json | 28 +++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index e7170052..3c0ad594 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8625,5 +8625,33 @@
+     "target": "jobs.mahindracareers.com",
+     "enabled": true,
+     "timeoutMs": 180000
++  },
++  {
++    "id": "lever-achievers",
++    "name": "Achievers",
++    "type": "lever",
++    "target": "achievers",
++    "enabled": true
++  },
++  {
++    "id": "ashby-blockstream",
++    "name": "Blockstream",
++    "type": "ashby",
++    "target": "blockstream",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-map",
++    "name": "MAP",
++    "type": "greenhouse",
++    "target": "map",
++    "enabled": true
++  },
++  {
++    "id": "lever-xsolla",
++    "name": "Xsolla",
++    "type": "lever",
++    "target": "xsolla",
++    "enabled": true
+   }
+ ]
+-- 
+2.34.1
+
