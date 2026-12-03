@@ -1,6 +1,7 @@
 import { classifyApplyDestination } from "../../src/lib/jobs/applyDestination";
 import { createClient } from "@supabase/supabase-js";
 import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
+import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "../../src/lib/jobs/searchFts";
 import { COUNTRY_CODE_TO_NAME, getCountryFilterClause } from "../../src/lib/countries";
 import { decodeCursor, encodeCursor } from "../../src/lib/pagination/cursor";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "../../src/lib/jobs/capping";
@@ -446,6 +447,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
     const sortByParam = params.sortBy || "match";
 
+    let ftsDisabled = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -581,7 +583,11 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       if (cleanQuery) {
         const parts = cleanQuery.split(" ").filter((p: string) => p.length >= 2);
         if (hasServiceKey) {
-          if (parts.length > 1) {
+          if (shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: 0, ftsDisabled })) {
+            // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate (zero recall regression).
+            // One-shot legacy fallback below if the column is absent.
+            query = query.or(ftsOrClause(cleanQuery));
+          } else if (parts.length > 1) {
             for (const p of parts) {
               query = query.or(
                 `title.ilike.%${p}%,company.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%,description.ilike.%${p}%`
@@ -667,6 +673,11 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         const winLimit = pageSize + 1; // +1 to determine if raw rows have more
 
         let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+          safeLog.warn("[Netlify /jobs-search] search_vector FTS unavailable; falling back to substring matching");
+          ftsDisabled = true;
+          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        }
         if (
           isFirst &&
           queryResult.error &&
@@ -753,6 +764,12 @@ export function createHandler(deps: JobsSearchDeps = {}) {
       approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
     } else {
       let queryResult = await buildSearchQuery(initialCountMode);
+
+      if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+        safeLog.warn("[Netlify /jobs-search] search_vector FTS unavailable; falling back to substring matching");
+        ftsDisabled = true;
+        queryResult = await buildSearchQuery(initialCountMode);
+      }
 
       if (
         queryResult.error &&
