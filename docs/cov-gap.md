@@ -89,7 +89,7 @@ All assertions are on real behaviour (edge cases, null/empty input); no snapshot
 1. `geo/cities.ts` `resolveLocation`: ambiguous aliases resolve to the first city in the list: "Cambridge, UK" -> Boston,
    "Richmond, VA" -> Vancouver.
 2. `geo/cities.ts`: a city match wins over a conflicting country code: "London, Ontario" + `CA` -> London, GB.
-3. `geo/cities.ts`: a trailing "U.S." is not recognised as the United States (the `` after the final dot never matches),
+3. `geo/cities.ts`: a trailing "U.S." is not recognised as the United States (the `\b` after the final dot never matches),
    so "San Diego, U.S." is unlocated.
 4. `resume/careerOps.ts` `lintCandidateProfileForAts`: `passed` depends only on `atsScore >= 85`; no check ever returns
    `fail`, so warnings never fail it. A whitespace-only name also counts as a real name.
