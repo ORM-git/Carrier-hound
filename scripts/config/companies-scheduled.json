@@ -8328,12 +8328,5 @@
     "type": "pinpoint",
     "target": "cfra",
     "enabled": true
-  },
-  {
-    "id": "pinpoint-infor",
-    "name": "Infor",
-    "type": "pinpoint",
-    "target": "infor",
-    "enabled": true
   }
 ]
