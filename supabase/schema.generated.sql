@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-02
--- Migrations Count: 100
+-- Freshness Header: Generated on 2026-12-03
+-- Migrations Count: 104
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -14989,4 +14989,188 @@ grant select, insert, delete on public.user_events to service_role;
 
 -- Optional retention (keeps the table bounded; 180 days):
 -- delete from public.user_events where created_at < now() - interval '180 days';
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202b_revoke_anon_rate_limit_fns.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202b_revoke_anon_rate_limit_fns.sql
+-- Purpose:   check_rate_limit was granted to anon/authenticated (20261020_rate_limits.sql:87), so any visitor could
+--            call it with arbitrary keys and exhaust another user's or IP's bucket. The app only calls it through the
+--            service-role client (src/lib/api/sharedRateLimit.ts:35-39). cleanup_expired_rate_limits is
+--            SECURITY DEFINER with default PUBLIC execute. touch_job_last_seen is handled in 20261202c.
+-- Status:    check_rate_limit and cleanup_expired_rate_limits already showed no anon/authenticated execute in the 2 Dec audit; this makes the repo match. Idempotent.
+-- Effect:    Additive hardening. Service role keeps execute. Triggers are unaffected (they run as the table owner).
+-- Rollback:  GRANT EXECUTE ON FUNCTION public.check_rate_limit(text, integer, integer) TO anon, authenticated;
+-- ============================================================================
+do $$
+begin
+  if to_regprocedure('public.check_rate_limit(text,integer,integer)') is not null then
+    revoke all on function public.check_rate_limit(text, integer, integer) from public, anon, authenticated;
+    grant execute on function public.check_rate_limit(text, integer, integer) to service_role;
+  end if;
+  if to_regprocedure('public.cleanup_expired_rate_limits()') is not null then
+    revoke all on function public.cleanup_expired_rate_limits() from public, anon, authenticated;
+    grant execute on function public.cleanup_expired_rate_limits() to service_role;
+  end if;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202c_revoke_trigger_fns_execute.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202c_revoke_trigger_fns_execute.sql
+-- Purpose:   touch_job_last_seen and merge_job_by_dedupe_priority are trigger functions that anon and authenticated
+--            could execute directly (2 Dec 2026 audit, block C). Trigger functions cannot be called as RPC, so the
+--            exposure was low, but nothing needs the grant.
+-- Status:    ALREADY APPLIED on prod by the owner on 2 Dec 2026 (same statement). Idempotent: re-running changes nothing.
+-- Effect:    Postgres checks EXECUTE only when a trigger is created, not when it fires, so writes to public.jobs keep
+--            working. Only functions that RETURN trigger are touched.
+-- Rollback:  GRANT EXECUTE ON FUNCTION public.touch_job_last_seen() TO PUBLIC, anon, authenticated;
+-- ============================================================================
+do $$
+declare r record;
+begin
+  for r in
+    select p.oid::regprocedure as sig
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+      and p.proname in ('merge_job_by_dedupe_priority', 'touch_job_last_seen')
+      and p.prorettype = 'trigger'::regtype
+  loop
+    execute format('revoke all on function %s from public, anon, authenticated', r.sig);
+  end loop;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261202d_lockdown_backup_and_progress_tables.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261202d_lockdown_backup_and_progress_tables.sql
+-- Purpose:   2 Dec 2026 audit (block A): ad hoc backup and map tables and the backfill progress tables had anon and
+--            authenticated table grants. repair_645_backfill_progress and canonical_dedupe_hash_backfill_progress were
+--            created without ENABLE ROW LEVEL SECURITY. user_events is service-role only by design; make sure the
+--            default Supabase privileges do not leave anon/authenticated grants on it.
+-- Status:    The backup/map tables and repair_645_backfill_progress were ALREADY locked down on prod by the owner on
+--            2 Dec 2026 (same predicate). Idempotent. Tables that do not exist are skipped.
+-- Effect:    ENABLE ROW LEVEL SECURITY and REVOKE ALL from PUBLIC, anon, authenticated. service_role and the table
+--            owner keep access. No data change. No app or client code reads these tables (checked 2 Dec).
+-- Rollback:  GRANT ALL ON TABLE public.<table> TO anon, authenticated;  (not recommended)
+-- ============================================================================
+do $$
+declare r record;
+begin
+  for r in
+    select c.oid::regclass as tbl
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p')
+      and ( c.relname in ('repair_645_backfill_progress', 'canonical_dedupe_hash_backfill_progress', 'user_events')
+         or c.relname ~ '(^|_)backup(_|$)'
+         or c.relname ~ '^(country_iso3_map|country_name_map|jobs_country_backfill2?)_20261202$' )
+  loop
+    execute format('alter table %s enable row level security', r.tbl);
+    execute format('revoke all on table %s from public, anon, authenticated', r.tbl);
+  end loop;
+end $$;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261203a_jobs_public_signed_in_salary.sql
+-- ------------------------------------------------------------------------------
+-- ==============================================================================
+-- Migration: jobs_public serves salary to signed-in users only (row 9, #1037 finding F4)
+-- Date: 2026-12-03
+-- Policy: owner 24 Nov salary decision (signed-in Free and Pro see salary when present,
+--         "Not disclosed" when absent; guests masked). Owner chose a view change on 3 Dec.
+--
+-- Why: jobs_public hard-coded NULL salary_text, so signed-in Free users reading the view
+-- (client fallbacks, globe drawer, search without a service key) saw "Not disclosed" for jobs
+-- that have a salary.
+--
+-- What changes: salary_text is returned only when the request carries a real (non-anonymous)
+-- signed-in JWT; salary_min, salary_max, currency, salary_period are appended with the same gate.
+-- Requests with the anon key alone (guests) still get NULL in every salary column.
+-- Nothing else changes: company, description, apply_url, skills stay masked constants.
+--
+-- PRE-CHECK (owner, before running): SELECT pg_get_viewdef('public.jobs_public'::regclass, true);
+-- must list exactly the columns below up to is_remote, in this order. If production differs,
+-- stop: CREATE OR REPLACE VIEW would fail (it cannot reorder or drop columns) and nothing changes.
+-- Preserves view owner, grants, and column order. NEVER DROP VIEW.
+-- ==============================================================================
+
+BEGIN;
+
+CREATE OR REPLACE VIEW public.jobs_public AS
+SELECT
+  id,
+  title,
+  location,
+  remote,
+  remote_scope,
+  remote_eligibility,
+  job_type,
+  category,
+  country,
+  country_code,
+  seniority,
+  verified,
+  source_type,
+  first_seen_at,
+  last_seen_at,
+  discovered_at,
+  posted_at,
+  created_at,
+  status,
+  is_active,
+  -- Locked fields: Strictly masked from anon and authenticated non-Pro users
+  'Verified Employer'::text AS company,
+  -- Salary: signed-in users only. (select ...) is evaluated once per query, not per row.
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_text END::text AS salary_text,
+  NULL::text AS description,
+  NULL::text AS apply_url,
+  '{}'::text[] AS skills,
+  -- Appended Phase 3 high-volume fields (non-breaking column order)
+  role_category,
+  COALESCE(top_keywords, '{}'::text[]) AS top_keywords,
+  COALESCE(is_remote, remote, false) AS is_remote,
+  -- Appended 2026-12-03: structured salary, same signed-in gate as salary_text
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_min END AS salary_min,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_max END AS salary_max,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN currency END AS currency,
+  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
+       THEN salary_period END AS salary_period
+FROM public.jobs
+WHERE is_active = true OR status = 'active';
+
+GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+
+COMMIT;
+
+-- ==============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+-- CREATE OR REPLACE VIEW cannot drop the four appended columns, so the rollback keeps them
+-- and returns NULL in all five salary columns (the previous behavior for every caller):
+--
+-- BEGIN;
+-- CREATE OR REPLACE VIEW public.jobs_public AS
+-- SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, category, country,
+--   country_code, seniority, verified, source_type, first_seen_at, last_seen_at, discovered_at, posted_at,
+--   created_at, status, is_active, 'Verified Employer'::text AS company, NULL::text AS salary_text,
+--   NULL::text AS description, NULL::text AS apply_url, '{}'::text[] AS skills, role_category,
+--   COALESCE(top_keywords, '{}'::text[]) AS top_keywords, COALESCE(is_remote, remote, false) AS is_remote,
+--   -- CASE WHEN false keeps each column's exact type (numeric(12,2) etc.), which REPLACE requires
+--   CASE WHEN false THEN salary_min END AS salary_min, CASE WHEN false THEN salary_max END AS salary_max,
+--   CASE WHEN false THEN currency END AS currency, CASE WHEN false THEN salary_period END AS salary_period
+-- FROM public.jobs
+-- WHERE is_active = true OR status = 'active';
+-- GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
+-- COMMIT;
+-- ==============================================================================
 

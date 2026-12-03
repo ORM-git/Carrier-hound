@@ -36,9 +36,11 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint']);
 const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
-const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters', 'recruitee', 'workable']);
+// eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
+const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
+const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters']);
 
 export interface ValidationReport {
   valid: boolean;
@@ -99,10 +101,11 @@ export function validateBoardList(
     } else {
       // zoho_recruit tenants live on regional hosts (.com, .in, ...): its target is the bare host, nothing else may carry a dot.
       const isZohoHost = ats === 'zoho_recruit' && ZOHO_HOST_RE.test(target);
-      if (!isZohoHost && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
+      const isEightfoldTarget = ats === 'eightfold' && EIGHTFOLD_TARGET_RE.test(target);
+      if (!isZohoHost && !isEightfoldTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
       }
-      if (!isZohoHost && !/^[a-z0-9_-]+$/i.test(target)) {
+      if (!isZohoHost && !isEightfoldTarget && !/^[a-z0-9_-]+$/i.test(target)) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
       }
 
@@ -247,6 +250,16 @@ function runSuite() {
   // 2. Validate comprehensive rules
   const report = validateBoardList(boards, { minBoards: 400, expectedTotalShards: 6 });
   check('Full board list validation passes without errors', report.valid, report.errors.join('; '));
+
+  // 2b. eightfold target exception stays narrow: positive case plus negatives. Only errors naming the probe board count (shard balance is irrelevant for one board).
+  const efErrors = (type: string, target: string): string[] =>
+    validateBoardList([{ id: 'probe-x', name: 'Probe', type, target, enabled: true }], { minBoards: 1 }).errors.filter(e => e.includes('probe-x'));
+  check('eightfold tenant:domain target is accepted', efErrors('eightfold', 'x.eightfold.ai:x.com').length === 0, efErrors('eightfold', 'x.eightfold.ai:x.com').join('; '));
+  for (const bad of ['x.eightfold.ai', 'x.eightfold.ai:', 'https://x.eightfold.ai:x.com', 'x.example.com:x.com', 'x.eightfold.ai:x.com/path', 'x.eightfold.ai:localhost']) {
+    check(`eightfold rejects target "${bad}"`, efErrors('eightfold', bad).length > 0);
+  }
+  check('colon target is still rejected for greenhouse', efErrors('greenhouse', 'x.eightfold.ai:x.com').length > 0);
+
 
   // 3. Provider breakdown verification
   const greenhouseCount = boards.filter(b => b.type === 'greenhouse').length;
