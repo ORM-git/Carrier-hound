@@ -30,6 +30,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -45,23 +46,6 @@ function sanitizeSearchQuery(input: string): string {
     .replace(/[%_(),"'`;\\$]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
 }
 
 /**
@@ -690,7 +674,7 @@ export async function GET(req: Request) {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
+          date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
           salary: displaySalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -729,7 +713,7 @@ export async function GET(req: Request) {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
+        date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
         salary: isSignedIn ? (displaySalary || "") : "",
         salary_display: isSignedIn ? displaySalary : null,
         salary_original: isSignedIn ? originalSalary : null,
