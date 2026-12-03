@@ -31,7 +31,8 @@ Each item names its source. Status was checked on **3 Dec 2026** against main `2
 
 ## 3. Secrets (SEC-3 #1099)
 - [x] **0 real findings** in the current tree. The 13 allowlisted hits are fake test values, each with a stated reason. Source: `docs/security-secrets.md` (#1099).
-- [ ] **[owner]** Git **history** was not scanned. If any key ever reached the repo, rotate it rather than relying on the tree scan. Source: `docs/security-secrets.md`, "Limits"; `docs/security/secrets-rotation-runbook.md`.
+- [ ] **[owner]** Check the latest weekly **Gitleaks** run on `main`. That run scans the full git history; the tree scan does not. Source: `.github/workflows/security-scan.yml` (`secret-scan`, cron `0 4 * * 1`, `fetch-depth: 0`).
+- [ ] **[owner]** Decide whether to narrow `.gitleaks.toml`. It currently allowlists all of `scripts/test-.*`, `scripts/lib/.*` and `security/.*` by path, plus every `rzp_test_` value, so a real key in those paths passes Gitleaks. #1099's per-file allowlist is narrower. Source: `.gitleaks.toml`; `docs/security-secrets.md`, "Limits".
 - [ ] **[owner, env]** Before launch, rotate any key that was shared during development (Supabase service role, Razorpay, admin secret). Source: `docs/security/secrets-rotation-runbook.md`; `docs/security/key-management-and-vendor-terms.md`.
 
 ## 4. Admin access (SEC-4 #1103)
