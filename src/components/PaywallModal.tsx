@@ -30,7 +30,7 @@ export default function PaywallModal({
   open,
   onOpenChange,
   title = "Unlock Career Monke Pro",
-  subtitle = "Full job details, verified salary figures, and apply links that go straight to the company's own site.",
+  subtitle = "Jobs straight from company career pages that you won't find on job boards, with verified salary ranges and official apply links.",
   user: initialUser,
   redirectUrl,
 }: PaywallModalProps) {
