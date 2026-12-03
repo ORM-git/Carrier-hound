@@ -1,0 +1,43 @@
+From dd98d6b337cd4d9e47731fe12d4463381bb4a6b8 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 09:31:09 +0530
+Subject: [PATCH] fix(salary): python greenhouse salary_text has no /yr suffix
+ when period unknown
+
+---
+ scripts/scraper/fetchers.py                  | 2 +-
+ scripts/scraper/test_salary_normalization.py | 5 ++++-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/scraper/fetchers.py b/scripts/scraper/fetchers.py
+index 6f7a9c53..17f6ba04 100644
+--- a/scripts/scraper/fetchers.py
++++ b/scripts/scraper/fetchers.py
+@@ -187,7 +187,7 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
+     period = "hourly" if currency == "USD" and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
+     format_currency = currency or "USD"
+     prefix = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "CAD": "CA$", "AUD": "AU$", "SGD": "SG$", "CHF": "CHF "}.get(format_currency, f"{format_currency} ")
+-    suffix = " /hr" if period == "hourly" else " /yr"
++    suffix = " /hr" if period == "hourly" else ""  # unknown period: no suffix, never a guessed "/yr"
+     number = lambda amount: f"{amount:,}"
+     if salary_min is not None and salary_max is not None and salary_min != salary_max:
+         salary_text = f"{prefix}{number(salary_min)} - {prefix}{number(salary_max)}{suffix}"
+diff --git a/scripts/scraper/test_salary_normalization.py b/scripts/scraper/test_salary_normalization.py
+index 08a30b20..8d02eb8a 100644
+--- a/scripts/scraper/test_salary_normalization.py
++++ b/scripts/scraper/test_salary_normalization.py
+@@ -44,7 +44,10 @@ class TestStatedMatrix(unittest.TestCase):
+         self.assertEqual((_gh("$50 per hour")["salary_period"], _gh("$50 per hour")["salary_period_stated"]), ("hourly", True))
+         for blurb in (None, "$400 per day", "paid weekly", "annual base"):  # annual: Python never reads yearly from text
+             self.assertEqual((_gh(blurb)["salary_period"], _gh(blurb)["salary_period_stated"]), (None, False), blurb)
+-        self.assertFalse(_gh()["salary_period_stated"])  # "/yr" in salary_text is a display default, not evidence
++        self.assertFalse(_gh()["salary_period_stated"])  
++        self.assertEqual(_gh()["salary_text"], "$50 - $60")  # unknown period: no "/yr" suffix
++        self.assertEqual(_gh("EUR", )["salary_text"] if False else _gh(currency="EUR")["salary_text"], "\u20ac50 - \u20ac60")
++        self.assertEqual(_greenhouse_salary({"pay_input_ranges": [{"min_cents": 5000, "max_cents": 5000, "currency_type": "USD"}]})["salary_text"], "$50")
+ 
+     def test_build_job_flag_needs_salary_and_period(self) -> None:
+         self.assertTrue(_job(salary_min=100000.0, salary_period="yearly", salary_period_stated=True)["salary_period_stated"])
+-- 
+2.34.1
+
