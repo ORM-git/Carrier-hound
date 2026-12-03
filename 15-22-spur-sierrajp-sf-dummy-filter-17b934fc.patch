@@ -1,0 +1,83 @@
+From d4a562f0fadaf08eb56ecdd3dedf5271b25950fd Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 10:29:30 +0530
+Subject: [PATCH] s22 spur sierra-jp + sf dummy title filter
+
+---
+ scripts/adapters/successfactors.ts      |  5 ++++-
+ scripts/config/companies-scheduled.json | 14 ++++++++++++++
+ scripts/test-successfactors-adapter.ts  |  4 +++-
+ 3 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/adapters/successfactors.ts b/scripts/adapters/successfactors.ts
+index cec21697..ff45a89f 100644
+--- a/scripts/adapters/successfactors.ts
++++ b/scripts/adapters/successfactors.ts
+@@ -42,6 +42,9 @@ export function parseSfDate(raw: string): string | null {
+   return new Date(Date.UTC(year, mon, day)).toISOString();
+ }
+ 
++// Obvious source-side placeholder postings ("EWS Dummy Position-Testing"). Deliberately narrow: only title phrases that name a dummy/test position.
++export const SF_DUMMY_TITLE = /\bdummy\s+(?:position|job|requisition|req)\b|\btest(?:ing)?[\s-]+(?:position|job|requisition)\b|\b(?:position|job)[\s-]+testing\b/i;
++
+ export interface SfRow {
+   id: string;
+   title: string;
+@@ -128,7 +131,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
+     const companyName = source.name.replace(/\s*\(SuccessFactors\)$/i, '').trim();
+     const slug = host.replace(/\./g, '-');
+     const nowIso = new Date().toISOString();
+-    return all.map((j): NormalizedJob => {
++    return all.filter((j) => !SF_DUMMY_TITLE.test(j.title)).map((j): NormalizedJob => {
+       const location = cleanText(j.location || 'Unspecified');
+       const remote = detectRemote(j.title, location);
+       const url = new URL(j.href, `https://${host}`).toString();
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index dff5ee3b..51a6dca4 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8674,5 +8674,19 @@
+     "type": "successfactors",
+     "target": "careers.tatapower.com",
+     "enabled": true
++  },
++  {
++    "id": "ashby-spur",
++    "name": "Spur",
++    "type": "ashby",
++    "target": "spur",
++    "enabled": true
++  },
++  {
++    "id": "ashby-sierra-jp",
++    "name": "Sierra Japan",
++    "type": "ashby",
++    "target": "sierra-jp",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-successfactors-adapter.ts b/scripts/test-successfactors-adapter.ts
+index 08e0e2a4..a1706d01 100644
+--- a/scripts/test-successfactors-adapter.ts
++++ b/scripts/test-successfactors-adapter.ts
+@@ -3,7 +3,7 @@
+  * jobs.heromotocorp.com search pages, 2026-12-02). Run: npx tsx scripts/test-successfactors-adapter.ts
+  */
+ import assert from "assert";
+-import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTiles, parseSfTotal } from "./adapters/successfactors";
++import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTiles, parseSfTotal, SF_DUMMY_TITLE } from "./adapters/successfactors";
+ 
+ const ATOS0 = "<html><body>Results <b>1 - 2</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\" class=\"jobTitle-link\">Tech Lead Java / Angular (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\">Tech Lead Java / Angular (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\" class=\"jobTitle-link\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
+ const ATOS1 = "<html><body>Results <b>3 - 3</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\" class=\"jobTitle-link\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
+@@ -76,6 +76,8 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "successfa
+   assert.equal(tj.length, 3, "walks tile pages by rows returned and matches the stated total");
+   assert.equal(tj[1].posted_at, null);
+   assert.ok(tj[0].posted_at && tj[2].country_code === "FR");
++  for (const yes of ["EWS Dummy Position-Testing", "Dummy position", "Test Position - Do not apply", "Job Testing"]) assert.ok(SF_DUMMY_TITLE.test(yes), yes);
++  for (const no of ["Software Test Engineer", "Test Manager", "Quality Testing Lead", "Dummy Data Analyst", "Position Paper Writer", "Crash Test Technician"]) assert.ok(!SF_DUMMY_TITLE.test(no), no);
+   globalThis.fetch = prev;
+   console.log("successfactors adapter test: all passed");
+ })().catch((e) => { console.error(e); process.exit(1); });
+-- 
+2.34.1
+
