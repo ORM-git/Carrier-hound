@@ -1,0 +1,97 @@
+From 15b7840c98d3a5ebf4d5c4b37c61deb0b7d57171 Mon Sep 17 00:00:00 2001
+From: workerB <b@x>
+Date: Thu, 3 Dec 2026 13:01:59 +0530
+Subject: [PATCH] security: lock down company_boards from anon/authenticated
+ (20261203b)
+
+---
+ .../20261203b_lockdown_company_boards.sql     | 27 +++++++++++++++
+ supabase/schema.generated.sql                 | 34 ++++++++++++++++++-
+ 2 files changed, 60 insertions(+), 1 deletion(-)
+ create mode 100644 supabase/migrations/20261203b_lockdown_company_boards.sql
+
+diff --git a/supabase/migrations/20261203b_lockdown_company_boards.sql b/supabase/migrations/20261203b_lockdown_company_boards.sql
+new file mode 100644
+index 00000000..25027c84
+--- /dev/null
++++ b/supabase/migrations/20261203b_lockdown_company_boards.sql
+@@ -0,0 +1,27 @@
++-- ============================================================================
++-- Migration: 20261203b_lockdown_company_boards.sql
++-- Purpose:   3 Dec 2026 security finding: public.company_boards (ATS type, board slug, company_id, last_job_count,
++--            health) was readable by the anon key through PostgREST, via the policy "company_boards_public_read"
++--            (20261001) and default table grants. That bypasses company masking.
++-- Check:     No src/ route, page or browser client reads company_boards. Only service-role code does:
++--            scripts/ingest.ts, scripts/discovery.ts, scripts/enrich-company-profiles.ts,
++--            scripts/inventory-company-profiles.ts (src/lib/company-profile/inventoryStore.ts, called only from
++--            that script with the service key). Python scraper and workflows do not touch it.
++-- Effect:    Drop the anon-readable policy, keep RLS enabled, REVOKE ALL from PUBLIC, anon, authenticated.
++--            service_role keeps access (it bypasses RLS and keeps its grants). No data change.
++-- Idempotent.
++-- ============================================================================
++do $$
++begin
++  if to_regclass('public.company_boards') is not null then
++    alter table public.company_boards enable row level security;
++    drop policy if exists "company_boards_public_read" on public.company_boards;
++    revoke all on table public.company_boards from public, anon, authenticated;
++  end if;
++end $$;
++
++-- ============================================================================
++-- ROLLBACK (not recommended; it re-exposes the table to the anon key):
++-- GRANT SELECT ON public.company_boards TO anon, authenticated;
++-- CREATE POLICY "company_boards_public_read" ON public.company_boards FOR SELECT USING (enabled = true);
++-- ============================================================================
+diff --git a/supabase/schema.generated.sql b/supabase/schema.generated.sql
+index 25e3ddf3..87953320 100644
+--- a/supabase/schema.generated.sql
++++ b/supabase/schema.generated.sql
+@@ -1,7 +1,7 @@
+ -- ==============================================================================
+ -- CareerMonke Schema Representation (Generated from Migrations)
+ -- Freshness Header: Generated on 2026-12-03
+--- Migrations Count: 104
++-- Migrations Count: 105
+ -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
+ -- ==============================================================================
+ 
+@@ -15174,3 +15174,35 @@ COMMIT;
+ -- COMMIT;
+ -- ==============================================================================
+ 
++
++-- ------------------------------------------------------------------------------
++-- Migration: 20261203b_lockdown_company_boards.sql
++-- ------------------------------------------------------------------------------
++-- ============================================================================
++-- Migration: 20261203b_lockdown_company_boards.sql
++-- Purpose:   3 Dec 2026 security finding: public.company_boards (ATS type, board slug, company_id, last_job_count,
++--            health) was readable by the anon key through PostgREST, via the policy "company_boards_public_read"
++--            (20261001) and default table grants. That bypasses company masking.
++-- Check:     No src/ route, page or browser client reads company_boards. Only service-role code does:
++--            scripts/ingest.ts, scripts/discovery.ts, scripts/enrich-company-profiles.ts,
++--            scripts/inventory-company-profiles.ts (src/lib/company-profile/inventoryStore.ts, called only from
++--            that script with the service key). Python scraper and workflows do not touch it.
++-- Effect:    Drop the anon-readable policy, keep RLS enabled, REVOKE ALL from PUBLIC, anon, authenticated.
++--            service_role keeps access (it bypasses RLS and keeps its grants). No data change.
++-- Idempotent.
++-- ============================================================================
++do $$
++begin
++  if to_regclass('public.company_boards') is not null then
++    alter table public.company_boards enable row level security;
++    drop policy if exists "company_boards_public_read" on public.company_boards;
++    revoke all on table public.company_boards from public, anon, authenticated;
++  end if;
++end $$;
++
++-- ============================================================================
++-- ROLLBACK (not recommended; it re-exposes the table to the anon key):
++-- GRANT SELECT ON public.company_boards TO anon, authenticated;
++-- CREATE POLICY "company_boards_public_read" ON public.company_boards FOR SELECT USING (enabled = true);
++-- ============================================================================
++
+-- 
+2.34.1
+
