@@ -1,0 +1,299 @@
+From 714d4e3bea06c0dbbe0ada93e91be363e9827ef7 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 22:07:38 +0530
+Subject: [PATCH] refactor: one shared formatPostedDate for the jobs routes and
+ service (4 identical copies removed), with a unit test
+
+---
+ src/app/api/jobs/recommended/route.ts         | 22 +++-------------
+ src/app/api/jobs/search/route.ts              | 22 +++-------------
+ src/app/api/jobs/top10/route.ts               | 20 ++------------
+ .../jobs/__tests__/formatPostedDate.test.ts   | 25 ++++++++++++++++++
+ src/lib/jobs/formatPostedDate.ts              | 17 ++++++++++++
+ src/lib/jobs/service.ts                       | 26 ++++---------------
+ 6 files changed, 55 insertions(+), 77 deletions(-)
+ create mode 100644 src/lib/jobs/__tests__/formatPostedDate.test.ts
+ create mode 100644 src/lib/jobs/formatPostedDate.ts
+
+diff --git a/src/app/api/jobs/recommended/route.ts b/src/app/api/jobs/recommended/route.ts
+index 061b495f..48b2efce 100644
+--- a/src/app/api/jobs/recommended/route.ts
++++ b/src/app/api/jobs/recommended/route.ts
+@@ -30,6 +30,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
+ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+ import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
++import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+ 
+ const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
+ 
+@@ -47,23 +48,6 @@ function sanitizeSearchQuery(input: string): string {
+     .trim();
+ }
+ 
+-function formatDate(dateStr?: string | null): string {
+-  if (!dateStr) return "Recently";
+-  try {
+-    const d = new Date(dateStr);
+-    const now = new Date();
+-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
+-    if (diffHours < 1) return "Just now";
+-    if (diffHours < 24) return `${diffHours}h ago`;
+-    const diffDays = Math.floor(diffHours / 24);
+-    if (diffDays === 1) return "Yesterday";
+-    if (diffDays < 30) return `${diffDays}d ago`;
+-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+-  } catch {
+-    return "Recently";
+-  }
+-}
+-
+ /**
+  * GET /api/jobs/recommended
+  *
+@@ -690,7 +674,7 @@ export async function GET(req: Request) {
+           companyId: row.company_id || null,
+           company_id: row.company_id || null,
+           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-          date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
++          date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+           salary: displaySalary || "",
+           salary_display: displaySalary,
+           salary_original: originalSalary,
+@@ -729,7 +713,7 @@ export async function GET(req: Request) {
+         company: "Verified Employer",
+         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
+         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-        date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
++        date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+         salary: isSignedIn ? (displaySalary || "") : "",
+         salary_display: isSignedIn ? displaySalary : null,
+         salary_original: isSignedIn ? originalSalary : null,
+diff --git a/src/app/api/jobs/search/route.ts b/src/app/api/jobs/search/route.ts
+index dc2c5f83..bfb3ef67 100644
+--- a/src/app/api/jobs/search/route.ts
++++ b/src/app/api/jobs/search/route.ts
+@@ -31,6 +31,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
+ 
+ import { createLogger } from "@/lib/observability/logger";
+ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
++import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+ 
+ const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
+ 
+@@ -38,23 +39,6 @@ export const runtime = "edge";
+ 
+ 
+ 
+-function formatDate(dateStr?: string | null): string {
+-  if (!dateStr) return "Recently";
+-  try {
+-    const d = new Date(dateStr);
+-    const now = new Date();
+-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
+-    if (diffHours < 1) return "Just now";
+-    if (diffHours < 24) return `${diffHours}h ago`;
+-    const diffDays = Math.floor(diffHours / 24);
+-    if (diffDays === 1) return "Yesterday";
+-    if (diffDays < 30) return `${diffDays}d ago`;
+-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+-  } catch {
+-    return "Recently";
+-  }
+-}
+-
+ function sanitizeSearchQuery(input: string): string {
+   if (!input) return "";
+   return input
+@@ -914,7 +898,7 @@ async function getHandler(req: Request) {
+           companyId: row.company_id || null,
+           company_id: row.company_id || null,
+           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-          date: formatDate(row.posted_at || row.created_at),
++          date: formatPostedDate(row.posted_at || row.created_at),
+           salary: displaySalary || originalSalary || "",
+           salary_display: displaySalary,
+           salary_original: originalSalary,
+@@ -954,7 +938,7 @@ async function getHandler(req: Request) {
+         company: "Verified Employer",
+         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
+         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-        date: formatDate(row.posted_at || row.created_at),
++        date: formatPostedDate(row.posted_at || row.created_at),
+         salary: userId ? (displaySalary || originalSalary || "") : "",
+         salary_display: userId ? displaySalary : null,
+         salary_original: userId ? originalSalary : null,
+diff --git a/src/app/api/jobs/top10/route.ts b/src/app/api/jobs/top10/route.ts
+index 1d8b94e2..09e357d1 100644
+--- a/src/app/api/jobs/top10/route.ts
++++ b/src/app/api/jobs/top10/route.ts
+@@ -18,6 +18,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
+ 
+ import { createLogger } from "@/lib/observability/logger";
+ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
++import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+ 
+ const baseLog = createLogger({ context: { route: "/api/jobs/top10" } });
+ 
+@@ -49,23 +50,6 @@ function getSupabaseAdmin() {
+   });
+ }
+ 
+-function formatDate(dateStr?: string | null): string {
+-  if (!dateStr) return "Recently";
+-  try {
+-    const d = new Date(dateStr);
+-    const now = new Date();
+-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
+-    if (diffHours < 1) return "Just now";
+-    if (diffHours < 24) return `${diffHours}h ago`;
+-    const diffDays = Math.floor(diffHours / 24);
+-    if (diffDays === 1) return "Yesterday";
+-    if (diffDays < 30) return `${diffDays}d ago`;
+-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+-  } catch {
+-    return "Recently";
+-  }
+-}
+-
+ interface Top10CacheEntry {
+   timestamp: number;
+   data: any;
+@@ -294,7 +278,7 @@ export async function POST(req: Request) {
+         title: row.title || "Untitled Position",
+         company: row.company || "Verified Employer",
+         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-        date: formatDate(row.posted_at || row.first_seen_at),
++        date: formatPostedDate(row.posted_at || row.first_seen_at),
+         salary: displaySalary || originalSalary || "",
+         salary_display: displaySalary,
+         salary_original: originalSalary,
+diff --git a/src/lib/jobs/__tests__/formatPostedDate.test.ts b/src/lib/jobs/__tests__/formatPostedDate.test.ts
+new file mode 100644
+index 00000000..1781140a
+--- /dev/null
++++ b/src/lib/jobs/__tests__/formatPostedDate.test.ts
+@@ -0,0 +1,25 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { formatPostedDate } from "../formatPostedDate";
++
++describe("formatPostedDate", () => {
++  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-03T12:00:00Z")); });
++  afterEach(() => vi.useRealTimers());
++  const ago = (h: number) => new Date(Date.parse("2026-12-03T12:00:00Z") - h * 3600_000).toISOString();
++
++  it("labels missing and invalid dates 'Recently'", () => {
++    expect(formatPostedDate(null)).toBe("Recently");
++    expect(formatPostedDate(undefined)).toBe("Recently");
++    expect(formatPostedDate("")).toBe("Recently");
++  });
++  it("uses hours under a day, then Yesterday, then days under 30", () => {
++    expect(formatPostedDate(ago(0))).toBe("Just now");
++    expect(formatPostedDate(ago(5))).toBe("5h ago");
++    expect(formatPostedDate(ago(23))).toBe("23h ago");
++    expect(formatPostedDate(ago(24))).toBe("Yesterday");
++    expect(formatPostedDate(ago(24 * 7))).toBe("7d ago");
++    expect(formatPostedDate(ago(24 * 29))).toBe("29d ago");
++  });
++  it("falls back to a short date from 30 days", () => {
++    expect(formatPostedDate(ago(24 * 40))).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
++  });
++});
+diff --git a/src/lib/jobs/formatPostedDate.ts b/src/lib/jobs/formatPostedDate.ts
+new file mode 100644
+index 00000000..1e704d84
+--- /dev/null
++++ b/src/lib/jobs/formatPostedDate.ts
+@@ -0,0 +1,17 @@
++/** Relative "posted" label for job cards ("Just now", "5h ago", "Yesterday", "3d ago", else "Dec 3"). Shared by the jobs API routes and the jobs service. */
++export function formatPostedDate(dateStr?: string | null): string {
++  if (!dateStr) return "Recently";
++  try {
++    const d = new Date(dateStr);
++    const now = new Date();
++    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
++    if (diffHours < 1) return "Just now";
++    if (diffHours < 24) return `${diffHours}h ago`;
++    const diffDays = Math.floor(diffHours / 24);
++    if (diffDays === 1) return "Yesterday";
++    if (diffDays < 30) return `${diffDays}d ago`;
++    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
++  } catch {
++    return "Recently";
++  }
++}
+diff --git a/src/lib/jobs/service.ts b/src/lib/jobs/service.ts
+index c3562157..1561b0ca 100644
+--- a/src/lib/jobs/service.ts
++++ b/src/lib/jobs/service.ts
+@@ -290,23 +290,6 @@ export function isEarlyApplicant(job: {
+   return ageHours < 6;
+ }
+ 
+-function formatDate(dateStr?: string | null): string {
+-  if (!dateStr) return "Recently";
+-  try {
+-    const d = new Date(dateStr);
+-    const now = new Date();
+-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
+-    if (diffHours < 1) return "Just now";
+-    if (diffHours < 24) return `${diffHours}h ago`;
+-    const diffDays = Math.floor(diffHours / 24);
+-    if (diffDays === 1) return "Yesterday";
+-    if (diffDays < 30) return `${diffDays}d ago`;
+-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+-  } catch {
+-    return "Recently";
+-  }
+-}
+-
+ export function isGenuineInternshipJob(title: string, jobType?: string): boolean {
+   if (!title) return false;
+   const clean = title.replace(/\b(international|internal|internals)\b/gi, "");
+@@ -390,6 +373,7 @@ import { capJobsPerCompany } from "./capping";
+ import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
+ 
+ import { createLogger } from "@/lib/observability/logger";
++import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+ 
+ const log = createLogger({ context: { module: "jobs/service" } });
+ export { capJobsPerCompany };
+@@ -989,7 +973,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+           companyId: row.company_id || row.companyId || null,
+           company_id: row.company_id || row.companyId || null,
+           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-          date: formatDate(row.posted_at || row.created_at),
++          date: formatPostedDate(row.posted_at || row.created_at),
+           salary: "",
+           category: row.category || "engineering",
+           role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
+@@ -1219,7 +1203,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
+                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
+                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
+                 location: stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
+-                date: formatDate(job.posted_at || job.first_seen_at || job.created_at),
++                date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
+                 salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
+                 salary_display: job.salary_display || null,
+                 salary_original: job.salary_original || null,
+@@ -1349,7 +1333,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
+         title: row.title || "Untitled Position",
+         company: "Verified Employer",
+         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-        date: formatDate(row.posted_at || row.created_at),
++        date: formatPostedDate(row.posted_at || row.created_at),
+         salary: "",
+         category: row.category || "engineering",
+         remote: Boolean(row.remote),
+@@ -1438,7 +1422,7 @@ async function loadAllActiveJobs(): Promise<LiveJob[]> {
+         title: row.title || "Untitled Position",
+         company: "Verified Employer",
+         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+-        date: formatDate(row.posted_at || row.created_at),
++        date: formatPostedDate(row.posted_at || row.created_at),
+         salary: "",
+         category: row.category || "engineering",
+         remote: Boolean(row.remote),
+-- 
+2.34.1
+
