@@ -8328,5 +8328,194 @@
     "type": "pinpoint",
     "target": "cfra",
     "enabled": true
+  },
+  {
+    "id": "breezy-20four7va",
+    "name": "20four7VA",
+    "type": "breezy",
+    "target": "20four7va",
+    "enabled": true
+  },
+  {
+    "id": "breezy-amity-solutions",
+    "name": "Amity",
+    "type": "breezy",
+    "target": "amity-solutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-arpio",
+    "name": "Arpio",
+    "type": "breezy",
+    "target": "arpio",
+    "enabled": true
+  },
+  {
+    "id": "breezy-aviron",
+    "name": "Aviron Interactive",
+    "type": "breezy",
+    "target": "aviron",
+    "enabled": true
+  },
+  {
+    "id": "breezy-contrarian-thinking",
+    "name": "BizScout",
+    "type": "breezy",
+    "target": "contrarian-thinking",
+    "enabled": true
+  },
+  {
+    "id": "breezy-destro-ai",
+    "name": "Destro AI",
+    "type": "breezy",
+    "target": "destro-ai",
+    "enabled": true
+  },
+  {
+    "id": "breezy-driver-ai-inc",
+    "name": "Driver",
+    "type": "breezy",
+    "target": "driver-ai-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-duolingo",
+    "name": "Duolingo",
+    "type": "breezy",
+    "target": "duolingo",
+    "enabled": true
+  },
+  {
+    "id": "breezy-engage-squared",
+    "name": "Engage Squared",
+    "type": "breezy",
+    "target": "engage-squared",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ishir",
+    "name": "ISHIR",
+    "type": "breezy",
+    "target": "ishir",
+    "enabled": true
+  },
+  {
+    "id": "breezy-netrix-global",
+    "name": "Netrix",
+    "type": "breezy",
+    "target": "netrix-global",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vagaro",
+    "name": "Vagaro Inc",
+    "type": "breezy",
+    "target": "vagaro",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zendar",
+    "name": "Zendar",
+    "type": "breezy",
+    "target": "zendar",
+    "enabled": true
+  },
+  {
+    "id": "personio-1komma5grad",
+    "name": "1Komma5°",
+    "type": "personio",
+    "target": "1komma5grad",
+    "enabled": true
+  },
+  {
+    "id": "personio-autarcenergy",
+    "name": "autarc",
+    "type": "personio",
+    "target": "autarcenergy",
+    "enabled": true
+  },
+  {
+    "id": "personio-cylib-gmbh",
+    "name": "Cylib",
+    "type": "personio",
+    "target": "cylib-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-demodesk-gmbh",
+    "name": "Demodesk",
+    "type": "personio",
+    "target": "demodesk-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-diamontech-ag",
+    "name": "DiaMonTech AG",
+    "type": "personio",
+    "target": "diamontech-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-planetafoods",
+    "name": "Planet A Foods",
+    "type": "personio",
+    "target": "planetafoods",
+    "enabled": true
+  },
+  {
+    "id": "personio-testbusters",
+    "name": "Testbusters",
+    "type": "personio",
+    "target": "testbusters",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bamboo",
+    "name": "Bamboo",
+    "type": "teamtailor",
+    "target": "bamboo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dcubed",
+    "name": "DcubeD",
+    "type": "teamtailor",
+    "target": "dcubed",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-encuadrado-na",
+    "name": "Encuadrado",
+    "type": "teamtailor",
+    "target": "encuadrado.na",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-etraveligroup-tripstack",
+    "name": "TripStack",
+    "type": "teamtailor",
+    "target": "etraveligroup-tripstack",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-vincitoyj",
+    "name": "Vincit",
+    "type": "teamtailor",
+    "target": "vincitoyj",
+    "enabled": true
+  },
+  {
+    "id": "icims-careers-here",
+    "name": "HERE Technologies",
+    "type": "icims",
+    "target": "careers-here",
+    "enabled": true
+  },
+  {
+    "id": "icims-externalsp-spplus",
+    "name": "Metropolis Technologies",
+    "type": "icims",
+    "target": "externalsp-spplus",
+    "enabled": true
   }
 ]
