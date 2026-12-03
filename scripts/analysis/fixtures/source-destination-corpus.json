@@ -1,0 +1,98 @@
+{
+ "contractVersion": "row37-sd-corpus-v1",
+ "note": "SYNTHETIC destination rows. fixture_expect = field:kind:token labels the scanner ignores. Not live data.",
+ "rows": [
+  {
+   "id": "clean",
+   "source": "greenhouse",
+   "board": "acme-labs-2",
+   "title": "Backend Engineer",
+   "company": "Acme Labs",
+   "location": "Berlin, Germany",
+   "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+   "fixture_expect": []
+  },
+  {
+   "id": "clean-plain-slug",
+   "source": "greenhouse",
+   "board": "stripe",
+   "title": "Backend Engineer",
+   "company": "Stripe",
+   "location": "Berlin, Germany",
+   "description": "Stripe builds payments infrastructure.",
+   "fixture_expect": []
+  },
+  {
+   "id": "vendor-in-title",
+   "source": "greenhouse",
+   "board": "acme-labs-2",
+   "title": "Backend Engineer (Greenhouse)",
+   "company": "Acme Labs",
+   "location": "Berlin, Germany",
+   "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+   "fixture_expect": [
+    "title:vendor_name:greenhouse"
+   ]
+  },
+  {
+   "id": "vendor-in-company",
+   "source": "greenhouse",
+   "board": "acme-labs-2",
+   "title": "Backend Engineer",
+   "company": "Acme via Workable",
+   "location": "Berlin, Germany",
+   "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+   "fixture_expect": [
+    "company:vendor_name:workable"
+   ]
+  },
+  {
+   "id": "url-in-description",
+   "source": "greenhouse",
+   "board": "acme-labs-2",
+   "title": "Backend Engineer",
+   "company": "Acme Labs",
+   "location": "Berlin, Germany",
+   "description": "Apply at https://boards.greenhouse.io/acme-labs-2/jobs/123 today.",
+   "fixture_expect": [
+    "description:url_fragment:boards.greenhouse.io",
+    "description:vendor_name:greenhouse",
+    "description:board_slug:acme-labs-2"
+   ]
+  },
+  {
+   "id": "lever-url-only",
+   "source": "lever",
+   "board": "acme-labs-2",
+   "title": "Backend Engineer",
+   "company": "Acme Labs",
+   "location": "Berlin, Germany",
+   "description": "Questions? See jobs.lever.co for details.",
+   "fixture_expect": [
+    "description:url_fragment:jobs.lever.co"
+   ]
+  },
+  {
+   "id": "slug-in-location",
+   "source": "greenhouse",
+   "board": "acme-labs-2",
+   "title": "Backend Engineer",
+   "company": "Acme Labs",
+   "location": "acme-labs-2 HQ",
+   "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+   "fixture_expect": [
+    "location:board_slug:acme-labs-2"
+   ]
+  },
+  {
+   "id": "substring-not-token",
+   "source": "greenhouse",
+   "board": "acme-labs-2",
+   "title": "Workdays Planner",
+   "company": "Acme Labs",
+   "location": "Berlin, Germany",
+   "description": "Greenhouses and gardens team.",
+   "fixture_expect": []
+  }
+ ]
+}
