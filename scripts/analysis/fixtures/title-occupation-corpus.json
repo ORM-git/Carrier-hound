@@ -1,0 +1,56 @@
+{
+ "contractVersion": "row24-eval-corpus-v1",
+ "note": "SYNTHETIC titles with the expected core title and code. Not live data.",
+ "cases": [
+  {
+   "title": "Senior Software Engineer",
+   "core": "software engineer",
+   "code": "15-1252"
+  },
+  {
+   "title": "Sr. Backend Engineer II",
+   "core": "backend engineer",
+   "code": "15-1252"
+  },
+  {
+   "title": "Software Engineer - Remote",
+   "core": "software engineer",
+   "code": "15-1252"
+  },
+  {
+   "title": "QA Engineer, Berlin",
+   "core": "qa engineer",
+   "code": "15-1253"
+  },
+  {
+   "title": "Data Scientist | Germany / France",
+   "core": "data scientist",
+   "code": "15-2051"
+  },
+  {
+   "title": "Backend Engineer (m/w/d) [Req #4411]",
+   "core": "backend engineer",
+   "code": "15-1252"
+  },
+  {
+   "title": "Product Manager",
+   "core": "product manager",
+   "code": null
+  },
+  {
+   "title": "Lead",
+   "core": "lead",
+   "code": null
+  },
+  {
+   "title": "Engineer - Payments",
+   "core": "engineer payments",
+   "code": null
+  },
+  {
+   "title": "   ",
+   "core": null,
+   "code": null
+  }
+ ]
+}

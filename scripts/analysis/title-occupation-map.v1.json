@@ -1,0 +1,17 @@
+{
+ "version": "row24-title-occupation-map-v1",
+ "note": "Explicit normalization + occupation mapping table. Codes are SOC 2018 detailed occupations, NOT validated against the official list in this repo (validated:false). Only codes listed here can be emitted; owner review before any wiring.",
+ "seniorityLeading": ["senior", "sr", "junior", "jr", "principal", "staff", "lead", "associate", "mid-level", "mid", "entry-level", "graduate", "intern"],
+ "seniorityTrailing": ["i", "ii", "iii", "iv", "v", "1", "2", "3", "4", "l1", "l2", "l3", "l4", "l5", "l6"],
+ "locationTerms": ["remote", "hybrid", "onsite", "on-site", "office", "anywhere", "worldwide", "emea", "apac", "latam", "europe", "chicago", "wilmington", "london", "berlin", "bengaluru", "bangalore", "new york", "san francisco", "toronto"],
+ "locationTermsAlsoFrom": "src/lib/countries.ts COUNTRY_CODE_TO_NAME (names and ISO codes)",
+ "occupations": [
+  { "code": "15-1252", "system": "SOC-2018", "label": "Software Developers", "titles": ["software engineer", "software developer", "backend engineer", "back-end engineer", "frontend engineer", "front-end engineer", "full stack engineer", "fullstack engineer", "full-stack engineer"] },
+  { "code": "15-1253", "system": "SOC-2018", "label": "Software Quality Assurance Analysts and Testers", "titles": ["qa engineer", "quality assurance engineer", "test engineer", "software tester"] },
+  { "code": "15-2051", "system": "SOC-2018", "label": "Data Scientists", "titles": ["data scientist"] },
+  { "code": "15-1212", "system": "SOC-2018", "label": "Information Security Analysts", "titles": ["security analyst", "information security analyst"] },
+  { "code": "15-1244", "system": "SOC-2018", "label": "Network and Computer Systems Administrators", "titles": ["system administrator", "systems administrator", "network administrator"] },
+  { "code": "43-4051", "system": "SOC-2018", "label": "Customer Service Representatives", "titles": ["customer support specialist", "customer service representative", "customer support representative"] },
+  { "code": "13-1071", "system": "SOC-2018", "label": "Human Resources Specialists", "titles": ["people operations generalist", "hr generalist", "human resources generalist", "recruiter"] }
+ ]
+}
