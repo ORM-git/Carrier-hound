@@ -33,6 +33,10 @@ The allowlist is `scripts/fixtures/sec_secrets_allowlist.json`.
   - one character-set literal.
 
 ## Limits and next steps (not built)
-- Only the **current tree** is scanned, not git history. A key that was committed and later removed would still be in history; rotation is the fix for that (see `docs/security/secrets-rotation-runbook.md`). A history scan would need either a tool such as gitleaks, which this pack forbids because it would mean a new dependency, or `git log -p`, which is slow.
+- Only the **current tree** is scanned, not git history. History is already covered elsewhere: the existing **Gitleaks** job in `.github/workflows/security-scan.yml` scans each PR's commits, and the weekly Monday 04:00 UTC scheduled run scans the full history (`fetch-depth: 0`). This scan adds two things on top:
+  - per-file, per-type allowlist entries, each with a reason. `.gitleaks.toml` skips all of `scripts/test-.*`, `scripts/lib/.*` and `security/.*` by path, and every `rzp_test_` value by regex, so a real key placed in those paths would pass Gitleaks;
+  - a decoded check for the Supabase `service_role` JWT.
+
+  Narrowing `.gitleaks.toml` is an owner decision. A key that was committed and later removed still needs rotating (`docs/security/secrets-rotation-runbook.md`).
 - Regex and entropy heuristics will miss keys in unusual shapes, for example short hex API keys. Those are excluded on purpose, because the repo is full of commit hashes.
 - **Wiring.** The pytest whole-tree test already gates PRs. A pre-commit hook or a dedicated workflow would be the owner's call; this PR adds no workflow.
