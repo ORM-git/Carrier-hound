@@ -1,0 +1,2562 @@
+{
+ "_note": "TS evaluator outputs over parity_cases.json, captured by `parity_check --capture` from the PR heads in SOURCES. Do not hand-edit.",
+ "casesSha256": "67870b2ce68140f5c3ad3fc0291322ae83ebb19127325943c3c16a65922f32e8",
+ "heads": {
+  "row20": {
+   "pr": 1064,
+   "sha": "d7bf2b00a67911119800342034bdbf8c6b878237",
+   "file": "scripts/analysis/canonical-vacancy-evaluator.ts"
+  },
+  "row24": {
+   "pr": 1073,
+   "sha": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d",
+   "file": "scripts/analysis/title-occupation-evaluator.ts"
+  },
+  "row30": {
+   "pr": 1069,
+   "sha": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6",
+   "file": "scripts/analysis/employer-fact-provenance.ts"
+  },
+  "row34": {
+   "pr": 1065,
+   "sha": "5289b8323f65c6710f193486dcf3278bde9fbe4f",
+   "file": "scripts/analysis/employer-alias-agency.ts"
+  },
+  "row37": {
+   "pr": 1070,
+   "sha": "972bf3d975345f54f12e6ae1e55575dddfba4e46",
+   "file": "scripts/analysis/source-destination-leaks.ts"
+  },
+  "row38": {
+   "pr": 1067,
+   "sha": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56",
+   "file": "scripts/analysis/timestamp-freshness-evaluator.ts"
+  },
+  "row84": {
+   "pr": 1071,
+   "sha": "611fe575746fb49ede8be9af43098a5ae3220b16",
+   "file": "scripts/analysis/supplemental-fields-evaluator.ts"
+  }
+ },
+ "findings": {
+  "row20": {
+   "status": "ok",
+   "policyVersion": "row20-cv-eval-v1",
+   "excluded": [
+    {
+     "id": "x1",
+     "reason": "location_bucket_unstated"
+    },
+    {
+     "id": "x2",
+     "reason": "missing_employer"
+    },
+    {
+     "id": "x3",
+     "reason": "missing_title"
+    }
+   ],
+   "exactDuplicates": [
+    {
+     "id": "a1-again",
+     "of": "a1"
+    }
+   ],
+   "groups": [
+    {
+     "canonicalVacancyId": "cv1:728b6c38b65f02f6264213070596a3937f333015a2940c4b19968bde87457774",
+     "employer": "id:company:acme",
+     "title": "senior backend engineer",
+     "bucket": "US",
+     "members": [
+      "a1",
+      "a2",
+      "a3"
+     ],
+     "locations": [
+      "New York, NY",
+      "San Francisco, CA",
+      "Austin, TX"
+     ],
+     "sources": [
+      "greenhouse",
+      "lever"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:8b6800e54433ac209f1b34fa0e92d14ed81c9ae5b401b2ba1ad1d1fda6f9e978",
+     "employer": "name:globex",
+     "title": "data analyst",
+     "bucket": "IN",
+     "members": [
+      "g1",
+      "g2"
+     ],
+     "locations": [
+      "Bengaluru",
+      "Pune"
+     ],
+     "sources": [
+      "greenhouse",
+      "workable"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:98624f383ba20ed5d7d0dd14da20d94b66a47f6620789deea66619c2b0393872",
+     "employer": "name:umbrella",
+     "title": "support engineer",
+     "bucket": "remote",
+     "members": [
+      "u1",
+      "u2"
+     ],
+     "locations": [
+      "Anywhere",
+      "Remote"
+     ],
+     "sources": [
+      "remotive",
+      "remoteok"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:be6a1b11256aaac352246b4fd28c086c15bfb595254dd4222b3d9e909edb5303",
+     "employer": "name:شركة النخيل",
+     "title": "مهندس برمجيات",
+     "bucket": "AE",
+     "members": [
+      "x-uni-1",
+      "x-uni-2"
+     ],
+     "locations": [
+      "دبي",
+      "Dubai"
+     ],
+     "sources": [
+      "lever",
+      "ashby"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:f7fc1e11e45842e0e969dcbd262e2a86593cba84f90702e4d088e365b68a966a",
+     "employer": "name:initech",
+     "title": "product designer",
+     "bucket": "GB",
+     "members": [
+      "i1",
+      "i2"
+     ],
+     "locations": [
+      "London"
+     ],
+     "sources": [
+      "ashby"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:0bb606a0f44f87002af90bd2df94a18705744b29bc896626d26d694f92037826",
+     "employer": "id:company:acme",
+     "title": "senior backend engineer",
+     "bucket": "DE",
+     "members": [
+      "n3"
+     ],
+     "locations": [
+      "Berlin"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:4498afb5aaf69383bb5b4713fbf9405999070eca718813402949beb76987e92a",
+     "employer": "name:strasse",
+     "title": "data engineer",
+     "bucket": "remote",
+     "members": [
+      "x-remote-cc"
+     ],
+     "locations": [],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:a0e6182fdebe92b3e4341480111641c7d4578841476b8c8a5a4af5c8f00ea5c2",
+     "employer": "id:company:acme-holdings",
+     "title": "senior backend engineer",
+     "bucket": "US",
+     "members": [
+      "n1"
+     ],
+     "locations": [
+      "New York, NY"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:a2680d800bec9d571189c04ff7edbe2e2031696247977db76e8d000155352c3e",
+     "employer": "name:globex",
+     "title": "senior data analyst",
+     "bucket": "IN",
+     "members": [
+      "n4"
+     ],
+     "locations": [
+      "Bengaluru"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:aa684fa6479b29c470f6ed083e838df4572bc57624e408f00bd9e80fa3508248",
+     "employer": "name:hooli",
+     "title": "qa engineer",
+     "bucket": "US",
+     "members": [
+      "h2"
+     ],
+     "locations": [
+      "Mountain View"
+     ],
+     "sources": [
+      "lever"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:ad41b9e29ccd423c09aa6a5a35b1a1defae36d224d0ad0f8e82137bc3cc594c8",
+     "employer": "id:company:acme",
+     "title": "senior backend engineer",
+     "bucket": "US",
+     "members": [
+      "n2"
+     ],
+     "locations": [
+      "Seattle, WA"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:b17edebfb6afa4a7f72e9a416d58f931b2ff947cf3af4b0e8fc6bc807cdff2eb",
+     "employer": "name:strasse",
+     "title": "data engineer",
+     "bucket": "DE",
+     "members": [
+      "x-gmbh"
+     ],
+     "locations": [
+      "Berlin"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:da181eb059743bc7b8137f1860074ba90987d0d4ab2eab8935e016e90ad097b5",
+     "employer": "name:hooli",
+     "title": "qa engineer",
+     "bucket": "US",
+     "members": [
+      "h1"
+     ],
+     "locations": [
+      "Mountain View"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    }
+   ],
+   "risks": [
+    {
+     "kind": "key_match_below_threshold",
+     "ids": [
+      "a1",
+      "n2"
+     ],
+     "similarity": 0.05
+    },
+    {
+     "kind": "key_match_below_threshold",
+     "ids": [
+      "a2",
+      "n2"
+     ],
+     "similarity": 0.05
+    },
+    {
+     "kind": "key_match_below_threshold",
+     "ids": [
+      "a3",
+      "n2"
+     ],
+     "similarity": 0.046
+    },
+    {
+     "kind": "description_unstated",
+     "ids": [
+      "h1",
+      "h2"
+     ],
+     "similarity": null
+    }
+   ],
+   "summary": {
+    "rows": 23,
+    "excluded": 3,
+    "exactDuplicates": 1,
+    "groups": 13,
+    "multiMemberGroups": 5,
+    "largestGroup": 3,
+    "risks": {
+     "key_match_below_threshold": 3,
+     "borderline_merge": 0,
+     "transitive_chain": 0,
+     "description_unstated": 1
+    }
+   }
+  },
+  "row24": {
+   "synthetic": [
+    {
+     "rawTitle": "Senior Software Engineer",
+     "coreTitle": "software engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Sr. Backend Engineer II",
+     "coreTitle": "backend engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "sr",
+       "ii"
+      ]
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Software Engineer - Remote",
+     "coreTitle": "software engineer",
+     "stripped": {
+      "brackets": [],
+      "location": "Remote",
+      "seniority": []
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "QA Engineer, Berlin",
+     "coreTitle": "qa engineer",
+     "stripped": {
+      "brackets": [],
+      "location": "Berlin",
+      "seniority": []
+     },
+     "occupation": {
+      "code": "15-1253",
+      "system": "SOC-2018",
+      "label": "Software Quality Assurance Analysts and Testers",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Data Scientist | Germany / France",
+     "coreTitle": "data scientist",
+     "stripped": {
+      "brackets": [],
+      "location": "Germany / France",
+      "seniority": []
+     },
+     "occupation": {
+      "code": "15-2051",
+      "system": "SOC-2018",
+      "label": "Data Scientists",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Backend Engineer (m/w/d) [Req #4411]",
+     "coreTitle": "backend engineer",
+     "stripped": {
+      "brackets": [
+       "m/w/d",
+       "Req #4411"
+      ],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Product Manager",
+     "coreTitle": "product manager",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"product manager\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Lead",
+     "coreTitle": "lead",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"lead\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Engineer - Payments",
+     "coreTitle": "engineer payments",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"engineer payments\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "   ",
+     "coreTitle": null,
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "no title stated"
+    },
+    {
+     "rawTitle": "Sr. Data Engineer (Remote) - Berlin",
+     "coreTitle": "data engineer",
+     "stripped": {
+      "brackets": [
+       "Remote"
+      ],
+      "location": "Berlin",
+      "seniority": [
+       "sr"
+      ]
+     },
+     "occupation": null,
+     "reason": "core title \"data engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Ingénieur Logiciel",
+     "coreTitle": "ingénieur logiciel",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"ingénieur logiciel\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Lead C++ Developer | US / Canada",
+     "coreTitle": "c++ developer",
+     "stripped": {
+      "brackets": [],
+      "location": "US / Canada",
+      "seniority": [
+       "lead"
+      ]
+     },
+     "occupation": null,
+     "reason": "core title \"c++ developer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Engineer",
+     "coreTitle": "engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "   ",
+     "coreTitle": null,
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "no title stated"
+    },
+    {
+     "rawTitle": "Senior Software Engineer, Germany or India",
+     "coreTitle": "software engineer",
+     "stripped": {
+      "brackets": [],
+      "location": "Germany or India",
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    }
+   ],
+   "adapters": [
+    {
+     "rawTitle": "Senior Backend Engineer",
+     "coreTitle": "backend engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Customer Support Specialist",
+     "coreTitle": "customer support specialist",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": {
+      "code": "43-4051",
+      "system": "SOC-2018",
+      "label": "Customer Service Representatives",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Senior Payments Engineer",
+     "coreTitle": "payments engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": null,
+     "reason": "core title \"payments engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Mexico Support Specialist",
+     "coreTitle": "mexico support specialist",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"mexico support specialist\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote Analyst",
+     "coreTitle": "remote analyst",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote analyst\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Program Manager",
+     "coreTitle": "program manager",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"program manager\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "US Remote Engineer",
+     "coreTitle": "us remote engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"us remote engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote Canada Engineer",
+     "coreTitle": "remote canada engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote canada engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Office Engineer",
+     "coreTitle": "office engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"office engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote Product Analyst",
+     "coreTitle": "remote product analyst",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote product analyst\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote Operations Specialist",
+     "coreTitle": "remote operations specialist",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote operations specialist\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote German or French Analyst",
+     "coreTitle": "remote german or french analyst",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote german or french analyst\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote European Support Specialist",
+     "coreTitle": "remote european support specialist",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote european support specialist\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Chicago Engineer",
+     "coreTitle": "chicago engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"chicago engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Chicago Remote Engineer",
+     "coreTitle": "chicago remote engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"chicago remote engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Wilmington Engineer",
+     "coreTitle": "wilmington engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"wilmington engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Wilmington Remote Engineer",
+     "coreTitle": "wilmington remote engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"wilmington remote engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote Germany Engineer",
+     "coreTitle": "remote germany engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote germany engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote US Canada Engineer",
+     "coreTitle": "remote us canada engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote us canada engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Remote Chicago Engineer",
+     "coreTitle": "remote chicago engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"remote chicago engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Chicago Hybrid Engineer",
+     "coreTitle": "chicago hybrid engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"chicago hybrid engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Wilmington Remote Engineer",
+     "coreTitle": "wilmington remote engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"wilmington remote engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Chicago Office Engineer",
+     "coreTitle": "chicago office engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"chicago office engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Wilmington Office Engineer",
+     "coreTitle": "wilmington office engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"wilmington office engineer\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Data Engineering Lead",
+     "coreTitle": "data engineering lead",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"data engineering lead\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "People Operations Generalist",
+     "coreTitle": "people operations generalist",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": {
+      "code": "13-1071",
+      "system": "SOC-2018",
+      "label": "Human Resources Specialists",
+      "validated": false
+     },
+     "reason": null
+    },
+    {
+     "rawTitle": "Machine Learning Research Scientist",
+     "coreTitle": "machine learning research scientist",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"machine learning research scientist\" is not in row24-title-occupation-map-v1"
+    },
+    {
+     "rawTitle": "Recruiting Coordinator",
+     "coreTitle": "recruiting coordinator",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"recruiting coordinator\" is not in row24-title-occupation-map-v1"
+    }
+   ]
+  },
+  "row30": {
+   "facts": 16,
+   "verified": 10,
+   "snapshotChecked": 11,
+   "findings": [
+    {
+     "employerId": "missing",
+     "factKey": "headquarters",
+     "flag": "missing_provenance",
+     "reason": "no provenance record"
+    },
+    {
+     "employerId": "incomplete",
+     "factKey": "website",
+     "flag": "incomplete_provenance",
+     "reason": "missing retrievedAt"
+    },
+    {
+     "employerId": "dangling",
+     "factKey": "headquarters",
+     "flag": "dangling_source_field",
+     "reason": "\"jsonld:Organization.location\" is not a field any extractor reads for headquarters"
+    },
+    {
+     "employerId": "dangling",
+     "factKey": "industry",
+     "flag": "dangling_source_field",
+     "reason": "no source field exists for industry in this repo"
+    },
+    {
+     "employerId": "snapshot-absent",
+     "factKey": "employee_count_range",
+     "flag": "source_field_not_in_snapshot",
+     "reason": "jsonld:Organization.numberOfEmployees is absent from https://acme.example/about"
+    },
+    {
+     "employerId": "value-mismatch",
+     "factKey": "headquarters",
+     "flag": "value_not_stated_by_source",
+     "reason": "source states [\"San Francisco, California, US\"], fact is \"Austin, Texas, US\""
+    },
+    {
+     "employerId": "orphan",
+     "factKey": "founded_year",
+     "flag": "orphan_provenance",
+     "reason": "provenance names a fact the employer does not have"
+    }
+   ],
+   "counts": {
+    "missing_provenance": 1,
+    "incomplete_provenance": 1,
+    "no_source_field": 0,
+    "unregistered_fact_key": 0,
+    "dangling_source_field": 2,
+    "source_field_not_in_snapshot": 1,
+    "value_not_stated_by_source": 1,
+    "orphan_provenance": 1
+   }
+  },
+  "row34": {
+   "classify": [
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "control:ats_vendor"
+    },
+    {
+     "flagged": true,
+     "rule": "staffing",
+     "reason": "name contains \"staffing\""
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "single_token_not_read"
+    },
+    {
+     "flagged": true,
+     "rule": "recruitment",
+     "reason": "name contains \"recruitment\""
+    },
+    {
+     "flagged": true,
+     "rule": "employment_agency",
+     "reason": "name contains \"temp agency\""
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": true,
+     "rule": "headhunting",
+     "reason": "name contains \"headhunters\""
+    },
+    {
+     "flagged": true,
+     "rule": "executive_search",
+     "reason": "name contains \"executive search\""
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_name_stated"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_name_stated"
+    },
+    {
+     "flagged": false,
+     "rule": null,
+     "reason": "no_explicit_agency_term"
+    },
+    {
+     "flagged": true,
+     "rule": "recruiters",
+     "reason": "name contains \"recruiters\""
+    }
+   ],
+   "resolve": [
+    {
+     "employer": "Abnormal Security",
+     "reason": "canonical"
+    },
+    {
+     "employer": "AE Studio",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Amazon",
+     "reason": "canonical"
+    },
+    {
+     "employer": "ArmorCode Inc.",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Bosch Group",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Calm",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Careers at Tide",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Carrot",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Chime",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Cognizant",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Develocity",
+     "reason": "canonical"
+    },
+    {
+     "employer": "DigitalService",
+     "reason": "canonical"
+    },
+    {
+     "employer": "DoorDash",
+     "reason": "canonical"
+    },
+    {
+     "employer": "EXL Service",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Form3",
+     "reason": "canonical"
+    },
+    {
+     "employer": "Abnormal Security",
+     "reason": "alias"
+    },
+    {
+     "employer": "AE Studio",
+     "reason": "alias"
+    },
+    {
+     "employer": "Amazon",
+     "reason": "alias"
+    },
+    {
+     "employer": "Amazon",
+     "reason": "alias"
+    },
+    {
+     "employer": "ArmorCode Inc.",
+     "reason": "alias"
+    },
+    {
+     "employer": "Bosch Group",
+     "reason": "alias"
+    },
+    {
+     "employer": "Bosch Group",
+     "reason": "alias"
+    },
+    {
+     "employer": "Calm",
+     "reason": "alias"
+    },
+    {
+     "employer": "Careers at Tide",
+     "reason": "alias"
+    },
+    {
+     "employer": "Carrot",
+     "reason": "alias"
+    },
+    {
+     "employer": "Chime",
+     "reason": "alias"
+    },
+    {
+     "employer": "Cognizant",
+     "reason": "alias"
+    },
+    {
+     "employer": "Develocity",
+     "reason": "alias"
+    },
+    {
+     "employer": "DigitalService",
+     "reason": "alias"
+    },
+    {
+     "employer": "DoorDash",
+     "reason": "alias"
+    },
+    {
+     "employer": "EXL Service",
+     "reason": "alias"
+    },
+    {
+     "employer": "Form3",
+     "reason": "alias"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_name_stated"
+    },
+    {
+     "employer": null,
+     "reason": "no_name_stated"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    },
+    {
+     "employer": null,
+     "reason": "no_alias_evidence"
+    }
+   ]
+  },
+  "row37": {
+   "synthetic": {
+    "rows": 10,
+    "rowsWithLeak": 7,
+    "leaks": [
+     {
+      "id": "vendor-in-title",
+      "field": "title",
+      "kind": "vendor_name",
+      "token": "greenhouse"
+     },
+     {
+      "id": "vendor-in-company",
+      "field": "company",
+      "kind": "vendor_name",
+      "token": "workable"
+     },
+     {
+      "id": "url-in-description",
+      "field": "description",
+      "kind": "url_fragment",
+      "token": "boards.greenhouse.io"
+     },
+     {
+      "id": "url-in-description",
+      "field": "description",
+      "kind": "vendor_name",
+      "token": "greenhouse"
+     },
+     {
+      "id": "url-in-description",
+      "field": "description",
+      "kind": "board_slug",
+      "token": "acme-labs-2"
+     },
+     {
+      "id": "lever-url-only",
+      "field": "description",
+      "kind": "url_fragment",
+      "token": "jobs.lever.co"
+     },
+     {
+      "id": "slug-in-location",
+      "field": "location",
+      "kind": "board_slug",
+      "token": "acme-labs-2"
+     },
+     {
+      "id": "x-uni",
+      "field": "title",
+      "kind": "vendor_name",
+      "token": "greenhouse"
+     },
+     {
+      "id": "x-uni",
+      "field": "company",
+      "kind": "board_slug",
+      "token": "acme_42"
+     },
+     {
+      "id": "x-uni",
+      "field": "description",
+      "kind": "url_fragment",
+      "token": "boards.greenhouse.io"
+     },
+     {
+      "id": "x-uni",
+      "field": "description",
+      "kind": "vendor_name",
+      "token": "greenhouse"
+     },
+     {
+      "id": "x-uni",
+      "field": "description",
+      "kind": "board_slug",
+      "token": "acme_42"
+     },
+     {
+      "id": "x-null",
+      "field": "description",
+      "kind": "vendor_name",
+      "token": "workday"
+     },
+     {
+      "id": "x-null",
+      "field": "description",
+      "kind": "vendor_name",
+      "token": "myworkdayjobs"
+     }
+    ],
+    "byField": {
+     "title": 2,
+     "company": 2,
+     "location": 1,
+     "description": 9
+    }
+   },
+   "adapters": {
+    "rows": 28,
+    "rowsWithLeak": 0,
+    "leaks": [],
+    "byField": {
+     "title": 0,
+     "company": 0,
+     "location": 0,
+     "description": 0
+    }
+   }
+  },
+  "row38": {
+   "status": "ok",
+   "rows": [
+    {
+     "id": "clean-1",
+     "violations": []
+    },
+    {
+     "id": "clean-no-posted",
+     "violations": []
+    },
+    {
+     "id": "clean-expired-delisted",
+     "violations": []
+    },
+    {
+     "id": "clean-future-expiry",
+     "violations": []
+    },
+    {
+     "id": "v-unparseable",
+     "violations": [
+      {
+       "kind": "unparseable_timestamp",
+       "detail": "posted_at=\"last Tuesday\""
+      }
+     ]
+    },
+    {
+     "id": "v-future",
+     "violations": [
+      {
+       "kind": "future_timestamp",
+       "detail": "discovered_at=2026-12-05T00:00:00Z is after now"
+      }
+     ]
+    },
+    {
+     "id": "v-missing-first-seen",
+     "violations": [
+      {
+       "kind": "missing_first_seen",
+       "detail": "first_seen_at not stated"
+      }
+     ]
+    },
+    {
+     "id": "v-last-before-first",
+     "violations": [
+      {
+       "kind": "last_seen_before_first_seen",
+       "detail": "2026-11-29T09:00:00Z < 2026-11-29T10:00:00Z"
+      },
+      {
+       "kind": "created_after_last_seen",
+       "detail": "2026-11-29T10:00:00Z > 2026-11-29T09:00:00Z"
+      },
+      {
+       "kind": "stale_but_listed",
+       "detail": "not seen for 87h > 72h"
+      }
+     ]
+    },
+    {
+     "id": "v-posted-after-first",
+     "violations": [
+      {
+       "kind": "posted_after_first_seen",
+       "detail": "posted_at is 93600s after first_seen_at"
+      }
+     ]
+    },
+    {
+     "id": "v-created-after-last",
+     "violations": [
+      {
+       "kind": "created_after_last_seen",
+       "detail": "2026-12-02T21:00:00Z > 2026-12-02T20:00:00Z"
+      }
+     ]
+    },
+    {
+     "id": "v-stamped",
+     "violations": [
+      {
+       "kind": "suspected_stamped_posted_at",
+       "detail": "posted_at within 5s of first_seen_at"
+      }
+     ]
+    },
+    {
+     "id": "v-missing-last-seen",
+     "violations": [
+      {
+       "kind": "missing_last_seen_while_listed",
+       "detail": "active row with no last_seen_at"
+      }
+     ]
+    },
+    {
+     "id": "v-stale",
+     "violations": [
+      {
+       "kind": "stale_but_listed",
+       "detail": "not seen for 84h > 72h"
+      }
+     ]
+    },
+    {
+     "id": "v-expired-listed",
+     "violations": [
+      {
+       "kind": "expired_but_listed",
+       "detail": "expires_at 2026-12-01T00:00:00Z <= now"
+      }
+     ]
+    },
+    {
+     "id": "x-date-only",
+     "violations": []
+    },
+    {
+     "id": "x-offset",
+     "violations": []
+    },
+    {
+     "id": "x-empty",
+     "violations": [
+      {
+       "kind": "missing_first_seen",
+       "detail": "first_seen_at not stated"
+      }
+     ]
+    },
+    {
+     "id": "x-millis",
+     "violations": [
+      {
+       "kind": "suspected_stamped_posted_at",
+       "detail": "posted_at within 5s of first_seen_at"
+      }
+     ]
+    }
+   ],
+   "counts": {
+    "unparseable_timestamp": 1,
+    "future_timestamp": 1,
+    "missing_first_seen": 2,
+    "last_seen_before_first_seen": 1,
+    "posted_after_first_seen": 1,
+    "created_after_last_seen": 2,
+    "suspected_stamped_posted_at": 2,
+    "missing_last_seen_while_listed": 1,
+    "stale_but_listed": 2,
+    "expired_but_listed": 1
+   },
+   "clean": 6
+  },
+  "row84": {
+   "synthetic": [
+    {
+     "id": "explicit-sections",
+     "fields": {
+      "benefits": {
+       "value": [
+        "Health insurance",
+        "Paid parental leave"
+       ],
+       "evidence": "(benefits heading): Health insurance | Paid parental leave"
+      },
+      "why_join": {
+       "value": [
+        "Small senior team",
+        "Remote-first"
+       ],
+       "evidence": "Why join us?: Small senior team | Remote-first"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "structured-fields",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": "Priya N.",
+       "evidence": "Hiring Manager Contact: Priya N."
+      },
+      "easy_apply": {
+       "value": true,
+       "evidence": "Quick Apply: true"
+      }
+     }
+    },
+    {
+     "id": "absent",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "inline-prose-only",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "conflicting-easy-apply",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "conflicting source values",
+       "detail": "Quick Apply: true || Easy Apply: false"
+      }
+     }
+    },
+    {
+     "id": "empty-structured",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "x-md",
+     "fields": {
+      "benefits": {
+       "value": [
+        "Equity",
+        "30 days PTO"
+       ],
+       "evidence": "(benefits heading): Equity | 30 days PTO"
+      },
+      "why_join": {
+       "value": [
+        "Async culture"
+       ],
+       "evidence": "Why work with us?: Async culture"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "x-conflict",
+     "fields": {
+      "benefits": {
+       "value": [
+        "Gym"
+       ],
+       "evidence": "(benefits heading): Gym"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "conflicting source values",
+       "detail": "Easy Apply: true || Quick Apply: false"
+      }
+     }
+    },
+    {
+     "id": "x-empty-struct",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   ],
+   "adapters": [
+    {
+     "id": "greenhouse-response.json#1001",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "greenhouse-response.json#1002",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172510",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172511",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172512",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172513",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172514",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172515",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172516",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172517",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172518",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172519",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172520",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172521",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172522",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172523",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172524",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172525",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172526",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172527",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172528",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172529",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172530",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172531",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "lever-response.json#lever-2001",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "lever-response.json#lever-2002",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "ashby-response.json#ashby-3001",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "ashby-response.json#ashby-3002",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   ]
+  },
+  "dateProbes": [
+   1795824000000,
+   1796239800000,
+   1795946404999,
+   1795856400000,
+   1772409600000,
+   1795856400000,
+   1795824000000,
+   null,
+   null,
+   1796083200000
+  ]
+ }
+}

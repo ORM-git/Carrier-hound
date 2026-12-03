@@ -1,0 +1,1638 @@
+{
+ "_note": "Shared parity inputs (SYNTHETIC). Built from the Pack 1-2 PR corpora plus x-* drift probes. Changing this file requires re-capturing scripts/fixtures/parity_ts_golden.json (see docs/parity-harness.md).",
+ "row20": {
+  "policy": {
+   "policyVersion": "row20-cv-eval-v1",
+   "similarityThreshold": 0.6,
+   "borderlineMargin": 0.1,
+   "employerAliases": {
+    "strasse": "Straße"
+   }
+  },
+  "rows": [
+   {
+    "id": "a1",
+    "source": "greenhouse",
+    "source_job_id": "acme-1",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "New York, NY",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "a2",
+    "source": "greenhouse",
+    "source_job_id": "acme-2",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "San Francisco, CA",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "a3",
+    "source": "lever",
+    "source_job_id": "acme-lv-9",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "Austin, TX",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required. Relocation support is available for this office.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "g1",
+    "source": "greenhouse",
+    "source_job_id": "globex-7",
+    "title": "Data Analyst",
+    "company": "Globex Corporation",
+    "country_code": "IN",
+    "location": "Bengaluru",
+    "remote": false,
+    "description": "Globex Data Analyst role in the finance analytics group. You will build dashboards in Looker, write SQL against the warehouse, partner with finance on monthly close reporting, and automate recurring analyses in Python. Two years of analytics experience required.",
+    "fixture_group": "dup-globex-analyst-in"
+   },
+   {
+    "id": "g2",
+    "source": "workable",
+    "source_job_id": "wk-globex-77",
+    "title": "Data Analyst",
+    "company": "Globex",
+    "country_code": "IN",
+    "location": "Pune",
+    "remote": false,
+    "description": "Globex Data Analyst role in the finance analytics group. You will build dashboards in Looker, write SQL against the warehouse, partner with finance on monthly close reporting, and automate recurring analyses in Python. Two years of analytics experience required. Hybrid three days a week.",
+    "fixture_group": "dup-globex-analyst-in"
+   },
+   {
+    "id": "i1",
+    "source": "ashby",
+    "source_job_id": "initech-a",
+    "title": "Product Designer",
+    "company": "Initech Ltd",
+    "country_code": "GB",
+    "location": "London",
+    "remote": false,
+    "description": "Initech is looking for a Product Designer to own the onboarding experience end to end. You will run user research, produce wireframes and high fidelity prototypes in Figma, and work daily with engineers and product managers to ship improvements every sprint.",
+    "fixture_group": "dup-initech-designer-gb"
+   },
+   {
+    "id": "i2",
+    "source": "ashby",
+    "source_job_id": "initech-b",
+    "title": "Product Designer",
+    "company": "Initech Ltd",
+    "country_code": "GB",
+    "location": "London",
+    "remote": false,
+    "description": "Initech is looking for a Product Designer to own the onboarding experience end to end. You will run user research, produce wireframes and high fidelity prototypes in Figma, and work daily with engineers and product managers to ship improvements every sprint.",
+    "fixture_group": "dup-initech-designer-gb"
+   },
+   {
+    "id": "u1",
+    "source": "remotive",
+    "source_job_id": "rm-55",
+    "title": "Support Engineer",
+    "company": "Umbrella",
+    "country_code": null,
+    "location": "Anywhere",
+    "remote": true,
+    "description": "Umbrella Support Engineer, fully remote. Troubleshoot customer integrations, reproduce bugs, write clear internal reports for engineering, and maintain the public knowledge base. Comfortable reading logs, using SQL and REST APIs, and working rotating shifts across time zones.",
+    "fixture_group": "dup-umbrella-support-remote"
+   },
+   {
+    "id": "u2",
+    "source": "remoteok",
+    "source_job_id": "ro-55",
+    "title": "Support Engineer",
+    "company": "Umbrella",
+    "country_code": null,
+    "location": "Remote",
+    "remote": true,
+    "description": "Umbrella Support Engineer, fully remote. Troubleshoot customer integrations, reproduce bugs, write clear internal reports for engineering, and maintain the public knowledge base. Comfortable reading logs, using SQL and REST APIs, and working rotating shifts across time zones.",
+    "fixture_group": "dup-umbrella-support-remote"
+   },
+   {
+    "id": "a1-again",
+    "source": "greenhouse",
+    "source_job_id": "acme-1",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "New York, NY",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "n1",
+    "source": "greenhouse",
+    "source_job_id": "acmeh-1",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Holdings",
+    "country_code": "US",
+    "location": "New York, NY",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "near-acme-holdings",
+    "company_id": "company:acme-holdings"
+   },
+   {
+    "id": "n2",
+    "source": "greenhouse",
+    "source_job_id": "acme-30",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "Seattle, WA",
+    "remote": false,
+    "description": "Acme search is hiring a Senior Backend Engineer for the ranking team. You will tune Elasticsearch relevance, build offline evaluation pipelines in Python, and run experiments on query understanding. Experience with information retrieval and learning to rank is required.",
+    "fixture_group": "near-acme-search-role",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "n3",
+    "source": "greenhouse",
+    "source_job_id": "acme-40",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "DE",
+    "location": "Berlin",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "near-acme-backend-de",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "n4",
+    "source": "greenhouse",
+    "source_job_id": "globex-8",
+    "title": "Senior Data Analyst",
+    "company": "Globex",
+    "country_code": "IN",
+    "location": "Bengaluru",
+    "remote": false,
+    "description": "Globex Data Analyst role in the finance analytics group. You will build dashboards in Looker, write SQL against the warehouse, partner with finance on monthly close reporting, and automate recurring analyses in Python. Two years of analytics experience required.",
+    "fixture_group": "near-globex-senior-title"
+   },
+   {
+    "id": "h1",
+    "source": "greenhouse",
+    "source_job_id": "hooli-1",
+    "title": "QA Engineer",
+    "company": "Hooli",
+    "country_code": "US",
+    "location": "Mountain View",
+    "remote": false,
+    "description": "Hooli QA Engineer for the mobile platform team. Write automated tests with Appium, maintain the device lab, triage flaky tests, and gate releases for the iOS and Android apps.",
+    "fixture_group": "near-hooli-qa-1"
+   },
+   {
+    "id": "h2",
+    "source": "lever",
+    "source_job_id": "hooli-lv",
+    "title": "QA Engineer",
+    "company": "Hooli",
+    "country_code": "US",
+    "location": "Mountain View",
+    "remote": false,
+    "description": null,
+    "fixture_group": "near-hooli-qa-2"
+   },
+   {
+    "id": "x1",
+    "source": "greenhouse",
+    "source_job_id": "x-1",
+    "title": "Platform Engineer",
+    "company": "Vandelay",
+    "country_code": null,
+    "location": "Berlin, Germany",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "excluded"
+   },
+   {
+    "id": "x2",
+    "source": "greenhouse",
+    "source_job_id": "x-2",
+    "title": "Platform Engineer",
+    "company": null,
+    "country_code": "DE",
+    "location": "Berlin",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "excluded"
+   },
+   {
+    "id": "x3",
+    "source": "greenhouse",
+    "source_job_id": "x-3",
+    "title": "",
+    "company": "Vandelay",
+    "country_code": "DE",
+    "location": "Berlin",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "excluded"
+   },
+   {
+    "id": "x-uni-1",
+    "source": "lever",
+    "source_job_id": "u-1",
+    "title": "مهندس برمجيات",
+    "company": "شركة النخيل",
+    "country_code": "ae",
+    "location": "دبي",
+    "remote": false,
+    "description": "نبحث عن مهندس برمجيات لبناء خدمات الدفع في دبي مع فريق صغير وخبرة خمس سنوات"
+   },
+   {
+    "id": "x-uni-2",
+    "source": "ashby",
+    "source_job_id": "u-2",
+    "title": "مهندس  برمجيات",
+    "company": "شركة النخيل",
+    "country_code": "AE",
+    "location": "Dubai",
+    "remote": null,
+    "description": "نبحث عن مهندس برمجيات لبناء خدمات الدفع في دبي مع فريق صغير وخبرة خمس سنوات"
+   },
+   {
+    "id": "x-gmbh",
+    "source": "greenhouse",
+    "source_job_id": "g-9",
+    "title": "Data Engineer",
+    "company": "Straße GmbH",
+    "country_code": "DE",
+    "location": "Berlin",
+    "description": ""
+   },
+   {
+    "id": "x-remote-cc",
+    "source": "greenhouse",
+    "source_job_id": "g-10",
+    "title": "Data Engineer",
+    "company": "Strasse",
+    "country_code": null,
+    "remote": true,
+    "description": null
+   }
+  ]
+ },
+ "row38": {
+  "params": {
+   "now": "2026-12-03T00:00:00Z",
+   "staleAfterHours": 72,
+   "stampToleranceSeconds": 5
+  },
+  "rows": [
+   {
+    "id": "clean-1",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-no-posted",
+    "is_active": true,
+    "status": "active",
+    "posted_at": null,
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-expired-delisted",
+    "is_active": false,
+    "status": "expired",
+    "posted_at": "2026-11-09T00:00:00Z",
+    "created_at": "2026-11-10T00:00:00Z",
+    "first_seen_at": "2026-11-10T00:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-11-20T00:00:00Z",
+    "expires_at": "2026-11-25T00:00:00Z",
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-future-expiry",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": "2027-01-01T00:00:00Z",
+    "fixture_expect": []
+   },
+   {
+    "id": "v-unparseable",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "last Tuesday",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "unparseable_timestamp"
+    ]
+   },
+   {
+    "id": "v-future",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-12-05T00:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "future_timestamp"
+    ]
+   },
+   {
+    "id": "v-missing-first-seen",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": null,
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "missing_first_seen"
+    ]
+   },
+   {
+    "id": "v-last-before-first",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-11-29T09:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "last_seen_before_first_seen",
+     "created_after_last_seen",
+     "stale_but_listed"
+    ]
+   },
+   {
+    "id": "v-posted-after-first",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-30T12:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "posted_after_first_seen"
+    ]
+   },
+   {
+    "id": "v-created-after-last",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-12-02T21:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "created_after_last_seen"
+    ]
+   },
+   {
+    "id": "v-stamped",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-29T10:00:03Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "suspected_stamped_posted_at"
+    ]
+   },
+   {
+    "id": "v-missing-last-seen",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": null,
+    "expires_at": null,
+    "fixture_expect": [
+     "missing_last_seen_while_listed"
+    ]
+   },
+   {
+    "id": "v-stale",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-11-29T12:00:00Z",
+    "expires_at": null,
+    "fixture_expect": [
+     "stale_but_listed"
+    ]
+   },
+   {
+    "id": "v-expired-listed",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "discovered_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z",
+    "expires_at": "2026-12-01T00:00:00Z",
+    "fixture_expect": [
+     "expired_but_listed"
+    ]
+   },
+   {
+    "id": "x-date-only",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z"
+   },
+   {
+    "id": "x-offset",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-03T01:00:00+05:30"
+   },
+   {
+    "id": "x-empty",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-28T09:00:00Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "",
+    "last_seen_at": "2026-12-02T20:00:00Z"
+   },
+   {
+    "id": "x-millis",
+    "is_active": true,
+    "status": "active",
+    "posted_at": "2026-11-29T10:00:04.999Z",
+    "created_at": "2026-11-29T10:00:00Z",
+    "first_seen_at": "2026-11-29T10:00:00Z",
+    "last_seen_at": "2026-12-02T20:00:00Z"
+   }
+  ]
+ },
+ "row30": {
+  "employers": [
+   {
+    "employerId": "complete",
+    "facts": {
+     "website": {
+      "value": "https://acme.example/"
+     },
+     "headquarters": {
+      "value": "San Francisco, California, US"
+     },
+     "employee_count_range": {
+      "value": "250"
+     },
+     "founded_year": {
+      "value": "2011"
+     },
+     "linkedin_url": {
+      "value": "https://www.linkedin.com/company/acme"
+     },
+     "overview": {
+      "value": "Acme makes widgets"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "website",
+      "sourceField": "jsonld:Organization.url",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "headquarters",
+      "sourceField": "jsonld:Organization.headquarters",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "employee_count_range",
+      "sourceField": "jsonld:Organization.numberOfEmployees",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "founded_year",
+      "sourceField": "jsonld:Organization.foundingDate",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "linkedin_url",
+      "sourceField": "jsonld:Organization.sameAs",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "overview",
+      "sourceField": "html:meta[name=description]",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "value": 250
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "complete-wikidata",
+    "facts": {
+     "website": {
+      "value": "https://globex.example/"
+     },
+     "employee_count_range": {
+      "value": "1001-5000"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "website",
+      "sourceField": "wikidata:P856",
+      "sourceUrl": "https://www.wikidata.org/wiki/Q1",
+      "sourceKind": "wikidata",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "employee_count_range",
+      "sourceField": "wikidata:P1128",
+      "sourceUrl": "https://www.wikidata.org/wiki/Q1",
+      "sourceKind": "wikidata",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": null
+   },
+   {
+    "employerId": "missing",
+    "facts": {
+     "website": {
+      "value": "https://acme.example/"
+     },
+     "headquarters": {
+      "value": "San Francisco, California, US"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "website",
+      "sourceField": "jsonld:Organization.url",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "value": 250
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "incomplete",
+    "facts": {
+     "website": {
+      "value": "https://acme.example/"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "website",
+      "sourceField": "jsonld:Organization.url",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": null
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "value": 250
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "dangling",
+    "facts": {
+     "headquarters": {
+      "value": "San Francisco"
+     },
+     "industry": {
+      "value": "Fintech"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "headquarters",
+      "sourceField": "jsonld:Organization.location",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     },
+     {
+      "factKey": "industry",
+      "sourceField": "jsonld:Organization.industry",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "value": 250
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "snapshot-absent",
+    "facts": {
+     "employee_count_range": {
+      "value": "250"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "employee_count_range",
+      "sourceField": "jsonld:Organization.numberOfEmployees",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "value-mismatch",
+    "facts": {
+     "headquarters": {
+      "value": "Austin, Texas, US"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "headquarters",
+      "sourceField": "jsonld:Organization.headquarters",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "value": 250
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "orphan",
+    "facts": {},
+    "provenance": [
+     {
+      "factKey": "founded_year",
+      "sourceField": "jsonld:Organization.foundingDate",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-20T00:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": "Organization",
+       "name": "Acme",
+       "url": "https://acme.example/",
+       "foundingDate": "2011-05-01",
+       "headquarters": {
+        "@type": "PostalAddress",
+        "addressLocality": "San Francisco",
+        "addressRegion": "California",
+        "addressCountry": "US"
+       },
+       "numberOfEmployees": {
+        "@type": "QuantitativeValue",
+        "value": 250
+       },
+       "sameAs": [
+        "https://www.linkedin.com/company/acme",
+        "https://x.com/acme"
+       ]
+      }
+     ],
+     "metaDescription": "Acme makes widgets"
+    }
+   },
+   {
+    "employerId": "x-url-norm",
+    "facts": {
+     "website": {
+      "value": "https://ACME.example"
+     }
+    },
+    "provenance": [
+     {
+      "factKey": "website",
+      "sourceField": "jsonld:Organization.url",
+      "sourceUrl": "https://acme.example/about",
+      "sourceKind": "official_site",
+      "retrievedAt": "2026-11-22T10:00:00Z"
+     }
+    ],
+    "snapshot": {
+     "url": "https://acme.example/about",
+     "jsonld": [
+      {
+       "@type": [
+        "Organization",
+        "Thing"
+       ],
+       "url": "https://acme.example/"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "row37": {
+  "rows": [
+   {
+    "id": "clean",
+    "source": "greenhouse",
+    "board": "acme-labs-2",
+    "title": "Backend Engineer",
+    "company": "Acme Labs",
+    "location": "Berlin, Germany",
+    "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+    "fixture_expect": []
+   },
+   {
+    "id": "clean-plain-slug",
+    "source": "greenhouse",
+    "board": "stripe",
+    "title": "Backend Engineer",
+    "company": "Stripe",
+    "location": "Berlin, Germany",
+    "description": "Stripe builds payments infrastructure.",
+    "fixture_expect": []
+   },
+   {
+    "id": "vendor-in-title",
+    "source": "greenhouse",
+    "board": "acme-labs-2",
+    "title": "Backend Engineer (Greenhouse)",
+    "company": "Acme Labs",
+    "location": "Berlin, Germany",
+    "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+    "fixture_expect": [
+     "title:vendor_name:greenhouse"
+    ]
+   },
+   {
+    "id": "vendor-in-company",
+    "source": "greenhouse",
+    "board": "acme-labs-2",
+    "title": "Backend Engineer",
+    "company": "Acme via Workable",
+    "location": "Berlin, Germany",
+    "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+    "fixture_expect": [
+     "company:vendor_name:workable"
+    ]
+   },
+   {
+    "id": "url-in-description",
+    "source": "greenhouse",
+    "board": "acme-labs-2",
+    "title": "Backend Engineer",
+    "company": "Acme Labs",
+    "location": "Berlin, Germany",
+    "description": "Apply at https://boards.greenhouse.io/acme-labs-2/jobs/123 today.",
+    "fixture_expect": [
+     "description:url_fragment:boards.greenhouse.io",
+     "description:vendor_name:greenhouse",
+     "description:board_slug:acme-labs-2"
+    ]
+   },
+   {
+    "id": "lever-url-only",
+    "source": "lever",
+    "board": "acme-labs-2",
+    "title": "Backend Engineer",
+    "company": "Acme Labs",
+    "location": "Berlin, Germany",
+    "description": "Questions? See jobs.lever.co for details.",
+    "fixture_expect": [
+     "description:url_fragment:jobs.lever.co"
+    ]
+   },
+   {
+    "id": "slug-in-location",
+    "source": "greenhouse",
+    "board": "acme-labs-2",
+    "title": "Backend Engineer",
+    "company": "Acme Labs",
+    "location": "acme-labs-2 HQ",
+    "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+    "fixture_expect": [
+     "location:board_slug:acme-labs-2"
+    ]
+   },
+   {
+    "id": "substring-not-token",
+    "source": "greenhouse",
+    "board": "acme-labs-2",
+    "title": "Workdays Planner",
+    "company": "Acme Labs",
+    "location": "Berlin, Germany",
+    "description": "Greenhouses and gardens team.",
+    "fixture_expect": []
+   },
+   {
+    "id": "x-uni",
+    "source": "greenhouse",
+    "board": "acme_42",
+    "title": "Ingeniero de datos — Greenhouse",
+    "company": "ACME_42 Labs",
+    "location": "Zürich",
+    "description": "Apply at https://BOARDS.GREENHOUSE.IO/acme_42 today"
+   },
+   {
+    "id": "x-null",
+    "source": "lever",
+    "board": null,
+    "title": null,
+    "company": "",
+    "location": "Remote",
+    "description": "We use workday-style tooling, not myworkdayjobs."
+   }
+  ]
+ },
+ "row84": {
+  "mapping": {
+   "Hiring Manager Contact": "recruiter",
+   "Quick Apply": "easy_apply",
+   "Easy Apply": "easy_apply"
+  },
+  "jobs": [
+   {
+    "id": "explicit-sections",
+    "source": "greenhouse",
+    "description": "<p>Build payments.</p><h3>Benefits</h3><ul><li>Health insurance</li><li>Paid parental leave</li></ul><h3>Why join us?</h3><ul><li>Small senior team</li><li>Remote-first</li></ul>",
+    "fixture_expect": {
+     "benefits": true,
+     "why_join": true,
+     "recruiter": false,
+     "easy_apply": false
+    }
+   },
+   {
+    "id": "structured-fields",
+    "source": "lever",
+    "description": "Build payments.",
+    "structured": [
+     {
+      "name": "Hiring Manager Contact",
+      "value": "Priya N."
+     },
+     {
+      "name": "Quick Apply",
+      "value": true
+     },
+     {
+      "name": "Office",
+      "value": "Berlin"
+     }
+    ],
+    "fixture_expect": {
+     "benefits": false,
+     "why_join": false,
+     "recruiter": true,
+     "easy_apply": true
+    }
+   },
+   {
+    "id": "absent",
+    "source": "ashby",
+    "description": "We build payments. Join our team and grow. Apply on jobs.lever.co.",
+    "fixture_expect": {
+     "benefits": false,
+     "why_join": false,
+     "recruiter": false,
+     "easy_apply": false
+    }
+   },
+   {
+    "id": "inline-prose-only",
+    "source": "greenhouse",
+    "description": "<p>Benefits: health coverage and paid leave. Our recruiter Sam will reach out.</p>",
+    "fixture_expect": {
+     "benefits": false,
+     "why_join": false,
+     "recruiter": false,
+     "easy_apply": false
+    }
+   },
+   {
+    "id": "conflicting-easy-apply",
+    "source": "lever",
+    "structured": [
+     {
+      "name": "Quick Apply",
+      "value": true
+     },
+     {
+      "name": "Easy Apply",
+      "value": false
+     }
+    ],
+    "fixture_expect": {
+     "benefits": false,
+     "why_join": false,
+     "recruiter": false,
+     "easy_apply": false
+    }
+   },
+   {
+    "id": "empty-structured",
+    "source": "lever",
+    "structured": [
+     {
+      "name": "Hiring Manager Contact",
+      "value": ""
+     },
+     {
+      "name": "Quick Apply",
+      "value": null
+     }
+    ],
+    "fixture_expect": {
+     "benefits": false,
+     "why_join": false,
+     "recruiter": false,
+     "easy_apply": false
+    }
+   },
+   {
+    "id": "x-md",
+    "source": "lever",
+    "description": "**Benefits:**\n* Equity\n* 30 days PTO\n\nWhy work with us?\n- Async culture"
+   },
+   {
+    "id": "x-conflict",
+    "source": "greenhouse",
+    "description": "Perks\n- Gym",
+    "structured": [
+     {
+      "name": "Easy Apply",
+      "value": true
+     },
+     {
+      "name": "Quick Apply",
+      "value": false
+     }
+    ]
+   },
+   {
+    "id": "x-empty-struct",
+    "source": "greenhouse",
+    "description": null,
+    "structured": [
+     {
+      "name": "Hiring Manager Contact",
+      "value": ""
+     },
+     {
+      "name": "Hiring Manager Contact",
+      "value": []
+     }
+    ]
+   }
+  ]
+ },
+ "row24": {
+  "map": {
+   "version": "row24-title-occupation-map-v1",
+   "note": "Explicit normalization + occupation mapping table. Codes are SOC 2018 detailed occupations, NOT validated against the official list in this repo (validated:false). Only codes listed here can be emitted; owner review before any wiring.",
+   "seniorityLeading": [
+    "senior",
+    "sr",
+    "junior",
+    "jr",
+    "principal",
+    "staff",
+    "lead",
+    "associate",
+    "mid-level",
+    "mid",
+    "entry-level",
+    "graduate",
+    "intern"
+   ],
+   "seniorityTrailing": [
+    "i",
+    "ii",
+    "iii",
+    "iv",
+    "v",
+    "1",
+    "2",
+    "3",
+    "4",
+    "l1",
+    "l2",
+    "l3",
+    "l4",
+    "l5",
+    "l6"
+   ],
+   "locationTerms": [
+    "remote",
+    "hybrid",
+    "onsite",
+    "on-site",
+    "office",
+    "anywhere",
+    "worldwide",
+    "emea",
+    "apac",
+    "latam",
+    "europe",
+    "chicago",
+    "wilmington",
+    "london",
+    "berlin",
+    "bengaluru",
+    "bangalore",
+    "new york",
+    "san francisco",
+    "toronto"
+   ],
+   "locationTermsAlsoFrom": "src/lib/countries.ts COUNTRY_CODE_TO_NAME (names and ISO codes)",
+   "occupations": [
+    {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "titles": [
+      "software engineer",
+      "software developer",
+      "backend engineer",
+      "back-end engineer",
+      "frontend engineer",
+      "front-end engineer",
+      "full stack engineer",
+      "fullstack engineer",
+      "full-stack engineer"
+     ]
+    },
+    {
+     "code": "15-1253",
+     "system": "SOC-2018",
+     "label": "Software Quality Assurance Analysts and Testers",
+     "titles": [
+      "qa engineer",
+      "quality assurance engineer",
+      "test engineer",
+      "software tester"
+     ]
+    },
+    {
+     "code": "15-2051",
+     "system": "SOC-2018",
+     "label": "Data Scientists",
+     "titles": [
+      "data scientist"
+     ]
+    },
+    {
+     "code": "15-1212",
+     "system": "SOC-2018",
+     "label": "Information Security Analysts",
+     "titles": [
+      "security analyst",
+      "information security analyst"
+     ]
+    },
+    {
+     "code": "15-1244",
+     "system": "SOC-2018",
+     "label": "Network and Computer Systems Administrators",
+     "titles": [
+      "system administrator",
+      "systems administrator",
+      "network administrator"
+     ]
+    },
+    {
+     "code": "43-4051",
+     "system": "SOC-2018",
+     "label": "Customer Service Representatives",
+     "titles": [
+      "customer support specialist",
+      "customer service representative",
+      "customer support representative"
+     ]
+    },
+    {
+     "code": "13-1071",
+     "system": "SOC-2018",
+     "label": "Human Resources Specialists",
+     "titles": [
+      "people operations generalist",
+      "hr generalist",
+      "human resources generalist",
+      "recruiter"
+     ]
+    }
+   ]
+  },
+  "titles": [
+   "Senior Software Engineer",
+   "Sr. Backend Engineer II",
+   "Software Engineer - Remote",
+   "QA Engineer, Berlin",
+   "Data Scientist | Germany / France",
+   "Backend Engineer (m/w/d) [Req #4411]",
+   "Product Manager",
+   "Lead",
+   "Engineer - Payments",
+   "   ",
+   "Sr. Data Engineer (Remote) - Berlin",
+   "Ingénieur Logiciel",
+   "Lead C++ Developer | US / Canada",
+   "Engineer",
+   "   ",
+   "Senior Software Engineer, Germany or India"
+  ]
+ },
+ "row34": {
+  "table": [
+   {
+    "canonical": "Abnormal Security",
+    "canonicalProvenance": [
+     "data/ats-company-registry.json[101] (board greenhouse:abnormalsecurity)",
+     "data/ats-candidates-all.json[143] (board greenhouse:abnormalsecurity)"
+    ],
+    "aliases": [
+     {
+      "alias": "Abnormal",
+      "provenance": [
+       "data/ats-candidates.json[210] (board greenhouse:abnormalsecurity)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "AE Studio",
+    "canonicalProvenance": [
+     "data/ats-candidates.json[358] (board greenhouse:aestudio)"
+    ],
+    "aliases": [
+     {
+      "alias": "Aestudio",
+      "provenance": [
+       "data/ats-candidates-all.json[296] (board greenhouse:aestudio)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Amazon",
+    "canonicalProvenance": [
+     "scripts/scraper/enrichment.py:712",
+     "scripts/scraper/enrichment.py:713",
+     "scripts/scraper/enrichment.py:714"
+    ],
+    "aliases": [
+     {
+      "alias": "aws",
+      "provenance": [
+       "scripts/scraper/enrichment.py:713"
+      ]
+     },
+     {
+      "alias": "amazonwebservices",
+      "provenance": [
+       "scripts/scraper/enrichment.py:714"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "ArmorCode Inc.",
+    "canonicalProvenance": [
+     "data/ats-candidates.json[424] (board greenhouse:armorcode)"
+    ],
+    "aliases": [
+     {
+      "alias": "ArmorCode",
+      "provenance": [
+       "data/ats-candidates-all.json[461] (board greenhouse:armorcode)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Bosch Group",
+    "canonicalProvenance": [
+     "scripts/scraper/enrichment.py:736",
+     "scripts/scraper/enrichment.py:737"
+    ],
+    "aliases": [
+     {
+      "alias": "bosch",
+      "provenance": [
+       "scripts/scraper/enrichment.py:736"
+      ]
+     },
+     {
+      "alias": "boschgroup",
+      "provenance": [
+       "scripts/scraper/enrichment.py:737"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Calm",
+    "canonicalProvenance": [
+     "data/ats-company-registry.json[125] (board greenhouse:calm)",
+     "data/ats-candidates-all.json[152] (board greenhouse:calm)"
+    ],
+    "aliases": [
+     {
+      "alias": "Calm.com",
+      "provenance": [
+       "data/ats-candidates.json[227] (board greenhouse:calm)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Careers at Tide",
+    "canonicalProvenance": [
+     "data/ats-candidates.json[389] (board greenhouse:tide)"
+    ],
+    "aliases": [
+     {
+      "alias": "Tide",
+      "provenance": [
+       "data/ats-candidates-all.json[378] (board greenhouse:tide)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Carrot",
+    "canonicalProvenance": [
+     "data/ats-candidates.json[415] (board greenhouse:carrotfertility)"
+    ],
+    "aliases": [
+     {
+      "alias": "Carrot Fertility",
+      "provenance": [
+       "data/ats-candidates-all.json[427] (board greenhouse:carrotfertility)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Chime",
+    "canonicalProvenance": [
+     "data/ats-company-registry.json[130] (board greenhouse:chime)",
+     "data/ats-candidates-all.json[46] (board greenhouse:chime)"
+    ],
+    "aliases": [
+     {
+      "alias": "Chime Financial, Inc",
+      "provenance": [
+       "data/ats-candidates.json[76] (board greenhouse:chime)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Cognizant",
+    "canonicalProvenance": [
+     "scripts/scraper/enrichment.py:681",
+     "scripts/scraper/enrichment.py:682"
+    ],
+    "aliases": [
+     {
+      "alias": "cognizanttechnologysolutions",
+      "provenance": [
+       "scripts/scraper/enrichment.py:682"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Develocity",
+    "canonicalProvenance": [
+     "data/ats-candidates.json[396] (board greenhouse:gradle)"
+    ],
+    "aliases": [
+     {
+      "alias": "Gradle",
+      "provenance": [
+       "data/ats-candidates-all.json[391] (board greenhouse:gradle)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "DigitalService",
+    "canonicalProvenance": [
+     "data/ats-company-registry.json[141] (board greenhouse:digitalservice)",
+     "data/ats-candidates-all.json[199] (board greenhouse:digitalservice)"
+    ],
+    "aliases": [
+     {
+      "alias": "DigitalService GmbH des Bundes",
+      "provenance": [
+       "data/ats-candidates.json[282] (board greenhouse:digitalservice)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "DoorDash",
+    "canonicalProvenance": [
+     "data/ats-company-registry.json[144] (board greenhouse:doordashusa)",
+     "data/ats-candidates-all.json[48] (board greenhouse:doordashusa)"
+    ],
+    "aliases": [
+     {
+      "alias": "DoorDash USA",
+      "provenance": [
+       "data/ats-candidates.json[80] (board greenhouse:doordashusa)"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "EXL Service",
+    "canonicalProvenance": [
+     "scripts/scraper/enrichment.py:702"
+    ],
+    "aliases": [
+     {
+      "alias": "exl",
+      "provenance": [
+       "scripts/scraper/enrichment.py:702"
+      ]
+     }
+    ]
+   },
+   {
+    "canonical": "Form3",
+    "canonicalProvenance": [
+     "data/ats-company-registry.json[158] (board greenhouse:form3)",
+     "data/ats-candidates-all.json[205] (board greenhouse:form3)"
+    ],
+    "aliases": [
+     {
+      "alias": "Form3 - External",
+      "provenance": [
+       "data/ats-candidates.json[293] (board greenhouse:form3)"
+      ]
+     }
+    ]
+   }
+  ],
+  "names": [
+   "Abnormal Security",
+   "AE Studio",
+   "Amazon",
+   "ArmorCode Inc.",
+   "Bosch Group",
+   "Calm",
+   "Careers at Tide",
+   "Carrot",
+   "Chime",
+   "Cognizant",
+   "Develocity",
+   "DigitalService",
+   "DoorDash",
+   "EXL Service",
+   "Form3",
+   "Abnormal",
+   "Aestudio",
+   "aws",
+   "amazonwebservices",
+   "ArmorCode",
+   "bosch",
+   "boschgroup",
+   "Calm.com",
+   "Tide",
+   "Carrot Fertility",
+   "Chime Financial, Inc",
+   "cognizanttechnologysolutions",
+   "Gradle",
+   "DigitalService GmbH des Bundes",
+   "DoorDash USA",
+   "exl",
+   "Form3 - External",
+   "SmartRecruiters",
+   "Acme Staffing Ltd",
+   "staffing",
+   "Hays Recruitment",
+   "TEMP AGENCY Inc",
+   "Head-hunters Ltd",
+   "Headhunters Global",
+   "Executive  Search Partners",
+   "",
+   null,
+   "Microsoft India",
+   "ＡＣＭＥ Recruiters"
+  ]
+ }
+}
