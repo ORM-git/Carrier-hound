@@ -1,0 +1,310 @@
+diff --git a/netlify/functions/jobs-pro.ts b/netlify/functions/jobs-pro.ts
+index bafd088d..4bc9761c 100644
+--- a/netlify/functions/jobs-pro.ts
++++ b/netlify/functions/jobs-pro.ts
+@@ -1,5 +1,5 @@
+ import { createClient } from "@supabase/supabase-js";
+-import { formatSalary } from "../../src/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
+ import { verifyUserNotBanned } from "../../src/lib/admin/auth";
+ import { COUNTRY_CODE_TO_NAME, getCountryFilterClause } from "../../src/lib/countries";
+ import { sanitizeSearchQuery } from "../../src/lib/api/jobs";
+@@ -214,9 +214,9 @@ export async function handler(event: any) {
+           const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
+ 
+           const formattedJobs = rawJobs.map((j: any) => {
+-            const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
++            const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+             const displaySalary = preferredCurrency
+-              ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
++              ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+               : originalSalary;
+             const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+             return {
+@@ -266,9 +266,9 @@ export async function handler(event: any) {
+       const descMap = await loadJobDescriptionsMap(supabaseAdmin, [job.id]);
+ 
+       const row: any = job;
+-      const originalSalary = formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
++        ? (formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
+         : originalSalary;
+       const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
+       const resolvedSingleDesc = resolveDescription(job.description, descMap.get(job.id));
+@@ -339,9 +339,9 @@ export async function handler(event: any) {
+       const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
+ 
+       const formattedJobs = rawJobs.map((j: any) => {
+-        const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
++        const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+         const displaySalary = preferredCurrency
+-          ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
++          ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+           : originalSalary;
+         const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+         return {
+diff --git a/netlify/functions/jobs-search.ts b/netlify/functions/jobs-search.ts
+index 341e71ee..b70708e7 100644
+--- a/netlify/functions/jobs-search.ts
++++ b/netlify/functions/jobs-search.ts
+@@ -1,6 +1,6 @@
+ import { classifyApplyDestination } from "../../src/lib/jobs/applyDestination";
+ import { createClient } from "@supabase/supabase-js";
+-import { formatSalary } from "../../src/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
+ import { COUNTRY_CODE_TO_NAME, getCountryFilterClause } from "../../src/lib/countries";
+ import { decodeCursor, encodeCursor } from "../../src/lib/pagination/cursor";
+ import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "../../src/lib/jobs/capping";
+@@ -334,9 +334,9 @@ export function createHandler(deps: JobsSearchDeps = {}) {
+ 
+       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
+       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
+-      const originalSalary = formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
++        ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
+         : originalSalary;
+ 
+       // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
+@@ -869,9 +869,9 @@ export function createHandler(deps: JobsSearchDeps = {}) {
+     const formattedJobs = rows.map((row: any) => {
+       const resolvedLogo =
+         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
+-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
++        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+         : originalSalary;
+       const resolvedRoleCategory =
+         row.role_category || detectRoleCategory(row.title, row.category, isPro ? row.skills : null);
+diff --git a/netlify/functions/jobs-top10.ts b/netlify/functions/jobs-top10.ts
+index 298b161f..a5dcb5f8 100644
+--- a/netlify/functions/jobs-top10.ts
++++ b/netlify/functions/jobs-top10.ts
+@@ -3,7 +3,7 @@ import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
+ import { verifyUserNotBanned } from "../../src/lib/admin/auth";
+ import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
+ import { answersFromCandidate, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
+-import { formatSalary } from "../../src/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
+ import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
+ import { CandidateProfile } from "../../src/lib/resume/types";
+ import { isJobEligible } from "../../src/lib/jobs/eligibility";
+@@ -296,10 +296,10 @@ export async function handler(event: any) {
+       const shared = scoreJobRecommendation(row, sharedAnswers);
+       if (shared.score <= 0) return [];
+       const originalSalary =
+-        formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
++        formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
+         row.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
++        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+         : originalSalary;
+ 
+       const standardizedJob: StandardJobScoringInput = {
+diff --git a/scripts/test-salary-parser.ts b/scripts/test-salary-parser.ts
+index 9dd6276f..eae95575 100644
+--- a/scripts/test-salary-parser.ts
++++ b/scripts/test-salary-parser.ts
+@@ -192,6 +192,8 @@ const periodTests: Array<{ desc: string; actual: unknown; expected: unknown }> =
+   { desc: 'unknown period prints no /yr', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined), expected: '€2,455 - €3,069' },
+   { desc: 'known monthly keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly'), expected: '€2,455 - €3,069 /mo' },
+   { desc: 'known yearly keeps /yr', actual: formatSalaryUnlessUnknown(65000, 85000, 'EUR', 'yearly'), expected: '€65,000 - €85,000 /yr' },
++  { desc: 'unknown period with displayCurrency still prints no suffix', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined, { displayCurrency: 'EUR' }), expected: '€2,455 - €3,069' },
++  { desc: 'known monthly with displayCurrency keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly', { displayCurrency: 'EUR' }), expected: '€2,455 - €3,069 /mo' },
+   { desc: 'parseSalary: bare EUR monthly-sized range is not labelled yearly', actual: parseSalary('EUR 2,455 - 3,069', { isExplicitSalaryField: true }).salary_text, expected: null },
+   { desc: 'parseSalary: explicit monthly EUR range', actual: parseSalary('EUR 2,455 - 3,069 per month', { isExplicitSalaryField: true }).salary_period, expected: 'monthly' },
+ ];
+diff --git a/src/app/api/jobs/pro/route.ts b/src/app/api/jobs/pro/route.ts
+index 7fba0277..805ee20b 100644
+--- a/src/app/api/jobs/pro/route.ts
++++ b/src/app/api/jobs/pro/route.ts
+@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
+ import { scoreInputRevision } from "@/lib/matcher/scoring";
+ import { createClient } from "@supabase/supabase-js";
+ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+-import { formatSalary } from "@/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+ import { verifyUserNotBanned } from "@/lib/admin/auth";
+ import { getCountryFilterClause } from "@/lib/countries";
+ import { sanitizeSearchQuery } from "@/lib/api/jobs";
+@@ -245,9 +245,9 @@ export async function GET(req: Request) {
+         const profileMap = await loadCompanyProfiles(supabaseAdmin, rawJobs);
+ 
+         const formattedJobs = rawJobs.map((j: any) => {
+-          const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
++          const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+           const displaySalary = preferredCurrency
+-            ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
++            ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+             : originalSalary;
+           const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+           return {
+@@ -290,9 +290,9 @@ export async function GET(req: Request) {
+     const profileMap = await loadCompanyProfiles(supabaseAdmin, [job], job.id);
+ 
+     const row: any = job;
+-    const originalSalary = formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
++    const originalSalary = formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
+     const displaySalary = preferredCurrency
+-      ? (formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
++      ? (formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
+       : originalSalary;
+     const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
+     const resolvedSingleDesc = resolveDescription(job.description, descMap.get(job.id));
+@@ -397,9 +397,9 @@ export async function POST(req: Request) {
+     const profileMap = await loadCompanyProfiles(supabaseAdmin, rawJobs);
+ 
+     const formattedJobs = rawJobs.map((j: any) => {
+-      const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
++        ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+         : originalSalary;
+       const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+       return {
+diff --git a/src/app/api/jobs/recommended/route.ts b/src/app/api/jobs/recommended/route.ts
+index 6c88e79d..061b495f 100644
+--- a/src/app/api/jobs/recommended/route.ts
++++ b/src/app/api/jobs/recommended/route.ts
+@@ -15,7 +15,7 @@ import {
+   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
+ } from "@/lib/checklist/sharedCacheContract";
+ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+-import { formatSalary } from "@/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
+ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+ import { getRequestContext } from "@cloudflare/next-on-pages";
+@@ -679,7 +679,7 @@ export async function GET(req: Request) {
+ 
+     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
+     const formattedJobs = paginatedJobs.map((row: any) => {
+-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+       const displaySalary = originalSalary;
+ 
+       if (isPro && hasServiceKey) {
+diff --git a/src/app/api/jobs/search/route.ts b/src/app/api/jobs/search/route.ts
+index 42f1911d..dc2c5f83 100644
+--- a/src/app/api/jobs/search/route.ts
++++ b/src/app/api/jobs/search/route.ts
+@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
+ import { scoreInputRevision } from "@/lib/matcher/scoring";
+ import { measureRouteBudget } from "@/lib/api/routeBudget";
+ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+-import { formatSalary } from "@/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
+ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+ import { getRequestContext } from "@cloudflare/next-on-pages";
+@@ -265,9 +265,9 @@ async function getHandler(req: Request) {
+ 
+       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
+       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
+-      const originalSalary = formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
++        ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
+         : originalSalary;
+ 
+       // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
+@@ -877,9 +877,9 @@ async function getHandler(req: Request) {
+     const formattedJobs = rows.map((row: any) => {
+       const resolvedLogo =
+         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
+-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
++      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
++        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+         : originalSalary;
+       const resolvedRoleCategory =
+         row.role_category || detectRoleCategory(row.title, row.category, isPro && hasServiceKey ? row.skills : null);
+diff --git a/src/app/api/jobs/top10/route.ts b/src/app/api/jobs/top10/route.ts
+index 73eb6f98..1d8b94e2 100644
+--- a/src/app/api/jobs/top10/route.ts
++++ b/src/app/api/jobs/top10/route.ts
+@@ -6,7 +6,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+ import { verifyUserNotBanned } from "@/lib/admin/auth";
+ import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
+ import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
+-import { formatSalary } from "@/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+ import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
+ import { CandidateProfile } from "@/lib/resume/types";
+ import { isJobEligible } from "@/lib/jobs/eligibility";
+@@ -268,10 +268,10 @@ export async function POST(req: Request) {
+       const shared = scoreJobRecommendation(row, sharedAnswers);
+       if (shared.score <= 0) return [];
+       const originalSalary =
+-        formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
++        formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
+         row.salary_text || null;
+       const displaySalary = preferredCurrency
+-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
++        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+         : originalSalary;
+ 
+       const standardizedJob: StandardJobScoringInput = {
+diff --git a/src/lib/jobs/service.ts b/src/lib/jobs/service.ts
+index 7235d31a..c3562157 100644
+--- a/src/lib/jobs/service.ts
++++ b/src/lib/jobs/service.ts
+@@ -10,7 +10,7 @@ import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequire
+ import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
+ import { CandidateProfile } from "../resume/types";
+ import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, clampMatchScore } from "../matcher/scoring";
+-import { formatSalary } from "@/lib/salary/parser";
++import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+ import type { UserPreferences } from "@/lib/auth/types";
+ import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
+ import { getCountryFilterClause } from "@/lib/countries";
+@@ -1054,7 +1054,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+                       if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
+                       if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
+                       if (u.salary_text || u.salary_min != null) {
+-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalary(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
++                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
+                         job.salary_display = u.salary_display || null;
+                         job.salary_original = u.salary_original || null;
+                       }
+@@ -1220,7 +1220,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
+                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
+                 location: stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
+                 date: formatDate(job.posted_at || job.first_seen_at || job.created_at),
+-                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalary(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
++                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
+                 salary_display: job.salary_display || null,
+                 salary_original: job.salary_original || null,
+                 category: stripHtmlAndExecutableMarkup(job.category || "engineering"),
+diff --git a/src/lib/salary/parser.ts b/src/lib/salary/parser.ts
+index 12855105..6da93132 100644
+--- a/src/lib/salary/parser.ts
++++ b/src/lib/salary/parser.ts
+@@ -324,11 +324,14 @@ export function formatSalaryUnlessUnknown(
+   min: number | null | undefined,
+   max: number | null | undefined,
+   currency: string = 'USD',
+-  period?: SalaryPeriod | null
++  period?: SalaryPeriod | null,
++  optionsOrDisplayCurrency?: { omitSuffix?: boolean; displayCurrency?: string } | string
+ ): string | null {
+-  return period
+-    ? formatSalary(min, max, currency, period)
+-    : formatSalary(min, max, currency, 'yearly', { omitSuffix: true });
++  if (period) return formatSalary(min, max, currency, period, optionsOrDisplayCurrency);
++  const opts = typeof optionsOrDisplayCurrency === 'string'
++    ? { omitSuffix: true, displayCurrency: optionsOrDisplayCurrency }
++    : { ...optionsOrDisplayCurrency, omitSuffix: true };
++  return formatSalary(min, max, currency, 'yearly', opts);
+ }
+ 
+ // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
