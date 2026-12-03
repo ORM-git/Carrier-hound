@@ -3,24 +3,23 @@
 
 // Home page: top fold = ORM-git/ssampe index.html @ f21504b (scoped .cm-top);
 // lower page = ORM-git/ssampe @ 3386250 stats row .. footer + sticky bar (scoped .landing-wrapper).
+import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import React, { useEffect, useRef } from "react";
 import LiveLandingTicker from "@/components/landing/LiveLandingTicker";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import dynamic from "next/dynamic";
+const LandingJobsPreview = dynamic(() => import("@/components/landing/LandingJobsPreview"));
+import "@/styles/jakarta-local.css";
 import "@/styles/careermonke-landing.css";
 import "@/styles/careermonke-landing-lower.css";
+import "@/styles/careermonke-landing-fold.css";
+import "@/styles/mobile-ticker.css";
 import { initCareerMonkeLanding } from "@/components/landing/careermonke-landing-runtime";
 import { initCareerMonkeLandingLower } from "@/components/landing/careermonke-landing-lower-runtime";
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin", "latin-ext"],
-  weight: ["400", "500", "600", "700", "800"],
-  display: "swap",
-  variable: "--font-cm-jakarta",
-  adjustFontFallback: false, // glyphs Jakarta lacks (→ ✓) must fall back to system-ui, as in the source
-});
+import { useDailyJobsCount } from "@/lib/api/stats";
 
 export default function HomePage() {
   const lowerRef = useRef<HTMLDivElement>(null);
+  const dailyCount = useDailyJobsCount();
   useEffect(() => {
     const stopTop = initCareerMonkeLanding();
     const stopLower = lowerRef.current ? initCareerMonkeLandingLower(lowerRef.current) : () => {};
@@ -32,7 +31,9 @@ export default function HomePage() {
 
   return (
     <>
-      <div className={`cm-top ${jakarta.variable}`}>
+      <div className="cm-top cm-jakarta-font">
+        <link rel="preload" href="/fonts/plus-jakarta-sans/plus-jakarta-sans-2.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
+        <link rel="preload" href="/fonts/plus-jakarta-sans/plus-jakarta-sans-3.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <main className="fold">
           <header className="hero">
             <div className="container">
@@ -57,9 +58,21 @@ export default function HomePage() {
               </nav>
 
               <div className="hero-inner">
-                <span className="pill">
-                  <span className="pill-dot"></span>1,240 new jobs found today
-                </span>
+                {dailyCount && dailyCount > 0 ? (
+                  <span className="pill">
+                    <span className="pill-dot" aria-hidden="true"></span>
+                    <span>
+                      {dailyCount === 1
+                        ? "1 new job record added today"
+                        : `${dailyCount.toLocaleString()} new job records added today`}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="pill daily-count-pending" aria-hidden="true">
+                    <span className="pill-dot"></span>
+                    <span>Daily jobs count pending verification</span>
+                  </span>
+                )}
                 <p className="kicker">Skip LinkedIn competition</p>
                 <h1 aria-label="Start jobmaxxing with AI">
                   Start{" "}
@@ -93,368 +106,13 @@ export default function HomePage() {
           <section className="stage">
             <div className="container">
               <div className="listings">
-                {/* Listing 1 (full) */}
-                <article className="card" id="first-card">
-                  <div className="job">
-                    <div className="job-main">
-                      <div className="job-head">
-                        <div className="logo indigo">N</div>
-                        <div className="job-title-block">
-                          <div className="tags">
-                            <span className="tag tag-blue">
-                              <svg
-                                width="12"
-                                height="12"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2.5"
-                              >
-                                <circle cx="12" cy="12" r="9" />
-                                <path d="M12 7v5l3 2" />
-                              </svg>
-                              12 hours ago
-                            </span>
-                            <span className="tag tag-blue">Early applicant</span>
-                            <span className="tag tag-gray">Remote eligible</span>
-                          </div>
-                          <h3 className="job-title">Senior Backend Engineer</h3>
-                          <div className="company">
-                            Northwind Pay <span className="tag tag-green">Fintech</span>
-                          </div>
-                        </div>
-                        <div className="match-mini" aria-label="85% experience match">
-                          <svg viewBox="0 0 40 40">
-                            <circle
-                              cx="20"
-                              cy="20"
-                              r="17"
-                              fill="none"
-                              stroke="rgba(255,255,255,.12)"
-                              strokeWidth="3.5"
-                            />
-                            <circle
-                              cx="20"
-                              cy="20"
-                              r="17"
-                              fill="none"
-                              stroke="#2dd4bf"
-                              strokeWidth="3.5"
-                              strokeLinecap="round"
-                              strokeDasharray="106.8"
-                              strokeDashoffset="16"
-                            />
-                          </svg>
-                          85%
-                        </div>
-                        <button className="more" aria-label="More options">
-                          •••
-                        </button>
-                      </div>
-
-                      <div className="job-bottom">
-                        <div className="meta">
-                          <div className="meta-item">
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z" />
-                              <circle cx="12" cy="10" r="2.5" />
-                            </svg>
-                            Remote, Worldwide
-                          </div>
-                          <div className="meta-item">
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <rect x="3" y="7" width="18" height="13" rx="2" />
-                              <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" />
-                            </svg>
-                            Full-time
-                          </div>
-                          <div className="meta-item">
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-                            </svg>
-                            $120k – $165k
-                          </div>
-                          <div className="meta-item hide-sm">
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <rect x="4" y="5" width="16" height="11" rx="1.5" />
-                              <path d="M2 19h20" />
-                            </svg>
-                            Remote
-                          </div>
-                          <div className="meta-item hide-sm">
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />
-                            </svg>
-                            Senior level
-                          </div>
-                        </div>
-
-                        <div className="job-actions">
-                          <button className="icon-btn" aria-label="Not interested">
-                            <svg
-                              width="17"
-                              height="17"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <circle cx="12" cy="12" r="9" />
-                              <path d="M5.6 5.6l12.8 12.8" />
-                            </svg>
-                          </button>
-                          <button className="icon-btn" aria-label="Save">
-                            <svg
-                              width="17"
-                              height="17"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z" />
-                            </svg>
-                          </button>
-                          <a href="/jobs" className="btn-apply">
-                            Apply
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2.5"
-                            >
-                              <path d="M5 12h14M13 6l6 6-6 6" />
-                            </svg>
-                          </a>
-                        </div>
-                      </div>
-                    </div>
-
-                    <aside className="match">
-                      <div className="ring">
-                        <svg viewBox="0 0 96 96">
-                          <circle
-                            cx="48"
-                            cy="48"
-                            r="40"
-                            fill="none"
-                            stroke="rgba(255,255,255,.1)"
-                            strokeWidth="8"
-                          />
-                          <circle
-                            cx="48"
-                            cy="48"
-                            r="40"
-                            fill="none"
-                            stroke="#2dd4bf"
-                            strokeWidth="8"
-                            strokeLinecap="round"
-                            strokeDasharray="251.3"
-                            strokeDashoffset="37.7"
-                          />
-                        </svg>
-                        <span className="ring-label">85%</span>
-                      </div>
-                      <div>
-                        <p className="match-title">Experience match</p>
-                        <ul className="match-list">
-                          <li>Remote eligible</li>
-                          <li>Direct feed</li>
-                        </ul>
-                      </div>
-                    </aside>
-                  </div>
-                </article>
-
-                {/* Listing 2 (top half visible) */}
-                <div className="peek" aria-hidden="true">
-                  <article className="card">
-                    <div className="job">
-                      <div className="job-main">
-                        <div className="job-head">
-                          <div className="logo green">L</div>
-                          <div className="job-title-block">
-                            <div className="tags">
-                              <span className="tag tag-blue">
-                                <svg
-                                  width="12"
-                                  height="12"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2.5"
-                                >
-                                  <circle cx="12" cy="12" r="9" />
-                                  <path d="M12 7v5l3 2" />
-                                </svg>
-                                5 hours ago
-                              </span>
-                              <span className="tag tag-blue">Early applicant</span>
-                              <span className="tag tag-gray">Remote eligible</span>
-                            </div>
-                            <h3 className="job-title">Data Analyst</h3>
-                            <div className="company">
-                              Lumen Audio <span className="tag tag-amber">Music streaming</span>
-                            </div>
-                          </div>
-                          <div className="match-mini">
-                            <svg viewBox="0 0 40 40">
-                              <circle
-                                cx="20"
-                                cy="20"
-                                r="17"
-                                fill="none"
-                                stroke="rgba(255,255,255,.12)"
-                                strokeWidth="3.5"
-                              />
-                              <circle
-                                cx="20"
-                                cy="20"
-                                r="17"
-                                fill="none"
-                                stroke="#2dd4bf"
-                                strokeWidth="3.5"
-                                strokeLinecap="round"
-                                strokeDasharray="106.8"
-                                strokeDashoffset="23.5"
-                              />
-                            </svg>
-                            78%
-                          </div>
-                          <button className="more" aria-label="More options">
-                            •••
-                          </button>
-                        </div>
-                        <div className="job-bottom">
-                          <div className="meta">
-                            <div className="meta-item">
-                              <svg
-                                width="15"
-                                height="15"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                              >
-                                <path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z" />
-                                <circle cx="12" cy="10" r="2.5" />
-                              </svg>
-                              New York, NY
-                            </div>
-                            <div className="meta-item">
-                              <svg
-                                width="15"
-                                height="15"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                              >
-                                <rect x="3" y="7" width="18" height="13" rx="2" />
-                                <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" />
-                              </svg>
-                              Full-time
-                            </div>
-                            <div className="meta-item">
-                              <svg
-                                width="15"
-                                height="15"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                              >
-                                <path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-                              </svg>
-                              $95k – $130k
-                            </div>
-                          </div>
-                          <div className="job-actions">
-                            <span className="icon-btn"></span>
-                            <span className="icon-btn"></span>
-                            <a href="/jobs" className="btn-apply">Apply</a>
-                          </div>
-                        </div>
-                      </div>
-                      <aside className="match">
-                        <div className="ring">
-                          <svg viewBox="0 0 96 96">
-                            <circle
-                              cx="48"
-                              cy="48"
-                              r="40"
-                              fill="none"
-                              stroke="rgba(255,255,255,.1)"
-                              strokeWidth="8"
-                            />
-                            <circle
-                              cx="48"
-                              cy="48"
-                              r="40"
-                              fill="none"
-                              stroke="#2dd4bf"
-                              strokeWidth="8"
-                              strokeLinecap="round"
-                              strokeDasharray="251.3"
-                              strokeDashoffset="55.3"
-                            />
-                          </svg>
-                          <span className="ring-label">78%</span>
-                        </div>
-                        <div>
-                          <p className="match-title">Experience match</p>
-                          <ul className="match-list">
-                            <li>Hybrid</li>
-                            <li>Direct feed</li>
-                          </ul>
-                        </div>
-                      </aside>
-                    </div>
-                  </article>
-                </div>
+                <LandingJobsPreview />
               </div>
             </div>
           </section>
 
           <section className="cta">
-            <a href="/jobs" className="btn-cta">
+            <a href={VIEW_JOBS_AUTH_HREF} className="btn-cta">
               View Jobs <span aria-hidden="true">→</span>
             </a>
             <span className="cta-note">Free preview</span>
@@ -522,7 +180,7 @@ export default function HomePage() {
                   <svg className="lf" aria-hidden="true">
                     <use href="#laurel" />
                   </svg>
-                  <b>1Lakh+</b>
+                  <b>100k+</b>
                   <svg className="lf r" aria-hidden="true">
                     <use href="#laurel" />
                   </svg>
@@ -980,7 +638,7 @@ export default function HomePage() {
                 </ul>
                 <figcaption className="fc-foot">Illustration · sample data</figcaption>
               </figure>
-              <a className="btn btn-ghost fbtn" href="/jobs">
+              <a className="btn btn-ghost fbtn" href={VIEW_JOBS_AUTH_HREF}>
                 Explore jobs
               </a>
             </li>
@@ -2438,7 +2096,7 @@ export default function HomePage() {
               No commitment. Just window shopping for your dream job. Job maxxing starts here.
             </p>
             <div className="fp-row">
-              <a className="fp-btn fp-btn-white" href="/jobs">
+              <a className="fp-btn fp-btn-white" href={VIEW_JOBS_AUTH_HREF}>
                 View Jobs <span aria-hidden="true">→</span>
               </a>
               <a className="fp-btn fp-btn-outline" href="/signup">
@@ -2491,7 +2149,7 @@ export default function HomePage() {
             <b>Career Monke</b>
             <span>Verified jobs, direct from employers</span>
           </p>
-          <a href="/jobs">
+          <a href={VIEW_JOBS_AUTH_HREF}>
             View Jobs <span aria-hidden="true">→</span>
           </a>
         </aside>

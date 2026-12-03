@@ -5,6 +5,44 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import type { FetchContext } from './adapters/types';
+
+/** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
+let fetchEvidenceDisabled = false;
+const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
+async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
+  if (fetchEvidenceDisabled) return;
+  try {
+    const evidence = buildSourceRunEvidence(input);
+    let rpcTimer: ReturnType<typeof setTimeout> | undefined;
+    let persisted: PersistResult;
+    try {
+      persisted = await Promise.race([
+        persistFetchEvidence(supabase, evidence),
+        new Promise<PersistResult>((resolve) => {
+          rpcTimer = setTimeout(
+            () => resolve({ ok: false as const, error: `evidence rpc timed out after ${FETCH_EVIDENCE_RPC_TIMEOUT_MS}ms` }),
+            FETCH_EVIDENCE_RPC_TIMEOUT_MS
+          );
+        }),
+      ]);
+    } finally {
+      if (rpcTimer !== undefined) clearTimeout(rpcTimer); // never hold process exit open for the timeout
+    }
+    if (!persisted.ok) {
+      console.warn(`   [Fetch Evidence] persist failed (non-fatal): ${persisted.error}`);
+      if (/does not exist|PGRST202|42883|function not found/i.test(persisted.error)) {
+        fetchEvidenceDisabled = true;
+        console.warn('   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run');
+      }
+    }
+  } catch (e) {
+    console.warn(`   [Fetch Evidence] evidence build failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -13,6 +51,7 @@ import {
   SourceStats,
 } from './types';
 import {
+  normalizeDate,
   detectCategory,
   detectCompanyCategory,
   detectRoleCategory,
@@ -23,7 +62,10 @@ import {
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
-import { resolveCompanyLogo } from '../src/lib/companies/logoResolver';
+import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
+import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
+import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
 // ISO alpha-2 -> display name for the legacy `country` text column (kept in sync with country_code)
 const COUNTRY_NAMES: Record<string, string> = {
@@ -207,6 +249,7 @@ let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
+let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
 
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
@@ -243,7 +286,7 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 // Detect database capabilities to remain 100% backward compatible before/after migrations
-async function detectSchemaCapabilities(supabase: SupabaseClient): Promise<void> {
+export async function detectSchemaCapabilities(supabase: SupabaseClient): Promise<void> {
   try {
     const { error: compErr } = await supabase.from('companies').select('id').limit(1);
     hasCompaniesTable = !compErr;
@@ -270,6 +313,12 @@ async function detectSchemaCapabilities(supabase: SupabaseClient): Promise<void>
       .select('role_category, top_keywords, dedupe_hash, is_remote, source_priority')
       .limit(1);
     hasHighVolumeJobColumns = !hvJobErr;
+
+    const { error: normErr } = await supabase
+      .from('jobs')
+      .select('salary_annual_min, salary_annual_max, salary_period_inferred, salary_conversion_assumed, skill_requirements, skill_requirements_version')
+      .limit(1);
+    hasNormalizationColumns = !normErr;
   } catch (err: any) {
     console.warn(`[Schema Detection Warning]: ${err.message}`);
   }
@@ -279,16 +328,23 @@ async function detectSchemaCapabilities(supabase: SupabaseClient): Promise<void>
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, source_id_col=${hasSourceIdColumn}`);
 }
 
-// Resolve or create company record in companies table with logo resolution
-async function getOrCreateCompany(
+// Companies seen this run whose logo is not an eligible hosted logo. They are enqueued once at the end
+// of the run for the shared logo repair worker (scripts/repair-company-logos.ts); ingestion never
+// resolves, uploads or stores logos itself, so it is never blocked by branding.
+const logoRepairQueue = new Set<string>();
+/** Companies queued for the logo repair worker in this run (read-only view, for tests and summaries). */
+export const pendingLogoRepairIds = (): string[] => Array.from(logoRepairQueue);
+
+// Resolve or create company record in companies table
+export async function getOrCreateCompany(
   supabase: SupabaseClient,
   companyName: string,
   slug: string,
   atsType: string,
-  sampleApplyUrl?: string
+  _sampleApplyUrl?: string // kept for callers; logo resolution moved to the repair worker
 ): Promise<string | null> {
   if (!hasCompaniesTable || !slug) return null;
   const cached = companyCache.get(slug);
@@ -304,50 +360,9 @@ async function getOrCreateCompany(
     if (existing?.id) {
       companyCache.set(slug, existing.id);
 
-      // Backfill missing logo_url at ingestion time if sample URL is present
-      if (!existing.logo_url) {
-        try {
-          const resolved = await resolveCompanyLogo(
-            { id: existing.id, name: companyName, slug, ats_type: atsType, domain: existing.domain },
-            sampleApplyUrl ? [{ apply_url: sampleApplyUrl }] : []
-          );
-          if (resolved?.imageUrl) {
-            await supabase
-              .from('companies')
-              .update({
-                logo_url: resolved.imageUrl,
-                ...(resolved.domain && !existing.domain ? { domain: resolved.domain } : {}),
-                ...(hasHighVolumeCompanyColumns
-                  ? {
-                      ...(resolved.domain ? { canonical_domain: resolved.domain } : {}),
-                      category: detectCompanyCategory(companyName, slug, resolved.domain || existing.domain),
-                    }
-                  : {}),
-              })
-              .eq('id', existing.id);
-          }
-        } catch {
-          // Non-blocking for ingestion
-        }
-      }
+      logoRepairQueue.add(existing.id); // SQL enqueue keeps only companies without an eligible logo
 
       return existing.id;
-    }
-
-    // Resolve logo at insert time for new company
-    let initialLogoUrl: string | null = null;
-    let initialDomain: string | null = null;
-    try {
-      const resolved = await resolveCompanyLogo(
-        { id: 'pending', name: companyName, slug, ats_type: atsType },
-        sampleApplyUrl ? [{ apply_url: sampleApplyUrl }] : []
-      );
-      if (resolved?.imageUrl) {
-        initialLogoUrl = resolved.imageUrl;
-        initialDomain = resolved.domain || null;
-      }
-    } catch {
-      // Non-blocking for ingestion
     }
 
     const { data: inserted } = await supabase
@@ -359,14 +374,7 @@ async function getOrCreateCompany(
           ats_type: atsType,
           enabled: true,
           last_success_at: new Date().toISOString(),
-          ...(initialLogoUrl ? { logo_url: initialLogoUrl } : {}),
-          ...(initialDomain ? { domain: initialDomain } : {}),
-          ...(hasHighVolumeCompanyColumns
-            ? {
-                ...(initialDomain ? { canonical_domain: initialDomain } : {}),
-                category: detectCompanyCategory(companyName, slug, initialDomain),
-              }
-            : {}),
+          ...(hasHighVolumeCompanyColumns ? { category: detectCompanyCategory(companyName, slug, null) } : {}),
         },
       ])
       .select('id')
@@ -374,6 +382,7 @@ async function getOrCreateCompany(
 
     if (inserted?.id) {
       companyCache.set(slug, inserted.id);
+      logoRepairQueue.add(inserted.id);
       return inserted.id;
     }
   } catch {
@@ -501,11 +510,18 @@ export async function updateExistingJobs(
     const chunk = toUpdate.slice(i, i + chunkSize);
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
+        // An unknown source date must not erase a previously known posting date.
+        const updateItem = { ...item };
+        const sourcePostedAt = normalizeDate(item.posted_at);
+        if (sourcePostedAt === null) delete updateItem.posted_at;
+        else updateItem.posted_at = sourcePostedAt;
+        // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
+        delete updateItem.discovered_at;
         const doUpdate = () =>
           supabase
             .from('jobs')
             .update({
-              ...item,
+              ...updateItem,
               last_seen_at: new Date().toISOString(),
               is_active: true,
               status: 'active',
@@ -651,6 +667,12 @@ async function main() {
     cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
   };
 
+  // Row 25 raw source snapshots (migration 20261130a): off unless RAW_SOURCE_SNAPSHOTS_ENABLED=true, live runs only.
+  // Results go to the run log only; they never change job writes, stats, ingest_runs or the exit code.
+  const snapshotCfg = rawSnapshotConfig();
+  const snapshotsOn = snapshotCfg.enabled && Boolean(supabase) && !isDryRun;
+  const snapshotTotals = emptySnapshotTotals();
+
   // In-run dedupe by requisition identity (same source+id, or apply URL held by another source)
   const seenRequisitions = new RequisitionTracker();
   let totalAccumulatedJobs = 0;
@@ -674,13 +696,27 @@ async function main() {
 
     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
+    const sourceStartedAt = new Date().toISOString();
     try {
-      const adapter = getAdapter(source.type);
-      if (!adapter) {
+      const sourceAdapter = getAdapter(source.type);
+      if (!sourceAdapter) {
         throw new Error(`No adapter implemented for source type: ${source.type}`);
       }
+      // Row 25: with snapshots off this is the unchanged adapter.
+      const capture = snapshotsOn ? createRawCapture() : null;
+      const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
-      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source), getSourceTimeoutMs(source), source.name);
+      const fetchCtx: FetchContext = {};
+      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+      if (capture) {
+        const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
+        const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
+        console.log(
+          `   [Raw Snapshots] ${results.length} captured: ${results.map((r) => (r.status === 'skipped' || r.status === 'failed' ? `${r.status}:${r.reason}` : r.status)).join(', ') || 'none'}` +
+            (capture.dropped ? ` (+${capture.dropped} over per-source cap)` : '') +
+            (problem && 'detail' in problem && problem.detail ? ` | ${problem.detail}` : '')
+        );
+      }
       stats.fetched = rawJobs.length;
       summary.totalFetched += rawJobs.length;
 
@@ -729,6 +765,18 @@ async function main() {
       stats.normalized = validJobs.length;
       console.log(`   Fetched: ${stats.fetched} | Valid: ${stats.normalized} | Skipped: ${stats.skipped}`);
 
+      // Row 78: persist this run's fetch evidence (best-effort; never blocks ingestion).
+      if (supabase && !isDryRun) {
+        await recordSourceEvidence(supabase, {
+          source: source.type, board: source.target, startedAt: sourceStartedAt,
+          finishedAt: new Date().toISOString(),
+          // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
+          outcome: { ok: true, fetched: rawJobs.length, mapped: rawJobs.length },
+          report: fetchCtx.report,
+          capped: Boolean(MAX_PER_SOURCE),
+        });
+      }
+
       if (validJobs.length > 0) {
         if (isDryRun || !supabase) {
           // Print sample job preview in dry run
@@ -775,7 +823,7 @@ async function main() {
                 salary_max: j.salary_max,
                 currency: j.currency || 'USD',
                 category: j.category || detectCategory(j.title),
-                posted_at: j.posted_at || new Date().toISOString(),
+                posted_at: normalizeDate(j.posted_at),
                 last_seen_at: new Date().toISOString(),
                 is_active: true,
                 status: 'active',
@@ -814,6 +862,8 @@ async function main() {
                 row.source_priority = j.source_priority || getSourcePriority(j.source_type, j.source);
               }
 
+              if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+
               return row;
             });
 
@@ -823,14 +873,19 @@ async function main() {
             // partial canonical index cannot be an ON CONFLICT target, so the identity lookup below is the write key.
             let upsertedRows: Array<{ id: string; source_job_id: string }> | null = null;
             let upsertErr: any = null;
-            if (!hasSourceIdColumn) {
+            // A legacy conflict upsert cannot express "keep OLD date when incoming date is unknown".
+            // Route such batches through identity lookup + separate insert/update so inserts send explicit null
+            // while updates omit the date. Fully dated legacy batches retain their existing bulk path.
+            // With hasVerifiedColumn the payload carries discovered_at, which ON CONFLICT would overwrite (insert-only).
+            const useLegacyUpsert = !hasSourceIdColumn && !hasVerifiedColumn && jobsPayload.every(item => item.posted_at !== null);
+            if (useLegacyUpsert) {
               ({ data: upsertedRows, error: upsertErr } = await supabase
                 .from('jobs')
                 .upsert(jobsPayload, { onConflict: 'source,source_job_id' })
                 .select('id, source_job_id'));
             }
 
-            if (!hasSourceIdColumn && !upsertErr) {
+            if (useLegacyUpsert && !upsertErr) {
               stats.inserted += jobsPayload.length;
 
               // If job_descriptions table exists, insert/upsert descriptions
@@ -1032,6 +1087,14 @@ async function main() {
       }
     } catch (err: any) {
       recordSourceFailure(stats, err);
+      // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
+      if (supabase && !isDryRun) {
+        await recordSourceEvidence(supabase, {
+          source: source.type, board: source.target, startedAt: sourceStartedAt,
+          finishedAt: new Date().toISOString(),
+          outcome: { ok: false },
+        });
+      }
       console.warn(`   ⚠️ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
 
       // Track consecutive board failures
@@ -1149,6 +1212,20 @@ async function main() {
     }
   }
 
+  // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
+  // 20261122_company_logo_contract migration is applied; never fails ingestion).
+  if (supabase && !isDryRun && logoRepairQueue.size > 0) {
+    const q = await enqueueCompanyLogos(supabase, Array.from(logoRepairQueue));
+    summary.logos = {
+      companiesSeen: logoRepairQueue.size,
+      enqueued: q.status === 'ok' ? q.enqueued : null,
+      status: q.status === 'error' ? `error: ${q.error}` : q.status,
+      affectedIds: Array.from(logoRepairQueue).slice(0, 200),
+      coverage: q.status === 'ok' ? q.coverage : null,
+    };
+    console.log(`Logo repair summary: ${JSON.stringify(summary.logos)}`);
+  }
+
   // Refresh planner statistics after the bulk load (Database row #73,
   // migration 20261106q). Fail-open: until the migration is applied the
   // function is missing - warn and skip without failing the run.
@@ -1194,6 +1271,9 @@ async function main() {
   if (!isSkipCleanup && supabase) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
+  }
+  if (snapshotsOn) {
+    console.log(`Raw Snapshots:    written=${snapshotTotals.written} duplicate=${snapshotTotals.duplicate} skipped=${snapshotTotals.skipped} failed=${snapshotTotals.failed}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
   console.log(`======================================================\n`);

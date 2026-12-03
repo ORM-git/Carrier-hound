@@ -1,0 +1,171 @@
+{
+  "contract_version": "scraper-activation-preflight-v1",
+  "kind": "row51_source_policy_execution_audit",
+  "scope": [
+    "scripts/scraper",
+    "scripts/adapters",
+    "scripts/utils",
+    "scripts/config",
+    "scripts/ingest.ts",
+    "scripts/cleanup.ts",
+    "scripts/board-ingest.ts",
+    "scripts/board-discovery.ts",
+    "scripts/discovery.ts",
+    "scripts/ats-dry-plan.ts",
+    "src/lib/ingestion",
+    "src/lib/jobs/sourcePolicy.ts",
+    ".github/workflows",
+    "SOURCES.md"
+  ],
+  "scope_missing": [],
+  "files_scanned": 144,
+  "summary": {
+    "linkedin": {
+      "overall": "active_code_path",
+      "counts": {
+        "active_code_path": 2,
+        "disabled": 4,
+        "not_a_source": 1,
+        "fixture_or_test": 26,
+        "comment_or_docs": 9
+      },
+      "files": [
+        "SOURCES.md",
+        "scripts/ats-dry-plan.ts",
+        "scripts/board-discovery.ts",
+        "scripts/board-ingest.ts",
+        "scripts/scraper/ats_discovery.py",
+        "scripts/scraper/enrichment.py",
+        "scripts/scraper/fetch_aggregators_and_india.py",
+        "scripts/scraper/intake_triage.py",
+        "scripts/scraper/seed_proposal.py",
+        "scripts/scraper/test_activation_preflight.py",
+        "scripts/scraper/test_board_verify_seed_proposal.py",
+        "scripts/scraper/test_career_page_discovery.py",
+        "scripts/scraper/test_intake_triage.py",
+        "scripts/scraper/test_jobspy_policy.py",
+        "scripts/utils/polite-fetch.ts",
+        "src/lib/jobs/sourcePolicy.ts"
+      ]
+    },
+    "indeed": {
+      "overall": "active_code_path",
+      "counts": {
+        "active_code_path": 2,
+        "disabled": 6,
+        "not_a_source": 0,
+        "fixture_or_test": 12,
+        "comment_or_docs": 9
+      },
+      "files": [
+        "SOURCES.md",
+        "scripts/ats-dry-plan.ts",
+        "scripts/board-discovery.ts",
+        "scripts/board-ingest.ts",
+        "scripts/scraper/ats_discovery.py",
+        "scripts/scraper/fetch_aggregators_and_india.py",
+        "scripts/scraper/intake_triage.py",
+        "scripts/scraper/seed_proposal.py",
+        "scripts/scraper/test_activation_preflight.py",
+        "scripts/scraper/test_duplicates_and_salary.py",
+        "scripts/scraper/test_jobspy_policy.py",
+        "scripts/scraper/test_source_fixes.py",
+        "scripts/utils/polite-fetch.ts",
+        "src/lib/jobs/sourcePolicy.ts"
+      ]
+    },
+    "jobspy": {
+      "overall": "disabled",
+      "counts": {
+        "active_code_path": 0,
+        "disabled": 34,
+        "not_a_source": 0,
+        "fixture_or_test": 95,
+        "comment_or_docs": 15
+      },
+      "files": [
+        ".github/workflows/ci.yml",
+        "SOURCES.md",
+        "scripts/board-discovery.ts",
+        "scripts/scraper/fetch_aggregators_and_india.py",
+        "scripts/scraper/persistence.py",
+        "scripts/scraper/requirements.txt",
+        "scripts/scraper/run_ingestion.py",
+        "scripts/scraper/test_activation_preflight.py",
+        "scripts/scraper/test_cli_safety.py",
+        "scripts/scraper/test_cohorts.py",
+        "scripts/scraper/test_duplicates_and_salary.py",
+        "scripts/scraper/test_engine.py",
+        "scripts/scraper/test_jobspy_policy.py",
+        "scripts/scraper/test_persistence.py",
+        "scripts/scraper/test_posted_at_missing.py",
+        "scripts/scraper/test_source_fixes.py",
+        "scripts/scraper/test_workday_isolation.py",
+        "scripts/utils/polite-fetch.ts",
+        "src/lib/jobs/sourcePolicy.ts"
+      ]
+    },
+    "naukri": {
+      "overall": "active_code_path",
+      "counts": {
+        "active_code_path": 1,
+        "disabled": 4,
+        "not_a_source": 0,
+        "fixture_or_test": 5,
+        "comment_or_docs": 9
+      },
+      "files": [
+        "SOURCES.md",
+        "scripts/ats-dry-plan.ts",
+        "scripts/board-discovery.ts",
+        "scripts/board-ingest.ts",
+        "scripts/scraper/ats_discovery.py",
+        "scripts/scraper/fetch_aggregators_and_india.py",
+        "scripts/scraper/intake_triage.py",
+        "scripts/scraper/test_activation_preflight.py",
+        "scripts/scraper/test_jobspy_policy.py",
+        "scripts/utils/polite-fetch.ts",
+        "src/lib/jobs/sourcePolicy.ts"
+      ]
+    },
+    "glassdoor": {
+      "overall": "active_code_path",
+      "counts": {
+        "active_code_path": 2,
+        "disabled": 3,
+        "not_a_source": 0,
+        "fixture_or_test": 4,
+        "comment_or_docs": 5
+      },
+      "files": [
+        "SOURCES.md",
+        "scripts/ats-dry-plan.ts",
+        "scripts/board-discovery.ts",
+        "scripts/board-ingest.ts",
+        "scripts/discovery.ts",
+        "scripts/scraper/ats_discovery.py",
+        "scripts/scraper/intake_triage.py",
+        "scripts/scraper/seed_proposal.py",
+        "scripts/scraper/test_jobspy_policy.py",
+        "scripts/utils/polite-fetch.ts"
+      ]
+    },
+    "ziprecruiter": {
+      "overall": "disabled",
+      "counts": {
+        "active_code_path": 0,
+        "disabled": 1,
+        "not_a_source": 0,
+        "fixture_or_test": 0,
+        "comment_or_docs": 2
+      },
+      "files": [
+        "SOURCES.md",
+        "scripts/board-discovery.ts",
+        "scripts/utils/polite-fetch.ts"
+      ]
+    }
+  },
+  "legal_conclusion": null,
+  "requests_made": 0
+}

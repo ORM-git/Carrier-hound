@@ -17,11 +17,12 @@
  */
 
 
-import { isJobEligible } from "./eligibility";
-import { isEarlyCareerJob } from "./experienceLevels";
+import { isJobEligible, normalizeUserCountries, type NormalizedUserCountries } from "./eligibility";
+import { isEarlyCareerJob, isDirectorTitle, parseExperienceLevels, CANONICAL_EXPERIENCE_LEVELS, type CanonicalExperienceLevel } from "./experienceLevels";
 import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
+import { skillKey } from "./skillKey";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -39,6 +40,11 @@ export interface OnboardingAnswers {
    * (public.onboarding_resume_profiles). Soft ranking boost only: never a hard filter.
    */
   resumeProfile?: ResumeRankingSignals | null;
+  /**
+   * Saved preferred skills. Ranking only, never a filter and never a qualifier: a small bounded bonus for exact
+   * (skillKey) matches against the job's listed skills. Empty/absent scores exactly as before.
+   */
+  preferredSkills?: string[];
 }
 
 export interface ResumeRankingSignals {
@@ -56,6 +62,23 @@ export interface JobScoreBreakdown {
   recencyScore: number;
   /** 0 - 15 pts from the parsed resume (absent when the user has none). */
   resumeScore?: number;
+  /** 0 - PREFERRED_SKILLS_MAX pts, only when preferred skills are saved. */
+  preferredSkillsScore?: number;
+}
+
+export const PREFERRED_SKILL_POINTS = 2;
+export const PREFERRED_SKILLS_MAX = 6;
+
+/** Bounded bonus: PREFERRED_SKILL_POINTS per distinct preferred key found among the job's skills, capped. */
+export function scorePreferredSkills(jobSkills: unknown, preferredKeys: ReadonlySet<string>): number {
+  if (preferredKeys.size === 0 || !Array.isArray(jobSkills)) return 0;
+  const hit = new Set<string>();
+  for (const s of jobSkills) {
+    if (typeof s !== "string") continue;
+    const k = skillKey(s);
+    if (k && preferredKeys.has(k)) hit.add(k);
+  }
+  return Math.min(PREFERRED_SKILLS_MAX, hit.size * PREFERRED_SKILL_POINTS);
 }
 
 export const RESUME_TITLE_MAX = 8;
@@ -72,11 +95,45 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Whole-term, case-insensitive match that also works for terms like "C++", "Node.js", ".NET". */
-function containsTerm(haystack: string, term: string): boolean {
+/**
+ * Whole-term, case-insensitive matcher that also works for terms like "C++", "Node.js", ".NET"; null when the
+ * term is too short to match. Static keywords are compiled once at load; user-derived terms are compiled once per
+ * prepared ranking call (no cross-request cache, so nothing user-derived is retained or grows).
+ */
+function termRegex(term: string): RegExp | null {
   const t = term.toLowerCase().trim();
-  if (t.length < 2) return false;
-  return new RegExp(`(^|[^a-z0-9+#.])${escapeRegExp(t)}($|[^a-z0-9+#])`, "i").test(haystack);
+  if (t.length < 2) return null;
+  return new RegExp(`(^|[^a-z0-9+#.])${escapeRegExp(t)}($|[^a-z0-9+#])`, "i");
+}
+
+function termRegexes(terms: string[]): RegExp[] {
+  return terms.map(termRegex).filter((r): r is RegExp => r !== null);
+}
+
+interface PreparedResume {
+  roleTerms: string[];
+  roleTermsLower: string[];
+  tokenRes: RegExp[];
+  skills: { skill: string; re: RegExp }[];
+}
+
+/** Resume terms and matchers, built once per ranking call. Null when the resume carries no signals. */
+function prepareResume(resume?: ResumeRankingSignals | null): PreparedResume | null {
+  if (!hasResumeSignals(resume)) return null;
+  const roleTerms = [...(resume!.preferredRoles || []), ...(resume!.jobTitles || [])]
+    .filter((r): r is string => typeof r === "string" && r.trim().length >= 3)
+    .slice(0, 15);
+  const skills: { skill: string; re: RegExp }[] = [];
+  for (const s of (resume!.skills || []).slice(0, 40)) {
+    const re = typeof s === "string" ? termRegex(s) : null;
+    if (re) skills.push({ skill: s, re });
+  }
+  return {
+    roleTerms,
+    roleTermsLower: roleTerms.map((r) => r.toLowerCase().trim()),
+    tokenRes: termRegexes(extractRoleTokens(roleTerms).filter((t) => t.length >= 3 && !t.includes(" "))),
+    skills,
+  };
 }
 
 /**
@@ -87,21 +144,21 @@ export function scoreResumeMatch(
   job: JobScoringCandidate,
   resume?: ResumeRankingSignals | null
 ): { score: number; reasons: string[] } {
-  if (!hasResumeSignals(resume)) return { score: 0, reasons: [] };
+  return scorePreparedResume(job, prepareResume(resume));
+}
+
+function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | null): { score: number; reasons: string[] } {
+  if (!resume) return { score: 0, reasons: [] };
   const reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
 
-  const roleTerms = [...(resume!.preferredRoles || []), ...(resume!.jobTitles || [])]
-    .filter((r): r is string => typeof r === "string" && r.trim().length >= 3)
-    .slice(0, 15);
   let titleScore = 0;
-  const phrase = roleTerms.find((r) => title.includes(r.toLowerCase().trim()));
-  if (phrase) {
+  const phraseIdx = resume.roleTermsLower.findIndex((r) => title.includes(r));
+  if (phraseIdx >= 0) {
     titleScore = RESUME_TITLE_MAX;
-    reasons.push(`Matches your resume title: "${phrase}"`);
+    reasons.push(`Matches your resume title: "${resume.roleTerms[phraseIdx]}"`);
   } else {
-    const tokens = extractRoleTokens(roleTerms).filter((t) => t.length >= 3 && !t.includes(" "));
-    const hits = tokens.filter((t) => containsTerm(title, t)).length;
+    const hits = resume.tokenRes.filter((re) => re.test(title)).length;
     if (hits >= 2) titleScore = 6;
     else if (hits === 1) titleScore = 3;
     if (titleScore > 0) reasons.push("Similar to roles on your resume");
@@ -111,8 +168,8 @@ export function scoreResumeMatch(
   const description = typeof job.description === "string" ? job.description.slice(0, RESUME_DESCRIPTION_SCAN_CHARS) : "";
   const haystack = `${title} | ${jobSkills} | ${description}`.toLowerCase();
   const matched: string[] = [];
-  for (const s of (resume!.skills || []).slice(0, 40)) {
-    if (typeof s === "string" && containsTerm(haystack, s)) matched.push(s);
+  for (const { skill, re } of resume.skills) {
+    if (re.test(haystack)) matched.push(skill);
   }
   const skillScore = Math.min(RESUME_SKILL_MAX, matched.length * 2);
   if (matched.length > 0) reasons.push(`Matches your resume skills: ${matched.slice(0, 3).join(", ")}`);
@@ -201,16 +258,21 @@ const GATE_GENERIC_TOKENS = new Set([
 const MAX_PROFILE_SKILLS = 40;
 const MAX_PREFILTER_SKILLS = 15;
 
+const compileFieldKeywords = (m: Record<string, string[]>) =>
+  Object.entries(m).map(([field, keywords]) => [field, termRegexes(keywords)] as const);
+const EXCLUSIVE_FIELD_RES = compileFieldKeywords(EXCLUSIVE_FIELD_KEYWORDS);
+const FIELD_TITLE_RES = compileFieldKeywords(FIELD_TITLE_KEYWORDS);
+
 /** Fields a title (or a role the user typed) belongs to, from FIELD_TITLE_KEYWORDS. */
 export function fieldsForTitle(text?: string | null): Set<string> {
   const t = (text || "").toLowerCase();
   const out = new Set<string>();
   if (!t) return out;
-  for (const [field, keywords] of Object.entries(EXCLUSIVE_FIELD_KEYWORDS)) {
-    if (keywords.some((k) => containsTerm(t, k))) return new Set([field]);
+  for (const [field, res] of EXCLUSIVE_FIELD_RES) {
+    if (res.some((re) => re.test(t))) return new Set([field]);
   }
-  for (const [field, keywords] of Object.entries(FIELD_TITLE_KEYWORDS)) {
-    if (keywords.some((k) => containsTerm(t, k))) out.add(field);
+  for (const [field, res] of FIELD_TITLE_RES) {
+    if (res.some((re) => re.test(t))) out.add(field);
   }
   return out;
 }
@@ -260,13 +322,23 @@ function relevanceProfile(answers?: OnboardingAnswers | null): RelevanceProfile 
  * Users with no role/field/skill signals have nothing to compare against, so the gate is open for them.
  */
 export function isRelevantToProfile(job: JobScoringCandidate, answers?: OnboardingAnswers | null): boolean {
+  return isRelevantPrepared(job, prepareRelevance(answers));
+}
+
+type PreparedRelevance = { fields: ReadonlySet<string>; termRes: RegExp[] } | null;
+
+/** The gate's profile plus its role-word / skill matchers, built once per ranking call. */
+function prepareRelevance(answers?: OnboardingAnswers | null): PreparedRelevance {
   const profile = relevanceProfile(answers);
+  return profile && { fields: profile.fields, termRes: termRegexes([...profile.roleTokens, ...profile.skills]) };
+}
+
+function isRelevantPrepared(job: JobScoringCandidate, profile: PreparedRelevance): boolean {
   if (!profile) return true;
   const title = (job.title || "").toLowerCase();
   if (!title) return false;
 
-  const sharesRoleWordOrSkill = () =>
-    profile.roleTokens.some((t) => containsTerm(title, t)) || profile.skills.some((s) => containsTerm(title, s));
+  const sharesRoleWordOrSkill = () => profile.termRes.some((re) => re.test(title));
 
   if (profile.fields.size > 0) {
     // 1. The title's role noun decides when it names a field
@@ -451,23 +523,124 @@ export function withFeedScore<T extends { id: string; matchScore?: number | null
   return row.matchScore !== job.matchScore ? { ...job, matchScore: row.matchScore } : job;
 }
 
+function isRemoteJob(job: JobScoringCandidate): boolean {
+  return (
+    job.remote === true ||
+    (job.remote_scope || "").toLowerCase() === "remote" ||
+    (job.remote_scope || "").toLowerCase() === "worldwide" ||
+    (job.remoteScope || "").toLowerCase() === "remote" ||
+    (job.remoteScope || "").toLowerCase() === "worldwide" ||
+    (job.location || "").toLowerCase().includes("remote")
+  );
+}
+
+/** Everything the scorer derives from the answers alone, built once per ranking call instead of once per job. */
+interface PreparedAnswers {
+  answers: OnboardingAnswers;
+  userRemote: string;
+  userExp: string;
+  /** Two or more saved levels (e.g. "entry,senior"): a job scores as its best-fitting selected level. */
+  userExpLevels: CanonicalExperienceLevel[];
+  /** [as typed (for reasons), lowercased+trimmed] */
+  userLocations: [string, string][];
+  countries: NormalizedUserCountries;
+  userRoles: [string, string][];
+  roleTokens: string[];
+  userCategories: string[];
+  userJobTypes: string[];
+  relevance: PreparedRelevance;
+  resume: PreparedResume | null;
+  preferredKeys: ReadonlySet<string>;
+}
+
+/** Resolves the saved experience level through the shared parser (see below). */
+function resolveUserExperience(raw?: string | null): { userExp: string; userExpLevels: CanonicalExperienceLevel[] } {
+  // Every saved value goes through the shared parser, so an alias ("junior", "entry level") scores exactly
+  // like its canonical level. A value the parser does not know keeps the legacy lowercase string.
+  const levels = parseExperienceLevels(raw);
+  if (levels.length === 0) return { userExp: (raw || "").toLowerCase().trim(), userExpLevels: [] };
+  if (levels.length === CANONICAL_EXPERIENCE_LEVELS.length) return { userExp: "", userExpLevels: [] };
+  if (levels.length === 1) return { userExp: levels[0], userExpLevels: [] };
+  return { userExp: "", userExpLevels: levels };
+}
+
+function prepareAnswers(answers: OnboardingAnswers): PreparedAnswers {
+  const userLocations = [
+    ...(answers.locations || []),
+    ...(answers.country ? [answers.country] : []),
+    ...(answers.countryCode ? [answers.countryCode] : []),
+  ].filter((l): l is string => Boolean(l && l.trim().length > 0));
+  const userRoles = (answers.roles || []).filter((r) => r && r.trim().length > 0);
+  return {
+    answers,
+    userRemote: (answers.remotePreference || "").toLowerCase().trim(),
+    ...resolveUserExperience(answers.experienceLevel),
+    userLocations: userLocations.map((l) => [l, l.toLowerCase().trim()]),
+    countries: normalizeUserCountries(userLocations),
+    userRoles: userRoles.map((r) => [r, r.toLowerCase().trim()]),
+    roleTokens: extractRoleTokens(userRoles).filter((t) => t.length >= 3),
+    userCategories: (answers.categories || []).filter((c) => c && c.trim().length > 0).map((c) => c.toLowerCase()),
+    userJobTypes: (answers.employmentTypes || []).map((t) => t.toLowerCase().trim()).filter(Boolean),
+    relevance: prepareRelevance(answers),
+    resume: prepareResume(answers.resumeProfile),
+    preferredKeys: new Set(
+      (Array.isArray(answers.preferredSkills) ? answers.preferredSkills : [])
+        .filter((s): s is string => typeof s === "string")
+        .map(skillKey)
+        .filter(Boolean)
+    ),
+  };
+}
+
+/**
+ * Recency points (0 / 1 / 3 / 5) the scorer gives a job at `now`, using the scorer's own date fallback.
+ * Shared with scoreInputRevision so a score's time-dependent state is part of its revision.
+ */
+export function recencyPoints(
+  job: { posted_at?: string | null; created_at?: string | null; first_seen_at?: string | null },
+  now: number
+): number {
+  const dateStr = job.posted_at || job.created_at || job.first_seen_at;
+  if (!dateStr) return 0;
+  const postTime = new Date(dateStr).getTime();
+  if (isNaN(postTime)) return 0;
+  const ageHours = (now - postTime) / (1000 * 60 * 60);
+  if (ageHours <= 24) return 5;
+  if (ageHours <= 24 * 7) return 3;
+  if (ageHours <= 24 * 30) return 1;
+  return 0;
+}
+
+/** `now`: the response's reference instant; pass the same one to scoreInputRevision for the same row. */
 export function scoreJobRecommendation(
   job: JobScoringCandidate,
-  answers: OnboardingAnswers
+  answers: OnboardingAnswers,
+  now: number = Date.now()
 ): ScoredJobResult {
+  return scorePrepared(job, prepareAnswers(answers), now);
+}
+
+function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
+  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now);
+  // Several selected levels: any match counts. The job gets the result of its best-fitting level
+  // (first level wins a tie, in canonical order), so card, detail and unlock scores stay equal.
+  let best: ScoredJobResult | null = null;
+  for (const level of p.userExpLevels) {
+    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now);
+    if (!best || r.score > best.score) best = r;
+  }
+  return best as ScoredJobResult;
+}
+
+function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
+  const { answers, userRemote, userExp, userLocations } = p;
   const reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
   const category = (job.category || "").toLowerCase();
   const location = (job.location || "").toLowerCase();
   const country = (job.country || "").toLowerCase();
   const countryCode = (job.country_code || "").toLowerCase();
-  const isRemote =
-    job.remote === true ||
-    (job.remote_scope || "").toLowerCase() === "remote" ||
-    (job.remote_scope || "").toLowerCase() === "worldwide" ||
-    (job.remoteScope || "").toLowerCase() === "remote" ||
-    (job.remoteScope || "").toLowerCase() === "worldwide" ||
-    location.includes("remote");
+  const isRemote = isRemoteJob(job);
   const remoteScope = (job.remote_scope || job.remoteScope || "").toLowerCase();
   const jobType = (job.job_type || "").toLowerCase();
 
@@ -476,11 +649,9 @@ export function scoreJobRecommendation(
   // 1. Work model: a saved "remote" preference (onboarding "Open to Remote") is additive. Remote roles
   // are boosted below, but eligible preferred-location jobs stay. Only the explicit workModel feed filter
   // restricts to remote.
-  const userRemote = (answers.remotePreference || "").toLowerCase().trim();
 
   // 2. Seniority Level Hard Filter:
   // An entry-level seeker must NEVER match Senior, Staff, Lead, Principal, Director, Manager roles
-  const userExp = (answers.experienceLevel || "").toLowerCase().trim();
   const isLeadOrPrincipal = /\b(lead|staff|principal|head|director|architect|manager|vp|chief)\b/i.test(title);
   const isSenior = /\b(senior|sr\.?)\b/i.test(title);
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
@@ -515,16 +686,25 @@ export function scoreJobRecommendation(
     };
   }
 
+  if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
+    return {
+      job,
+      score: 0,
+      breakdown: {
+        roleScore: 0,
+        locationScore: 0,
+        experienceScore: 0,
+        jobTypeScore: 0,
+        recencyScore: 0,
+      },
+      reasons: ["Seniority mismatch: Entry/Junior/Intern role for director/executive seeker"],
+    };
+  }
+
   // 3. Country / Geographic Hard Filter:
   // Jobs restricted outside user country preferences are disqualified (unless worldwide remote)
-  const userLocations = [
-    ...(answers.locations || []),
-    ...(answers.country ? [answers.country] : []),
-    ...(answers.countryCode ? [answers.countryCode] : []),
-  ].filter((l): l is string => Boolean(l && l.trim().length > 0));
-
   if (userLocations.length > 0) {
-    const eligible = isJobEligible(job, userLocations);
+    const eligible = isJobEligible(job, p.countries);
     if (!eligible) {
       return {
         job,
@@ -639,7 +819,7 @@ export function scoreJobRecommendation(
 
   // 5. Relevance gate: no overlap with the user's target role, field or skills means not recommended,
   // however well location, seniority or recency score.
-  if (!isRelevantToProfile(job, answers)) {
+  if (!isRelevantPrepared(job, p.relevance)) {
     return {
       job,
       score: 0,
@@ -658,13 +838,11 @@ export function scoreJobRecommendation(
 
   // 1. ROLE & CATEGORY MATCHING (0 - 40 pts)
   let roleScore = 0;
-  const userRoles = (answers.roles || []).filter((r) => r && r.trim().length > 0);
-  const userCategories = (answers.categories || []).filter((c) => c && c.trim().length > 0);
+  const { userRoles, userCategories } = p;
 
   if (userRoles.length > 0) {
     let exactPhraseMatch = false;
-    for (const r of userRoles) {
-      const cleanR = r.toLowerCase().trim();
+    for (const [r, cleanR] of userRoles) {
       if (cleanR.length >= 3 && title.includes(cleanR)) {
         exactPhraseMatch = true;
         reasons.push(`Target role match: "${r}"`);
@@ -675,10 +853,9 @@ export function scoreJobRecommendation(
     if (exactPhraseMatch) {
       roleScore = 40;
     } else {
-      const tokens = extractRoleTokens(userRoles);
       let matchedTokens = 0;
-      for (const t of tokens) {
-        if (t.length >= 3 && title.includes(t)) {
+      for (const t of p.roleTokens) {
+        if (title.includes(t)) {
           matchedTokens++;
         }
       }
@@ -694,7 +871,7 @@ export function scoreJobRecommendation(
 
   // Category match bonus if role didn't hit max 40
   if (roleScore < 40 && userCategories.length > 0 && category) {
-    if (userCategories.some((c) => c.toLowerCase() === category || category.includes(c.toLowerCase()))) {
+    if (userCategories.some((c) => c === category || category.includes(c))) {
       roleScore = Math.min(40, roleScore + 15);
       reasons.push(`Category match: ${category}`);
     }
@@ -731,8 +908,7 @@ export function scoreJobRecommendation(
   // Region / Country component (up to 10 pts)
   if (userLocations.length > 0) {
     let countryMatched = false;
-    for (const loc of userLocations) {
-      const cleanLoc = loc.toLowerCase().trim();
+    for (const [loc, cleanLoc] of userLocations) {
       if (cleanLoc.includes("worldwide") || cleanLoc.includes("remote")) {
         if (isRemote) {
           countryMatched = true;
@@ -788,6 +964,17 @@ export function scoreJobRecommendation(
       } else {
         experienceScore = 0;
       }
+    } else if (userExp === "director") {
+      if (isDirectorTitle(job.title)) {
+        experienceScore = 20;
+        reasons.push("Director/Executive role match");
+      } else if (isLeadOrPrincipal || isSenior) {
+        experienceScore = 12;
+      } else if (!isJuniorOrEntry) {
+        experienceScore = 6;
+      } else {
+        experienceScore = 0;
+      }
     } else if (userExp === "lead") {
       if (isLeadOrPrincipal) {
         experienceScore = 20;
@@ -804,7 +991,7 @@ export function scoreJobRecommendation(
 
   // 4. JOB TYPE / EMPLOYMENT TYPE MATCHING (0 - 10 pts)
   let jobTypeScore = 0;
-  const userJobTypes = (answers.employmentTypes || []).map((t) => t.toLowerCase().trim()).filter(Boolean);
+  const { userJobTypes } = p;
 
   if (userJobTypes.length > 0) {
     if (userJobTypes.some((t) => jobType.includes(t) || t.includes(jobType))) {
@@ -816,28 +1003,22 @@ export function scoreJobRecommendation(
   }
 
   // 5. FRESHNESS RECENCY TIE-BREAKER (0 - 5 pts)
-  let recencyScore = 0;
-  const dateStr = job.posted_at || job.created_at || job.first_seen_at;
-  if (dateStr) {
-    const postTime = new Date(dateStr).getTime();
-    if (!isNaN(postTime)) {
-      const ageHours = (Date.now() - postTime) / (1000 * 60 * 60);
-      if (ageHours <= 24) recencyScore = 5;
-      else if (ageHours <= 24 * 7) recencyScore = 3;
-      else if (ageHours <= 24 * 30) recencyScore = 1;
-    }
-  }
+  const recencyScore = recencyPoints(job, now);
 
   // 6. RESUME / LINKEDIN PDF BOOST (0 - 15 pts, only when a parsed profile exists)
-  const resume = scoreResumeMatch(job, answers.resumeProfile);
+  const resume = scorePreparedResume(job, p.resume);
   reasons.push(...resume.reasons);
+
+  // 7. PREFERRED SKILLS (0 - PREFERRED_SKILLS_MAX pts). Ranking only: added after eligibility is decided on the base answers.
+  const preferredSkillsScore = scorePreferredSkills(job.skills, p.preferredKeys);
+  if (preferredSkillsScore > 0) reasons.push("Matches your preferred skills");
 
   // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score) * seniorityFactor;
+    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
 
   return {
     job,
@@ -848,7 +1029,8 @@ export function scoreJobRecommendation(
       experienceScore,
       jobTypeScore,
       recencyScore,
-      ...(hasResumeSignals(answers.resumeProfile) ? { resumeScore: resume.score } : {}),
+      ...(p.resume ? { resumeScore: resume.score } : {}),
+      ...(p.preferredKeys.size ? { preferredSkillsScore } : {}),
     },
     reasons,
   };
@@ -860,7 +1042,8 @@ export function scoreJobRecommendation(
  */
 export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScoringCandidate>(
   jobs: T[],
-  answers?: OnboardingAnswers | null
+  answers?: OnboardingAnswers | null,
+  now: number = Date.now()
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return [];
@@ -884,10 +1067,12 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
 
     // With resume but no other onboarding answers: every job relevant to the resume stays eligible
     // (relevance gate only); resume match provides a soft score boost for ranking order.
-    const scored = jobs.filter((job) => isRelevantToProfile(job, answers)).map((job) => {
-      const resume = scoreResumeMatch(job, answers!.resumeProfile);
-      return { job, score: resume.score };
-    });
+    const relevance = prepareRelevance(answers);
+    const resume = prepareResume(answers!.resumeProfile);
+    const scored = jobs.filter((job) => isRelevantPrepared(job, relevance)).map((job) => ({
+      job,
+      score: scorePreparedResume(job, resume).score,
+    }));
 
     scored.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
@@ -906,62 +1091,24 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     }));
   }
 
-  const userRemote = (answers!.remotePreference || "").toLowerCase().trim();
-  const userExp = (answers!.experienceLevel || "").toLowerCase().trim();
-  const userLocations = [
-    ...(answers!.locations || []),
-    ...(answers!.country ? [answers!.country] : []),
-    ...(answers!.countryCode ? [answers!.countryCode] : []),
-  ].filter((l): l is string => Boolean(l && l.trim().length > 0));
-
   // Determine eligibility solely from base onboarding answers (resume is a soft score boost only)
-  const baseAnswers: OnboardingAnswers = { ...answers!, resumeProfile: undefined };
+  const base = prepareAnswers({ ...answers!, resumeProfile: undefined, preferredSkills: undefined });
+  // Without resume signals the full answers score exactly like the base answers, so the base result is reused.
+  const full = hasResumeSignals(answers!.resumeProfile) || (answers!.preferredSkills?.length ?? 0) > 0 ? prepareAnswers(answers!) : null;
 
-  const qualifyingScored = jobs
-    .map((job) => ({
-      job,
-      base: scoreJobRecommendation(job, baseAnswers),
-      full: scoreJobRecommendation(job, answers!),
-    }))
-    .filter(({ job, base, full }) => {
-      // Must have positive score from base onboarding answers (resume never qualifies on its own)
-      if (base.score <= 0) return false;
-      // The relevance gate also counts resume titles/skills, so it is checked on the full answers
-      if (full.score <= 0) return false;
-
-      const title = (job.title || "").toLowerCase();
-      const location = (job.location || "").toLowerCase();
-      const isRemote =
-        job.remote === true ||
-        (job.remote_scope || "").toLowerCase() === "remote" ||
-        (job.remote_scope || "").toLowerCase() === "worldwide" ||
-        (job.remoteScope || "").toLowerCase() === "remote" ||
-        (job.remoteScope || "").toLowerCase() === "worldwide" ||
-        location.includes("remote");
-
-      // 1. Work model: "remote" is additive (see scoreJobRecommendation); only "onsite" (not open to remote) excludes.
-      if (userRemote === "onsite" && isRemote) {
-        return false;
-      }
-
-      // 2. Experience hard preference
-      const isSeniorOrLead = /\b(lead|staff|principal|head|director|architect|manager|vp|chief|senior|sr\.?)\b/i.test(title);
-      const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
-      if ((userExp === "entry" || userExp === "intern") && isSeniorOrLead) {
-        return false;
-      }
-      if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
-        return false;
-      }
-
-      // 3. Country / Geographic hard preference
-      if (userLocations.length > 0 && !isJobEligible(job, userLocations)) {
-        return false;
-      }
-
-      return true;
-    })
-    .map(({ full }) => full);
+  const qualifyingScored: ScoredJobResult[] = [];
+  for (const job of jobs) {
+    // Must have positive score from base onboarding answers (resume never qualifies on its own).
+    // A positive base score already passed the seniority and country hard filters (scorePrepared returns 0 on them).
+    const baseScored = scorePrepared(job, base, now);
+    if (baseScored.score <= 0) continue;
+    // The relevance gate also counts resume titles/skills, so it is checked on the full answers
+    const fullScored = full ? scorePrepared(job, full, now) : baseScored;
+    if (fullScored.score <= 0) continue;
+    // Work model: "remote" is additive (see scoreJobRecommendation); only "onsite" (not open to remote) excludes.
+    if (base.userRemote === "onsite" && isRemoteJob(job)) continue;
+    qualifyingScored.push(fullScored);
+  }
 
   qualifyingScored.sort((a, b) => {
     // 1. Primary sort: recommendation score DESC

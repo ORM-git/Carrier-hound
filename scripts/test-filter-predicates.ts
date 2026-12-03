@@ -13,6 +13,7 @@
  * Supports --negative-control to verify non-zero exit on corrupted expectations.
  */
 
+import { verifyDateGuard } from "./lib/date-guard-contract";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -131,7 +132,7 @@ async function run() {
 
     // 2d. Job Type predicate
     const hasJobTypeParam = routeCode.includes('searchParams.get("jobType")');
-    const hasJobTypePredicate = routeCode.includes("job_type.ilike.%full%") || routeCode.includes("job_type.eq.full-time");
+    const hasJobTypePredicate = routeCode.includes("job_type.ilike.%full%") || routeCode.includes("job_type.eq.full-time") || routeCode.includes("jobTypeOrClause(jobTypeParam)");
     if (!hasJobTypeParam || !hasJobTypePredicate) {
       failures.push("route.ts: jobType parameter parsing or predicate missing!");
     } else {
@@ -140,7 +141,7 @@ async function run() {
 
     // 2e. Work Model predicate
     const hasWorkModelParam = routeCode.includes('searchParams.get("workModel")');
-    const hasWorkModelPredicate = routeCode.includes("remote.eq.true") && routeCode.includes("location.ilike.%hybrid%");
+    const hasWorkModelPredicate = (routeCode.includes("remote.eq.true") && routeCode.includes("location.ilike.%hybrid%")) || routeCode.includes("workModelOrClause(workModelParam)");
     if (!hasWorkModelParam || !hasWorkModelPredicate) {
       failures.push("route.ts: workModel parameter parsing or predicate missing!");
     } else {
@@ -149,7 +150,7 @@ async function run() {
 
     // 2f. Date Posted predicate
     const hasDateParam = routeCode.includes('searchParams.get("datePosted")');
-    const hasDatePredicate = routeCode.includes('.gte("posted_at", cutoff)');
+    const hasDatePredicate = verifyDateGuard(routeCode, "dateParam");
     if (!hasDateParam || !hasDatePredicate) {
       failures.push("route.ts: datePosted parameter parsing or gte('posted_at') predicate missing!");
     } else {

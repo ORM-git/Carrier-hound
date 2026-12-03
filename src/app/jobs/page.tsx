@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef, useId, Suspense, startTransition } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
-import { getAuthUser, getUserPreferences } from "@/lib/auth/session";
+import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
 import { UserPreferences } from "@/lib/auth/types";
@@ -24,34 +23,35 @@ import Footer from "@/components/Footer";
 import AppIconRail from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
-import JobDetailView from "@/components/jobs/JobDetailView";
+import "./mobile-reference.css";
+import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
-import { JobCardMenu } from "@/components/jobs/JobCardMenu";
+import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
+import PreferencesSheet from "@/components/jobs/PreferencesSheet";
+import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
+import JobCardContent from "@/components/jobs/JobCardContent";
+import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { phCapture } from "@/lib/analytics/posthog";
+import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
+
+/** Extra network pages (one per automatic continuation) allowed per empty-feed incident under the #44 policy. */
+const MAX_AUTO_HIDDEN_FETCHES = 3;
+import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
-import { matchScoreSnapshot, recallMatchScore, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
+import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import type { User } from "@supabase/supabase-js";
 import {
   Search,
-  MapPin,
-  Laptop,
   RotateCcw,
   Heart,
-  Sparkles,
   Briefcase,
-  TrendingUp,
-  Clock,
-  Lock,
-  ArrowRight,
-  EyeOff,
-  DollarSign,
   AlertCircle,
   ArrowLeft,
 } from "lucide-react";
-import CompanyLogo from "@/components/CompanyLogo";
 import { toast } from "react-toastify";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import {
@@ -62,9 +62,12 @@ import {
   type CanonicalExperienceLevel,
 } from "@/lib/jobs/experienceLevels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
-import { withFeedScore } from "@/lib/jobs/recommendations";
-import { workModelLabel } from "@/lib/jobs/workModel";
-import { appendPage, createNextPageLoader } from "@/lib/jobs/pagination";
+import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
+import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
+import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
+import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
+import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
   consumeFirstRunMarker,
@@ -159,7 +162,7 @@ function formatRelativeTime(dateStr?: string): string {
     if (isNaN(diffMs)) return dateStr;
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours} hours ago`;
+    if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
     const diffDays = Math.floor(diffHours / 24);
     if (diffDays === 1) return "1 day ago";
     if (diffDays < 30) return `${diffDays} days ago`;
@@ -181,7 +184,7 @@ function formatDesktopPillTime(dateStr?: string): string {
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     if (diffHours < 1) return "Just now";
     if (diffHours === 1) return "1 hour ago";
-    if (diffHours < 24) return `${diffHours} hours ago`;
+    if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
     const diffDays = Math.floor(diffHours / 24);
     if (diffDays === 1) return "1 day ago";
     if (diffDays < 30) return `${diffDays} days ago`;
@@ -265,7 +268,15 @@ function getCompanyTagPills(category?: string | null): string[] {
 }
 
 // Card score: the same displayMatchScore contract as the detail header and Match Insights.
-function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null): number | null {
+function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPro: boolean, signedIn = true): number | null {
+  // Free (owner, 28 Nov 09:12-09:13): only the server's non-paid-input score (revision tag ".f."), never a browser-computed
+  // fit score and never a stale Pro score. Guests get null from the server, so they show none.
+  if (!isPro) {
+    if (!signedIn) return null;
+    return typeof job.matchScore === "number" && !isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
+      ? displayMatchScore(job, null)
+      : null;
+  }
   if (typeof job.matchScore === "number" && !isNaN(job.matchScore)) return displayMatchScore(job, null);
   if (!candidate || !candidate.confirmedAt) return null;
   try {
@@ -310,114 +321,14 @@ function parseJobLocation(locationStr?: string | null): { primary: string; extra
   };
 }
 
-function CircularMatchRing({
-  score,
-  size = 56,
-  strokeWidth = 4.5,
-  light = false,
-  shape = "capsule",
-}: {
-  score: number;
-  size?: number;
-  strokeWidth?: number;
-  isPro?: boolean; // accepted for call-site compatibility; not rendered
-  /** White-card variant (mobile list): CM-blue arc on a pale track, dark text. */
-  light?: boolean;
-  /** Desktop ring (pre-#726): full circle; the mobile reference stays a capsule. */
-  shape?: "capsule" | "circle";
-}) {
-  const gradientId = `match-blue-${useId().replace(/:/g, "")}`;
-  const displayScore = Math.min(100, Math.max(0, score));
-  const textClass = size >= 75 ? "text-2xl font-black" : size >= 65 ? "text-xl font-black" : size >= 50 ? "text-[16px] font-bold" : "text-[13px] font-bold";
 
-  if (shape === "circle") {
-    const radius = (size - strokeWidth) / 2;
-    const circumference = 2 * Math.PI * radius;
-    const offset = circumference - (displayScore / 100) * circumference;
-    return (
-      <div
-        className="relative inline-flex items-center justify-center shrink-0"
-        style={{ width: size, height: size }}
-      >
-        <svg aria-hidden="true" className="w-full h-full -rotate-90" viewBox={`0 0 ${size} ${size}`}>
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke={light ? "#DBEAFE" : "#1E293B"}
-            strokeWidth={strokeWidth}
-            fill="transparent"
-          />
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke={light ? "#2563EB" : "#2DD4BF"}
-            strokeWidth={strokeWidth}
-            strokeDasharray={circumference}
-            strokeDashoffset={offset}
-            strokeLinecap="round"
-            fill="transparent"
-            className="transition-all duration-300 ease-out"
-          />
-        </svg>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className={`${textClass} ${light ? "text-[#0F172A]" : "text-white"} leading-none tracking-tight`}>
-            {displayScore}<span className="text-[0.6em] font-semibold ml-px">%</span>
-          </span>
-        </div>
-      </div>
-    );
+/** The first laid-out job card still on screen and its viewport offset, or null when none is. */
+function readScrollAnchor(): { id: string; top: number } | null {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-job-id]"))) {
+    const rect = el.getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > 0) return { id: el.dataset.jobId as string, top: rect.top };
   }
-
-  // Reference is a capsule: straight top/bottom, semicircular ends, not an ellipse.
-  const height = Math.round(size * (58 / 104));
-  const radius = (height - strokeWidth) / 2;
-  const inset = strokeWidth / 2;
-  const left = height / 2;
-  const right = size - left;
-  // Start just before the top-left tangent, matching the reference arc origin.
-  const outline = `M ${left - radius * 0.3} ${inset + radius * (1 - Math.sqrt(0.91))} A ${radius} ${radius} 0 0 1 ${left} ${inset} H ${right} A ${radius} ${radius} 0 0 1 ${right} ${height - inset} H ${left} A ${radius} ${radius} 0 0 1 ${left - radius * 0.3} ${inset + radius * (1 - Math.sqrt(0.91))} Z`;
-  const offset = 100 - displayScore;
-
-  return (
-    <div
-      className="relative inline-flex items-center justify-center shrink-0 rounded-full bg-white"
-      style={{ width: size, height }}
-    >
-      <svg aria-hidden="true" className="w-full h-full" viewBox={`0 0 ${size} ${height}`}>
-        <defs>
-          <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#EFF6FF" />
-            <stop offset="50%" stopColor="#60A5FA" />
-            <stop offset="100%" stopColor="#2563EB" />
-          </linearGradient>
-        </defs>
-        <path
-          d={outline}
-          stroke={light ? "#F4F4F5" : "#1E293B"}
-          strokeWidth={strokeWidth}
-          fill="transparent"
-        />
-        <path
-          d={outline}
-          stroke={`url(#${gradientId})`}
-          strokeWidth={strokeWidth}
-          pathLength={100}
-          strokeDasharray={100}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-          fill="transparent"
-          className="transition-all duration-300 ease-out"
-        />
-      </svg>
-      <div className="absolute inset-0 flex items-center justify-center">
-        <span className={`${textClass} ${light ? "text-[#0F172A]" : "text-white"} leading-none tracking-tight`}>
-          {displayScore}<span className="text-[0.6em] font-semibold ml-px">%</span>
-        </span>
-      </div>
-    </div>
-  );
+  return null;
 }
 
 function JobsPageInner() {
@@ -435,6 +346,15 @@ function JobsPageInner() {
   const pendingJobIdRef = useRef<string | null>(null);
   const scrollPositionRef = useRef<number>(0);
   const [viewHiddenJobs, setViewHiddenJobs] = useState(false);
+  const [isPhone, setIsPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const update = () => setIsPhone(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone;
 
   // Search & Filter state
   const [search, setSearch] = useState("");
@@ -452,10 +372,42 @@ function JobsPageInner() {
   const [selectedSalaryMin, setSelectedSalaryMin] = useState("");
   const [selectedSourceType, setSelectedSourceType] = useState("");
   const [selectedCompany, setSelectedCompany] = useState("");
+  const [selectedExcludedTitles, setSelectedExcludedTitles] = useState<string[]>([]);
+  // Explicit required-years range from the All Filters drawer (null = no explicit choice; saved range then applies).
+  const [selectedYears, setSelectedYears] = useState<ExplicitYears>(INHERIT_YEARS);
+  // Shared readiness (server probe + this bundle's gate) with bounded freshness; unknown or failed = not ready.
+  // Commit epoch for async years Apply: any newer Apply/Clear/URL restore/tab change/unmount invalidates a pending commit.
+  const yearsEpoch = useRef(0);
+  const activeTabRef = useRef<JobTab>("recommended");
+  const { ready: yearsFilterReady, checking: yearsChecking, refresh: refreshYearsCapability } = useRequiredYearsCapability();
+  // The years choice is applied only on the Recommended feed (saved/applied tabs have no numeric years predicate)
+  // and only when the server says it can. Otherwise nothing is sent, nothing counts as active, the URL drops it.
+  activeTabRef.current = activeTab;
+  useEffect(() => { yearsEpoch.current++; }, [activeTab]);
+  useEffect(() => () => { yearsEpoch.current++; }, []);
+  // Same-session auth/account change (no remount): invalidate any pending years commit synchronously, drop the
+  // session years choice (it belongs to the previous identity), and supersede + redo the capability check.
+  useEffect(() => {
+    const onAuth = () => {
+      yearsEpoch.current++;
+      setSelectedYears(INHERIT_YEARS);
+      void refreshYearsCapability();
+    };
+    window.addEventListener("careermonke_auth_updated", onAuth);
+    return () => window.removeEventListener("careermonke_auth_updated", onAuth);
+  }, [refreshYearsCapability]);
+  const effectiveYears: ExplicitYears = activeTab === "recommended" && yearsFilterReady === true ? selectedYears : INHERIT_YEARS;
+  const effectiveYearsKey = explicitYearsKey(effectiveYears);
+  const [selectedIncludedCompanies, setSelectedIncludedCompanies] = useState<string[]>([]);
+  const [selectedExcludedCompanies, setSelectedExcludedCompanies] = useState<string[]>([]);
   const [allFiltersDrawerOpen, setAllFiltersDrawerOpen] = useState(false);
   const allFiltersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [sortBy, setSortBy] = useState<"match" | "newest">("match");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  // Saved-preference values the user has cleared or replaced on the controls this visit.
+  const [dismissedSaved, setDismissedSaved] = useState<SavedControlKey[]>([]);
+  const preferencesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [_openDropdown, setOpenDropdown] = useState<string | null>(null);
 
   // Debounced search for server-side execution (300ms)
@@ -472,6 +424,8 @@ function JobsPageInner() {
 
   // User state
   const [user, setUser] = useState<User | null>(null);
+  // A different signed-in identity invalidates any pending years commit (the capability refresh is not tied to the account).
+  useEffect(() => { yearsEpoch.current++; }, [user?.id]);
 
   // Hidden jobs list persisted in localStorage
   const [hiddenJobIds, setHiddenJobIds] = useState<string[]>([]);
@@ -496,6 +450,8 @@ function JobsPageInner() {
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
+  // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
+  const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
@@ -515,15 +471,16 @@ function JobsPageInner() {
 
   // Live Supabase Jobs Data
   const [liveJobs, setLiveJobs] = useState<LiveJob[]>([]);
-  // Authoritative rows for growth checks. The pending-intent settle calls handleLoadMore from the
-  // closure of an older render, so reading the liveJobs state there would compare a new page
-  // against stale rows and report growth for an all-duplicate page. This ref is updated
+  // Authoritative rows for growth checks. The look-ahead chain runs several requests from the
+  // closure of the render that started it, so reading the liveJobs state there would compare a new
+  // page against stale rows and report growth for an all-duplicate page. This ref is updated
   // synchronously wherever a page is applied.
   const liveJobsRef = useRef<LiveJob[]>([]);
   useEffect(() => {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
   const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
@@ -595,14 +552,17 @@ function JobsPageInner() {
     const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
     const qSourceType = params.get("sourceType") || params.get("source") || "";
     const qCompany = params.get("company") || "";
+    const qYears = yearsFromUrlParam(params.get("years"));
     const qHidden = params.get("hidden") === "true";
     const qTab = params.get("tab");
     const qSort = params.get("sort") || params.get("sortBy");
     const qId = params.get("id") || params.get("jobId");
 
+    if (qYears.mode !== "inherit") setSelectedYears(qYears);
     if (qSearch) setSearch(qSearch);
     if (qCategory) setSelectedCategory(qCategory);
-    if (qRemote) setRemoteOnly(true);
+    // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
+    if (qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel))) setRemoteOnly(true);
     if (qLocation) setSelectedLocation(qLocation);
     if (qLevel) setSelectedLevel(qLevel);
     if (qType) setSelectedJobType(qType);
@@ -682,6 +642,8 @@ function JobsPageInner() {
     syncParam("salaryMin", selectedSalaryMin);
     syncParam("sourceType", selectedSourceType);
     syncParam("company", selectedCompany);
+    // While readiness is unknown the URL years param is left as is; once known-unavailable it is dropped.
+    if (yearsFilterReady !== null) syncParam("years", yearsToUrlParam(effectiveYears));
     syncParam("country", selectedCountryCode);
     syncParam("hidden", viewHiddenJobs ? "true" : null);
     syncParam("sort", sortBy === "newest" ? "newest" : null);
@@ -710,12 +672,15 @@ function JobsPageInner() {
     selectedExperience,
     remoteOnly,
     viewHiddenJobs,
+    effectiveViewHiddenJobs,
     sortBy,
     selectedWorkModel,
     selectedIndustry,
     selectedSalaryMin,
     selectedSourceType,
     selectedCompany,
+    effectiveYearsKey,
+    yearsFilterReady,
     selectedCountryCode,
     selectedJob,
     router,
@@ -796,9 +761,16 @@ function JobsPageInner() {
       const qSort = params.get("sort") || params.get("sortBy");
       const qId = params.get("id") || params.get("jobId");
 
+      // Every history step starts a new selection: a detail still loading for an earlier step must not land on this one.
+      const popToken = jobSelectionGateRef.current!.begin();
+      const popStillCurrent = () => jobSelectionGateRef.current!.isCurrent(popToken)
+        && (new URLSearchParams(window.location.search).get("id") || new URLSearchParams(window.location.search).get("jobId")) === qId;
+
+      yearsEpoch.current++;
+      setSelectedYears(yearsFromUrlParam(params.get("years")));
       setSearch(qSearch);
       setSelectedCategory(qCategory);
-      setRemoteOnly(qRemote);
+      setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
       setSelectedLocation(qLocation);
       setSelectedLevel(qLevel);
       setSelectedJobType(qType);
@@ -825,7 +797,8 @@ function JobsPageInner() {
 
       if (qId) {
         pendingJobIdRef.current = qId;
-        const found = liveJobs.find((j) => j.id === qId);
+        // A lean list row is not a detail: Back/Forward onto it loads the full record like a row that is not on the page.
+        const found = liveJobs.find((j) => j.id === qId && !j.lean);
         if (found) {
           pendingJobIdRef.current = null;
           setDetailLoading(false);
@@ -836,6 +809,7 @@ function JobsPageInner() {
           setDetailStatus(null);
           getLiveJobById(qId, isPro)
             .then((job) => {
+              if (!popStillCurrent()) return;
               pendingJobIdRef.current = null;
               setDetailLoading(false);
               if (job) {
@@ -848,6 +822,7 @@ function JobsPageInner() {
               }
             })
             .catch(() => {
+              if (!popStillCurrent()) return;
               pendingJobIdRef.current = null;
               setDetailLoading(false);
               setDetailStatus("not-found");
@@ -869,6 +844,12 @@ function JobsPageInner() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, [liveJobs, isPro]);
 
+  // Leaving the page cancels any selection still loading, so a late detail never lands on an unmounted page.
+  useEffect(() => {
+    const gate = jobSelectionGateRef.current!;
+    return () => gate.cancel();
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -881,12 +862,18 @@ function JobsPageInner() {
         ]);
         if (cancelled) return;
 
-        const apps = u ? await getTrackedApplications(u.id) : [];
+        // Preferences load beside the tracker and land in the same render as the account, so the feed
+        // query key changes once (one page-1 request) instead of again when preferences arrive later.
+        const [apps, prefs]: [TrackedApplication[], UserPreferences | null] = u
+          ? await Promise.all([getTrackedApplications(u.id), getUserPreferences(u.id).catch(() => null)])
+          : [[], null];
+        if (cancelled) return;
 
         setUser(u);
         setIsPro(Boolean(proRes?.isPro));
         setIsProDefinitive(Boolean(proRes?.isDefinitive));
         setCandidate(cp && cp.confirmedAt ? cp : null);
+        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -894,16 +881,10 @@ function JobsPageInner() {
         const appliedIds = appliedApps.map((a) => a.jobId || "").filter(Boolean);
         setAppliedJobIds(appliedIds);
         setAppliedCount(appliedApps.length);
-
-        if (u) {
-          getUserPreferences(u.id).then((p) => {
-            if (!cancelled) {
-              setPreferences(p);
-            }
-          });
-        }
+        if (u) setPreferences(prefs);
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
+        if (!cancelled) setResumeState("none");
       }
     }
 
@@ -932,6 +913,7 @@ function JobsPageInner() {
         } else {
           setCandidate(null);
         }
+        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
       });
     };
 
@@ -978,12 +960,40 @@ function JobsPageInner() {
   const hasNextPageRef = useRef(false);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
-  // ONE coalesced downward gesture observed while a next-page request is in flight. Consumed at
-  // most once, after that request settles, and only when the list grew, a next page exists, no
-  // error/pause happened and the sentinel is still near the viewport. Cleared on query reset and
-  // unmount. Never re-armed by layout/scroll anchoring or by the IntersectionObserver itself.
-  const pendingDownwardRef = useRef(false);
-  useEffect(() => () => { pendingDownwardRef.current = false; pageLoaderRef.current.reset(); }, []);
+  // Bounded look-ahead (see refillTarget): the rendered page the reader has read into, the
+  // last page the current request chain aims for, and ONE coalesced refill asked for while that
+  // chain runs. chainGenRef ends a chain between requests on query reset or unmount.
+  const reachedPageRef = useRef(1);
+  const refillTargetRef = useRef(1);
+  const pendingRefillRef = useRef(false);
+  const chainGenRef = useRef(0);
+  // Cursors this query has consumed, to detect a server that repeats one instead of advancing.
+  const seenCursorsRef = useRef<Set<string>>(new Set());
+  // Reader progress: distinct cards that have actually been on screen for this query. Client re-ranking
+  // can insert later pages above earlier cards, so page boundaries in the displayed list are not progress.
+  const seenJobIdsRef = useRef<Set<string>>(new Set());
+  // The card the reader is looking at when a background page is applied, held in place after render.
+  const scrollAnchorRef = useRef<{ id: string; top: number } | null>(null);
+  // True once the reader has moved the page themselves (wheel, touch, keys, scrollbar drag, jump) since the
+  // last background append. Our own anchor correction is excluded, so re-ranked appends never count as reading.
+  const readerScrolledRef = useRef(false);
+  const programmaticScrollRef = useRef(false);
+  const programmaticRafOuterRef = useRef(0);
+  const programmaticRafInnerRef = useRef(0);
+  useEffect(() => () => {
+    cancelAnimationFrame(programmaticRafOuterRef.current);
+    cancelAnimationFrame(programmaticRafInnerRef.current);
+  }, []);
+  // Page 1 of the current query; aborted when the query changes or the page unmounts.
+  const firstPageAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    chainGenRef.current++;
+    pendingRefillRef.current = false;
+    firstPageAbortRef.current?.abort();
+    pageLoaderRef.current.reset();
+    // A remount (React StrictMode in dev) must request page 1 again rather than keep the aborted one.
+    lastQueryKeyRef.current = "";
+  }, []);
 
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
@@ -1013,6 +1023,10 @@ function JobsPageInner() {
       salaryMin: selectedSalaryMin,
       sourceType: selectedSourceType,
       company: selectedCompany,
+      excludedTitles: selectedExcludedTitles,
+      includedCompanies: selectedIncludedCompanies,
+      excludedCompanies: selectedExcludedCompanies,
+      requiredYears: effectiveYears,
       isPro,
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
@@ -1025,8 +1039,18 @@ function JobsPageInner() {
     lastQueryKeyRef.current = queryKey;
 
     pageLoaderRef.current.reset();
-    autoLoadArmedRef.current = true;
-    pendingDownwardRef.current = false;
+    firstPageAbortRef.current?.abort();
+    const firstPage = new AbortController();
+    firstPageAbortRef.current = firstPage;
+    chainGenRef.current++;
+    // The warm-up supplies the first pages; the tail sentinel waits for a real downward gesture.
+    autoLoadArmedRef.current = false;
+    pendingRefillRef.current = false;
+    reachedPageRef.current = 1;
+    refillTargetRef.current = 1;
+    seenCursorsRef.current = new Set();
+    seenJobIdsRef.current = new Set();
+    scrollAnchorRef.current = null;
     setLoadingMore(false);
     setLoadMoreError(false);
     setAutoLoadPaused(false);
@@ -1038,7 +1062,7 @@ function JobsPageInner() {
 
     getLiveJobs({
       page: 1,
-      pageSize: 25,
+      pageSize: FEED_PAGE_SIZE,
       category: selectedCategory,
       search: debouncedSearch,
       remoteOnly,
@@ -1052,31 +1076,46 @@ function JobsPageInner() {
       salaryMin: selectedSalaryMin,
       sourceType: selectedSourceType,
       company: selectedCompany,
+      excludedTitles: selectedExcludedTitles,
+      includedCompanies: selectedIncludedCompanies,
+      excludedCompanies: selectedExcludedCompanies,
+      requiredYears: effectiveYears,
       isPro,
       sortBy: effectiveSortBy,
       candidate: effectiveCandidate,
       preferences: effectivePreferences,
+      signal: firstPage.signal,
     })
       .then((res) => {
-        if (queryKey === lastQueryKeyRef.current) {
+        if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
           liveJobsRef.current = res.jobs;
+          resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
           setTotalCount(res.totalCount);
+          setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
           cursorRef.current = res.nextCursor ?? null;
+          if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           hasNextPageRef.current = Boolean(res.hasNextPage);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
+          // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
+          if (isRecommended && res.hasNextPage && !res.isDegraded && !res.error) {
+            refillTargetRef.current = PREFETCH_PAGES;
+            void loadAhead();
+          }
         }
       })
       .catch((err) => {
         console.warn("Failed to fetch live jobs:", err);
-        if (queryKey === lastQueryKeyRef.current) {
+        if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
           setIsDegraded(true);
           setLoadingJobs(false);
         }
       });
+    // loadAhead is this render's closure over the same query; queryKey above owns re-running.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     retryNonce,
     selectedCategory,
@@ -1092,6 +1131,10 @@ function JobsPageInner() {
     selectedSalaryMin,
     selectedSourceType,
     selectedCompany,
+    selectedExcludedTitles,
+    selectedIncludedCompanies,
+    selectedExcludedCompanies,
+    effectiveYearsKey,
     isPro,
     isProDefinitive,
     user,
@@ -1101,126 +1144,192 @@ function JobsPageInner() {
     preferences,
   ]);
 
-  const handleLoadMore = async () => {
+  // One ordered request chain toward refillTargetRef, following real continuations one at a time.
+  // Short, empty or duplicate-only pages do not stop it while the server reports more; it pauses on a
+  // stalled cursor, on a whole chain that added nothing, and on errors (never advancing past the
+  // failed continuation). A query reset or unmount ends it between requests.
+  const loadAhead = async () => {
     const loader = pageLoaderRef.current;
-    if (loader.busy || !hasNextPageRef.current) return;
-    // One page per intent. Layout/scroll anchoring after append is not new user input.
-    autoLoadArmedRef.current = false;
-    const nextPage = loadedPageRef.current + 1;
+    if (loader.busy) {
+      pendingRefillRef.current = true;
+      return;
+    }
+    const gen = chainGenRef.current;
     const isRecommended = activeTab === "recommended";
     const effectiveSortBy = sortBy;
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
     setLoadingMore(true);
     setLoadMoreError(false);
-    // Set only when the applied page actually grew the list AND reported a next page.
-    let appliedWithMore = false;
+    let outcome: PageLoadOutcome = "applied";
+    let requested = 0;
+    let grew = false;
+    let stalled = false;
 
-    const outcome = await loader.load(
-      (signal) =>
-        getLiveJobs({
-          page: nextPage,
-          pageSize: 25,
-          cursor: cursorRef.current ?? undefined,
-          category: selectedCategory,
-          search: debouncedSearch,
-          remoteOnly,
-          location: selectedLocation,
-          level: selectedLevel,
-          jobType: selectedJobType,
-          countryCode: selectedCountryCode,
-          workModel: selectedWorkModel,
-          datePosted: selectedDatePosted,
-          experience: selectedExperience,
-          salaryMin: selectedSalaryMin,
-          sourceType: selectedSourceType,
-          company: selectedCompany,
-          isPro,
-          sortBy: effectiveSortBy,
-          candidate: effectiveCandidate,
-          preferences: effectivePreferences,
-          signal,
-        }),
-      (res) => {
-        if (res.isDegraded || res.error) {
-          setLoadMoreError(true);
-          return;
+    while (!stalled && gen === chainGenRef.current && hasNextPageRef.current && loadedPageRef.current < refillTargetRef.current) {
+      const nextPage = loadedPageRef.current + 1;
+      const sentCursor = cursorRef.current;
+      requested++;
+      outcome = await loader.load(
+        (signal) =>
+          getLiveJobs({
+            page: nextPage,
+            pageSize: FEED_PAGE_SIZE,
+            cursor: sentCursor ?? undefined,
+            category: selectedCategory,
+            search: debouncedSearch,
+            remoteOnly,
+            location: selectedLocation,
+            level: selectedLevel,
+            jobType: selectedJobType,
+            countryCode: selectedCountryCode,
+            workModel: selectedWorkModel,
+            datePosted: selectedDatePosted,
+            experience: selectedExperience,
+            salaryMin: selectedSalaryMin,
+            sourceType: selectedSourceType,
+            company: selectedCompany,
+            excludedTitles: selectedExcludedTitles,
+            includedCompanies: selectedIncludedCompanies,
+            excludedCompanies: selectedExcludedCompanies,
+            requiredYears: effectiveYears,
+            isPro,
+            sortBy: effectiveSortBy,
+            candidate: effectiveCandidate,
+            preferences: effectivePreferences,
+            signal,
+          }),
+        (res) => {
+          // Degraded/forbidden pages are failures: nothing is applied and the cursor stays put.
+          if (res.isDegraded || res.error) throw new Error(res.error || "degraded");
+          // Server order kept; ids already shown or repeated within this page are skipped.
+          const prevRows = liveJobsRef.current;
+          const nextRows = appendPage(prevRows, res.jobs);
+          const added = nextRows.slice(prevRows.length);
+          if (added.length) {
+            grew = true;
+            // Re-ranking may place new cards above the reader; remember their card to hold it in place.
+            scrollAnchorRef.current ??= readScrollAnchor();
+          }
+          stalled = isStalledCursor(sentCursor, res, seenCursorsRef.current);
+          if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+          liveJobsRef.current = nextRows;
+          setLiveJobs(nextRows);
+          setHasNextPage(Boolean(res.hasNextPage));
+          setPage(nextPage);
+          loadedPageRef.current = nextPage;
+          cursorRef.current = res.nextCursor ?? null;
+          hasNextPageRef.current = Boolean(res.hasNextPage);
+          if (res.totalCount) setTotalCount(res.totalCount);
+          if (res.totalCountScope) setTotalCountScope(res.totalCountScope);
         }
-        // Server order kept; ids already shown or repeated within this page are skipped.
-        // Compare against the authoritative rows ref, not closure state: one request at a time, a
-        // query change makes this response stale, and the pending-intent settle may invoke this
-        // handler from an older render whose liveJobs snapshot misses the last appended page.
-        const prevRows = liveJobsRef.current;
-        const nextRows = appendPage(prevRows, res.jobs);
-        const grew = nextRows.length !== prevRows.length;
-        setAutoLoadPaused(!grew);
-        liveJobsRef.current = nextRows;
-        setLiveJobs(nextRows);
-        setHasNextPage(Boolean(res.hasNextPage));
-        setPage(nextPage);
-        loadedPageRef.current = nextPage;
-        cursorRef.current = res.nextCursor ?? null;
-        hasNextPageRef.current = Boolean(res.hasNextPage);
-        appliedWithMore = grew && Boolean(res.hasNextPage);
-        if (res.totalCount) setTotalCount(res.totalCount);
-      }
-    );
-    // A stale outcome means the query changed; its reset already cleared loading/error state.
-    if (outcome === "stale") return;
-    if (outcome === "error") {
-      // A failed request consumes any intent recorded during it. Recovery is the Retry
-      // button, which is the user's own fresh intent, never the pre-failure swipe.
-      pendingDownwardRef.current = false;
-      setLoadMoreError(true);
+      );
+      if (outcome !== "applied") break;
     }
+    // A stale chain belongs to an old query or an unmounted page; its reset already cleared state.
+    if (outcome === "stale" || gen !== chainGenRef.current) return;
     setLoadingMore(false);
-
-    // Consume the one pending downward intent, if any, exactly once. Gestures arrive faster than a
-    // multi-second request; without this a user who keeps swiping while the request runs stalls at
-    // the old end with armed=false and the sentinel already passed. Conditions mirror a fresh
-    // gesture: same query (not stale), list grew with a next page, no error, not paused, sentinel
-    // still near the viewport. The next page is itself a one-page-per-intent load, so a continued
-    // fling must gesture again during it; there is no automatic chain.
-    if (outcome === "applied" && pendingDownwardRef.current) {
-      pendingDownwardRef.current = false;
-      const el = loadMoreSentinelRef.current;
-      const rect = el?.getBoundingClientRect();
-      if (appliedWithMore && el && rect && rect.top <= window.innerHeight + 400 && rect.bottom >= -400) {
-        autoLoadArmedRef.current = true;
-        handleLoadMore();
-      }
+    if (outcome === "error") {
+      // Recovery is the Retry button at this same continuation, never a queued refill.
+      pendingRefillRef.current = false;
+      setLoadMoreError(true);
+      return;
     }
+    const paused = stalled || (requested > 0 && !grew && hasNextPageRef.current);
+    setAutoLoadPaused(paused);
+    if (paused) {
+      pendingRefillRef.current = false;
+    } else if (pendingRefillRef.current) {
+      pendingRefillRef.current = false;
+      reachPage(reachedPageRef.current);
+    }
+  };
+
+  // The reader reached rendered page `page` (a page's worth of cards seen, or the tail with a gesture).
+  // Repeated reports coalesce: the deepest page wins and a running chain re-checks once it settles.
+  const reachPage = (page: number) => {
+    reachedPageRef.current = Math.max(reachedPageRef.current, page);
+    if (pageLoaderRef.current.busy) {
+      pendingRefillRef.current = true;
+      return;
+    }
+    const target = hasNextPageRef.current ? refillTarget(loadedPageRef.current, reachedPageRef.current) : null;
+    if (target === null) return;
+    refillTargetRef.current = target;
+    void loadAhead();
+  };
+
+  // Load More / Retry: the user's own intent. Retry resumes the unfinished chain at the failed
+  // continuation; otherwise one more bounded refill.
+  const handleLoadMore = () => {
+    autoLoadArmedRef.current = false;
+    if (refillTargetRef.current <= loadedPageRef.current) refillTargetRef.current = loadedPageRef.current + PREFETCH_PAGES;
+    void loadAhead();
   };
 
   // getLiveJobs always reports hasNextPage; a totalCount fallback would show a phantom button once
   // duplicates are dropped (shown < total while the server has no next page).
   const canLoadMore = activeTab === "recommended" && hasNextPage;
 
-  // Load the next page while scrolling on every screen size.
-  // Appending a page never re-arms automatic loading. A fresh downward gesture is required.
+  // Keep the feed supplied while scrolling on every screen size. Cards the reader has seen drive the
+  // bounded refill; the tail sentinel is the fallback when the reader outruns the network, and it still
+  // needs a fresh downward gesture (anchoring after an append is not input).
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
     if (!el || !canLoadMore || loadMoreError || autoLoadPaused || loadingJobs || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (autoLoadArmedRef.current && entries.some((e) => e.isIntersecting)) handleLoadMore();
+        if (autoLoadArmedRef.current && entries.some((e) => e.isIntersecting)) {
+          autoLoadArmedRef.current = false;
+          reachPage(loadedPageRef.current);
+        }
       },
       { rootMargin: "400px 0px" }
     );
     observer.observe(el);
+    // Only cards that are actually on screen count. Initial callbacks of a recreated observer report the
+    // same visible cards again, and appended/re-ranked cards land off screen (see the scroll anchor), so
+    // neither adds progress; reading past a page's worth of cards does.
+    const cardObserver = new IntersectionObserver((entries) => {
+      const cardsBefore = Array.from(document.querySelectorAll<HTMLElement>("[data-job-id]"));
+      let furthestSeenBefore = -1;
+      cardsBefore.forEach((c, i) => {
+        if (seenJobIdsRef.current.has(c.dataset.jobId ?? "")) furthestSeenBefore = i;
+      });
+      for (const e of entries) {
+        const id = (e.target as HTMLElement).dataset.jobId;
+        if (e.isIntersecting && id) seenJobIdsRef.current.add(id);
+      }
+      // Depth is the count of distinct cards seen. A reader-driven jump (scrollbar drag, End) lands on cards far
+      // below the furthest one seen, skipping the ones between; after reader scrolling those skipped cards count
+      // as passed. Measured against the furthest SEEN card in the current order, so re-ranked appends (which move
+      // seen cards down) never create a gap, and nothing counts without reader scrolling.
+      let depth = seenJobIdsRef.current.size;
+      if (readerScrolledRef.current) {
+        let furthestVisible = -1;
+        for (const e of entries) {
+          if (e.isIntersecting) furthestVisible = Math.max(furthestVisible, cardsBefore.indexOf(e.target as HTMLElement));
+        }
+        // Cards strictly between the previous furthest seen card and the visible ones were skipped, not read.
+        const skipped = furthestVisible > furthestSeenBefore ? furthestVisible - furthestSeenBefore - 1 : 0;
+        depth += skipped;
+      }
+      const page = Math.floor((depth - 1) / FEED_PAGE_SIZE) + 1;
+      if (page > reachedPageRef.current) reachPage(page);
+    });
+    document.querySelectorAll("[data-job-id]").forEach((card) => cardObserver.observe(card));
     let frame = 0;
     let touchY: number | null = null;
+    // A gesture near the tail during a running chain is not lost: reachPage keeps ONE pending refill.
     const armFromInput = () => {
-      if (pageLoaderRef.current.busy) {
-        // A swipe during a request would otherwise be lost; keep ONE pending intent for settle.
-        pendingDownwardRef.current = true;
-        return;
-      }
       autoLoadArmedRef.current = true;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect();
-        if (autoLoadArmedRef.current && rect.top <= window.innerHeight + 400 && rect.bottom >= -400) handleLoadMore();
+        if (autoLoadArmedRef.current && rect.top <= window.innerHeight + 400 && rect.bottom >= -400) {
+          autoLoadArmedRef.current = false;
+          reachPage(loadedPageRef.current);
+        }
       });
     };
     const onWheel = (event: WheelEvent) => { if (event.deltaY > 0) armFromInput(); };
@@ -1235,13 +1344,31 @@ function JobsPageInner() {
       if (touchY !== null && nextY !== null && nextY < touchY) armFromInput();
       touchY = nextY;
     };
+    // Only real reader input arms the jump credit (never a bare scroll event: Chrome's own scroll anchoring and
+    // our anchor hold also fire scroll events). Scrollbar drags arrive as a mouse/pointer press on the page.
+    const onReaderInput = () => {
+      readerScrolledRef.current = true;
+      window.clearTimeout(readerInputTimer);
+      readerInputTimer = window.setTimeout(() => { readerScrolledRef.current = false; }, 2500);
+    };
+    let readerInputTimer = 0;
+    // A scroll we did not cause (scrollbar drag, programmatic jump, End key) also counts; our own anchor
+    // correction is instant (never smooth) and flagged, so it cannot arm this.
+    const onScroll = () => { if (!programmaticScrollRef.current) onReaderInput(); };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const inputEvents = ["wheel", "touchmove", "pointerdown", "mousedown", "keydown"] as const;
+    inputEvents.forEach((n) => window.addEventListener(n, onReaderInput, { passive: true, capture: true }));
     window.addEventListener("wheel", onWheel, { passive: true });
     window.addEventListener("keydown", onKey);
     window.addEventListener("touchstart", onTouchStart, { passive: true });
     window.addEventListener("touchmove", onTouchMove, { passive: true });
     return () => {
       observer.disconnect();
+      cardObserver.disconnect();
       cancelAnimationFrame(frame);
+      inputEvents.forEach((n) => window.removeEventListener(n, onReaderInput, { capture: true }));
+      window.removeEventListener("scroll", onScroll);
+      window.clearTimeout(readerInputTimer);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("touchstart", onTouchStart);
@@ -1289,6 +1416,57 @@ function JobsPageInner() {
     };
   }, [activeTab, savedApps, appliedApps, liveJobs, resolvedJobsMap, isPro]);
 
+  // #44: jobs whose logo has nothing left to show (every candidate failed to load), reported by the rendered cards.
+  const [unresolvedLogoIds, setUnresolvedLogoIds] = useState<ReadonlySet<string>>(() => new Set());
+  const autoHiddenFetchesRef = useRef(0);
+  const [hiddenFetchCapped, setHiddenFetchCapped] = useState(false);
+  // Expiry time per unresolved job, drained by ONE sweep timer (kept in a ref and cleared on reset and unmount).
+  const logoUnresolvedExpiryRef = useRef<Map<string, number>>(new Map());
+  const logoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLogoSweep = useCallback((delayMs: number) => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = setTimeout(() => {
+      logoSweepTimerRef.current = null;
+      const now = Date.now();
+      const expired: string[] = [];
+      let nextAt = Infinity;
+      logoUnresolvedExpiryRef.current.forEach((at, id) => {
+        if (at <= now) expired.push(id);
+        else if (at < nextAt) nextAt = at;
+      });
+      expired.forEach((id) => logoUnresolvedExpiryRef.current.delete(id));
+      if (expired.length) {
+        setUnresolvedLogoIds((prev) => {
+          const next = new Set(prev);
+          expired.forEach((id) => next.delete(id));
+          return next.size === prev.size ? prev : next;
+        });
+      }
+      if (nextAt !== Infinity) scheduleLogoSweep(Math.max(0, nextAt - now));
+    }, delayMs);
+  }, []);
+  const markLogoUnresolved = useCallback((id: string) => {
+    setUnresolvedLogoIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+    // Same memory as CompanyLogo's failed-image cache: after FAILED_LOGO_TTL_MS the job is shown again and its
+    // logo is retried (a fresh failure hides it again).
+    if (!logoUnresolvedExpiryRef.current.has(id)) {
+      logoUnresolvedExpiryRef.current.set(id, Date.now() + FAILED_LOGO_TTL_MS);
+      if (logoSweepTimerRef.current === null) scheduleLogoSweep(FAILED_LOGO_TTL_MS);
+    }
+  }, [scheduleLogoSweep]);
+  const resetUnresolvedLogos = useCallback(() => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = null;
+    logoUnresolvedExpiryRef.current.clear();
+    autoHiddenFetchesRef.current = 0;
+    setHiddenFetchCapped(false);
+    setUnresolvedLogoIds((prev) => (prev.size ? new Set() : prev));
+  }, []);
+  useEffect(() => () => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = null;
+  }, []);
+
   // Filtered Jobs based on activeTab, client-side secondary filters, and hidden ids
   const filteredJobs = useMemo(() => {
     let sourceJobs: LiveJob[];
@@ -1310,7 +1488,7 @@ function JobsPageInner() {
     }
 
     let result = sourceJobs.filter((job) => {
-      if (viewHiddenJobs) {
+      if (effectiveViewHiddenJobs) {
         return hiddenJobIds.includes(job.id);
       }
       return !hiddenJobIds.includes(job.id);
@@ -1319,6 +1497,9 @@ function JobsPageInner() {
     if (activeTab === "external") {
       result = result.filter((job) => Boolean(job.directSource));
     }
+
+    // #44 hide policy: display-only, Pro (employer visible) feed tabs only.
+    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds });
 
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
@@ -1332,14 +1513,8 @@ function JobsPageInner() {
       );
     }
 
-    if (selectedWorkModel && selectedWorkModel.toLowerCase() !== "all") {
-      const wm = selectedWorkModel.toLowerCase();
-      result = result.filter((job) => {
-        if (wm === "remote") return job.remote || (job.location || "").toLowerCase().includes("remote");
-        if (wm === "hybrid") return (job.location || "").toLowerCase().includes("hybrid") || (job.remoteScope || "").toLowerCase() === "hybrid";
-        if (wm === "onsite") return !job.remote || (job.location || "").toLowerCase().includes("onsite");
-        return true;
-      });
+    if (selectedWorkModel) {
+      result = result.filter((job) => matchesWorkModelFilter(job, selectedWorkModel));
     }
 
     if (selectedLevel) {
@@ -1349,42 +1524,23 @@ function JobsPageInner() {
     }
 
     if (selectedJobType) {
-      result = result.filter((job) =>
-        (job.type || "").toLowerCase().includes(selectedJobType.toLowerCase())
-      );
+      result = result.filter((job) => matchesJobTypeFilter(job.type, selectedJobType));
     }
 
-    if (selectedDatePosted) {
-      const now = Date.now();
+    // Same window as the server (datePostedCutoff); an unknown posting date never counts as recent.
+    const postedCutoff = datePostedCutoff(selectedDatePosted);
+    if (postedCutoff) {
+      const cutoffMs = new Date(postedCutoff).getTime();
       result = result.filter((job) => {
-        const dateStr = job.postedAt || job.date;
-        if (!dateStr) return true;
-        const jobTime = new Date(dateStr).getTime();
-        if (isNaN(jobTime)) return true;
-        const diffHours = (now - jobTime) / (1000 * 60 * 60);
-        if (selectedDatePosted === "Past 24 hours") return diffHours <= 24;
-        if (selectedDatePosted === "Past week") return diffHours <= 24 * 7;
-        if (selectedDatePosted === "Past month") return diffHours <= 24 * 30;
-        return true;
+        const jobTime = job.postedAt ? new Date(job.postedAt).getTime() : NaN;
+        return !isNaN(jobTime) && jobTime >= cutoffMs;
       });
     }
 
     if (selectedExperience) {
       result = result.filter((job) => {
-        const text = `${job.title} ${job.description || ""} ${(job.skills || []).join(" ")}`.toLowerCase();
-        if (selectedExperience === "1-3 Years") {
-          return text.includes("1-3") || text.includes("1 to 3") || text.includes("entry") || text.includes("junior");
-        }
-        if (selectedExperience === "3-5 Years") {
-          return text.includes("3-5") || text.includes("3 to 5") || text.includes("mid") || !text.includes("senior");
-        }
-        if (selectedExperience === "5+ Years") {
-          return text.includes("5+") || text.includes("5 years") || text.includes("senior") || text.includes("lead");
-        }
-        if (selectedExperience === "8+ Years") {
-          return text.includes("8+") || text.includes("8 years") || text.includes("staff") || text.includes("principal");
-        }
-        return true;
+        // Same rules as before; a lean Pro row carries the server-derived buckets instead of the description.
+        return jobMatchesExperience(job, selectedExperience);
       });
     }
 
@@ -1415,6 +1571,9 @@ function JobsPageInner() {
     resolvedJobsMap,
     hiddenJobIds,
     viewHiddenJobs,
+    effectiveViewHiddenJobs,
+    isPro,
+    unresolvedLogoIds,
     selectedCountryCode,
     selectedLocation,
     selectedWorkModel,
@@ -1428,6 +1587,72 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  // True when the #44 policy removed something from this feed. An empty page then still has more to fetch, so it
+  // must show the continuation tail (sentinel / Retry / Load More), never a false "no jobs" empty state.
+  const logoHidAny = useMemo(() => {
+    const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
+    return applyLogoHidePolicy(liveJobs, args).length < liveJobs.length;
+  }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
+  // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
+  // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
+  // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
+  // phone). Only a deliberate click or a new query re-arms the budget; a click fetches the normal refill batch.
+  useEffect(() => {
+    if (displayedJobs.length > 0) {
+      // The budget is NOT reset here: a card that shows briefly and then fails to load must not re-arm it.
+      if (hiddenFetchCapped) setHiddenFetchCapped(false);
+      return;
+    }
+    if (!logoHidAny || !canLoadMore || loadingMore || loadingJobs || loadMoreError || autoLoadPaused || hiddenFetchCapped) return;
+    if (autoHiddenFetchesRef.current >= MAX_AUTO_HIDDEN_FETCHES) {
+      setHiddenFetchCapped(true);
+      return;
+    }
+    autoHiddenFetchesRef.current += 1; // one increment = exactly one network page requested below
+    autoLoadArmedRef.current = false;
+    refillTargetRef.current = loadedPageRef.current + 1;
+    void loadAhead();
+    // handleLoadMore is a fresh closure each render over the same refs; the guards above own re-running.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logoHidAny, displayedJobs.length, canLoadMore, loadingMore, loadingJobs, loadMoreError, autoLoadPaused, hiddenFetchCapped]);
+  const handleLoadMoreClick = () => {
+    // A deliberate click buys exactly one normal refill batch; if every card is still hidden afterwards the
+    // budget is spent again (no new automatic pages) and the button returns. A new query resets the budget.
+    autoHiddenFetchesRef.current = MAX_AUTO_HIDDEN_FETCHES;
+    setHiddenFetchCapped(false);
+    handleLoadMore();
+  };
+  // A background page re-ranked into the list must not move the card the reader is looking at: after the
+  // DOM updates and before paint, scroll by however far that card moved (a no-op when nothing moved or
+  // the browser's own scroll anchoring already held it).
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    if (!anchor) return;
+    scrollAnchorRef.current = null;
+    const card = Array.from(document.querySelectorAll<HTMLElement>("[data-job-id]")).find((el) => el.dataset.jobId === anchor.id);
+    const moved = card ? card.getBoundingClientRect().top - anchor.top : 0;
+    if (Math.abs(moved) >= 1) {
+      programmaticScrollRef.current = true;
+      window.scrollBy({ top: moved, left: 0, behavior: "instant" as ScrollBehavior });
+      cancelAnimationFrame(programmaticRafOuterRef.current);
+      cancelAnimationFrame(programmaticRafInnerRef.current);
+      programmaticRafOuterRef.current = requestAnimationFrame(() => {
+        programmaticRafInnerRef.current = requestAnimationFrame(() => { programmaticScrollRef.current = false; });
+      });
+    }
+    readerScrolledRef.current = false;
+  }, [displayedJobs]);
+
+  // Reset only when entering a detail identity, after React commits the shorter detail DOM.
+  // List offsets remain in scrollPositionRef for Back; same-job enrichment must not jump the reader.
+  useLayoutEffect(() => {
+    if (selectedJob?.id) window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+  }, [selectedJob?.id]);
+
+  // Analytics: a job detail view, keyed by identity so same-job enrichment does not double-count.
+  useEffect(() => {
+    if (selectedJob?.id) phCapture("job_viewed", { jobId: selectedJob.id });
+  }, [selectedJob?.id]);
 
   // Similar jobs: same category first, country only as fallback; API-fetched if direct link
   const similarJobs = useMemo(() => {
@@ -1435,8 +1660,14 @@ function JobsPageInner() {
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
     const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
     const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
-    return [...sameCategory, ...sameCountryFallback].slice(0, 5);
-  }, [selectedJob, liveJobs, apiSimilarJobs]);
+    const merged = [...sameCategory, ...sameCountryFallback];
+    // Row 44 rollout: the Similar rail is a discovery feed, never the viewer's own records, so the settled hide
+    // policy applies on it wherever the employer is shown (Pro with a working unlock), on any list tab.
+    const visible = isPro && !selectedJob.proUnlockError
+      ? merged.filter((j) => !isLogoHidden(j, { isPro: true, activeTab: "similar", viewingHidden: false, unresolvedIds: unresolvedLogoIds }))
+      : merged;
+    return visible.slice(0, 5);
+  }, [selectedJob, liveJobs, apiSimilarJobs, isPro, unresolvedLogoIds]);
 
   // When opened by direct link (liveJobs is empty/minimal), fetch similar jobs from API
   useEffect(() => {
@@ -1479,6 +1710,7 @@ function JobsPageInner() {
   }, [selectedJob, trackedApplications]);
 
   const handleResetFilters = () => {
+    dismissSaved(SAVED_CONTROL_KEYS);
     setSearch("");
     setSelectedCategory("");
     setSelectedCountryCode("");
@@ -1493,6 +1725,11 @@ function JobsPageInner() {
     setSelectedSalaryMin("");
     setSelectedSourceType("");
     setSelectedCompany("");
+    setSelectedExcludedTitles([]);
+    setSelectedIncludedCompanies([]);
+    setSelectedExcludedCompanies([]);
+    yearsEpoch.current++;
+    setSelectedYears(INHERIT_YEARS);
     setViewHiddenJobs(false);
     setSortBy("match");
     setPage(1);
@@ -1515,6 +1752,7 @@ function JobsPageInner() {
       p.delete("industry");
       p.delete("experience");
       p.delete("salaryMin");
+      p.delete("years");
       p.delete("salary");
       p.delete("sourceType");
       p.delete("source");
@@ -1637,7 +1875,7 @@ function JobsPageInner() {
     try {
       const fullJob = await getLiveJobById(jobId, isPro);
       if (fullJob && jobSelectionGateRef.current!.isCurrent(selectionToken)) {
-        setSelectedJob(fullJob);
+        setSelectedJob((current) => keepSameJobLogoIdentity(fullJob, current));
         if (!fullJob.proUnlockError) {
           toast.success("Job details unlocked!");
         } else {
@@ -1656,7 +1894,7 @@ function JobsPageInner() {
     const jobId = selectedJob.id;
     try {
       const fullJob = await getLiveJobById(jobId, true);
-      if (fullJob && selectedJob?.id === jobId) setSelectedJob((current) => current?.id === jobId ? { ...current, ...fullJob } : current);
+      if (fullJob && selectedJob?.id === jobId) setSelectedJob((current) => current?.id === jobId ? keepSameJobLogoIdentity({ ...current, ...fullJob }, current) : current);
     } catch (error) {
       console.warn("Failed to load company profile", error);
     }
@@ -1665,7 +1903,9 @@ function JobsPageInner() {
   const handleSelectJob = async (job: LiveJob) => {
     const selectionToken = jobSelectionGateRef.current!.begin();
     pendingJobIdRef.current = null;
-    if (typeof window !== "undefined") {
+    // Only a LIST offset is worth restoring on Back. Opening another job (Similar jobs) from inside a detail page
+    // must keep the list offset captured when the first detail opened, not the reader's detail scroll.
+    if (typeof window !== "undefined" && !selectedJob) {
       scrollPositionRef.current = window.scrollY;
     }
     setSelectedJob(job);
@@ -1679,14 +1919,14 @@ function JobsPageInner() {
       );
     }
     // Fetch full job record with description if missing, short, or has unlock error
-    if (!job.description || job.description.length < 50 || job.proUnlockError) {
+    if (job.lean || !job.description || job.description.length < 50 || job.proUnlockError) {
       try {
         const fullJob = await getLiveJobById(job.id, isPro);
         if (fullJob && jobSelectionGateRef.current!.isCurrent(selectionToken)) {
           if (typeof job.matchScore === "number" && fullJob.scoreRevision && fullJob.scoreRevision === job.scoreRevision) {
             fullJob.matchScore = job.matchScore;
           }
-          setSelectedJob(fullJob);
+          setSelectedJob(keepSameJobLogoIdentity({ ...fullJob, lean: false, experienceBuckets: undefined }, job));
         }
       } catch {}
     }
@@ -1716,6 +1956,8 @@ function JobsPageInner() {
 
   const handleHideJob = (e: React.MouseEvent, jobId: string) => {
     e.stopPropagation();
+    // Already hidden: a repeat tap must not push a duplicate id (the count badge counts entries).
+    if (hiddenJobIds.includes(jobId)) return;
     const updated = [...hiddenJobIds, jobId];
     setHiddenJobIds(updated);
     try {
@@ -1724,6 +1966,21 @@ function JobsPageInner() {
     } catch {}
     toast.info(
       "Job hidden from feed",
+      { autoClose: 3000 }
+    );
+  };
+
+  const handleUnhideJob = (e: React.MouseEvent, jobId: string) => {
+    e.stopPropagation();
+    if (!hiddenJobIds.includes(jobId)) return;
+    const updated = hiddenJobIds.filter((id) => id !== jobId);
+    setHiddenJobIds(updated);
+    try {
+      const storageKey = getScopedHiddenJobsKey(user?.id);
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+    } catch {}
+    toast.info(
+      "Job restored to feed",
       { autoClose: 3000 }
     );
   };
@@ -1774,7 +2031,7 @@ function JobsPageInner() {
     let cancelled = false;
     getLiveJobById(id, isPro).then((fresh) => {
       if (cancelled || !fresh) return;
-      setSelectedJob((current) => current?.id === id ? { ...current, ...fresh } : current);
+      setSelectedJob((current) => current?.id === id ? keepSameJobLogoIdentity({ ...current, ...fresh, lean: false, experienceBuckets: undefined }, current) : current);
     }).catch((error) => console.warn("Failed to refresh selected job score:", error));
     return () => { cancelled = true; };
     // selectedJob identity, rather than the full object, avoids a refresh loop after the result is set.
@@ -1787,13 +2044,8 @@ function JobsPageInner() {
   useEffect(() => {
     if (selectedJob) setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob));
   }, [selectedJob]);
-  const detailJob = useMemo(() => {
-    if (!selectedJob) return null;
-    const job = withFeedScore(selectedJob, liveJobs);
-    if (typeof job.matchScore === "number") return job;
-    const remembered = recallMatchScore(scoreSnap, job);
-    return remembered === null ? job : { ...job, matchScore: remembered };
-  }, [selectedJob, liveJobs, scoreSnap]);
+  // Paid-only score: entitlement is applied before any feed/remembered score reaches the detail (see detailJobForEntitlement).
+  const detailJob = useMemo(() => detailJobForEntitlement(selectedJob, liveJobs, isPro, scoreSnap), [selectedJob, liveJobs, scoreSnap, isPro]);
 
   // The listing view (not detail/loading) uses the desktop two-column grid with the right panel.
   const isListView = !detailLoading && !(detailStatus === "not-found" && !selectedJob) && !selectedJob;
@@ -1811,8 +2063,34 @@ function JobsPageInner() {
     (selectedSalaryMin ? 1 : 0) +
     (selectedSourceType ? 1 : 0) +
     (selectedCompany ? 1 : 0) +
-    (viewHiddenJobs ? 1 : 0);
+    (selectedExcludedTitles.length ? 1 : 0) +
+    (selectedIncludedCompanies.length ? 1 : 0) +
+    (selectedExcludedCompanies.length ? 1 : 0) +
+    (effectiveYears.mode !== "inherit" ? 1 : 0) +
+    (effectiveViewHiddenJobs ? 1 : 0);
   const hasActiveFilters = activeFiltersCount > 0;
+  // Phone + saved preferences: Filters is the saved-preferences sheet (as in the reference video); its badge counts them.
+  const phoneSavedFilters = Boolean(isPhone && user && preferences);
+  const savedPreferenceCount = preferences
+    ? activePreferenceCount(draftFromPreferences(preferences), preferences.feedConstraintsAvailable !== false && savedFeedConstraintsEnforced())
+    : 0;
+
+  // Onboarding choices shown as pre-selected on the existing controls: display only (never sent as filters, not
+  // counted, no pills). A control with its own value (URL or manual) or one cleared by the user shows that instead.
+  const dismissSaved = (keys: SavedControlKey[]) => {
+    if (keys.length) setDismissedSaved((prev) => Array.from(new Set([...prev, ...keys])));
+  };
+  const savedSummary = useMemo(
+    () => (user && preferences && activeTab === "recommended" ? savedPrioritiesSummary(savedControlDisplay(preferences)) : ""),
+    [user, preferences, activeTab]
+  );
+  const savedDisplay = useMemo(() => {
+    if (!user || !preferences || activeTab !== "recommended") return undefined;
+    const all = savedControlDisplay(preferences);
+    const out: Partial<Record<SavedControlKey, string>> = {};
+    for (const k of SAVED_CONTROL_KEYS) if (all[k] && !dismissedSaved.includes(k)) out[k] = all[k];
+    return out;
+  }, [user, preferences, activeTab, dismissedSaved]);
 
   const filterValues: JobFilterValues = useMemo(() => ({
     countryCode: selectedCountryCode,
@@ -1826,7 +2104,11 @@ function JobsPageInner() {
     salaryMin: selectedSalaryMin,
     sourceType: selectedSourceType,
     company: selectedCompany,
-    hidden: viewHiddenJobs,
+    excludedTitles: selectedExcludedTitles,
+    includedCompanies: selectedIncludedCompanies,
+    excludedCompanies: selectedExcludedCompanies,
+    requiredYears: selectedYears,
+    hidden: effectiveViewHiddenJobs,
     sort: sortBy,
   }), [
     selectedCountryCode,
@@ -1841,11 +2123,17 @@ function JobsPageInner() {
     selectedSalaryMin,
     selectedSourceType,
     selectedCompany,
+    selectedExcludedTitles,
+    selectedIncludedCompanies,
+    selectedExcludedCompanies,
+    selectedYears,
     viewHiddenJobs,
+    effectiveViewHiddenJobs,
     sortBy,
   ]);
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
+    dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
     if (patch.category !== undefined) setSelectedCategory(patch.category);
@@ -1853,11 +2141,7 @@ function JobsPageInner() {
     if (patch.jobType !== undefined) setSelectedJobType(patch.jobType);
     if (patch.workModel !== undefined) {
       setSelectedWorkModel(patch.workModel);
-      if (patch.workModel.toLowerCase().includes("remote")) {
-        setRemoteOnly(true);
-      } else if (patch.workModel) {
-        setRemoteOnly(false);
-      }
+      setRemoteOnly(isRemoteOnlyWorkModel(patch.workModel));
     }
     if (patch.datePosted !== undefined) setSelectedDatePosted(patch.datePosted);
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
@@ -1869,28 +2153,52 @@ function JobsPageInner() {
     setPage(1);
   };
 
-  const handleApplyAllFilters = (updated: JobFilterValues) => {
+  const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
+    dismissSaved(SAVED_CONTROL_KEYS);
+    phCapture("filter_changed", { path: "/jobs" });
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
     setSelectedLevel(updated.level);
     setSelectedJobType(updated.jobType);
     setSelectedWorkModel(updated.workModel);
-    if (updated.workModel.toLowerCase().includes("remote")) {
-      setRemoteOnly(true);
-    } else if (updated.workModel) {
-      setRemoteOnly(false);
-    }
+    setRemoteOnly(isRemoteOnlyWorkModel(updated.workModel));
     setSelectedDatePosted(updated.datePosted);
     if (updated.experience !== undefined) setSelectedExperience(updated.experience);
     setSelectedSalaryMin(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
     setSelectedSourceType(updated.sourceType || "");
     setSelectedCompany(updated.company || "");
+    // Sheets without list controls (desktop drawers) leave these undefined: keep the current lists.
+    if (updated.excludedTitles) setSelectedExcludedTitles(updated.excludedTitles);
+    if (updated.includedCompanies) setSelectedIncludedCompanies(updated.includedCompanies);
+    if (updated.excludedCompanies) setSelectedExcludedCompanies(updated.excludedCompanies);
+    if (nextYears) setSelectedYears(nextYears);
     setViewHiddenJobs(updated.hidden);
     setSortBy(updated.sort);
     setPage(1);
     setAllFiltersDrawerOpen(false);
     setMobileFiltersOpen(false);
+  };
+
+  /**
+   * Apply contract with the drawer: returns true (applied; the drawer may close) or false (rejected; nothing was
+   * applied and the drawer keeps its open state and draft). A years choice is applied only after a fresh capability
+   * answer and only if nothing newer (Apply, Clear, URL restore, tab change, auth change, unmount) happened meanwhile.
+   */
+  const handleApplyAllFilters = (updated: JobFilterValues): boolean | Promise<boolean> => {
+    const epoch = ++yearsEpoch.current; // every Apply supersedes a pending commit, filter-only ones included
+    if (updated.requiredYears === undefined) { handleApplyAllFiltersNow(updated, null); return true; }
+    const nextYears = normalizeExplicitYears(updated.requiredYears);
+    if (nextYears.mode === "inherit") { handleApplyAllFiltersNow(updated, nextYears); return true; }
+    return refreshYearsCapability().catch(() => false).then((ok) => {
+      if (epoch !== yearsEpoch.current || activeTabRef.current !== "recommended") return false;
+      if (!ok) {
+        toast.info("Required-years filter is not available right now, so nothing was applied. Your choices are kept.");
+        return false;
+      }
+      handleApplyAllFiltersNow(updated, nextYears);
+      return true;
+    });
   };
 
   const externalJobsCount = useMemo(() => {
@@ -1940,7 +2248,7 @@ function JobsPageInner() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans">
+    <div className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
       {/* <GuideHeader /> replaced by unified AppIconRail / AppTopBar shell before and after login (!user) */}
 
       {/* Left Icon Rail (fixed 72px wide narrow / 240px expanded on desktop, bottom tab bar on mobile) */}
@@ -1967,7 +2275,7 @@ function JobsPageInner() {
           className={`flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 space-y-3 pb-4 md:pb-32 lg:pb-12 ${isListView ? "lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:gap-x-8 lg:items-start lg:max-w-none" : ""}`}
         >
           {detailLoading ? (
-            <div data-testid="job-detail-skeleton" className="max-w-[880px] w-full mx-auto space-y-4 animate-pulse">
+            <div data-testid="job-detail-skeleton" className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto space-y-4 animate-pulse">
               <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 space-y-4">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-xl bg-slate-200" />
@@ -2012,10 +2320,11 @@ function JobsPageInner() {
             </div>
           ) : selectedJob ? (
             /* In-place job detail swap inside the same shell */
-            <div className="max-w-[880px] w-full mx-auto">
+            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto">
               <JobDetailView
                 job={detailJob ?? selectedJob}
                 candidate={candidate}
+                resumeState={resumeState}
                 user={user}
                 isPro={isPro}
                 isSaved={savedJobIds.includes(selectedJob.id)}
@@ -2026,6 +2335,7 @@ function JobsPageInner() {
                 onToggleApplied={() => handleToggleApplied(selectedJob)}
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
+                  phCapture("job_apply_clicked", { jobId: selectedJob?.id });
                   if (!isPro || selectedJob?.proUnlockError) {
                     handleLockedAction(e);
                   }
@@ -2042,6 +2352,7 @@ function JobsPageInner() {
                   void handleSelectJob(job);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
+                onSimilarLogoUnresolved={markLogoUnresolved}
                 isExpired={detailStatus === "expired" || selectedJob.isExpired}
                 onLoadCompanyProfile={handleLoadCompanyProfile}
               />
@@ -2049,25 +2360,47 @@ function JobsPageInner() {
           ) : (
             <>
               <div className="space-y-2 sm:space-y-3 lg:col-start-1">
+                {/* Desktop saved-priorities banner and "Recommended uses your saved preferences" row removed (owner, 28 Nov 09:14).
+                    Saved preferences stay editable: phone Filters button and the All Filters drawer open the same sheet. */}
+                {user && preferences && (
+                  <PreferencesSheet
+                    key={user.id}
+                    ownerId={user.id}
+                    isOpen={preferencesOpen}
+                    onClose={() => setPreferencesOpen(false)}
+                    committed={preferences}
+                    accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
+                    triggerRef={phoneSavedFilters ? filtersTriggerRef : preferencesTriggerRef}
+                    onSave={async (next) => {
+                      // Persist once; the saved-event re-reads the row, which changes the feed query key
+                      // and resets pagination through the existing loader. A failure rejects to the sheet.
+                      await saveUserPreferences(next, user.id);
+                      toast.success("Preferences updated. Refreshing your recommendations.");
+                    }}
+                  />
+                )}
+
                 {/* 3. COMPACT FILTER TOOLBAR */}
                 {/* Contract assertions: sticky top-[64px] z-tk-sticky Active: Clear all mobileFiltersOpen SlidersHorizontal aria-label="Sort by" */}
                 <JobFilterBar
                   filters={filterValues}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
                   hiddenCount={hiddenJobIds.length}
-                  onOpenAllFilters={() => setAllFiltersDrawerOpen(true)}
-                  onOpenMobileFilters={() => setMobileFiltersOpen(true)}
-                  isMobileFiltersOpen={mobileFiltersOpen}
+                  onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
+                  onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
+                  isMobileFiltersOpen={phoneSavedFilters ? preferencesOpen : mobileFiltersOpen}
                   mobileFiltersTriggerRef={filtersTriggerRef}
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
+                  savedDisplay={savedDisplay}
                 />
 
                 <AllFiltersDrawer
-                  isOpen={allFiltersDrawerOpen}
+                  isOpen={allFiltersDrawerOpen && !isPhone}
                   onClose={() => {
+                    yearsEpoch.current++; // closing/cancelling ends the session: a pending years Apply must not commit afterwards
                     setAllFiltersDrawerOpen(false);
                     allFiltersTriggerRef.current?.focus();
                   }}
@@ -2076,10 +2409,34 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFiltersCount}
                   triggerRef={allFiltersTriggerRef}
+                  yearsControl={{
+                    ready: yearsFilterReady === true,
+                    tabSupported: activeTab === "recommended",
+                    checking: yearsChecking,
+                    saved: preferences && (preferences.requiredYearsMin != null || preferences.requiredYearsMax != null)
+                      ? { min: preferences.requiredYearsMin ?? null, max: preferences.requiredYearsMax ?? null }
+                      : null,
+                  }}
+                  onYearsRecheck={() => { void refreshYearsCapability(); }}
+                  savedPriorities={
+                    savedSummary
+                      ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
+                      : undefined
+                  }
                 />
 
+                <PhoneVideoFilters
+                  isOpen={mobileFiltersOpen && isPhone}
+                  onClose={() => {
+                    setMobileFiltersOpen(false);
+                    filtersTriggerRef.current?.focus();
+                  }}
+                  filters={filterValues}
+                  onApply={handleApplyAllFilters}
+                  triggerRef={filtersTriggerRef}
+                />
                 <MobileFilterSheet
-                  isOpen={mobileFiltersOpen}
+                  isOpen={mobileFiltersOpen && !isPhone}
                   onClose={() => {
                     setMobileFiltersOpen(false);
                     filtersTriggerRef.current?.focus();
@@ -2089,6 +2446,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFiltersCount}
                   hiddenCount={hiddenJobIds.length}
+                  hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
                 />
               </div>
@@ -2152,7 +2510,9 @@ function JobsPageInner() {
                         </button>
                       </div>
                     </div>
-                  ) : displayedJobs.length === 0 ? (
+                  ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused || logoHidAny)) ? (
+                    /* With zero cards but a running, failed or paused continuation, the list branch below renders
+                       its tail (loading, Retry or Load More) instead of an empty state that would hide recovery. */
                     /* Empty state distinguishing no saved vs filtered vs no applied */
                     <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-[#F1F5F9] text-[#475569] flex items-center justify-center mx-auto">
@@ -2165,7 +2525,7 @@ function JobsPageInner() {
                         )}
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">
-                        {viewHiddenJobs
+                        {effectiveViewHiddenJobs
                           ? "No hidden positions"
                           : (activeTab === "saved" || activeTab === "liked")
                           ? savedCount === 0
@@ -2180,7 +2540,7 @@ function JobsPageInner() {
                           : "No positions currently found"}
                       </h3>
                       <p className="text-xs text-[#475569] max-w-sm mx-auto">
-                        {viewHiddenJobs
+                        {effectiveViewHiddenJobs
                           ? "Positions you hide from the feed will appear here so you can unhide them anytime."
                           : (activeTab === "saved" || activeTab === "liked")
                           ? savedCount === 0
@@ -2219,9 +2579,9 @@ function JobsPageInner() {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
-                        const matchScore = getJobMatchScore(job, candidate);
+                        const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
-                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job) !== undefined);
+                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = job.postedAt ? formatDesktopPillTime(job.postedAt) : null;
                         const companyPills = getCompanyTagPills(job.category);
                         const locInfo = parseJobLocation(job.location);
@@ -2232,6 +2592,7 @@ function JobsPageInner() {
                           <motion.article
                             key={job.id}
                             data-testid="job-card"
+                            data-job-id={job.id}
                             data-tour={index === 0 ? "tour-job-details" : undefined}
                             initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
@@ -2249,450 +2610,32 @@ function JobsPageInner() {
                             }}
                             className="group bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none transition-[box-shadow,border-color] duration-200 hover:ring-[#93C5FD] focus:ring-2 focus:ring-[#93C5FD] focus:outline-none cursor-pointer min-h-fit"
                           >
-                            {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
-                            <div className="hidden sm:flex items-stretch justify-between gap-4 flex-1 min-h-[196px] w-full">
-                              {/* Left & Middle: 72x72 Logo, Header, Dividers, Aligned 2x3 Grid, and Footer Actions */}
-                              <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
-                                {/* Top area: Logo left, Header with tags & options menu */}
-                                <div className="flex items-start gap-4 min-w-0">
-                                  {/* 72px company logo square, radius 8, minimal padding */}
-                                  <CompanyLogo
-                                    company={job.company}
-                                    locked={!isPro}
-                                    applyUrl={job.applyUrl}
-                                    logoUrl={job.logoUrl}
-                                    domain={job.companyDomain}
-                                    className="w-[56px] h-[56px] sm:w-[72px] sm:h-[72px] rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
-                                  />
-
-                                  <div className="min-w-0 flex-1 space-y-1">
-                                    {/* Top row: small colored pill tags (posted time & early applicant) left aligned, options menu at right */}
-                                    <div className="flex items-center justify-between gap-2 min-h-[22px]">
-                                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                        {job.postedAt && postedRelative ? (
-                                          <span
-                                            data-testid="job-card-posted-tag"
-                                            className="h-[22px] px-2 py-0.5 rounded text-[11px] font-medium bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] inline-flex items-center gap-1"
-                                          >
-                                            <Clock className="w-3 h-3 text-[#2563EB] shrink-0" />
-                                            <span>{postedRelative}</span>
-                                          </span>
-                                        ) : null}
-                                        {isRecent ? (
-                                          <span
-                                            data-testid="job-card-early-tag"
-                                            className="h-[22px] px-2 py-0.5 rounded text-[11px] font-medium bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] inline-flex items-center"
-                                          >
-                                            Early applicant
-                                          </span>
-                                        ) : null}
-                                        {job.remote && (
-                                          <span className="h-[22px] px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-[#475569] inline-flex items-center">
-                                            Remote Eligible
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    {/* Title: 20px / 600 / 24px line-height with ellipsis */}
-                                    <h2 className="text-[20px] font-semibold text-[#0F172A] leading-[24px] truncate my-0" title={job.title}>
-                                      {job.title}
-                                    </h2>
-
-                                    {/* Company and category/type pills */}
-                                    <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 flex-wrap h-5">
-                                      <span className={`inline-flex items-center h-5 leading-none ${!isPro ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
-                                        {(isPro && job.company) || "Verified Employer"}
-                                      </span>
-                                      {companyPills.length > 0 && (
-                                        <div className="inline-flex items-center gap-1.5 min-w-0" data-testid="job-card-category-pills">
-                                          {companyPills.map((pill) => (
-                                            <span
-                                              key={pill}
-                                              className={`inline-flex items-center h-5 px-1.5 py-0.5 rounded text-[11px] font-medium border leading-none ${getTagColorClass(pill)}`}
-                                            >
-                                              {pill}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* Role, tags and metadata remain one uninterrupted group. */}
-
-                                {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text */}
-                                <div className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
-                                  {/* Row 1, Col 1: Location */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate" title={isPro ? (locInfo.primary || "Location unlisted") : undefined}>
-                                      {isPro ? (locInfo.primary || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
-                                    </span>
-                                    {isPro && locInfo.extraCount > 0 && (
-                                      <span
-                                        className="text-[11px] font-bold text-blue-600 bg-blue-50 px-1 py-0.5 rounded shrink-0 cursor-help leading-none"
-                                        title={locInfo.all.join(", ")}
-                                        aria-label={`${locInfo.extraCount} additional locations`}
-                                      >
-                                        +{locInfo.extraCount}
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  {/* Row 1, Col 2: Job type */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    {formattedJobType ? (
-                                      <>
-                                        <Briefcase className="w-4 h-4 text-[#475569] shrink-0" />
-                                        <span className="truncate">{formattedJobType}</span>
-                                      </>
-                                    ) : null}
-                                  </div>
-
-                                  {/* Row 1, Col 3: Salary (highlighted with stronger weight) */}
-                                  <div
-                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
-                                    title={isPro && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
-                                  >
-                                    <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
-                                      {job.salary ? (isPro ? job.salary : "••••••••") : "Salary unlisted"}
-                                    </span>
-                                    {isPro && job.salary_original && job.salary_original !== job.salary && (
-                                      <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
-                                        ({job.salary_original})
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  {/* Row 2, Col 1: Work mode */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{job.remote ? "Remote" : "On-site"}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 2: Seniority level */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    {jobLevel ? (
-                                      <>
-                                        <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
-                                        <span className="truncate">{jobLevel}</span>
-                                      </>
-                                    ) : null}
-                                  </div>
-
-                                  {/* Row 2, Col 3: Empty cell */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5" />
-                                </div>
-
-                                {/* Horizontal divider 2: thin 1px light gray line */}
-                                <div className="border-b border-[#E2E8F0]" />
-
-                                {/* Footer with action buttons (Hide, Save, Apply) */}
-                                <div className="flex items-center justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleHideJob(e, job.id);
-                                    }}
-                                    aria-label="Hide position"
-                                    title="Hide position"
-                                    className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-                                  >
-                                    <EyeOff className="w-4 h-4" />
-                                  </button>
-
-                                      <JobCardMenu
-                                        job={job}
-                                        locked={!isPro}
-                                        onRemoveFromList={() => handleHideJob({ stopPropagation: () => {} } as any, job.id)}
-                                        onAlreadyApplied={() => handleToggleApplied(job)}
-                                      />
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleSaveJob(job);
-                                    }}
-                                    aria-label={isSaved ? "Unlike job" : "Save job"}
-                                    title={isSaved ? "Saved to Tracker (Liked)" : "Like & save to Tracker"}
-                                    className={`w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                                      isSaved
-                                        ? "border-rose-200 bg-rose-50 text-rose-600"
-                                        : "border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A]"
-                                    }`}
-                                  >
-                                    <Heart className={`w-4 h-4 ${isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
-                                  </button>
-
-                                  {isPro ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleSelectJob(job);
-                                      }}
-                                      data-tour={index === 0 ? "tour-job-apply" : undefined}
-                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
-                                    >
-                                      <span>Apply</span>
-                                      <ArrowRight className="w-3.5 h-3.5" />
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleLockedAction(e);
-                                      }}
-                                      data-tour={index === 0 ? "tour-job-apply" : undefined}
-                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
-                                    >
-                                      <Lock className="w-3.5 h-3.5" />
-                                      <span>Apply</span>
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Right: Desktop Match Panel (about 164px wide, inset 4px top/right/bottom, radius 12, full card height ~224px) */}
-                              {matchScore !== null ? (
-                                <div className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] text-white border border-emerald-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
-                                  <div className="flex flex-col items-center w-full pt-1">
-                                    {/* Mobile keeps the #726 capsule; md+ restores the circular ring. */}
-                                    <span className="md:hidden">
-                                      <CircularMatchRing
-                                        score={matchScore}
-                                        size={70}
-                                        strokeWidth={2.25}
-                                        light
-                                        isPro={isPro}
-                                      />
-                                    </span>
-                                    <span className="hidden md:block">
-                                      <CircularMatchRing
-                                        score={matchScore}
-                                        size={70}
-                                        strokeWidth={4.5}
-                                        shape="circle"
-                                        isPro={isPro}
-                                      />
-                                    </span>
-                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
-                                      {cardZeroSkills
-                                        ? "EXPERIENCE MATCH"
-                                        : matchScore !== null && matchScore >= 80
-                                        ? "STRONG MATCH"
-                                        : matchScore !== null && matchScore >= 60
-                                        ? "GOOD MATCH"
-                                        : "FAIR MATCH"}
-                                    </div>
-                                  </div>
-
-                                  <div className="w-full pt-2 border-t border-white/10 mt-2">
-                                    <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">
-                                      <div className="flex items-center gap-1.5 text-slate-300">
-                                        <span className="text-emerald-400 font-bold">✓</span>
-                                        <span className="truncate">{job.remote ? "Remote Eligible" : "Verified Direct"}</span>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 text-slate-300">
-                                        <span className="text-emerald-400 font-bold">✓</span>
-                                        <span className="truncate">{job.directSource ? "Direct Feed" : "Active Feed"}</span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              ) : (
-                                <Link
-                                  href="/resume"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-emerald-950/40 text-center p-3 transition-all duration-200 group/cta space-y-2.5 self-stretch my-0.5 mr-0.5 focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 text-white min-h-[196px] flex flex-col items-center justify-between"
-                                >
-                                  <div className="flex flex-col items-center justify-center flex-1 w-full space-y-2">
-                                    <div className="w-11 h-11 rounded-full bg-blue-500/10 border border-blue-400/30 flex items-center justify-center transition-colors">
-                                      <Sparkles className="w-5 h-5 text-blue-400" />
-                                    </div>
-                                    <span className="text-xs font-bold text-white uppercase tracking-wider">
-                                      Match Score
-                                    </span>
-                                    <span className="text-[11px] text-slate-300 group-hover/cta:text-blue-300 transition-colors leading-tight px-1">
-                                      Upload your resume to see your real match
-                                    </span>
-                                  </div>
-                                </Link>
-                              )}
-                            </div>
-
-                            {/* MOBILE VIEW (under sm: 390px, 360px) */}
-                            <div className="flex sm:hidden flex-col justify-between w-full space-y-3">
-                              {/* Top row: company and 52px match ring; menu sits beside the heart below. */}
-                              <div className="flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                  <CompanyLogo
-                                    company={job.company}
-                                    locked={!isPro}
-                                    applyUrl={job.applyUrl}
-                                    logoUrl={job.logoUrl}
-                                    domain={job.companyDomain}
-                                    className="w-8 h-8 rounded-lg shrink-0 object-contain p-0.5 border border-[#E2E8F0] bg-white"
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5 text-[14px] text-[#475569] truncate h-5">
-                                      <span className={`inline-flex items-center h-5 leading-none ${!isPro ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
-                                        {(isPro && job.company) || "Verified Employer"}
-                                      </span>
-                                    </div>
-                                    {(job.category || job.remote) ? (
-                                      <div className="text-xs text-[#475569] truncate mt-0.5">
-                                        {job.category && <span className="capitalize">{job.category}</span>}
-                                        {job.category && job.remote && <span> · </span>}
-                                        {job.remote && <span>Remote</span>}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                </div>
-
-                                {/* Compact match badge at top right */}
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {matchScore !== null ? (
-                                    <div
-                                      data-testid="mobile-card-score"
-                                      className="flex"
-                                      role="img"
-                                      title={`Fit Match: ${matchScore}%`}
-                                      aria-label={`Fit Match: ${matchScore}%`}
-                                    >
-                                      <CircularMatchRing score={matchScore} size={56} strokeWidth={1.75} light />
-                                    </div>
-                                  ) : (
-                                    <Link
-                                      href="/resume"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="h-[30px] px-2.5 rounded-full border border-blue-500/30 bg-blue-500/10 flex items-center justify-center text-[11px] font-bold text-blue-600 hover:bg-blue-500/20 transition"
-                                      title="Fit Match: Upload resume"
-                                    >
-                                      +Score
-                                    </Link>
-                                  )}
-
-
-                                </div>
-                              </div>
-
-                              {/* Title: 16px/700 below the top row */}
-                              <h2 className="text-[16px] font-bold text-[#0F172A] leading-snug line-clamp-2 mt-1">
-                                {job.title}
-                              </h2>
-
-                              {/* Title and metadata remain one uninterrupted group. */}
-
-                              {/* Small wrapping metadata chips beneath title: roughly 24px high, 12px text (posted time not duplicated here) */}
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
-                                  <MapPin className="w-3 h-3 text-[#475569]" />
-                                  {isPro ? (locInfo.primary || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
-                                  {isPro && locInfo.extraCount > 0 && <span>(+{locInfo.extraCount})</span>}
-                                </span>
-                                {formattedJobType && (
-                                  <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
-                                    <Briefcase className="w-3 h-3 text-[#475569]" />
-                                    {formattedJobType}
-                                  </span>
-                                )}
-                                {/* Work model always shown, from remoteScope (Remote / Hybrid / On-site / Flexible) */}
-                                <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
-                                  <Laptop className="w-3 h-3 text-[#475569]" />
-                                  {workModelLabel(job)}
-                                </span>
-                                {jobLevel && (
-                                  <span data-testid="mobile-card-level" className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
-                                    <TrendingUp className="w-3 h-3 text-[#475569]" />
-                                    {jobLevel}
-                                  </span>
-                                )}
-                                {isRecent && (
-                                  <span className="h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] inline-flex items-center">
-                                    Early applicant
-                                  </span>
-                                )}
-                                {job.salary && (
-                                  <span
-                                    className="min-h-6 h-auto max-w-full flex-wrap whitespace-normal break-words px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1"
-                                    title={isPro && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
-                                  >
-                                    <DollarSign className="w-3 h-3 text-[#475569]" />
-                                    {isPro ? job.salary : "••••••••"}
-                                    {/* Original-currency value visible on touch, not only in a hover title */}
-                                    {isPro && job.salary_original && job.salary_original !== job.salary && (
-                                      <span className="font-normal text-[#64748B]">({job.salary_original})</span>
-                                    )}
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Footer divider, posted time on left, existing actions on right with 44px targets */}
-                              <div className="flex items-center justify-between pt-3 border-t border-[#E2E8F0] mt-1">
-                                <span className="text-xs text-[#475569] truncate">
-                                  {job.postedAt ? formatRelativeTime(job.postedAt) : "Recently added"}
-                                  {/* Source provenance, as in the desktop card panel */}
-                                  <span> · {job.directSource ? "Direct feed" : "Active feed"}</span>
-                                </span>
-
-                                {/* Hide lives in the card menu (Remove From List); no standalone ban icon on mobile */}
-                                <div className="flex items-center gap-1.5">
-                                  <JobCardMenu
-                                    job={job}
-                                    locked={!isPro}
-                                    onRemoveFromList={() => handleHideJob({ stopPropagation: () => {} } as any, job.id)}
-                                    onAlreadyApplied={() => handleToggleApplied(job)}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleSaveJob(job);
-                                    }}
-                                    aria-label={isSaved ? "Unlike job" : "Save job"}
-                                    className={`w-10 h-10 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border transition cursor-pointer ${
-                                      isSaved
-                                        ? "border-rose-200 bg-rose-50 text-rose-600"
-                                        : "border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A]"
-                                    }`}
-                                  >
-                                    <Heart className={`w-4 h-4 ${isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
-                                  </button>
-
-                                  {isPro ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleSelectJob(job);
-                                      }}
-                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition cursor-pointer"
-                                    >
-                                      <span>Apply</span>
-                                      <ArrowRight className="w-3.5 h-3.5" />
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleLockedAction(e);
-                                      }}
-                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition cursor-pointer"
-                                    >
-                                      <Lock className="w-3.5 h-3.5" />
-                                      <span>Apply</span>
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
+                            <JobCardContent
+                              job={job}
+                              index={index}
+                              isPro={isPro}
+                              locationVisible={Boolean(user)}
+                              salaryVisible={Boolean(user)}
+                              isSaved={isSaved}
+                              matchScore={matchScore}
+                              cardZeroSkills={cardZeroSkills}
+                              isRecent={isRecent}
+                              postedRelative={postedRelative}
+                              companyPills={companyPills}
+                              locInfo={locInfo}
+                              jobLevel={jobLevel}
+                              formattedJobType={formattedJobType}
+                              getTagColorClass={getTagColorClass}
+                              formatRelativeTime={formatRelativeTime}
+                              handleHideJob={handleHideJob}
+                              isHidden={hiddenJobIds.includes(job.id)}
+                              handleUnhideJob={handleUnhideJob}
+                              handleToggleApplied={handleToggleApplied}
+                              handleSaveJob={handleSaveJob}
+                              handleSelectJob={handleSelectJob}
+                              handleLockedAction={handleLockedAction}
+                              onLogoUnresolved={() => markLogoUnresolved(job.id)}
+                            />
                           </motion.article>
                         );
                       })}
@@ -2708,10 +2651,10 @@ function JobsPageInner() {
                             <p className="text-xs text-[#B91C1C] pb-2" role="alert">Couldn&apos;t load more jobs.</p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
-                          {(loadMoreError || autoLoadPaused) && (
+                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused || hiddenFetchCapped)) && (
                             <button
                               type="button"
-                              onClick={handleLoadMore}
+                              onClick={handleLoadMoreClick}
                               disabled={loadingMore}
                               className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer disabled:opacity-60 min-h-[44px]"
                             >
@@ -2720,9 +2663,9 @@ function JobsPageInner() {
                           )}
                         </div>
                       )}
-                      {activeTab === "recommended" && !canLoadMore && page > 1 && (
+                      {activeTab === "recommended" && !canLoadMore && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
-                          You&apos;ve reached the end of this list.
+                          {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>
                       )}
                     </div>
@@ -2854,7 +2797,7 @@ function JobsPageInner() {
         open={isPaywallOpen}
         onOpenChange={setIsPaywallOpen}
         user={user}
-        featureTitle="Unlock Verified Company Names & Direct Employer Apply"
+        featureTitle="Unlock Company Names & Application Links"
       />
 
       {isDesktop && (
@@ -2863,7 +2806,7 @@ function JobsPageInner() {
             isOpen={welcomeOpen}
             onClose={() => finishWelcome(null)}
             onConfirm={(levels) => finishWelcome(levels)}
-            recommendedCount={isDegraded ? null : Math.min(totalCount || liveJobs.length, 30)}
+            recommendedCount={welcomeRecommendedCount({ isDegraded, logoHidAny, totalCount, totalCountScope, loaded: liveJobs.length })}
             initialLevels={selectedLevel}
             savedExperienceLevel={preferences?.experienceLevel}
           />

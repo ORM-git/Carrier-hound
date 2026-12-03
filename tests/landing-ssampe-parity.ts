@@ -123,15 +123,31 @@ const keyframes = (css: string) => Array.from(css.matchAll(/@keyframes\s+([\w-]+
 
 function check(x: Input) {
   // --- split the page into the top fold and the lower page ---
-  const TOP_OPEN = "<div className={`cm-top ${jakarta.variable}`}>";
+  const TOP_OPEN = '<div className="cm-top cm-jakarta-font">';
+  assert.ok(x.page.includes('import "@/styles/jakarta-local.css";'), "local Jakarta CSS must remain imported");
+  for (const n of [2, 3]) assert.ok(x.page.includes(`<link rel="preload" href="/fonts/plus-jakarta-sans/plus-jakarta-sans-${n}.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />`), "local Jakarta subset preloads must remain wired");
   const LOW_OPEN = '<div className="landing-wrapper" ref={lowerRef}>';
   const t0 = x.page.indexOf(TOP_OPEN), l0 = x.page.indexOf(LOW_OPEN), end = x.page.lastIndexOf("</>");
   assert.ok(t0 > 0 && l0 > t0 && end > l0, "page must render .cm-top then .landing-wrapper as siblings");
-  const top = x.page.slice(t0 + TOP_OPEN.length, l0);
+  // Resource hints add no visible content. Assert exact hints above before removing them
+  // from the pinned visible-markup comparison; keep every hero/layout assertion intact.
+  let top = x.page.slice(t0 + TOP_OPEN.length, l0).replace(/<link rel="preload" href="\/fonts\/plus-jakarta-sans\/plus-jakarta-sans-[23]\.woff2" as="font" type="font\/woff2" crossOrigin="anonymous" \/>/g, "");
   let lower = x.page.slice(l0 + LOW_OPEN.length, end);
 
   // --- 1. top fold: unchanged from f21504b (text, classes), only the three hrefs and the header logo ---
   const topSrc = read("tests/landing-ssampe-parity.source.html");
+  // Approved replacement is checked separately, then only the old card region is normalised
+  // to preserve every unrelated pinned hero/header/CTA assertion and negative control.
+  assert.match(top, /<LandingJobsPreview \/>/, "shared Jobs preview must remain mounted");
+  const pinnedCards = topSrc.match(/<div class="listings">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>/)![1];
+  // View Jobs is intentionally auth-first: the CTA uses VIEW_JOBS_AUTH_HREF, whose exact value is pinned here.
+  const AUTH_FIRST_JOBS_HREF = "/signup?next=%2Fjobs";
+  assert.match(read("src/lib/landing/viewJobsHref.ts"), /export const VIEW_JOBS_AUTH_HREF = "\/signup\?next=%2Fjobs";/, "View Jobs auth-first constant must be exactly /signup?next=%2Fjobs");
+  assert.equal((top.match(/href=\{VIEW_JOBS_AUTH_HREF\}/g) || []).length, 1, "top fold must have exactly one View Jobs auth-first CTA");
+  top = top.replace("href={VIEW_JOBS_AUTH_HREF}", `href="${AUTH_FIRST_JOBS_HREF}"`);
+  top = top.replace("<LandingJobsPreview />", pinnedCards.replace(/class=/g, "className=").replace(/href="#"/g, 'href="/jobs"'));
+  const pinnedPill = '<span className="pill daily-count-pending" aria-hidden="true">\n                  <span className="pill-dot"></span>\n                  <span>Daily jobs count pending verification</span>\n                </span>';
+  top = top.replace(/\{dailyCount[\s\S]*?Daily jobs count pending verification[\s\S]*?<\/span>\s*<\/span>\s*\)\}/, pinnedPill);
   const CM_BADGE = '<a href="#" class="brand"><span class="brand-mark">CM</span>CareerMonke</a>';
   assert.ok(topSrc.includes(CM_BADGE), "fixture must still hold the original CM badge");
   const SRC_H1 = '<h1>Start jobma<span class="xx">XX</span>ing with AI</h1>';
@@ -140,6 +156,8 @@ function check(x: Input) {
   // uses the approved ssampe@3386250 ascending m/a/x/x treatment (same words, accessible name on the h1).
   const topBody = topSrc
     .match(/<body>([\s\S]*?)<script>/)![1]
+    .replace("1,240 new jobs found today", "Daily jobs count pending verification")
+    .replace('class="pill"', 'class="pill daily-count-pending" aria-hidden="true"')
     .replace(CM_BADGE, '<a href="#" class="brand" aria-label="Career Monke home"><img class="brand-logo" src="/careermonke-logo-v2.png" alt="" width="534" height="232"></a>')
     .replace(
       SRC_H1,
@@ -153,7 +171,7 @@ function check(x: Input) {
   assert.ok(!top.includes('className="xx"'), "flat gradient XX must be gone");
   assert.deepEqual(words(top), words(topBody.replace("Sign up free", "Sign up for free")), "top fold text must match f21504b word for word");
   assert.deepEqual(attrs(top, "className"), attrs(topBody, "class"), "top fold classes must match f21504b");
-  assert.deepEqual(attrs(top, "href"), ["#", "/login", "/signup", "/jobs", "/jobs", "/jobs"], "top fold links: Sign in /login, Sign up for free /signup, View Jobs /jobs");
+  assert.deepEqual(attrs(top, "href"), ["#", "/login", "/signup", AUTH_FIRST_JOBS_HREF], "top fold links: Sign in /login, Sign up for free /signup, View Jobs /signup?next=%2Fjobs (auth first)");
   assert.match(top, /<p className="kicker">Skip LinkedIn competition<\/p>/, "mobile kicker line must be present");
   assert.match(
     squash(top),
@@ -168,10 +186,10 @@ function check(x: Input) {
   const lowSrc = read("tests/landing-ssampe-parity.lower.source.html");
   let want = lowSrc.match(/<svg[^>]*><symbol id="laurel"[\s\S]*?<\/svg>/)![0] + lowSrc.slice(lowSrc.indexOf('<section class="wrap s stats-row"'), lowSrc.indexOf("</aside>") + 8);
   want = want.replace("</main>", "");
-  // Owner-requested display copy (2026-11-24, owner: "Abeyy tum likhoo 1Lakh+"): the
-  // stats-row "1,200+" figure renders as "1Lakh+". Display copy only; the underlying
+  // Owner-requested display copy updated 2026-11-25 to exact 100k+: the
+  // stats-row "1,200+" figure renders as "100k+". Display copy only; the underlying
   // metric is not independently verified by this change.
-  want = want.replace("<b>1,200+</b>", "<b>1Lakh+</b>");
+  want = want.replace("<b>1,200+</b>", "<b>100k+</b>");
   for (const [from, to] of CELLS) want = want.replace(`<span class="vx">${from}</span>`, `<span class="vx">${to}</span>`);
   // Owner-requested: moving reviews, founder block and review wall come from live careermonke.com.
   for (const [start, build] of [
@@ -193,7 +211,16 @@ function check(x: Input) {
   assert.deepEqual(words(lower), words(want), "lower page copy must match 3386250 except the five CareerMonke Way cells and the live review/founder content");
   assert.deepEqual(attrs(lower, "className"), attrs(want, "class"), "lower page classes must match 3386250");
   const wantHrefs = attrs(want, "href").map((h) => h.replace(/^https:\/\/careermonke\.com\//, "/"));
-  assert.deepEqual(attrs(lower, "href"), wantHrefs, "lower page links must match 3386250 (same-site links made relative)");
+  // Approved auth-first change: exactly three lower-page View Jobs CTAs use VIEW_JOBS_AUTH_HREF. Each must sit where
+  // 3386250 had "/jobs" and must resolve to the exact auth-first target; every other link stays pinned to 3386250.
+  assert.equal((lower.match(/href=\{VIEW_JOBS_AUTH_HREF\}/g) || []).length, 3, "lower page must have exactly three auth-first View Jobs CTAs");
+  const lowerResolved = lower.replace(/href=\{VIEW_JOBS_AUTH_HREF\}/g, `href="${AUTH_FIRST_JOBS_HREF}"`);
+  const lowerHrefs = attrs(lowerResolved, "href");
+  const authIdx = lowerHrefs.flatMap((h, i) => (h === AUTH_FIRST_JOBS_HREF ? [i] : []));
+  assert.equal(authIdx.length, 3, "three auth-first CTAs expected in lower page link order");
+  for (const i of authIdx) assert.equal(wantHrefs[i], "/jobs", "auth-first CTA must replace a 3386250 /jobs link, never another destination");
+  const wantHrefsAuthFirst = wantHrefs.map((h, i) => (authIdx.includes(i) ? AUTH_FIRST_JOBS_HREF : h));
+  assert.deepEqual(lowerHrefs, wantHrefsAuthFirst, "lower page links must match 3386250 (same-site links made relative) except the three auth-first View Jobs CTAs");
   assert.deepEqual(attrs(lower, "id"), attrs(want, "id"), "lower page ids (runtime hooks) must match 3386250");
 
   // --- 3. order, five cells, things that must not come back ---
@@ -240,8 +267,8 @@ function check(x: Input) {
   );
   assert.ok(!/<dl\b/.test(fdSec), "founder stat row must be removed");
 
-  // --- 3d. 1Lakh+ stats figure; footer logo and favicon on the new brand assets ---
-  assert.ok(lower.includes("<b>1Lakh+</b>"), 'stats row must show the owner-requested "1Lakh+" figure');
+  // --- 3d. 100k+ stats figure; footer logo and favicon on the new brand assets ---
+  assert.ok(lower.includes("<b>100k+</b>"), 'stats row must show the owner-requested "100k+" figure');
   assert.match(squash(lower), /<img src="\/careermonke-logo-v2\.png" alt="Career Monke" width="66" height="80" loading="lazy" \/>/, "footer monkey logo must be unchanged");
   const fav = x.asset(LIVE.unchanged.favicon.path);
   assert.ok(fav && sha256(fav) === LIVE.unchanged.favicon.sha256, "favicon must be the new brand icon");
@@ -253,7 +280,10 @@ function check(x: Input) {
   const HERO_MARK = "/* ---- Approved hero text";
   const heroAt = x.topCss.indexOf(HERO_MARK);
   assert.ok(heroAt > 0, "top CSS must keep the approved hero text block last");
-  const topGot = decls(x.topCss.slice(0, heroAt))
+  const topGot = decls(x.topCss.slice(0, heroAt)
+    .replace(":where(*:not(.landing-actual-preview *))", "*")
+    .replace(":where(a:not(.landing-actual-preview a))", "a")
+    .replace(":where(button:not(.landing-actual-preview button))", "button"))
     .replace(/\.cm-top a,\.cm-top button\{transition:none\}\.cm-top \.ring\{box-shadow:none\}@media \(max-width:359px\)\{\.cm-top \.job\{grid-template-columns:minmax\(0,1fr\)\}\.cm-top \.meta\{grid-template-columns:auto\}\}$/, "")
     .replace(/\.cm-top,\.cm-top \*\{/, "*{")
     .replace(/(^|\})\.cm-top\{--navy/, "$1:root{--navy")
@@ -265,7 +295,13 @@ function check(x: Input) {
   assert.ok(topGot.includes(LOGO_RULE), "top CSS must size the header logo to 32px without distortion");
   assert.equal(topGot.replace(LOGO_RULE, BADGE_RULE), topWant, "top CSS must equal the f21504b CSS (scoped) plus the documented host neutralisers and the header-logo rule");
   // The appended hero block may only restyle the hero text (badge, kicker, headline, maxx letters, subtext).
-  const heroBlock = x.topCss.slice(heroAt);
+  const previewAt = x.topCss.indexOf("/* Reuse the actual Jobs renderer");
+  assert.ok(previewAt > heroAt, "shared preview CSS stays after hero block");
+  const previewBlock = x.topCss.slice(previewAt).replace(".cm-top .daily-count-pending { visibility:hidden; }", "");
+  assert.ok(x.topCss.includes(".cm-top .daily-count-pending { visibility:hidden; }"), "Pending automatic count must stay hidden");
+  assert.ok(previewBlock.includes("transition:none !important; animation:none !important;"), "shared preview reduced motion must disable stroke animation");
+  for (const selector of selectors(previewBlock)) assert.ok(selector.startsWith(".cm-top .landing-actual-preview"), "preview styles stay scoped to shared cards");
+  const heroBlock = x.topCss.slice(heroAt, previewAt);
   const HERO_SELECTORS = new Set(
     [".pill", ".pill-dot", ".kicker", "h1", "h1 .nw", "h1 .mx", "h1 .mx span", "h1 .m1", "h1 .m2", "h1 .m3", "h1 .m4", ".subhead"].map((s) => `.cm-top ${s}`)
   );
@@ -372,9 +408,12 @@ const mut = (k: keyof Omit<Input, "asset">, a: string | RegExp, b: string): Inpu
   return { ...real, [k]: next };
 };
 const controls: [string, Input][] = [ // each must fail for its own reason (see WHY below)
+  ["local font class removed", mut("page", "cm-top cm-jakarta-font", "cm-top")],
+  ["local font import removed", mut("page", 'import "@/styles/jakarta-local.css";', '')],
+  ["local font preload removed", mut("page", '/fonts/plus-jakarta-sans/plus-jakarta-sans-2.woff2', '/fonts/missing.woff2')],
   ["live ticker removed", mut("page", "<LiveLandingTicker />", "")],
   ["live ticker wrapper redesigned", mut("page", 'className="ls" aria-label="Companies hiring now"', 'className="new-strip" aria-label="Companies hiring now"')],
-  ["hero copy changed", mut("page", "1,240 new jobs found today", "1,250 new jobs found today")],
+  ["hero copy changed", mut("page", "Daily jobs count pending verification", "1,240 new jobs found today")],
   ["kicker removed", mut("page", '<p className="kicker">Skip LinkedIn competition</p>', "")],
   ["top link changed", mut("page", 'href="/login"', 'href="/signin"')],
   ["lower copy changed", mut("page", "Orissa here!", "Orissa here")],
@@ -429,6 +468,9 @@ const controls: [string, Input][] = [ // each must fail for its own reason (see 
   ["hero CSS styles the cards", mut("topCss", /$/, "\n.cm-top .card { font-family: serif; }\n")],
 ];
 const WHY: Record<string, RegExp> = {
+  "local font class removed": /page must render/,
+  "local font import removed": /local Jakarta CSS/,
+  "local font preload removed": /local Jakarta subset preloads/,
   "live ticker removed": /live ticker keeps/ ,
   "live ticker wrapper redesigned": /live ticker keeps/ ,
   "hero copy changed": /top fold text/,
@@ -442,8 +484,8 @@ const WHY: Record<string, RegExp> = {
   "AI-resume panel back": /lower page classes|removed block|lower page copy/,
   "footer GitHub link back": /lower page links/,
   "top CSS value changed": /top CSS must equal/,
-  "top CSS unscoped rule": /top CSS must equal|hero text CSS may not style anything else/,
-  "top CSS reaches lower": /top CSS must equal|hero text CSS may not style anything else/,
+  "top CSS unscoped rule": /top CSS must equal|hero text CSS may not style anything else|preview styles stay scoped/,
+  "top CSS reaches lower": /top CSS must equal|hero text CSS may not style anything else|preview styles stay scoped/,
   "lower CSS value changed": /lower CSS must equal/,
   "lower CSS global body": /lower CSS must equal|may not style anything else/,
   "keyframes collide": /lower CSS must equal/,
@@ -471,7 +513,7 @@ const WHY: Record<string, RegExp> = {
   "gradient XX back": /solid navy in the system font/,
   "hero font reverted to Jakarta": /approved 3386250 treatment: font-family/,
   "hero CSS changes spacing": /must not change layout, spacing or animation/,
-  "hero CSS styles the cards": /hero text CSS may not style anything else: \.cm-top \.card/,
+  "hero CSS styles the cards": /preview styles stay scoped/,
 };
 for (const [name, input] of controls) {
   assert.throws(() => check(input), (e: Error) => WHY[name].test(e.message), `negative control "${name}" must fail with /${WHY[name]?.source}/`);

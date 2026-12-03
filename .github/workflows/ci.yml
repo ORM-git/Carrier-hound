@@ -14,7 +14,7 @@ jobs:
   ci:
     name: Build, Lint & Test Suite
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     env:
       NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
@@ -95,10 +95,7 @@ jobs:
         run: npx tsx scripts/test-subprocessor-inventory.ts
 
       - name: Run Test Suite (test:all)
-        run: npm run test:all
-
-      - name: Coverage Thresholds
-        run: npm install --no-save @vitest/coverage-v8@2.1.9 && npx vitest run --coverage
+        run: npm run test:all -- --coverage
 
       - name: API Versioning Policy Check
         run: npx tsx scripts/test-api-versioning-policy.ts

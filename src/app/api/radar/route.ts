@@ -7,6 +7,8 @@ import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryErrorReporter
 import { createLogger } from "@/lib/observability/logger";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
+import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { radarCompanyName } from "@/lib/jobs/radarCompanies";
 
 const baseLog = createLogger({ context: { route: "/api/radar" } });
 
@@ -39,7 +41,7 @@ async function fetchJobsChunks(
       batchPromises.push(
         supabase
           .from('jobs_public')
-          .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified')
+          .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified').or(VISIBLE_SOURCE_FILTER)
           .eq('is_active', true)
           .eq('status', 'active')
           .range(from, to)
@@ -71,7 +73,7 @@ async function computeRadarPayload(supabase: any, now: number): Promise<any> {
     // 2. Fetch active jobs in parallel chunks (bypassing PostgREST 1000 row cap)
     const { count: totalActive } = await supabase
       .from('jobs_public')
-      .select('*', { count: 'exact', head: true })
+      .select('*', { count: 'exact', head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq('is_active', true)
       .eq('status', 'active');
 
@@ -144,7 +146,7 @@ async function computeRadarPayload(supabase: any, now: number): Promise<any> {
       if (resolved.type === 'worldwide_remote') {
         worldwideRemote.totalCount++;
         if (isVerified) worldwideRemote.verifiedCount++;
-        if (j.company) worldwideRemote.companies.add(j.company);
+        { const name = radarCompanyName(j.company); if (name) worldwideRemote.companies.add(name); }
       } else if (resolved.type === 'city') {
         let city = cityMap.get(resolved.id);
         if (!city && resolved.coordinates) {
@@ -163,7 +165,7 @@ async function computeRadarPayload(supabase: any, now: number): Promise<any> {
         if (city) {
           city.totalCount++;
           if (isVerified) city.verifiedCount++;
-          if (j.company) city.companies.add(j.company);
+          { const name = radarCompanyName(j.company); if (name) city.companies.add(name); }
         }
         if (resolved.countryCode && countryMap.has(resolved.countryCode)) {
           const c = countryMap.get(resolved.countryCode)!;

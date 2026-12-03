@@ -1,10 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
-import { formatSalary } from "../../src/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import { COUNTRY_CODE_TO_NAME, getCountryFilterClause } from "../../src/lib/countries";
 import { sanitizeSearchQuery } from "../../src/lib/api/jobs";
 import { detectCompanyCategory, detectRoleCategory, extractTopKeywords } from "../../src/lib/jobs/highVolumeEnrichment";
 import { safeLog } from "./_logger";
+import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -189,7 +190,7 @@ export async function handler(event: any) {
           const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
           let query = supabaseAdmin
             .from("jobs")
-            .select("id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, companies(name, logo_url, category, canonical_domain, domain)")
+            .select("id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
             .eq("status", "active")
             .eq("is_active", true);
 
@@ -213,9 +214,9 @@ export async function handler(event: any) {
           const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
 
           const formattedJobs = rawJobs.map((j: any) => {
-            const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+            const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
             const displaySalary = preferredCurrency
-              ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+              ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
               : originalSalary;
             const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
             return {
@@ -250,7 +251,7 @@ export async function handler(event: any) {
 
       const { data: job, error }: any = await (supabaseAdmin as any)
         .from("jobs")
-        .select("id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, companies(name, logo_url, category, canonical_domain, domain)")
+        .select("id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
         .eq("id", id)
         .maybeSingle();
 
@@ -265,9 +266,9 @@ export async function handler(event: any) {
       const descMap = await loadJobDescriptionsMap(supabaseAdmin, [job.id]);
 
       const row: any = job;
-      const originalSalary = formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period, { displayCurrency: preferredCurrency }) || job.salary_text || null)
         : originalSalary;
       const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
       const resolvedSingleDesc = resolveDescription(job.description, descMap.get(job.id));
@@ -323,7 +324,7 @@ export async function handler(event: any) {
 
       const { data: jobs, error }: any = await (supabaseAdmin as any)
         .from("jobs")
-        .select("id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, companies(name, logo_url, category, canonical_domain, domain)")
+        .select("id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
         .in("id", ids.slice(0, 100));
 
       if (error) {
@@ -338,9 +339,9 @@ export async function handler(event: any) {
       const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
 
       const formattedJobs = rawJobs.map((j: any) => {
-        const originalSalary = formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
+        const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
         const displaySalary = preferredCurrency
-          ? (formatSalary(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
+          ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
           : originalSalary;
         const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
         return {

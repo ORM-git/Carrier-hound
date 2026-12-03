@@ -38,7 +38,8 @@ export type AtsType =
   | 'teamtailor'
   | 'personio'
   | 'bamboohr'
-  | 'join';
+  | 'join'
+  | 'gem';
 
 export type DiscoverySource = 'common_crawl' | 'github_open_dataset' | 'company_probe';
 
@@ -189,6 +190,14 @@ export function extractTokenFromUrl(urlStr: string): { ats: AtsType; token: stri
       if (parts.length > 0 && !['search', 'api'].includes(parts[0].toLowerCase())) {
         const token = sanitizeToken(parts[0]);
         return token ? { ats: 'smartrecruiters', token } : null;
+      }
+    }
+
+    // Gem: jobs.gem.com/<token> (board path, not a subdomain)
+    if (host === 'jobs.gem.com') {
+      if (parts.length > 0) {
+        const token = sanitizeToken(parts[0]);
+        return token ? { ats: 'gem', token } : null;
       }
     }
 

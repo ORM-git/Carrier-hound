@@ -10,6 +10,16 @@ export type SourceType =
   | 'personio'
   | 'bamboohr'
   | 'join'
+  | 'gem'
+  | 'keka'
+  | 'zoho_recruit'
+  | 'jazzhr'
+  | 'rippling'
+  | 'eightfold'
+  | 'oracle'
+  | 'pinpoint'
+  | 'icims'
+  | 'successfactors'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'
@@ -52,6 +62,8 @@ export interface NormalizedJob {
   salary_min?: number | null;
   salary_max?: number | null;
   salary_period?: 'yearly' | 'monthly' | 'hourly';
+  /** True only when the source stated the period (native interval field or explicit wording); see ingestNormalization. */
+  salary_period_stated?: boolean;
   currency?: string;
   category?: string;
   role_category?: 'SDE' | 'AI_ML' | 'CLOUD' | 'DATA' | 'OTHER';
@@ -61,7 +73,7 @@ export interface NormalizedJob {
   is_remote?: boolean;
   source_priority?: 1 | 2;
   country?: string;
-  posted_at?: string; // ISO string
+  posted_at?: string | null; // Source-supplied ISO string; null when missing/invalid
   expires_at?: string | null; // ISO string
   discovered_at?: string; // ISO string
   last_seen_at?: string; // ISO string
@@ -102,4 +114,6 @@ export interface IngestionRunSummary {
     markedExpired: number;
     permanentlyDeleted: number;
   };
+  /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
+  logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };
 }

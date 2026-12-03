@@ -24,6 +24,7 @@ from .enrichment import (
     strip_html,
 )
 from .persistence import normalize_salary_period
+from .conditional_state import BoardUnchanged, BoardView
 from .rate_limiter import RequestHTTPError, PerHostRateLimiter, parse_retry_after, redact_sensitive_params, request_with_backoff
 
 COUNTRY_NAMES = {
@@ -56,7 +57,8 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _normalize_iso_date(raw: Any, *, missing_as_now: bool = True) -> str | None:
+def _normalize_iso_date(raw: Any, *, missing_as_now: bool = False) -> str | None:
+    # A missing/invalid source date stays unknown (None): ingestion time is not a posting date (#38).
     if raw is None or raw == "" or isinstance(raw, bool):
         return _iso_now() if missing_as_now else None
     if isinstance(raw, (int, float)):
@@ -169,7 +171,8 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
         )
     ), None) if isinstance(ranges, list) else None
     if not chosen:
-        return {"salary_text": None, "salary_min": None, "salary_max": None, "currency": None, "salary_period": None}
+        return {"salary_text": None, "salary_min": None, "salary_max": None, "currency": None, "salary_period": None,
+                "salary_period_stated": False}
 
     raw_min = _positive_number(chosen.get("min_cents"))
     raw_max = _positive_number(chosen.get("max_cents"))
@@ -181,17 +184,36 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
     currency_raw = chosen.get("currency_type")
     currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
     context = f"{chosen.get('title') or ''} {chosen.get('blurb') or ''}"
-    period = "hourly" if currency == "USD" and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
+    # An hour word anywhere in a blurb ("hourly employees", "bonus per hour worked") is not enough: the amount itself must be
+    # plausible hourly pay (same bounds as the TS scale check: 10..600), else a yearly range is mislabelled "/hr".
+    hour_amounts = [a for a in (salary_min, salary_max) if a is not None]
+    plausible_hourly = bool(hour_amounts) and min(hour_amounts) >= 10 and max(hour_amounts) <= 600
+    period = "hourly" if currency == "USD" and plausible_hourly and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
     format_currency = currency or "USD"
     prefix = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "CAD": "CA$", "AUD": "AU$", "SGD": "SG$", "CHF": "CHF "}.get(format_currency, f"{format_currency} ")
-    suffix = " /hr" if period == "hourly" else " /yr"
+    suffix = " /hr" if period == "hourly" else ""  # unknown period: no suffix, never a guessed "/yr"
     number = lambda amount: f"{amount:,}"
     if salary_min is not None and salary_max is not None and salary_min != salary_max:
         salary_text = f"{prefix}{number(salary_min)} - {prefix}{number(salary_max)}{suffix}"
     else:
         amount = salary_min if salary_min is not None else salary_max
         salary_text = f"{prefix}{number(amount or 0)}{suffix}"
-    return {"salary_text": salary_text, "salary_min": salary_min, "salary_max": salary_max, "currency": currency, "salary_period": period}
+    # The pay range's own title/blurb saying "hour" is source salary text, so that period counts as stated.
+    return {"salary_text": salary_text, "salary_min": salary_min, "salary_max": salary_max, "currency": currency, "salary_period": period,
+            "salary_period_stated": period is not None}
+
+
+def _lever_salary_period(interval: Any) -> str | None:
+    """Lever salaryRange.interval (per-year-salary, per-month-salary, per-hour-wage, ...): same rule as scripts/adapters/lever.ts.
+    Anything else (per-day-wage, per-week-salary, one-time) stays None: never relabelled as another period."""
+    raw = interval.lower() if isinstance(interval, str) else ""
+    if "hour" in raw:
+        return "hourly"
+    if "month" in raw:
+        return "monthly"
+    if "year" in raw or "annual" in raw:
+        return "yearly"
+    return None
 
 
 def _detect_remote(title: str, location: str, explicit_remote: bool | None = None) -> bool:
@@ -201,7 +223,26 @@ def _detect_remote(title: str, location: str, explicit_remote: bool | None = Non
     return any(w in combined for w in ("remote", "work from home", "wfh", "anywhere", "distributed"))
 
 
-def _detect_job_type(title: str, raw_type: str = "") -> str:
+# Mirror of src/lib/jobs/employmentTypeMap.ts (checklist #17): only unambiguous synonyms, else 'other'.
+_CANONICAL_JOB_TYPES = frozenset({"job", "internship", "full-time", "part-time", "contract", "other"})
+_EMPLOYMENT_SYNONYMS = {
+    "full time": "full-time", "fulltime": "full-time", "permanent": "full-time", "part time": "part-time", "parttime": "part-time",
+    "contractor": "contract", "freelance": "contract", "intern": "internship", "co-op": "internship",
+}
+
+
+def map_employment_type(raw: Any) -> str:
+    """A source's dedicated employment-type field -> canonical job_type. Never guesses for ambiguous values."""
+    key = " ".join(raw.split()).lower() if isinstance(raw, str) else ""
+    if key in _CANONICAL_JOB_TYPES:
+        return key
+    return _EMPLOYMENT_SYNONYMS.get(key, "other")
+
+
+def _detect_job_type(title: str, raw_type: str = "", employment_type: Any = None) -> str:
+    if isinstance(employment_type, str) and employment_type.strip():
+        return map_employment_type(employment_type)
+    # shortcut: no structured field -> legacy guess ('full-time' unless intern); 'job' would shrink the Full-time filter, owner decision.
     combined = f"{title} {raw_type}".lower()
     if any(w in combined for w in ("intern", "internship", "co-op", "apprentice", "trainee")):
         return "internship"
@@ -228,10 +269,12 @@ def build_normalized_job(
     salary_max: float | None = None,
     currency: str | None = "USD",
     salary_period: str | None = None,
+    salary_period_stated: bool = False,
+    employment_type: str | None = None,
     country_code_hint: str | None = None,
     infer_country_from_location: bool = True,
     country_unknown_as_location: bool = True,
-    posted_at_missing_as_now: bool = True,
+    posted_at_missing_as_now: bool = False,
     description_limit: int | None = 4000,
     description_fallback: bool = True,
     remote_eligibility: str | None = None,
@@ -281,7 +324,7 @@ def build_normalized_job(
         "remote": is_remote,
         "is_remote": is_remote,
         "remote_scope": "remote" if is_remote else "onsite",
-        "job_type": _detect_job_type(clean_title, department or ""),
+        "job_type": _detect_job_type(clean_title, department or "", employment_type),
         "category": legacy_category,
         "role_category": role_category,
         "top_keywords": top_keywords,
@@ -292,6 +335,9 @@ def build_normalized_job(
         "currency": currency,
         # Truthful null when no salary is stated; known aliases (year/month/hour) map to the DB enum.
         "salary_period": normalize_salary_period(salary_period) if (salary_text or salary_min is not None or salary_max is not None) else None,
+        # True only when the fetcher read the period from the source's own field or salary text (checklist #21).
+        "salary_period_stated": bool(salary_period_stated) and salary_period is not None
+        and (salary_text is not None or salary_min is not None or salary_max is not None),
         "description": clean_desc,
         "apply_url": apply_url.strip(),
         "source": source,
@@ -321,11 +367,14 @@ async def fetch_greenhouse(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     seed: dict[str, Any],
-) -> list[dict[str, Any]]:
+    conditional: BoardView | None = None,
+) -> list[dict[str, Any]] | BoardUnchanged:
     """Greenhouse: GET https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"""
     token = seed["token"]
     url = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true&pay_transparency=true"
-    resp = await request_with_backoff(client, limiter, "GET", url)
+    resp = await request_with_backoff(client, limiter, "GET", url) if conditional is None else await conditional.get(client, limiter, url)
+    if isinstance(resp, BoardUnchanged):
+        return resp
     payload = resp.json()
     jobs_raw = payload.get("jobs") or []
     results: list[dict[str, Any]] = []
@@ -362,6 +411,7 @@ async def fetch_greenhouse(
                 salary_max=salary["salary_max"],
                 currency=salary["currency"],
                 salary_period=salary["salary_period"],
+                salary_period_stated=salary["salary_period_stated"],
                 country_code_hint=country_code,
                 infer_country_from_location=False,
                 country_unknown_as_location=False,
@@ -373,6 +423,8 @@ async def fetch_greenhouse(
                 source_priority=1,
             )
         )
+    if conditional is not None:
+        conditional.capture(url, resp.headers, str(resp.url), complete=isinstance(payload, dict) and isinstance(payload.get("jobs"), list) and len(results) == len(jobs_raw))
     return results
 
 
@@ -441,11 +493,14 @@ async def fetch_lever(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     seed: dict[str, Any],
-) -> list[dict[str, Any]]:
+    conditional: BoardView | None = None,
+) -> list[dict[str, Any]] | BoardUnchanged:
     """Lever: GET https://api.lever.co/v0/postings/{token}?mode=json"""
     token = seed["token"]
     url = f"https://api.lever.co/v0/postings/{token}?mode=json"
-    resp = await request_with_backoff(client, limiter, "GET", url)
+    resp = await request_with_backoff(client, limiter, "GET", url) if conditional is None else await conditional.get(client, limiter, url)
+    if isinstance(resp, BoardUnchanged):
+        return resp
     postings = resp.json()
     if not isinstance(postings, list):
         return []
@@ -466,6 +521,11 @@ async def fetch_lever(
         sal_min = salary_range.get("min")
         sal_max = salary_range.get("max")
         sal_curr = salary_range.get("currency") or "USD"
+        sal_period = _lever_salary_period(salary_range.get("interval"))
+        raw_interval = salary_range.get("interval")
+        if isinstance(raw_interval, str) and raw_interval.strip() and sal_period is None:
+            # The source states a period we do not store (daily, weekly, one-time...): salary unknown, never relabelled.
+            sal_min = sal_max = sal_curr = None
         desc = f"{item.get('descriptionPlain') or item.get('description') or ''} {item.get('additionalPlain') or ''}"
 
         results.append(
@@ -480,15 +540,20 @@ async def fetch_lever(
                 apply_url=apply_url,
                 description_raw=desc,
                 department=dept,
+                employment_type=categories.get("commitment"),
                 posted_at=item.get("createdAt"),
                 explicit_remote=explicit_remote,
                 salary_min=float(sal_min) if isinstance(sal_min, (int, float)) else None,
                 salary_max=float(sal_max) if isinstance(sal_max, (int, float)) else None,
                 currency=sal_curr,
+                salary_period=sal_period,
+                salary_period_stated=sal_period is not None,
                 source_layer="layer1",
                 source_priority=1,
             )
         )
+    if conditional is not None:
+        conditional.capture(url, resp.headers, str(resp.url), complete=len(results) == len(postings))
     return results
 
 
@@ -496,11 +561,14 @@ async def fetch_ashby(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
     seed: dict[str, Any],
-) -> list[dict[str, Any]]:
+    conditional: BoardView | None = None,
+) -> list[dict[str, Any]] | BoardUnchanged:
     """Ashby: GET https://api.ashbyhq.com/posting-api/job-board/{token}?includeCompensation=true"""
     token = seed["token"]
     url = f"https://api.ashbyhq.com/posting-api/job-board/{token}?includeCompensation=true"
-    resp = await request_with_backoff(client, limiter, "GET", url)
+    resp = await request_with_backoff(client, limiter, "GET", url) if conditional is None else await conditional.get(client, limiter, url)
+    if isinstance(resp, BoardUnchanged):
+        return resp
     payload = resp.json()
     jobs_raw = payload.get("jobs") or []
     results: list[dict[str, Any]] = []
@@ -530,6 +598,7 @@ async def fetch_ashby(
                 apply_url=apply_url,
                 description_raw=item.get("descriptionHtml") or item.get("descriptionPlain"),
                 department=item.get("department") or item.get("team"),
+                employment_type=item.get("employmentType"),
                 posted_at=item.get("publishedAt"),
                 explicit_remote=is_remote,
                 salary_text=salary_text,
@@ -538,6 +607,8 @@ async def fetch_ashby(
                 source_priority=1,
             )
         )
+    if conditional is not None:
+        conditional.capture(url, resp.headers, str(resp.url), complete=isinstance(payload, dict) and isinstance(payload.get("jobs"), list) and len(results) == len(jobs_raw))
     return results
 
 
@@ -579,6 +650,7 @@ async def fetch_smartrecruiters(
                 apply_url=apply_url,
                 description_raw=title,
                 department=dept,
+                employment_type=(item.get("typeOfEmployment") or {}).get("label") if isinstance(item.get("typeOfEmployment"), dict) else None,
                 posted_at=item.get("releasedDate"),
                 explicit_remote=is_remote,
                 country_code_hint=country_code if len(country_code) == 2 else None,
@@ -594,9 +666,9 @@ async def fetch_smartrecruiters(
 # ---------------------------------------------------------------------------
 
 _WORKDAY_LOCK = asyncio.Lock()
-# Shared across every Workday tenant in this process: once Workday rate-limits us, all boards wait out the
-# server's Retry-After (or fail fast if it is longer than we are willing to wait) instead of retrying elsewhere.
-_WORKDAY_COOLDOWN_UNTIL = 0.0
+# Per tenant host: a 429/5xx Retry-After pauses only the tenant that received it (waited out or failed fast);
+# other tenants keep their own spacing and are always attempted.
+_WORKDAY_COOLDOWN_UNTIL: dict[str, float] = {}   # tenant host -> monotonic time its cooldown ends
 _WORKDAY_TENANT_NEXT: dict[str, float] = {}   # tenant host -> earliest monotonic time of its next request
 _WORKDAY_LAST_TENANT_START = 0.0
 
@@ -617,6 +689,7 @@ WORKDAY_TENANT_SPACING_SECONDS = 2.0
 WORKDAY_MAX_RETRIES = 4          # per page: at most 5 requests, all through the per-host limiter
 WORKDAY_MAX_COOLDOWN_SECONDS = 30.0            # a single Retry-After longer than this fails the board at once
 WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS = 60.0    # deadline for all of a page's waiting (cooldown, spacing, backoff)
+WORKDAY_PAGE_SIZE = 20
 
 
 class WorkdayRateLimited(RuntimeError):
@@ -627,20 +700,50 @@ class WorkdayRateLimited(RuntimeError):
         self.retry_after = retry_after  # seconds the server asked for; persisted so later runs defer
 
 
-async def _workday_post(client: httpx.AsyncClient, limiter: PerHostRateLimiter, url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
-    """One page request under the shared budget: limiter-paced, Retry-After respected, no transport switching."""
-    global _WORKDAY_COOLDOWN_UNTIL
+def new_workday_metrics() -> dict[str, Any]:
+    """Per-board request observations, filled by fetch_workday_cxs/_workday_post (measurement only, never read back).
+
+    http_requests: attempts, counted just before client.post, so a network exception still counts; status_counts
+      counts responses received only, so its sum is lower than http_requests by the network errors.
+    pages_requested: logical pages entered, not HTTP requests; a page stopped before any request (cooldown_active,
+      page_budget) shows pages_requested 1 and http_requests 0.
+    retry_after_seconds_seen: values parsed from a Retry-After header that was present and parseable; the fallback
+      delay the code computes when it is missing or unparseable is not recorded.
+    elapsed_seconds: set by the caller; wall time of the whole board, not latency (see run_ingestion).
+    source_total: the first page's `total` when trustworthy (a nonnegative int, not bool, at least that page's job
+      count), else None.
+    pagination_complete: True only when a page was short/empty or the trusted total was reached; False when the page
+      cap stopped it or the fetch failed.
+    """
+    return {"request_host": None, "http_requests": 0, "status_counts": {}, "network_errors": 0,
+            "retry_after_seconds_seen": [], "pages_requested": 0, "jobs_fetched": 0, "elapsed_seconds": None,
+            "last_status": None, "trigger_status": None, "error_class": None,
+            "source_total": None, "pagination_complete": False}
+
+
+def _workday_end(metrics: dict[str, Any] | None, trigger: int | str | None, error_class: str) -> None:
+    if metrics is not None:
+        metrics.update(trigger_status=trigger, error_class=error_class)
+
+
+async def _workday_post(client: httpx.AsyncClient, limiter: PerHostRateLimiter, url: str, body: dict[str, Any], headers: dict[str, str],
+                        metrics: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One page request under the tenant's budget: limiter-paced, Retry-After respected, no transport switching."""
     tenant_host = urlparse(url).hostname or url
+    if metrics is not None:
+        metrics["request_host"] = urlparse(url).hostname  # host only: never a path, query, cookie or header
     page_budget = float(os.getenv("WORKDAY_PAGE_WAIT_BUDGET_SECONDS", str(WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS)))
     deadline = time.monotonic() + page_budget  # all retry/cooldown waiting for this page
     retry_at = 0.0  # network-error backoff, waited out at the top of the loop under the same deadline
     for attempt in range(WORKDAY_MAX_RETRIES + 1):
         now = time.monotonic()
-        cooldown = _WORKDAY_COOLDOWN_UNTIL - now
+        cooldown = _WORKDAY_COOLDOWN_UNTIL.get(tenant_host, 0.0) - now
         if cooldown > WORKDAY_MAX_COOLDOWN_SECONDS:
+            _workday_end(metrics, None, "cooldown_active")
             raise WorkdayRateLimited(f"Workday cooldown active for {cooldown:.0f}s more; not requesting {url}", cooldown)
         wait = max(cooldown, _WORKDAY_TENANT_NEXT.get(tenant_host, 0.0) - now, retry_at - now)
         if now + wait > deadline:
+            _workday_end(metrics, None, "page_budget")
             raise WorkdayRateLimited(
                 f"Workday page budget of {page_budget:.0f}s would be exceeded waiting {wait:.0f}s more; "
                 f"not requesting {url} after {attempt} request(s)"
@@ -649,25 +752,47 @@ async def _workday_post(client: httpx.AsyncClient, limiter: PerHostRateLimiter, 
             await asyncio.sleep(wait)
         await limiter.acquire(url)
         _WORKDAY_TENANT_NEXT[tenant_host] = time.monotonic() + WORKDAY_TENANT_SPACING_SECONDS
+        if metrics is not None:
+            metrics["http_requests"] += 1
         try:
             resp = await client.post(url, json=body, headers=headers)
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            if metrics is not None:
+                metrics["network_errors"] += 1
             if attempt >= WORKDAY_MAX_RETRIES:
+                _workday_end(metrics, "network", "network")
                 raise RuntimeError(f"Workday network error for {url}: {redact_sensitive_params(str(exc))}") from None
             retry_at = time.monotonic() + 2.0 * (2 ** attempt)
             continue
+        if metrics is not None:
+            code = str(resp.status_code)
+            metrics["status_counts"][code] = metrics["status_counts"].get(code, 0) + 1
+            metrics["last_status"] = resp.status_code
+            seen = parse_retry_after(resp.headers.get("Retry-After"), default_delay=None)  # type: ignore[arg-type]
+            if seen is not None:  # only a header that was present and parseable, never the computed fallback
+                metrics["retry_after_seconds_seen"].append(round(seen, 3))
         if resp.status_code == 429 or resp.status_code in (502, 503, 504):
             delay = parse_retry_after(resp.headers.get("Retry-After"), default_delay=2.0 * (2 ** attempt))
             # Honor server requested delay without shortening longer waits
-            _WORKDAY_COOLDOWN_UNTIL = max(_WORKDAY_COOLDOWN_UNTIL, time.monotonic() + delay)
+            _WORKDAY_COOLDOWN_UNTIL[tenant_host] = max(_WORKDAY_COOLDOWN_UNTIL.get(tenant_host, 0.0), time.monotonic() + delay)
             if attempt >= WORKDAY_MAX_RETRIES or delay > WORKDAY_MAX_COOLDOWN_SECONDS or (time.monotonic() + delay > deadline):
+                _workday_end(metrics, resp.status_code, "rate_limited_429" if resp.status_code == 429 else "server_5xx")
+                # The effective wait may be our exponential fallback, not a source Retry-After header.
+                header_delay = parse_retry_after(resp.headers.get("Retry-After"), default_delay=None)  # type: ignore[arg-type]
+                delay_label = "Retry-After" if header_delay is not None else "fallback backoff"
                 raise WorkdayRateLimited(
-                    f"Workday HTTP {resp.status_code} for {url} (Retry-After {delay:.0f}s) after {attempt + 1} request(s)",
+                    f"Workday HTTP {resp.status_code} for {url} ({delay_label} {delay:.0f}s) after {attempt + 1} request(s)",
                     delay,
                 )
             continue
+        if not resp.is_success:
+            _workday_end(metrics, resp.status_code, "server_5xx" if resp.status_code >= 500 else "other")
         resp.raise_for_status()
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError:
+            _workday_end(metrics, resp.status_code, "malformed")
+            raise
     raise WorkdayRateLimited(f"Workday retry budget exhausted for {url}")
 
 
@@ -679,11 +804,12 @@ async def fetch_workday_cxs(
     *,
     max_pages: int = 2,
     polite_delay: float = 1.0,
+    metrics: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Workday CXS: POST https://{tenant}.{wd_cluster}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs
     
     Executes one board at a time under _WORKDAY_LOCK with conservative tenant spacing. Every request goes through the
-    per-host limiter and the shared Workday retry/cooldown budget (_workday_post); a rate limit is never
+    per-host limiter and the tenant's retry/cooldown budget (_workday_post); a rate limit is never
     retried with a different transport or fingerprint. When the budget is exhausted the board raises, so
     the source is reported failed and the run-level guard withholds writes.
     """
@@ -704,6 +830,8 @@ async def fetch_workday_cxs(
         base_host = f"https://{tenant}.{cluster}.myworkdayjobs.com"
         url = f"{base_host}/wday/cxs/{tenant}/{site}/jobs"
         results: list[dict[str, Any]] = []
+        source_total: int | None = None
+        complete = False
 
         headers = {
             "Accept": "application/json",
@@ -715,14 +843,24 @@ async def fetch_workday_cxs(
             if page_idx > 0 or polite_delay > 0:
                 await asyncio.sleep(polite_delay)
 
-            offset = page_idx * 20
-            body = {"limit": 20, "offset": offset, "searchText": ""}
-            resp_data = await _workday_post(client, limiter, url, body, headers)
+            offset = page_idx * WORKDAY_PAGE_SIZE
+            body = {"limit": WORKDAY_PAGE_SIZE, "offset": offset, "searchText": ""}
+            if metrics is not None:
+                metrics["pages_requested"] += 1
+            resp_data = await _workday_post(client, limiter, url, body, headers, metrics)
             if not isinstance(resp_data, dict) or not isinstance(resp_data.get("jobPostings"), list):
+                _workday_end(metrics, metrics["last_status"] if metrics is not None else None, "malformed")
                 raise RuntimeError(f"Workday malformed page {page_idx} for {url}: no jobPostings list")  # never success-empty
 
             postings = resp_data["jobPostings"]
+            if page_idx == 0:  # later pages may report total 0; only the first is trusted
+                total = resp_data.get("total")
+                if isinstance(total, int) and not isinstance(total, bool) and total >= len(postings):
+                    source_total = total
+                    if metrics is not None:
+                        metrics["source_total"] = total
             if not postings:
+                complete = True
                 break
 
             for item in postings:
@@ -752,9 +890,14 @@ async def fetch_workday_cxs(
                         source_priority=1,
                     )
                 )
-            if len(postings) < 20:
+            if metrics is not None:
+                metrics["jobs_fetched"] = len(results)
+            if len(postings) < WORKDAY_PAGE_SIZE or (source_total is not None and offset + len(postings) >= source_total):
+                complete = True
                 break
 
+        if metrics is not None:
+            metrics["pagination_complete"] = complete  # only reached on success; a raise leaves False
         return results
 
 

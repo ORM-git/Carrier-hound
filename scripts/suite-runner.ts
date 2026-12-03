@@ -40,6 +40,13 @@ export { executeSuiteList };
 
 export const SUITES: SuiteSpec[] = [
   // Pure offline unit & regression suites (always safe to run locally and in CI)
+  { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
+  { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
+  { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
+  { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
+  { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
+  { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
+  { name: "scripts/test-remote-eligibility-fallback.ts", command: "npx tsx scripts/test-remote-eligibility-fallback.ts", classification: "offline" },
   { name: "scripts/test-country-eligibility-and-currency.ts", command: "npx tsx scripts/test-country-eligibility-and-currency.ts", classification: "offline" },
   { name: "scripts/test-trust-acceptance.ts", command: "npx tsx scripts/test-trust-acceptance.ts", classification: "offline" },
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
@@ -135,6 +142,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-addon-verify-and-expiry.ts", command: "npx tsx scripts/test-addon-verify-and-expiry.ts", classification: "offline" },
   { name: "scripts/test-razorpay-mode-isolation.ts", command: "npx tsx scripts/test-razorpay-mode-isolation.ts", classification: "offline" },
   { name: "scripts/test-launch-scope-controls.ts", command: "npx tsx scripts/test-launch-scope-controls.ts", classification: "offline" },
+  { name: "scripts/test-internal-route-audit.ts", command: "npx tsx scripts/test-internal-route-audit.ts", classification: "offline" },
   { name: "scripts/test-resumes-direct-write-block.ts", command: "npx tsx scripts/test-resumes-direct-write-block.ts", classification: "offline" },
   { name: "scripts/test-onboarding-resume-migration.ts", command: "npx tsx scripts/test-onboarding-resume-migration.ts", classification: "offline" },
   { name: "scripts/test-onboarding-resume-profiles-migration.ts", command: "npx tsx scripts/test-onboarding-resume-profiles-migration.ts", classification: "offline" },
@@ -148,6 +156,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-backfill-company-logos.ts", command: "npx tsx scripts/test-backfill-company-logos.ts", classification: "offline" },
   { name: "scripts/test-company-logos-and-caps.ts", command: "npx tsx scripts/test-company-logos-and-caps.ts", classification: "offline" },
   { name: "scripts/test-logo-resolver-ssrf.ts", command: "npx tsx scripts/test-logo-resolver-ssrf.ts", classification: "offline" },
+  { name: "scripts/test-apply-link-checker.ts", command: "npx tsx scripts/test-apply-link-checker.ts", classification: "offline" },
   { name: "scripts/test-ai-fallback-and-cover-letter.ts", command: "npx tsx scripts/test-ai-fallback-and-cover-letter.ts", classification: "offline" },
   { name: "scripts/test-ai-idempotency-replay.ts", command: "npx tsx scripts/test-ai-idempotency-replay.ts", classification: "offline" },
   { name: "scripts/test-global-ai-budget.ts", command: "npx tsx scripts/test-global-ai-budget.ts", classification: "offline" },

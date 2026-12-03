@@ -18,13 +18,15 @@ function run() {
   }
 
   let jobsCode = fs.readFileSync(jobsPath, "utf-8");
+  let cardCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx"), "utf-8");
+  if (!jobsCode.includes('import JobCardContent from "@/components/jobs/JobCardContent"') || !/<JobCardContent\b[\s\S]*?matchScore=\{matchScore\}/.test(jobsCode)) throw new Error("Jobs must adopt shared card with computed score");
   let detailCode = fs.readFileSync(detailViewPath, "utf-8");
 
   if (isNegativeControl) {
     // Inject corruptions to verify negative control
     jobsCode = jobsCode.replace(/max-w-\[880px\]/g, "max-w-[1400px]");
-    jobsCode = jobsCode.replace(/w-\[56px\] h-\[56px\] sm:w-\[72px\] sm:h-\[72px\]|w-12 h-12/g, "w-20 h-20");
-    jobsCode = jobsCode.replace(/text-\[16px\] font-bold text-\[#0F172A\]/g, "text-[12px]");
+    cardCode = cardCode.replace(/w-\[56px\] h-\[56px\] sm:w-\[72px\] sm:h-\[72px\]|w-12 h-12/g, "w-20 h-20");
+    cardCode = cardCode.replace(/text-\[16px\] font-bold text-\[#0F172A\]/g, "text-[12px]");
     jobsCode = jobsCode.replace(/hover:ring-\[#93C5FD\]/g, "");
     jobsCode = jobsCode + '\n<article className="hover:-translate-y-2">Moving Card</article>';
     detailCode = detailCode.replace(/text-\[24px\] font-bold text-\[#0F172A\]/g, "text-[14px]");
@@ -65,7 +67,7 @@ function run() {
   }
 
   // 1c. Left: 48px company logo square (CompanyLogo or fallback)
-  const has48pxLogo = (jobsCode.includes("w-[56px] h-[56px] sm:w-[72px] sm:h-[72px]") || jobsCode.includes("w-12 h-12 rounded-xl")) && jobsCode.includes("CompanyLogo");
+  const has48pxLogo = (cardCode.includes("w-[56px] h-[56px] sm:w-[72px] sm:h-[72px]") || cardCode.includes("w-12 h-12 rounded-xl")) && cardCode.includes("CompanyLogo");
   if (!has48pxLogo) {
     failures.push("LOGO FAIL: Left logo must be a 48px square (w-12 h-12 rounded-xl) using CompanyLogo.");
   } else {
@@ -73,9 +75,9 @@ function run() {
   }
 
   // 1d. Middle: title bold 16px ink, company 14px #475569, then row of small gray chips
-  const has16pxTitle = jobsCode.includes("text-[16px] font-bold text-[#0F172A]");
-  const has14pxCompany = jobsCode.includes("text-[14px] text-[#475569]");
-  const hasGrayChips = jobsCode.includes("bg-[#F1F5F9] text-[#475569]") && jobsCode.includes("text-[12px]");
+  const has16pxTitle = cardCode.includes("text-[16px] font-bold text-[#0F172A]");
+  const has14pxCompany = cardCode.includes("text-[14px] text-[#475569]");
+  const hasGrayChips = cardCode.includes("bg-[#F1F5F9] text-[#475569]") && cardCode.includes("text-[12px]");
   if (!has16pxTitle || !has14pxCompany || !hasGrayChips) {
     failures.push("CARD TYPOGRAPHY FAIL: Card middle must have title bold 16px ink, company 14px #475569, and row of small gray chips (text-[12px]).");
   } else {
@@ -84,9 +86,9 @@ function run() {
 
   // 1e. Right: Inset panel geometry preserved with Job Facts (listings-only) or legacy Fit Match
   const hasInsetPanelRight =
-    jobsCode.includes("w-44 shrink-0") &&
-    (jobsCode.includes("rounded-[16px]") || jobsCode.includes("rounded-xl")) &&
-    (jobsCode.includes("Job Facts") || jobsCode.includes("matchScore !== null ?"));
+    cardCode.includes("w-44 shrink-0") &&
+    (cardCode.includes("rounded-[16px]") || cardCode.includes("rounded-xl")) &&
+    (cardCode.includes("Job Facts") || cardCode.includes("matchScore !== null ?"));
   if (!hasInsetPanelRight) {
     failures.push("INSET PANEL FAIL: Right inset panel geometry must be preserved with listings-only Job Facts or Fit Match.");
   } else {
@@ -133,20 +135,22 @@ function run() {
   }
 
   // 2c. Detail layout: Header block (logo, title 24px bold, company, chips, Save and Apply buttons)
-  const has24pxTitle = detailCode.includes("text-[24px] font-bold text-[#0F172A]");
+  // Approved detail layout: title is the page h1, 28px bold on mobile and 22px semibold on desktop, ink colour.
+  const has24pxTitle = /<h1 className="text-\[28px\] md:text-\[22px\] font-bold md:font-semibold text-\[#0F172A\]/.test(detailCode);
   const hasDetailCompany = detailCode.includes("text-[14px] text-[#475569]");
   const hasDetailLogo = detailCode.includes("CompanyLogo") && detailCode.includes("w-12 h-12 rounded-xl");
   const hasDetailChips = detailCode.includes("bg-[#F1F5F9] text-[#475569]");
   const hasDetailActions = detailCode.includes("onSave") && detailCode.includes("onApply");
   if (!has24pxTitle || !hasDetailCompany || !hasDetailLogo || !hasDetailChips || !hasDetailActions) {
-    failures.push("DETAIL HEADER FAIL: Header block must include 48px logo, 24px bold title, 14px company, chips, Save and Apply buttons.");
+    failures.push("DETAIL HEADER FAIL: Header block must include 48px logo, bold ink h1 title (28px mobile / 22px desktop), 14px company, chips, Save and Apply buttons.");
   } else {
     console.log("  [PASS] detail header: 48px logo, title 24px bold ink, company 14px #475569, chips, Save and Apply buttons");
   }
 
   // 2d. Detail sections: each in a white 16px-radius card with a 18px bold heading
   const has18pxHeadings = detailCode.includes("text-[18px] font-bold text-[#0F172A]");
-  const hasMatchBreakdown = detailCode.includes("Match breakdown");
+  // Approved detail layout: the breakdown is the "Match Score" tile section (mobile) and the desktop score panel; both keep the masked sub-score placeholder.
+  const hasMatchBreakdown = detailCode.includes('>Match Score</h2>') && detailCode.includes('data-testid="desktop-match-score"') && detailCode.includes('"\u2022\u2022%"');
   const hasJobDescription = detailCode.includes("Job description");
   const hasDescriptionStyle = detailCode.includes("text-[15px]") && detailCode.includes("leading-[24px]") && detailCode.includes("max-w-[720px]");
   if (!has18pxHeadings || !hasMatchBreakdown || !hasJobDescription || !hasDescriptionStyle) {
@@ -155,8 +159,11 @@ function run() {
     console.log("  [PASS] detail sections: white 16px-radius cards with 18px bold headings; description readable 15px/24px line height max-w-[720px]");
   }
 
-  // 2e. Match breakdown: only with confirmed resume, otherwise the upload CTA
-  const hasDetailResumeCondition = detailCode.includes("hasConfirmedResume && matchScore !== null ?");
+  // 2e. Match breakdown: only with a confirmed resume AND usable diagnostics, otherwise the upload CTA
+  const hasDetailResumeCondition =
+    detailCode.includes('scoreState === "ready" && matchScore !== null ?') &&
+    detailCode.includes('!hasConfirmedResume ? "none"') &&
+    detailCode.includes('diagnostics && matchScore !== null ? "ready"');
   const hasDetailUploadCta = detailCode.includes("Upload your resume to see your real match") && detailCode.includes('href="/resume"');
   if (!hasDetailResumeCondition || !hasDetailUploadCta) {
     failures.push('DETAIL MATCH FAIL: Match breakdown must only render score with confirmed resume, otherwise the upload CTA linking to /resume.');
@@ -199,8 +206,8 @@ function run() {
   // 4. MOBILE LAYOUT SPECIFICATIONS
   // -------------------------------------------------------------------------
   const hasMobileResponsiveLayout =
-    jobsCode.includes("sm:hidden") &&
-    (jobsCode.includes("w-[54px]") || jobsCode.includes("Fit Match") || jobsCode.includes("grid-cols-2") || jobsCode.includes("CompanyLogo"));
+    cardCode.includes("sm:hidden") &&
+    (cardCode.includes("w-[54px]") || cardCode.includes("Fit Match") || cardCode.includes("grid-cols-2") || cardCode.includes("CompanyLogo"));
   if (!hasMobileResponsiveLayout) {
     failures.push("MOBILE RESPONSIVENESS FAIL: On mobile, cards must stack compactly with responsive facts.");
   } else {

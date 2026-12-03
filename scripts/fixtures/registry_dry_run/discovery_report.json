@@ -1,0 +1,52 @@
+{
+  "contract_version": "career-page-discovery-v1",
+  "records": [
+    {
+      "contract_version": "career-page-discovery-v1",
+      "source_row": 2,
+      "source_version": "sheet-fixture-v1",
+      "company_name": "Acme Robotics",
+      "original_website_url": "https://acme-robotics.example",
+      "classification": "ats_candidate",
+      "ats_candidates": [
+        {
+          "destination": "greenhouse:acmerobotics",
+          "ats": "greenhouse"
+        }
+      ],
+      "career_pages": [],
+      "verification_status": "unverified"
+    },
+    {
+      "contract_version": "career-page-discovery-v1",
+      "source_row": 20,
+      "source_version": "sheet-fixture-v1",
+      "company_name": "Kilo Café",
+      "original_website_url": "https://kilo-café.example",
+      "classification": "custom_career_page",
+      "ats_candidates": [],
+      "career_pages": [
+        {
+          "destination": "https://xn--kilo-caf-i1a.example/karriere"
+        }
+      ],
+      "verification_status": "unverified"
+    },
+    {
+      "contract_version": "career-page-discovery-v1",
+      "source_row": 21,
+      "source_version": "sheet-fixture-v1",
+      "company_name": "Lima",
+      "original_website_url": "https://lima.example",
+      "classification": "ats_candidate",
+      "ats_candidates": [
+        {
+          "destination": "greenhouse:lima",
+          "ats": "greenhouse"
+        }
+      ],
+      "career_pages": [],
+      "verification_status": "unverified"
+    }
+  ]
+}
