@@ -34,6 +34,9 @@ describe("source provenance never becomes verified apply-destination claims",()=
  });
  it("source and remote status do not upgrade unknown URLs or unregistered ATS tenants",()=>{
   expect(applyDestinationLabel("https://boards.greenhouse.io/unknown-tenant/jobs/x")).toBe("Unverified apply link");
+  // Greenhouse's current host: a registry tenant is employer_board there too, an unknown tenant is not.
+  expect(applyDestinationLabel("https://job-boards.greenhouse.io/twilio/jobs/8406761")).toBe("Registered ATS link");
+  expect(applyDestinationLabel("https://job-boards.greenhouse.io/unknown-tenant/jobs/x")).toBe("Unverified apply link");
   expect(classifyApplyDestination("https://indeed.com.attacker.example/job").kind).toBe("unknown");
   expect(applyDestinationLabel("javascript:alert(1)")).toBe("Unverified apply link");
  });
