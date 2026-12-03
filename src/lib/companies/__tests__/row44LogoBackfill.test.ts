@@ -116,7 +116,7 @@ describe("show-only SQL", () => {
     const before = await state();
     const t = await run("off");
     expect(await state()).toEqual(before);
-    for (const c of new Set(expected)) {
+    for (const c of Array.from(new Set(expected))) {
       const acting = plan(rows, SB).filter((r) => r.cls === c && r.wouldAct).length;
       expect(t[c].would_copy + t[c].would_enqueue + t[c].review_first, c).toBe(acting);
       expect(t[c].applied).toBe(0);
