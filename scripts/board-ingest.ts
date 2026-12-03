@@ -586,7 +586,7 @@ export function normalizeAtsJob(
         currency = String(validRange.currency_type).trim().toUpperCase();
       }
       const context = `${validRange.title || ''} ${validRange.blurb || ''}`;
-      if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context)) {
+      if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context) && plausibleHourlyUsd(salaryMin, salaryMax)) {
         salaryPeriod = 'hourly';
       }
       if (salaryMin != null || salaryMax != null) {
@@ -1722,4 +1722,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
       console.error('Fatal Ingestion Error:', err.message);
       process.exit(1);
     });
+}
+
+// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
+function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
+  const v = [min, max].filter((n): n is number => typeof n === 'number');
+  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
 }

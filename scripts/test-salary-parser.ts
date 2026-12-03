@@ -192,6 +192,8 @@ const periodTests: Array<{ desc: string; actual: unknown; expected: unknown }> =
   { desc: 'unknown period prints no /yr', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined), expected: '€2,455 - €3,069' },
   { desc: 'known monthly keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly'), expected: '€2,455 - €3,069 /mo' },
   { desc: 'known yearly keeps /yr', actual: formatSalaryUnlessUnknown(65000, 85000, 'EUR', 'yearly'), expected: '€65,000 - €85,000 /yr' },
+  { desc: 'unknown period with displayCurrency still prints no suffix', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined, { displayCurrency: 'EUR' }), expected: '€2,455 - €3,069' },
+  { desc: 'known monthly with displayCurrency keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly', { displayCurrency: 'EUR' }), expected: '€2,455 - €3,069 /mo' },
   { desc: 'parseSalary: bare EUR monthly-sized range is not labelled yearly', actual: parseSalary('EUR 2,455 - 3,069', { isExplicitSalaryField: true }).salary_text, expected: null },
   { desc: 'parseSalary: explicit monthly EUR range', actual: parseSalary('EUR 2,455 - 3,069 per month', { isExplicitSalaryField: true }).salary_period, expected: 'monthly' },
 ];

@@ -6,7 +6,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
 import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { isJobEligible } from "@/lib/jobs/eligibility";
@@ -268,10 +268,10 @@ export async function POST(req: Request) {
       const shared = scoreJobRecommendation(row, sharedAnswers);
       if (shared.score <= 0) return [];
       const originalSalary =
-        formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
+        formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
         row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
 
       const standardizedJob: StandardJobScoringInput = {
