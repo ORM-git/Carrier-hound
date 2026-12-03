@@ -1,0 +1,154 @@
+From 69b9c79f7821bad52c936a1f1f8468cf1163eb4c Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 10:25:45 +0530
+Subject: [PATCH] s21 sf tile template + commscope zalaris
+
+---
+ scripts/adapters/successfactors.ts      | 26 +++++++++++++++++++++++--
+ scripts/config/companies-scheduled.json | 21 ++++++++++++++++++++
+ scripts/test-successfactors-adapter.ts  | 20 ++++++++++++++++++-
+ scripts/utils/polite-fetch.ts           |  3 +++
+ 4 files changed, 67 insertions(+), 3 deletions(-)
+
+diff --git a/scripts/adapters/successfactors.ts b/scripts/adapters/successfactors.ts
+index 5ddde979..cec21697 100644
+--- a/scripts/adapters/successfactors.ts
++++ b/scripts/adapters/successfactors.ts
+@@ -69,8 +69,29 @@ export function parseSfRows(html: string): SfRow[] {
+   return rows;
+ }
+ 
++// Second Career Site Builder template (commscope, zalaris): <li class="job-tile ..." data-url="/job/.../{id}/"> tiles whose values sit in
++// <div id="job-{id}-desktop-section-{location|date|dept|facility}-value">. Used only when the table template yields no rows.
++export function parseSfTiles(html: string): SfRow[] {
++  const rows: SfRow[] = [];
++  const seen = new Set<string>();
++  for (const raw of html.split(/<li\s+class="job-tile\b/).slice(1)) {
++    const block = raw.split('</li>')[0];
++    const a = block.match(/<a[^>]*class="[^"]*jobTitle-link[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) || block.match(/<a[^>]*href="([^"]+)"[^>]*class="[^"]*jobTitle-link[^"]*"[^>]*>([\s\S]*?)<\/a>/);
++    if (!a) continue;
++    const id = a[1].match(/\/(\d+)\/?(?:[?#].*)?$/);
++    if (!id || seen.has(id[1])) continue;
++    seen.add(id[1]);
++    const val = (name: string) => {
++      const m = block.match(new RegExp(`id="job-${id[1]}-desktop-section-${name}-value"[^>]*>([\\s\\S]*?)</div>`));
++      return m ? text(m[1]) : '';
++    };
++    rows.push({ id: id[1], title: text(a[2]), href: decode(a[1]), location: val('location'), date: val('date'), department: val('dept'), facility: val('facility') });
++  }
++  return rows;
++}
++
+ export function parseSfTotal(html: string): number | null {
+-  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/);
++  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/) || html.match(/\bof\s+([\d,]+)\s+Jobs\b/);
+   return m ? Number(m[1].replace(/,/g, '')) : null;
+ }
+ 
+@@ -86,7 +107,8 @@ export class SuccessFactorsAdapter implements SourceAdapter {
+     let startrow = 0;
+     for (let page = 0; page < MAX_PAGES; page++) {
+       const html = await politeFetchText(`https://${host}/search/?q=&startrow=${startrow}`);
+-      const rows = parseSfRows(html);
++      let rows = parseSfRows(html);
++      if (rows.length === 0) rows = parseSfTiles(html);
+       if (page === 0) {
+         total = parseSfTotal(html);
+         // No rows and no stated total on the first page: client-side render, blocked page or markup change. Not "0 jobs".
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 3c0ad594..dff5ee3b 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8653,5 +8653,26 @@
+     "type": "lever",
+     "target": "xsolla",
+     "enabled": true
++  },
++  {
++    "id": "successfactors-jobs-commscope-com",
++    "name": "CommScope",
++    "type": "successfactors",
++    "target": "jobs.commscope.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-jobs-zalaris-com",
++    "name": "Zalaris",
++    "type": "successfactors",
++    "target": "jobs.zalaris.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-tatapower-com",
++    "name": "Tata Power",
++    "type": "successfactors",
++    "target": "careers.tatapower.com",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-successfactors-adapter.ts b/scripts/test-successfactors-adapter.ts
+index de815247..08e0e2a4 100644
+--- a/scripts/test-successfactors-adapter.ts
++++ b/scripts/test-successfactors-adapter.ts
+@@ -3,11 +3,13 @@
+  * jobs.heromotocorp.com search pages, 2026-12-02). Run: npx tsx scripts/test-successfactors-adapter.ts
+  */
+ import assert from "assert";
+-import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTotal } from "./adapters/successfactors";
++import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTiles, parseSfTotal } from "./adapters/successfactors";
+ 
+ const ATOS0 = "<html><body>Results <b>1 - 2</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\" class=\"jobTitle-link\">Tech Lead Java / Angular (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\">Tech Lead Java / Angular (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\" class=\"jobTitle-link\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
+ const ATOS1 = "<html><body>Results <b>3 - 3</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\" class=\"jobTitle-link\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
+ const HERO = "<html><body>Results <b>1 - 2</b> of <b>2</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Gurgaon-EXECUTIVE-HERO-CONNECT-HR-122015/1371177566/\" class=\"jobTitle-link\">EXECUTIVE-HERO CONNECT</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Gurgaon-EXECUTIVE-HERO-CONNECT-HR-122015/1371177566/\">EXECUTIVE-HERO CONNECT</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Gurgaon, HR, IN, 122015\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                                    <span class=\"jobDistance visible-phone\">0.00 km</span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDepartment hidden-phone\" headers=\"hdrDepartment\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDepartment\">DIGITAL &amp; INFORMATION TECHNOLOGIES</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Gurgaon, HR, IN, 122015\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t<td class=\"hidden-phone\"></td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Neemrana-Team-Manager-Functional-Quality-%28Frame%29-RJ-301705/1371173266/\" class=\"jobTitle-link\">Team Manager- Functional Quality (Frame)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Neemrana-Team-Manager-Functional-Quality-%28Frame%29-RJ-301705/1371173266/\">Team Manager- Functional Quality (Frame)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Neemrana, RJ, IN, 301705\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                                    <span class=\"jobDistance visible-phone\">0.00 km</span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDepartment hidden-phone\" headers=\"hdrDepartment\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDepartment\">PLANT OPERATIONS</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Neemrana, RJ, IN, 301705\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t<td class=\"hidden-phone\"></td>\n                            </tr></tbody></table></body></html>";
++const TILES = "<html><body>Results 1 - 2 of 3 Jobs <ul><li class=\"job-tile job-id-101\" data-url=\"/job/X-101/101/\" data-row-index=\"1\"><div><span role=\"heading\"><a class=\"jobTitle-link fontcolor\" data-focus-tile=\".job-id-101\" href=\"/job/X-101/101/\">\n Strategic Account Manager &amp; Co\n </a></span><div id=\"job-101-desktop-section-location-value\">Virtual, North Carolina, United States\n</div><div id=\"job-101-desktop-section-date-value\">Dec 2, 2026\n</div><div id=\"job-101-desktop-section-dept-value\">Sales\n</div><div id=\"job-101-tablet-section-location-value\">dup</div></div><a class=\"jobTitle-link\" href=\"/job/X-101/101/\">dup</a></li><li class=\"job-tile job-id-102\" data-url=\"/job/X-102/102/\" data-row-index=\"1\"><div><span role=\"heading\"><a class=\"jobTitle-link fontcolor\" data-focus-tile=\".job-id-102\" href=\"/job/X-102/102/\">\n Consultant AMS (m/w/d)\n </a></span><div id=\"job-102-desktop-section-location-value\">Leipzig, DE\n</div><div id=\"job-102-tablet-section-location-value\">dup</div></div><a class=\"jobTitle-link\" href=\"/job/X-102/102/\">dup</a></li></ul></body></html>";
++const TILES1 = "<html><body>Results 3 - 3 of 3 Jobs <ul><li class=\"job-tile job-id-103\" data-url=\"/job/X-103/103/\" data-row-index=\"1\"><div><span role=\"heading\"><a class=\"jobTitle-link fontcolor\" data-focus-tile=\".job-id-103\" href=\"/job/X-103/103/\">\n Engineer\n </a></span><div id=\"job-103-desktop-section-location-value\">Paris, France\n</div><div id=\"job-103-desktop-section-date-value\">2 Dec 2026\n</div><div id=\"job-103-tablet-section-location-value\">dup</div></div><a class=\"jobTitle-link\" href=\"/job/X-103/103/\">dup</a></li></ul></body></html>";
+ let locOverride: string | null = null;
+ let hero: "ok" | "blank" | "short" = "ok";
+ const robotsCalls: string[] = [];
+@@ -20,6 +22,8 @@ globalThis.fetch = (async (input: any) => {
+   if (u === "https://jobs.atos.net/search/?q=&startrow=2") return new Response(ATOS1, { status: 200 });
+   if (u === "https://jobs.heromotocorp.com/search/?q=&startrow=0") return new Response(locOverride ? HERO.replace(/(<span class="jobLocation">\s*)[^<\n]*?(\s*\n)/g, (_m, a, b) => a + locOverride + b) : hero === "ok" ? HERO : hero === "blank" ? "<html>rendered client side</html>" : HERO.replace("of <b>2</b>", "of <b>5</b>"), { status: 200 });
+   if (u === "https://jobs.heromotocorp.com/search/?q=&startrow=2") return new Response("<html><body>Results <b>3 - 3</b> of <b>5</b><table></table></body></html>", { status: 200 });
++  if (u === "https://jobs.tiles.example/search/?q=&startrow=0") return new Response(TILES, { status: 200 });
++  if (u === "https://jobs.tiles.example/search/?q=&startrow=2") return new Response(TILES1, { status: 200 });
+   return new Response("not mocked", { status: 404 });
+ }) as any;
+ const src = (name: string, target: string) => ({ id: "x", name, type: "successfactors" as any, target, enabled: false });
+@@ -58,6 +62,20 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "successfa
+   for (const bad of ["https://jobs.atos.net", "jobs.atos.net/search", "", "localhost"]) {
+     await assert.rejects(() => new SuccessFactorsAdapter().fetchJobs(src("X", bad)), `rejects ${bad}`);
+   }
++  // second template: li.job-tile
++  const tr = parseSfTiles(TILES);
++  assert.equal(tr.length, 2);
++  assert.equal(tr[0].title, "Strategic Account Manager & Co");
++  assert.equal(tr[0].location, "Virtual, North Carolina, United States");
++  assert.equal(tr[0].date, "Dec 2, 2026");
++  assert.equal(tr[0].department, "Sales");
++  assert.equal(tr[1].date, "", "missing date stays empty");
++  assert.equal(parseSfTotal(TILES), 3);
++  assert.equal(parseSfRows(TILES).length, 0, "table parser ignores tiles");
++  const tj = await new SuccessFactorsAdapter().fetchJobs(src("Tiles Co", "jobs.tiles.example"));
++  assert.equal(tj.length, 3, "walks tile pages by rows returned and matches the stated total");
++  assert.equal(tj[1].posted_at, null);
++  assert.ok(tj[0].posted_at && tj[2].country_code === "FR");
+   globalThis.fetch = prev;
+   console.log("successfactors adapter test: all passed");
+ })().catch((e) => { console.error(e); process.exit(1); });
+diff --git a/scripts/utils/polite-fetch.ts b/scripts/utils/polite-fetch.ts
+index b5637a22..1b0f50ec 100644
+--- a/scripts/utils/polite-fetch.ts
++++ b/scripts/utils/polite-fetch.ts
+@@ -135,6 +135,9 @@ const ROBOTS_OWN_HOSTS = new Set([
+   'careers.payu.in',
+   'jobs.volvogroup.com',
+   'jobs.mahindracareers.com',
++  'jobs.commscope.com',
++  'jobs.zalaris.com',
++  'careers.tatapower.com',
+   'ebwg.fa.us2.oraclecloud.com',
+   'egug.fa.us2.oraclecloud.com',
+   'eofd.fa.us6.oraclecloud.com',
+-- 
+2.34.1
+
