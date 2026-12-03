@@ -1,0 +1,26 @@
+diff --git a/src/components/PaywallModal.tsx b/src/components/PaywallModal.tsx
+index 870409ac..47ef9be0 100644
+--- a/src/components/PaywallModal.tsx
++++ b/src/components/PaywallModal.tsx
+@@ -30,7 +30,7 @@ export default function PaywallModal({
+   open,
+   onOpenChange,
+   title = "Unlock Career Monke Pro",
+-  subtitle = "Full job details, verified salary figures, and apply links that go straight to the company's own site.",
++  subtitle = "Jobs straight from company career pages that you won't find on job boards, with verified salary ranges and official apply links.",
+   user: initialUser,
+   redirectUrl,
+ }: PaywallModalProps) {
+diff --git a/src/components/__tests__/paywallModalCopy.test.tsx b/src/components/__tests__/paywallModalCopy.test.tsx
+index 74d6c3ee..17235e5f 100644
+--- a/src/components/__tests__/paywallModalCopy.test.tsx
++++ b/src/components/__tests__/paywallModalCopy.test.tsx
+@@ -32,7 +32,7 @@ describe("PaywallModal copy", () => {
+     planState.intro = undefined;
+     render(<PaywallModal open onOpenChange={() => {}} user={user} />);
+     expect(screen.getByText("Unlock Career Monke Pro")).toBeTruthy();
+-    const sub = screen.getByText(/apply links that go straight to the company's own site/);
++    const sub = screen.getByText(/Jobs straight from company career pages that you won't find on job boards, with verified salary ranges and official apply links/);
+     expect(sub.textContent).not.toContain("endpoint");
+     expect(screen.getByText("Full job descriptions from the employer.")).toBeTruthy();
+     expect(screen.getByText("Verified salary details where listed.")).toBeTruthy();
