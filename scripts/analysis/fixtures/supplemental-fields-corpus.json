@@ -1,0 +1,109 @@
+{
+ "contractVersion": "row84-eval-corpus-v1",
+ "note": "SYNTHETIC jobs. mapping is the explicit caller mapping of structured names; fixture_expect marks which fields must be extracted. Not live data.",
+ "mapping": {
+  "Hiring Manager Contact": "recruiter",
+  "Quick Apply": "easy_apply",
+  "Easy Apply": "easy_apply"
+ },
+ "jobs": [
+  {
+   "id": "explicit-sections",
+   "source": "greenhouse",
+   "description": "<p>Build payments.</p><h3>Benefits</h3><ul><li>Health insurance</li><li>Paid parental leave</li></ul><h3>Why join us?</h3><ul><li>Small senior team</li><li>Remote-first</li></ul>",
+   "fixture_expect": {
+    "benefits": true,
+    "why_join": true,
+    "recruiter": false,
+    "easy_apply": false
+   }
+  },
+  {
+   "id": "structured-fields",
+   "source": "lever",
+   "description": "Build payments.",
+   "structured": [
+    {
+     "name": "Hiring Manager Contact",
+     "value": "Priya N."
+    },
+    {
+     "name": "Quick Apply",
+     "value": true
+    },
+    {
+     "name": "Office",
+     "value": "Berlin"
+    }
+   ],
+   "fixture_expect": {
+    "benefits": false,
+    "why_join": false,
+    "recruiter": true,
+    "easy_apply": true
+   }
+  },
+  {
+   "id": "absent",
+   "source": "ashby",
+   "description": "We build payments. Join our team and grow. Apply on jobs.lever.co.",
+   "fixture_expect": {
+    "benefits": false,
+    "why_join": false,
+    "recruiter": false,
+    "easy_apply": false
+   }
+  },
+  {
+   "id": "inline-prose-only",
+   "source": "greenhouse",
+   "description": "<p>Benefits: health coverage and paid leave. Our recruiter Sam will reach out.</p>",
+   "fixture_expect": {
+    "benefits": false,
+    "why_join": false,
+    "recruiter": false,
+    "easy_apply": false
+   }
+  },
+  {
+   "id": "conflicting-easy-apply",
+   "source": "lever",
+   "structured": [
+    {
+     "name": "Quick Apply",
+     "value": true
+    },
+    {
+     "name": "Easy Apply",
+     "value": false
+    }
+   ],
+   "fixture_expect": {
+    "benefits": false,
+    "why_join": false,
+    "recruiter": false,
+    "easy_apply": false
+   }
+  },
+  {
+   "id": "empty-structured",
+   "source": "lever",
+   "structured": [
+    {
+     "name": "Hiring Manager Contact",
+     "value": ""
+    },
+    {
+     "name": "Quick Apply",
+     "value": null
+    }
+   ],
+   "fixture_expect": {
+    "benefits": false,
+    "why_join": false,
+    "recruiter": false,
+    "easy_apply": false
+   }
+  }
+ ]
+}
