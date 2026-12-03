@@ -10,7 +10,7 @@ import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequire
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
 import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, clampMatchScore } from "../matcher/scoring";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { getCountryFilterClause } from "@/lib/countries";
@@ -1054,7 +1054,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                       if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                       if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
                       if (u.salary_text || u.salary_min != null) {
-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalary(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
+                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
                         job.salary_display = u.salary_display || null;
                         job.salary_original = u.salary_original || null;
                       }
@@ -1220,7 +1220,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
                 location: stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
                 date: formatDate(job.posted_at || job.first_seen_at || job.created_at),
-                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalary(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
+                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
                 salary_display: job.salary_display || null,
                 salary_original: job.salary_original || null,
                 category: stripHtmlAndExecutableMarkup(job.category || "engineering"),

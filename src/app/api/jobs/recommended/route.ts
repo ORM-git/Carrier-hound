@@ -15,7 +15,7 @@ import {
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
 } from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -679,7 +679,7 @@ export async function GET(req: Request) {
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     const formattedJobs = paginatedJobs.map((row: any) => {
-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {

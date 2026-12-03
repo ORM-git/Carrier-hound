@@ -324,11 +324,14 @@ export function formatSalaryUnlessUnknown(
   min: number | null | undefined,
   max: number | null | undefined,
   currency: string = 'USD',
-  period?: SalaryPeriod | null
+  period?: SalaryPeriod | null,
+  optionsOrDisplayCurrency?: { omitSuffix?: boolean; displayCurrency?: string } | string
 ): string | null {
-  return period
-    ? formatSalary(min, max, currency, period)
-    : formatSalary(min, max, currency, 'yearly', { omitSuffix: true });
+  if (period) return formatSalary(min, max, currency, period, optionsOrDisplayCurrency);
+  const opts = typeof optionsOrDisplayCurrency === 'string'
+    ? { omitSuffix: true, displayCurrency: optionsOrDisplayCurrency }
+    : { ...optionsOrDisplayCurrency, omitSuffix: true };
+  return formatSalary(min, max, currency, 'yearly', opts);
 }
 
 // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).

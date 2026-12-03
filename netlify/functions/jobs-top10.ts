@@ -3,7 +3,7 @@ import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "../../src/lib/matcher/scoring";
 import { answersFromCandidate, scoreJobRecommendation } from "../../src/lib/jobs/recommendations";
-import { formatSalary } from "../../src/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "../../src/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "../../src/lib/jobs/service";
 import { CandidateProfile } from "../../src/lib/resume/types";
 import { isJobEligible } from "../../src/lib/jobs/eligibility";
@@ -296,10 +296,10 @@ export async function handler(event: any) {
       const shared = scoreJobRecommendation(row, sharedAnswers);
       if (shared.score <= 0) return [];
       const originalSalary =
-        formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
+        formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) ||
         row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
 
       const standardizedJob: StandardJobScoringInput = {
