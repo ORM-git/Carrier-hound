@@ -1,0 +1,38 @@
+{
+  "_note": "SYNTHETIC cases for scripts/analysis/extract_education.py (86-list row 28). Not real postings. 'expect' is a test label; the evaluator never reads it.",
+  "cases": [
+    {
+      "id": "explicit-degree",
+      "description": "<h3>Requirements</h3><ul><li>Bachelor's degree in Computer Science or equivalent</li><li>3+ years with SQL</li></ul><h3>Preferred qualifications</h3><ul><li>MSc or PhD in Statistics</li></ul>",
+      "expect": {
+        "education": [
+          { "levels": ["bachelor"], "field": "Computer Science", "orEquivalent": true, "bucket": "required" },
+          { "levels": ["master", "doctorate"], "field": "Statistics", "orEquivalent": false, "bucket": "preferred" }
+        ],
+        "languages": null
+      }
+    },
+    {
+      "id": "explicit-language",
+      "description": "Languages\n- Fluent English required\n- German is a plus\n\nRequirements\n- Excellent written and verbal communication in Spanish\n- Experience with German tax law",
+      "expect": {
+        "education": null,
+        "languages": [
+          { "language": "English", "proficiency": "Fluent", "bucket": "required" },
+          { "language": "German", "proficiency": null, "bucket": "preferred" },
+          { "language": "Spanish", "proficiency": null, "bucket": "required" }
+        ]
+      }
+    },
+    {
+      "id": "absent",
+      "description": "<p>We are a London team hiring a senior analyst. You will work with English-speaking clients and report to the CFO.</p><ul><li>Excel</li></ul>",
+      "expect": { "education": null, "languages": null }
+    },
+    {
+      "id": "negated-and-mixed",
+      "description": "Requirements\n- No degree required\n- Master's degree required, PhD preferred\n- MS Office skills",
+      "expect": { "education": null, "languages": null, "ambiguousReasons": ["negated", "mixed required/preferred cues"] }
+    }
+  ]
+}
