@@ -8617,5 +8617,13 @@
     "type": "oracle",
     "target": "ibqbjb.fa.ocs.oraclecloud.com:CX_1",
     "enabled": true
+  },
+  {
+    "id": "successfactors-jobs-mahindracareers-com",
+    "name": "Mahindra & Mahindra",
+    "type": "successfactors",
+    "target": "jobs.mahindracareers.com",
+    "enabled": true,
+    "timeoutMs": 180000
   }
 ]
