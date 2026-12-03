@@ -1,0 +1,26 @@
+[
+  {
+    "id": "case:multi-section",
+    "description": "About us\nWe build payroll software for small shops.\n\nResponsibilities\n- Build billing APIs\n- Review code\n\nRequirements:\n- 3+ years of Python\n- Fluent English\n\nBenefits\n- Remote work\n- Health insurance"
+  },
+  {
+    "id": "case:html-residue",
+    "description": "&lt;h3&gt;Requirements&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;SQL &amp;amp; dbt&lt;/li&gt;&lt;li&gt;Airflow&lt;/li&gt;&lt;/ul&gt;&lt;script&gt;track()&lt;/script&gt;&lt;p&gt;Salary&amp;nbsp;negotiable.&lt;/p&gt;"
+  },
+  {
+    "id": "case:boilerplate",
+    "description": "<h2>What you'll do</h2><ul><li>Own the data platform</li></ul><p>Acme is an equal opportunity employer and considers applicants without regard to race or religion.</p><p>We use cookies to improve your experience. See our Privacy Notice.</p>"
+  },
+  {
+    "id": "case:no-headings",
+    "description": "We are hiring a backend engineer who knows Go and Kubernetes. You will work on payments and must have five years of experience."
+  },
+  {
+    "id": "case:heading-without-items",
+    "description": "Requirements\nA strong background in distributed systems is expected."
+  },
+  {
+    "id": "case:empty",
+    "description": null
+  }
+]
