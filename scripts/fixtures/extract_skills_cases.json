@@ -1,0 +1,24 @@
+[
+  {
+    "id": "case:structured-field",
+    "required_skills": ["Python", "PostgreSQL"],
+    "preferred_skills": ["Docker"],
+    "description": "We love Kubernetes and Rust."
+  },
+  {
+    "id": "case:section",
+    "description": "Responsibilities\n- Deploy services with Terraform and AWS\n\nRequirements\n- 4+ years of Java\n- Strong SQL\n- Clear communication\n\nNice to have skills\n- GraphQL\n\nWe also use Redis everywhere."
+  },
+  {
+    "id": "case:alias-normalization",
+    "description": "<h3>Skills</h3><ul><li>k8s, golang</li><li>Postgres / ReactJS</li><li>Node.js and TS</li></ul>"
+  },
+  {
+    "id": "case:absent",
+    "description": "Join a fast-growing team building payments with Python, Go and Kubernetes. You'll go far here."
+  },
+  {
+    "id": "case:cue-conflict",
+    "description": "Requirements\n- Python\n- Kafka is a plus\n\nPreferred qualifications\n- Python"
+  }
+]
