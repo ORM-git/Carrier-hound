@@ -1,0 +1,215 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "ingest-rollout-simulation-v1",
+  "clock": "2026-11-30T12:00:00Z",
+  "complete": true,
+  "versions": {
+    "simulation": "ingest-rollout-simulation-v1",
+    "registry_plan": "registry-dry-run-v1",
+    "shard_plan": "ingest-scale-plan-v1",
+    "policy": "ingest-rollout-policy-v1",
+    "approval": "ingest-rollout-approval-v1"
+  },
+  "registry_plan_fingerprint": "fe0929578e41b4983e399d3dfba85ce5f10fa7f110c50554082d0e465e541fd3",
+  "rollout_fingerprint": "48ea3ff24fcc7bc4d881948af6f199baaafb4a8a3fd0cac58cade955ae8f6192",
+  "wave": {
+    "wave_id": "rdw-001-cae3443d01",
+    "number": 1,
+    "cap": 200,
+    "count": 2
+  },
+  "approval": {
+    "state": "blocked",
+    "problems": [
+      "approval_manifest_missing"
+    ],
+    "ignored_fields": []
+  },
+  "registry_plan_applyable": false,
+  "boards": [
+    {
+      "board_key": "ashby:societedemo",
+      "shard_id": "ashby-001-0c6be205bb",
+      "provider": "ashby",
+      "token": "societedemo",
+      "source_row": 5,
+      "evidence_hash": "b152f75cdea99861baccbd9c868e3ca7bd5c11daac493d5ae248db1d60397b1d",
+      "registry_action": "add",
+      "in_wave": true,
+      "order": 0,
+      "outcome": "warning",
+      "reason": "partial_board",
+      "complete_board": false,
+      "cleanup_authorized": false,
+      "cleanup_reason": "partial_board",
+      "fetch": {
+        "fetch_started_at": "2026-11-30T11:01:00+00:00",
+        "page_status": 200,
+        "complete_board": false,
+        "rows_seen": 1,
+        "rows_valid": 1,
+        "schema_mapping_version": "ashby-map-v2",
+        "source": "ashby:societedemo"
+      },
+      "arrival": null,
+      "breaches": [],
+      "evidence": {
+        "events": [
+          {
+            "board_key": "ashby:societedemo",
+            "source": "ashby:societedemo",
+            "fetch_started_at": "2026-11-30T11:01:00+00:00",
+            "page_status": 200,
+            "complete_board": false,
+            "rows_seen": 1,
+            "rows_valid": 1,
+            "schema_mapping_version": "ashby-map-v2"
+          }
+        ],
+        "ignored_events": []
+      },
+      "evidence_hash_events": "31a69e99f3355197d9c04442baf9f1d9c0a73aa50bcc04b8d21c128f913aab3f"
+    },
+    {
+      "board_key": "greenhouse:acmerobotics",
+      "shard_id": "greenhouse-001-b5818514ef",
+      "provider": "greenhouse",
+      "token": "acmerobotics",
+      "source_row": 2,
+      "evidence_hash": "9add78200b20868382e739d51fcad09725814bf0d390b189c484377c5fcba180",
+      "registry_action": "add",
+      "in_wave": true,
+      "order": 1,
+      "outcome": "warning",
+      "reason": "threshold_breach:duplicate_repost_rate",
+      "complete_board": true,
+      "cleanup_authorized": false,
+      "cleanup_reason": "threshold_breach:duplicate_repost_rate",
+      "fetch": {
+        "fetch_started_at": "2026-11-30T11:00:00+00:00",
+        "page_status": 200,
+        "complete_board": true,
+        "rows_seen": 14,
+        "rows_valid": 14,
+        "schema_mapping_version": "greenhouse-map-v3",
+        "source": "greenhouse:acmerobotics"
+      },
+      "arrival": {
+        "new_jobs": 9,
+        "reposts": 4,
+        "duplicates": 1,
+        "duplicate_repost_rate": 0.3571,
+        "latest_posted_at": "2026-11-29T18:00:00+00:00",
+        "countries": [
+          "IN"
+        ],
+        "occupations": [
+          "software"
+        ]
+      },
+      "breaches": [
+        {
+          "kind": "duplicate_repost_rate",
+          "value": 0.3571,
+          "threshold": 0.3
+        }
+      ],
+      "evidence": {
+        "events": [
+          {
+            "board_key": "greenhouse:acmerobotics",
+            "source": "greenhouse:acmerobotics",
+            "fetch_started_at": "2026-11-30T11:00:00+00:00",
+            "page_status": 200,
+            "complete_board": true,
+            "rows_seen": 14,
+            "rows_valid": 14,
+            "schema_mapping_version": "greenhouse-map-v3"
+          }
+        ],
+        "ignored_events": []
+      },
+      "evidence_hash_events": "2a9a312e601ee7481309e94324789b3bbd81237b71c9ac0b30b9fb266740ab22"
+    }
+  ],
+  "shards": [
+    {
+      "shard_id": "ashby-001-0c6be205bb",
+      "boards": 1,
+      "counts": {
+        "pass": 0,
+        "warning": 1,
+        "failed": 0,
+        "blocked": 0,
+        "skipped": 0,
+        "conflicting": 0
+      },
+      "gate_if_approved": "pause",
+      "gate": "blocked",
+      "reasons": [
+        "warning_ratio 1/1 > 0.25"
+      ]
+    },
+    {
+      "shard_id": "greenhouse-001-b5818514ef",
+      "boards": 1,
+      "counts": {
+        "pass": 0,
+        "warning": 1,
+        "failed": 0,
+        "blocked": 0,
+        "skipped": 0,
+        "conflicting": 0
+      },
+      "gate_if_approved": "pause",
+      "gate": "blocked",
+      "reasons": [
+        "warning_ratio 1/1 > 0.25"
+      ]
+    }
+  ],
+  "wave_gate": "blocked",
+  "wave_gate_if_approved": "pause",
+  "summary": {
+    "counts": {
+      "pass": 0,
+      "warning": 2,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "conflicting": 0
+    },
+    "cleanup_eligible_boards": 0,
+    "fetch_metrics": {
+      "boards_with_events": 2,
+      "boards_complete": 1,
+      "rows_seen": 15,
+      "rows_valid": 15
+    },
+    "arrival_metrics": {
+      "boards_with_arrivals": 1,
+      "new_jobs": 9,
+      "reposts": 4,
+      "duplicates": 1
+    },
+    "threshold_breaches": [
+      "coverage_gap_country",
+      "coverage_gap_occupation",
+      "duplicate_repost_rate",
+      "incomplete_board"
+    ],
+    "skipped_gates": [
+      "wave_gate",
+      "shard_gates"
+    ],
+    "owner_actions_required": [
+      "approve live canary for this exact rollout_fingerprint (ingest-rollout-approval-v1)",
+      "approve the #945 registry dry-run plan (registry-dry-run-approval-v1)",
+      "run the live canary outside this simulator",
+      "review alerts and rollback review before any workflow change"
+    ],
+    "alerts_sent": false,
+    "cleanup_performed": false,
+    "live_readiness_claim": false
+  }
+}

@@ -47,15 +47,23 @@ export function getSupabaseAdmin() {
  * Extracts a token from Authorization header or Cookie header.
  */
 export function extractToken(req?: Request): string | null {
-  if (!req) return null;
+  return extractBearerToken(req) ?? extractCookieToken(req);
+}
 
-  // 1. Check Authorization Bearer header
+/** Token from the Authorization Bearer header only. */
+export function extractBearerToken(req?: Request): string | null {
+  if (!req) return null;
   const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.replace("Bearer ", "").trim();
+    const t = authHeader.replace("Bearer ", "").trim();
+    return t || null;
   }
+  return null;
+}
 
-  // 2. Check Cookie header for Supabase session token
+/** Token from the Supabase session cookie only (combined or chunked). */
+export function extractCookieToken(req?: Request): string | null {
+  if (!req) return null;
   const cookieHeader = req.headers.get("cookie");
   if (cookieHeader) {
     const cookiePairs = cookieHeader.split(";").map((c) => c.trim());
@@ -131,11 +139,19 @@ export async function verifyAdminSession(req?: Request): Promise<{
       return { isAdmin: false, user: null, error: "Forbidden: Verified admin access required." };
     }
 
-    if (token) {
+    // Try the Bearer header first, then the session cookie. A stale Bearer token
+    // (for example an old localStorage session) must not hide a valid cookie
+    // session, which is what the middleware already accepts for /admin pages.
+    const candidates: string[] = [];
+    const bearer = extractBearerToken(req);
+    const cookieToken = extractCookieToken(req);
+    if (bearer) candidates.push(bearer);
+    if (cookieToken && cookieToken !== bearer) candidates.push(cookieToken);
+    for (const candidate of candidates) {
       const {
         data: { user },
         error,
-      } = await adminClient.auth.getUser(token);
+      } = await adminClient.auth.getUser(candidate);
       if (!error && user && isVerifiedAdminUser(user)) {
         return { isAdmin: true, user };
       }

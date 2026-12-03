@@ -1,4 +1,13 @@
 "use client";
+import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+
+/** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
+function applyLinkTitle(applyUrl: string | null | undefined): string {
+  const label = applyDestinationLabel(applyUrl);
+  return label === UNVERIFIED_APPLY_LABEL
+    ? "Initial URL only; ownership and redirects not verified."
+    : `${label}. Initial URL only; ownership and redirects not verified.`;
+}
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -126,6 +135,9 @@ interface JobDetailViewProps {
   isRetryingUnlock?: boolean;
   similarJobs?: LiveJob[];
   onSelectJob?: (job: LiveJob) => void;
+  /** Row 44 rollout: a Similar card whose logo has no source left to render reports its job id so the
+   * caller can hide it (same settled hide policy as the jobs list). Wired only when the employer is shown. */
+  onSimilarLogoUnresolved?: (jobId: string) => void;
   isExpired?: boolean;
   onLoadCompanyProfile?: () => Promise<void> | void;
   /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
@@ -222,6 +234,7 @@ export default function JobDetailView({
   isRetryingUnlock = false,
   similarJobs,
   onSelectJob,
+  onSimilarLogoUnresolved,
   isExpired = false,
   onLoadCompanyProfile,
   resumeState: resumeStateProp,
@@ -229,6 +242,8 @@ export default function JobDetailView({
   const isUnlocked = isPro && !job.proUnlockError;
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   const canSeeLocation = isUnlocked || Boolean(user);
+  // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
+  const canSeeSalary = isUnlocked || Boolean(user);
   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
   const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
   const cookieNoticeHeight = useCookieNoticeHeight();
@@ -526,6 +541,7 @@ export default function JobDetailView({
               </button>
             ) : isUnlocked && job.applyUrl ? (
               <a
+                title={applyLinkTitle(job.applyUrl)}
                 href={job.applyUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -686,13 +702,14 @@ export default function JobDetailView({
 
                   {isUnlocked && job.applyUrl && (
                     <a
+                      title={applyLinkTitle(job.applyUrl)}
                       href={job.applyUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[#475569] hover:text-[#2563EB] transition-colors py-1.5 px-2 rounded hover:bg-slate-100 min-h-[36px]"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Original Job Post</span>
+                      <span>Linked Job Post</span>
                     </a>
                   )}
                 </div>
@@ -744,7 +761,8 @@ export default function JobDetailView({
             </button>
           ) : isUnlocked && job.applyUrl ? (
             <a
-              href={job.applyUrl}
+              title={applyLinkTitle(job.applyUrl)}
+                href={job.applyUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={onApply}
@@ -809,6 +827,8 @@ export default function JobDetailView({
               {job.title}
             </h1>
 
+            {isUnlocked && job.applyUrl && applyDestinationLabel(job.applyUrl) !== UNVERIFIED_APPLY_LABEL && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
+
             {/* Mobile meta line: company / skill - skill - ... grey tags, single line, real data only */}
             {(job.company || (job.skills && job.skills.length > 0)) && (
               <p className="md:hidden text-[13px] text-[#64748B] truncate">
@@ -853,7 +873,7 @@ export default function JobDetailView({
               <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                 <span className="whitespace-normal break-words min-w-0">
-                  {Boolean(job.salary && String(job.salary).trim()) ? (isUnlocked ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
+                  {Boolean(job.salary && String(job.salary).trim()) ? (canSeeSalary ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
                 </span>
               </li>
             </ul>
@@ -919,13 +939,13 @@ export default function JobDetailView({
                 {Boolean(job.salary && String(job.salary).trim()) && (
                   <div
                     className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
-                    title={isUnlocked && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                   >
                     <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                     <span className="min-w-0 break-words">
-                      {isUnlocked ? job.salary : "••••••••"}
+                      {canSeeSalary ? job.salary : "••••••••"}
                     </span>
-                    {isUnlocked && job.salary_original && job.salary_original !== job.salary && (
+                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
                       <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
                     )}
                   </div>
@@ -1065,7 +1085,7 @@ export default function JobDetailView({
               </div>
             ) : (
               <p className="text-[#475569] text-[15px] leading-[24px]">
-                Apply directly on the employer&apos;s site to view the complete posting and application instructions.
+                Open the linked posting to view the complete job details and application instructions.
               </p>
             )}
 
@@ -1283,7 +1303,9 @@ export default function JobDetailView({
                       maskSeed={simJob.id}
                       applyUrl={simJob.applyUrl}
                       logoUrl={simJob.logoUrl}
+                      companyLogoUrl={simJob.companyLogoUrl}
                       domain={simJob.companyDomain}
+                      onUnresolved={isUnlocked && onSimilarLogoUnresolved ? () => onSimilarLogoUnresolved(simJob.id) : undefined}
                       className="w-9 h-9 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                     />
                     <div className="min-w-0 flex-1">
@@ -1373,7 +1395,9 @@ export default function JobDetailView({
                     maskSeed={simJob.id}
                     applyUrl={simJob.applyUrl}
                     logoUrl={simJob.logoUrl}
+                    companyLogoUrl={simJob.companyLogoUrl}
                     domain={simJob.companyDomain}
+                    onUnresolved={isUnlocked && onSimilarLogoUnresolved ? () => onSimilarLogoUnresolved(simJob.id) : undefined}
                     className="w-10 h-10 rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                   />
                   <div className="min-w-0 flex-1">

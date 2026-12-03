@@ -7,6 +7,23 @@ import type { CanaryJournal, CanaryPlan, CanaryRow, CanaryStore, CanaryTable, Fe
 import { extractOfficialCompanyPage, isAllowedCompanyProfileWriteTarget, parseEnrichmentOptions, reconcileCompanyFacts } from "../enrichment";
 import fixture from "@/../scripts/fixtures/company-profile/official-pages.json";
 
+describe("official company enrichment: source field provenance (row 30)", () => {
+  it("names the JSON-LD field each stored fact was read from, and only registered ones", () => {
+    const SOURCE_FIELDS: Record<string, string[]> = {
+      overview: ["jsonld:Organization.description", "html:meta[name=description]"], website: ["jsonld:Organization.url"],
+      headquarters: ["jsonld:Organization.headquarters"], founded_year: ["jsonld:Organization.foundingDate"],
+      employee_count_range: ["jsonld:Organization.numberOfEmployees"], linkedin_url: ["jsonld:Organization.sameAs"], twitter_url: ["jsonld:Organization.sameAs"],
+    };
+    const result = extractOfficialCompanyPage({ ...fixture.affirm, retrievedAt: "2026-11-22T10:00:00Z", atsBoards: [{ ats_type: "greenhouse", slug: "affirm" }] });
+    const entries = Object.entries(result.facts);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [key, fact] of entries) {
+      expect(fact!.sourceField, key).toBeTruthy();
+      expect(SOURCE_FIELDS[key], key).toContain(fact!.sourceField);
+    }
+  });
+});
+
 describe("official company enrichment", () => {
   it("defaults to dry-run and requires an explicit positive bounded cap", () => {
     expect(parseEnrichmentOptions(["--max-rows", "8"])).toEqual({ write: false, cap: 8 });

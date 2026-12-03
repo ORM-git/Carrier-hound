@@ -1,0 +1,2 @@
+{"payload":{"actor":null,"at":"2026-12-01T02:01:00Z","evidenceFetchIds":[],"fetchId":null,"jobId":null,"kind":"seen","note":null,"version":"lifecycle-events-v1"},"provisional":{"fetchRef":"pyfe:89c86c3cf24f8509","jobKey":"acme:x1","source":"ashby"}}
+{"payload":{"actor":null,"at":"2026-12-01T02:01:00Z","evidenceFetchIds":[],"fetchId":null,"jobId":null,"kind":"seen","note":null,"version":"lifecycle-events-v1"},"provisional":{"fetchRef":"pyfe:03d00ebc72300981","jobKey":"acme:l1","source":"lever"}}

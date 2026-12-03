@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+// PostHogProvider: consent-gated init, one pageview per route change, session mirror
+// (identify + login/signup_completed on sign-in, reset on sign-out). posthog-js and the
+// facade are mocked; this tests the wiring only.
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render } from "@testing-library/react";
+
+const mocks = vi.hoisted(() => ({
+  facade: {
+    afterLoadAndIdle: vi.fn(),
+    initPostHog: vi.fn(),
+    phCapture: vi.fn(),
+    phIdentify: vi.fn(),
+    phReset: vi.fn(),
+  },
+  nav: { pathname: "/jobs", search: "" },
+  auth: { cb: null as null | ((event: string, session: any) => void) },
+  unsubscribe: vi.fn(),
+}));
+const facade = mocks.facade;
+vi.mock("@/lib/analytics/posthog", () => mocks.facade);
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.nav.pathname,
+  useSearchParams: () => new URLSearchParams(mocks.nav.search),
+}));
+
+vi.mock("@/lib/supabase/client", () => ({
+  createClient: () => ({
+    auth: {
+      onAuthStateChange: (cb: (event: string, session: any) => void) => {
+        mocks.auth.cb = cb;
+        return { data: { subscription: { unsubscribe: mocks.unsubscribe } } };
+      },
+    },
+  }),
+}));
+
+import PostHogProvider from "../PostHogProvider";
+
+const flush = () => act(async () => {});
+
+const nav = mocks.nav;
+const setNav = (pathname: string, search = "") => {
+  mocks.nav.pathname = pathname;
+  mocks.nav.search = search;
+};
+const authCb = (...a: [string, any]) => mocks.auth.cb?.(...a);
+
+beforeEach(() => {
+  setNav("/jobs");
+  mocks.auth.cb = null;
+  Object.values(facade).forEach((f) => f.mockReset());
+  // The provider shell defers the inner mount until load+idle; resolve immediately in tests.
+  facade.afterLoadAndIdle.mockResolvedValue(undefined);
+  facade.initPostHog.mockResolvedValue({ fake: "client" });
+  mocks.unsubscribe.mockReset();
+});
+afterEach(cleanup);
+
+describe("PostHogProvider", () => {
+  it("initializes on mount and captures one pageview for the current route", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    expect(facade.initPostHog).toHaveBeenCalledTimes(1);
+    expect(facade.phCapture).toHaveBeenCalledTimes(1);
+    const [event, props] = facade.phCapture.mock.calls[0];
+    expect(event).toBe("$pageview");
+    expect(props.$current_url).toMatch(/\/jobs$/);
+  });
+
+  it("captures a pageview on route change, but never twice for the same URL", async () => {
+    const { rerender } = render(<PostHogProvider />);
+    await flush();
+    setNav("/pricing");
+    rerender(<PostHogProvider />);
+    await flush();
+    setNav("/pricing");
+    rerender(<PostHogProvider />);
+    await flush();
+    const urls = facade.phCapture.mock.calls.filter(([e]) => e === "$pageview").map(([, p]) => p.$current_url);
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toMatch(/\/pricing$/);
+  });
+
+  it("does not initialize before consent exists, and boots when consent is granted", async () => {
+    facade.initPostHog.mockResolvedValueOnce(null).mockResolvedValue({ fake: "client" });
+    render(<PostHogProvider />);
+    await flush();
+    expect(facade.phCapture).not.toHaveBeenCalled();
+    await act(async () => {
+      window.dispatchEvent(new Event("cm_cookie_consent_updated"));
+    });
+    expect(facade.initPostHog).toHaveBeenCalledTimes(2);
+    expect(facade.phCapture).toHaveBeenCalledWith("$pageview", expect.anything());
+  });
+
+  it("an established user signing in is identified by id and recorded as a login", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    const oldUser = { id: "u-old", created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
+    act(() => authCb?.("SIGNED_IN", { user: oldUser }));
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-old");
+    expect(facade.phCapture).toHaveBeenCalledWith("login");
+  });
+
+  it("a just-created user signing in is recorded as signup_completed", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    const freshUser = { id: "u-new", created_at: new Date(Date.now() - 30_000).toISOString() };
+    act(() => authCb?.("SIGNED_IN", { user: freshUser }));
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-new");
+    expect(facade.phCapture).toHaveBeenCalledWith("signup_completed");
+  });
+
+  it("sign-out resets the anonymous identity, and unmount unsubscribes", async () => {
+    const { unmount } = render(<PostHogProvider />);
+    await flush();
+    act(() => authCb?.("SIGNED_OUT", null));
+    expect(facade.phReset).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips _next and api routes", async () => {
+    setNav("/api/track");
+    render(<PostHogProvider />);
+    await flush();
+    expect(facade.phCapture).not.toHaveBeenCalled();
+  });
+});

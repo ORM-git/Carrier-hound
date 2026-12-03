@@ -1,0 +1,32 @@
+{
+  "provider": "greenhouse",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+    "sourceRow": "company_seeds.json#greenhouse:acme"
+  },
+  "expectedPageCount": 1,
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": {
+        "jobs": [
+          {
+            "id": 11,
+            "title": "Role 11",
+            "absolute_url": "https://example.test/jobs/11"
+          },
+          {
+            "id": 12,
+            "title": "Role 12",
+            "absolute_url": "https://example.test/jobs/12"
+          }
+        ],
+        "meta": {
+          "total": 2
+        }
+      }
+    }
+  ]
+}

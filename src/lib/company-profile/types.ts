@@ -9,6 +9,8 @@ export interface CompanyFact<T = string> {
   sourceKind: (typeof COMPANY_FACT_SOURCE_KINDS)[number];
   retrievedAt: string;
   observedAt?: string | null;
+  /** Which source field supplied the value (row 30), e.g. "jsonld:Organization.headquarters". Absent when not recorded; never guessed. */
+  sourceField?: string;
   status?: "fresh" | "stale" | "conflict";
   conflict?: { value: string; sourceUrl: string; sourceKind: CompanyFact["sourceKind"]; retrievedAt: string; observedAt?: string | null } | null;
 }

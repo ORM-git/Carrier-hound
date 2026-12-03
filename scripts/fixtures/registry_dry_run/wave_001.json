@@ -1,0 +1,504 @@
+{
+  "contract_version": "verified-board-pipeline-v1",
+  "kind": "verified_board_proposal_wave",
+  "wave": 1,
+  "cap": 200,
+  "count": 13,
+  "note": "synthetic fixture",
+  "records": [
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Acme Robotics",
+      "source_row": 2,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://acme-robotics.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "acmerobotics",
+      "identifiers": {
+        "token": "acmerobotics"
+      },
+      "board_id": "greenhouse:acmerobotics",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/acmerobotics",
+      "evidence_kind": "fixture",
+      "evidence_hash": "299554f833c9a5f9dd37fd52b2e53fee8f93d051d9a02ebb3b9fe52858c7728b",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 2,
+          "provider": "greenhouse",
+          "token": "acmerobotics",
+          "board_url": "https://boards.greenhouse.io/acmerobotics",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Existing Co",
+      "source_row": 3,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://existing.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "existingco",
+      "identifiers": {
+        "token": "existingco"
+      },
+      "board_id": "greenhouse:existingco",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/existingco",
+      "evidence_kind": "fixture",
+      "evidence_hash": "de9ede956faa14189e943b7431ca075fa0aa583f597470cc18ae547b6f7957f2",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 3,
+          "provider": "greenhouse",
+          "token": "existingco",
+          "board_url": "https://boards.greenhouse.io/existingco",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Bolt Labs",
+      "source_row": 4,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://boltlabs.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "lever",
+      "token": "boltlabs",
+      "identifiers": {
+        "token": "boltlabs"
+      },
+      "board_id": "lever:boltlabs",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.lever.co/boltlabs",
+      "evidence_kind": "fixture",
+      "evidence_hash": "4657f2bb798892403110c80b5a7999fb4fc27c862e929c4dba3d0d8cd10ad1a4",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 4,
+          "provider": "lever",
+          "token": "boltlabs",
+          "board_url": "https://jobs.lever.co/boltlabs",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Cobalt Systems",
+      "source_row": 5,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://cobalt.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "ashby",
+      "token": "cobalt-new",
+      "identifiers": {
+        "token": "cobalt-new"
+      },
+      "board_id": "ashby:cobalt-new",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.ashbyhq.com/cobalt-new",
+      "evidence_kind": "fixture",
+      "evidence_hash": "97919255f13f415285854513250c9edc51b3a1d2331ed60001d87459bdd9bba1",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 5,
+          "provider": "ashby",
+          "token": "cobalt-new",
+          "board_url": "https://jobs.ashbyhq.com/cobalt-new",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Delta",
+      "source_row": 6,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://delta.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "deltaone",
+      "identifiers": {
+        "token": "deltaone"
+      },
+      "board_id": "greenhouse:deltaone",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/deltaone",
+      "evidence_kind": "fixture",
+      "evidence_hash": "9eee56e882428262bf5db167fd8049b471184d667ba2054077d6300aad675251",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 6,
+          "provider": "greenhouse",
+          "token": "deltaone",
+          "board_url": "https://boards.greenhouse.io/deltaone",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Delta Careers",
+      "source_row": 7,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://www.delta.example/careers",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "deltatwo",
+      "identifiers": {
+        "token": "deltatwo"
+      },
+      "board_id": "greenhouse:deltatwo",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/deltatwo",
+      "evidence_kind": "fixture",
+      "evidence_hash": "d6f57ac15051c31e2a4c8fcd159b82537055b355385190cbc9d612979a3f0da9",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 7,
+          "provider": "greenhouse",
+          "token": "deltatwo",
+          "board_url": "https://boards.greenhouse.io/deltatwo",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Echo",
+      "source_row": 8,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://echo.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "workable",
+      "token": "echo",
+      "identifiers": {
+        "token": "echo"
+      },
+      "board_id": "workable:echo",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://apply.workable.com/echo",
+      "evidence_kind": "fixture",
+      "evidence_hash": "c338d4edd0951744e816f10fa0207bb1d657a05134bc84c8a0a114a5d7677837",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 8,
+          "provider": "workable",
+          "token": "echo",
+          "board_url": "https://apply.workable.com/echo",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Foxtrot",
+      "source_row": 9,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://foxtrot.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "foxtrot",
+      "identifiers": {
+        "token": "foxtrot"
+      },
+      "board_id": "greenhouse:foxtrot",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 0,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/foxtrot",
+      "evidence_kind": "fixture",
+      "evidence_hash": "94c5ffe5dceadba900821538279fa56ab5bf2e4447d045f5c665d7e2b8d9eea3",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 9,
+          "provider": "greenhouse",
+          "token": "foxtrot",
+          "board_url": "https://boards.greenhouse.io/foxtrot",
+          "http_status": 200,
+          "sample_job_count": 0,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Golf",
+      "source_row": 10,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://golf.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "lever",
+      "token": "golf",
+      "identifiers": {
+        "token": "golf"
+      },
+      "board_id": "lever:golf",
+      "status": "unverified",
+      "reason": "http_429_rate_limited_retry_later",
+      "sample_job_count": 0,
+      "http_status": 429,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.lever.co/golf",
+      "evidence_kind": "fixture",
+      "evidence_hash": "2aef1e3b6514454c583f5a0b0d8c6ec5295528b6ad377fa24347fb82cad42beb",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 10,
+          "provider": "lever",
+          "token": "golf",
+          "board_url": "https://jobs.lever.co/golf",
+          "http_status": 429,
+          "sample_job_count": 0,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Größe Möbel GmbH",
+      "source_row": 11,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://möbel.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "ashby",
+      "token": "moebel",
+      "identifiers": {
+        "token": "moebel"
+      },
+      "board_id": "ashby:moebel",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.ashbyhq.com/moebel",
+      "evidence_kind": "fixture",
+      "evidence_hash": "71c752cbbe84665b165a719c1825661701d53c8302bb42f48a0e7c1f8e5573e7",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 11,
+          "provider": "ashby",
+          "token": "moebel",
+          "board_url": "https://jobs.ashbyhq.com/moebel",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "Prüfung: synthetische Daten, 採用"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Hotel",
+      "source_row": 12,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://hotel.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "hotel",
+      "identifiers": {
+        "token": "hotel"
+      },
+      "board_id": "greenhouse:hotel",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/hotel",
+      "evidence_kind": "fixture",
+      "evidence_hash": "04d940c02937a600c989c270d9c326daf8369486efdf243bd073a70e325b6e15",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 12,
+          "provider": "greenhouse",
+          "token": "hotel",
+          "board_url": "https://boards.greenhouse.io/hotel",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "India Ltd",
+      "source_row": 13,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://india.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "smartrecruiters",
+      "token": "IndiaLtd",
+      "identifiers": {
+        "token": "IndiaLtd"
+      },
+      "board_id": "smartrecruiters:IndiaLtd",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.smartrecruiters.com/IndiaLtd",
+      "evidence_kind": "fixture",
+      "evidence_hash": "fc4680bee44d1daf124426003d52c9f50e5600622cd6735b9a4e7563d8c816cb",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 13,
+          "provider": "smartrecruiters",
+          "token": "IndiaLtd",
+          "board_url": "https://jobs.smartrecruiters.com/IndiaLtd",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Juliet",
+      "source_row": 14,
+      "source_version": "sheet-fixture-v1",
+      "original_website_url": "https://juliet.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "juliet",
+      "identifiers": {
+        "token": "juliet"
+      },
+      "board_id": "greenhouse:juliet",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 5,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.lever.co/juliet",
+      "evidence_kind": "fixture",
+      "evidence_hash": "ab08bbe027e06ba6a2629f4e5cf07de9e801b54ab542ab9e471bcb7104698b29",
+      "candidates": [],
+      "evidence": [
+        {
+          "source_row": 14,
+          "provider": "greenhouse",
+          "token": "juliet",
+          "board_url": "https://jobs.lever.co/juliet",
+          "http_status": 200,
+          "sample_job_count": 5,
+          "evidence_kind": "fixture",
+          "note": "synthetic fixture, not a real board"
+        }
+      ]
+    }
+  ]
+}

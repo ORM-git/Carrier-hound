@@ -34,7 +34,8 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
-import { applyLogoHidePolicy, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { phCapture } from "@/lib/analytics/posthog";
 import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
 /** Extra network pages (one per automatic continuation) allowed per empty-feed incident under the #44 policy. */
@@ -479,6 +480,7 @@ function JobsPageInner() {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
   const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
@@ -1090,6 +1092,7 @@ function JobsPageInner() {
           resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
           setTotalCount(res.totalCount);
+          setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
           cursorRef.current = res.nextCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
@@ -1218,6 +1221,7 @@ function JobsPageInner() {
           cursorRef.current = res.nextCursor ?? null;
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
+          if (res.totalCountScope) setTotalCountScope(res.totalCountScope);
         }
       );
       if (outcome !== "applied") break;
@@ -1645,14 +1649,25 @@ function JobsPageInner() {
     if (selectedJob?.id) window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
   }, [selectedJob?.id]);
 
+  // Analytics: a job detail view, keyed by identity so same-job enrichment does not double-count.
+  useEffect(() => {
+    if (selectedJob?.id) phCapture("job_viewed", { jobId: selectedJob.id });
+  }, [selectedJob?.id]);
+
   // Similar jobs: same category first, country only as fallback; API-fetched if direct link
   const similarJobs = useMemo(() => {
     if (!selectedJob) return [];
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
     const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
     const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
-    return [...sameCategory, ...sameCountryFallback].slice(0, 5);
-  }, [selectedJob, liveJobs, apiSimilarJobs]);
+    const merged = [...sameCategory, ...sameCountryFallback];
+    // Row 44 rollout: the Similar rail is a discovery feed, never the viewer's own records, so the settled hide
+    // policy applies on it wherever the employer is shown (Pro with a working unlock), on any list tab.
+    const visible = isPro && !selectedJob.proUnlockError
+      ? merged.filter((j) => !isLogoHidden(j, { isPro: true, activeTab: "similar", viewingHidden: false, unresolvedIds: unresolvedLogoIds }))
+      : merged;
+    return visible.slice(0, 5);
+  }, [selectedJob, liveJobs, apiSimilarJobs, isPro, unresolvedLogoIds]);
 
   // When opened by direct link (liveJobs is empty/minimal), fetch similar jobs from API
   useEffect(() => {
@@ -1888,7 +1903,9 @@ function JobsPageInner() {
   const handleSelectJob = async (job: LiveJob) => {
     const selectionToken = jobSelectionGateRef.current!.begin();
     pendingJobIdRef.current = null;
-    if (typeof window !== "undefined") {
+    // Only a LIST offset is worth restoring on Back. Opening another job (Similar jobs) from inside a detail page
+    // must keep the list offset captured when the first detail opened, not the reader's detail scroll.
+    if (typeof window !== "undefined" && !selectedJob) {
       scrollPositionRef.current = window.scrollY;
     }
     setSelectedJob(job);
@@ -1939,6 +1956,8 @@ function JobsPageInner() {
 
   const handleHideJob = (e: React.MouseEvent, jobId: string) => {
     e.stopPropagation();
+    // Already hidden: a repeat tap must not push a duplicate id (the count badge counts entries).
+    if (hiddenJobIds.includes(jobId)) return;
     const updated = [...hiddenJobIds, jobId];
     setHiddenJobIds(updated);
     try {
@@ -1947,6 +1966,21 @@ function JobsPageInner() {
     } catch {}
     toast.info(
       "Job hidden from feed",
+      { autoClose: 3000 }
+    );
+  };
+
+  const handleUnhideJob = (e: React.MouseEvent, jobId: string) => {
+    e.stopPropagation();
+    if (!hiddenJobIds.includes(jobId)) return;
+    const updated = hiddenJobIds.filter((id) => id !== jobId);
+    setHiddenJobIds(updated);
+    try {
+      const storageKey = getScopedHiddenJobsKey(user?.id);
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+    } catch {}
+    toast.info(
+      "Job restored to feed",
       { autoClose: 3000 }
     );
   };
@@ -2121,6 +2155,7 @@ function JobsPageInner() {
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
+    phCapture("filter_changed", { path: "/jobs" });
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
@@ -2300,6 +2335,7 @@ function JobsPageInner() {
                 onToggleApplied={() => handleToggleApplied(selectedJob)}
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
+                  phCapture("job_apply_clicked", { jobId: selectedJob?.id });
                   if (!isPro || selectedJob?.proUnlockError) {
                     handleLockedAction(e);
                   }
@@ -2316,6 +2352,7 @@ function JobsPageInner() {
                   void handleSelectJob(job);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
+                onSimilarLogoUnresolved={markLogoUnresolved}
                 isExpired={detailStatus === "expired" || selectedJob.isExpired}
                 onLoadCompanyProfile={handleLoadCompanyProfile}
               />
@@ -2578,6 +2615,7 @@ function JobsPageInner() {
                               index={index}
                               isPro={isPro}
                               locationVisible={Boolean(user)}
+                              salaryVisible={Boolean(user)}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}
@@ -2590,6 +2628,8 @@ function JobsPageInner() {
                               getTagColorClass={getTagColorClass}
                               formatRelativeTime={formatRelativeTime}
                               handleHideJob={handleHideJob}
+                              isHidden={hiddenJobIds.includes(job.id)}
+                              handleUnhideJob={handleUnhideJob}
                               handleToggleApplied={handleToggleApplied}
                               handleSaveJob={handleSaveJob}
                               handleSelectJob={handleSelectJob}
@@ -2757,7 +2797,7 @@ function JobsPageInner() {
         open={isPaywallOpen}
         onOpenChange={setIsPaywallOpen}
         user={user}
-        featureTitle="Unlock Verified Company Names & Direct Employer Apply"
+        featureTitle="Unlock Company Names & Application Links"
       />
 
       {isDesktop && (
@@ -2766,7 +2806,7 @@ function JobsPageInner() {
             isOpen={welcomeOpen}
             onClose={() => finishWelcome(null)}
             onConfirm={(levels) => finishWelcome(levels)}
-            recommendedCount={welcomeRecommendedCount({ isDegraded, logoHidAny, totalCount, loaded: liveJobs.length })}
+            recommendedCount={welcomeRecommendedCount({ isDegraded, logoHidAny, totalCount, totalCountScope, loaded: liveJobs.length })}
             initialLevels={selectedLevel}
             savedExperienceLevel={preferences?.experienceLevel}
           />

@@ -67,7 +67,8 @@ describe("ticker route logo resolution", () => {
     expect(out["Netlify"]).toBe("/company-logos-static/netlify.png");
     expect(out["Wolt"]).toBe("/company-logos-static/wolt.png");
     expect(out["MongoDB"]).toBe("/company-logos-static/mongodb.png");
-    expect(out["Warp"]).toBeNull();
-    expect(out["Reddit Analytics Co"]).toBeNull();
+    // Companies with no real logo never appear in the ticker.
+    expect(out["Warp"]).toBeUndefined();
+    expect(out["Reddit Analytics Co"]).toBeUndefined();
   });
 });

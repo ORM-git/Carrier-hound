@@ -76,4 +76,22 @@ describe("detail entry scroll belongs to the committed detail identity", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fixture Similar" })); await flush();
     expect(y).toBe(0); expect(calls.some(c => c.top === 0 && c.detail === "fx-2")).toBe(true);
   });
+  it("row 69: opening a Similar job from a scrolled detail keeps the LIST offset for Back (UI Back and browser Back)", async () => {
+    await mount(); await open();
+    expect(window.history.state.scrollPos).toBe(1100);
+    y = 350; // reader scrolled down inside the detail page
+    fireEvent.click(screen.getByRole("button", { name: "Fixture Similar" })); await flush();
+    expect(y).toBe(0);
+    expect(window.history.state.scrollPos).toBe(1100); // not 350: that is a detail offset, not a list offset
+    fireEvent.click(screen.getByRole("button", { name: "Fixture Back" }));
+    await flush(); await act(async () => await new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    expect(y).toBe(1100);
+  });
+  it("row 69: browser Back from a Similar job's detail also lands on the list offset", async () => {
+    await mount(); await open();
+    y = 350;
+    fireEvent.click(screen.getByRole("button", { name: "Fixture Similar" })); await flush();
+    await pop("/jobs", { scrollPos: 1100 }); expect(y).toBe(1100);
+    await pop("/jobs", null); expect(y).toBe(1100);
+  });
 });

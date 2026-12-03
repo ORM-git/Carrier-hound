@@ -91,7 +91,7 @@ function run() {
     loginCode.includes("rounded-t-[20px] rounded-b-none sm:rounded-[24px]") &&
     loginCode.includes("pb-[max(1.5rem,env(safe-area-inset-bottom))]") &&
     loginCode.includes("sm:pb-[32px]") &&
-    loginCode.includes("max-h-[92vh] sm:max-h-[calc(100vh-32px)]") &&
+    loginCode.includes("max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))]") &&
     loginCode.includes("overflow-y-auto");
 
   const hasSignupMobileDrawer =
@@ -100,7 +100,7 @@ function run() {
     signupCode.includes("rounded-t-[20px] rounded-b-none sm:rounded-[24px]") &&
     signupCode.includes("pb-[max(1.5rem,env(safe-area-inset-bottom))]") &&
     signupCode.includes("sm:pb-[32px]") &&
-    signupCode.includes("max-h-[92vh] sm:max-h-[calc(100vh-32px)]") &&
+    signupCode.includes("max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))]") &&
     signupCode.includes("overflow-y-auto");
 
   if (!hasLoginMobileDrawer || !hasSignupMobileDrawer) {

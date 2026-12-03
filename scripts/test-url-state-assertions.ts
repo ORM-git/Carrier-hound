@@ -344,6 +344,17 @@ async function runSuite() {
   }
   const browser = await launchBrowser(1);
 
+  // Wait (up to timeoutMs) for a page condition, then return WITHOUT throwing: the assertion that follows still
+  // decides pass/fail with its own message. This replaces fixed sleeps after history navigation, which raced
+  // the client router on a loaded CI runner (same tree passed on the push event and failed on pull_request).
+  async function settle(page: any, predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
+    try {
+      await page.waitForFunction(predicate, { timeout: timeoutMs, polling: 100 });
+    } catch {
+      /* the following assertion reports the real state */
+    }
+  }
+
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
@@ -373,7 +384,7 @@ async function runSuite() {
 
     // Step C: Real Browser Back Navigation
     await page.goBack();
-    await new Promise((r) => setTimeout(r, 600));
+    await settle(page, () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null);
     const urlAfterBack = page.url();
     assert.ok(!urlAfterBack.includes("id="), `Browser Back removed id param: ${urlAfterBack}`);
     const backBtnGone = (await page.$('[aria-label="Back to jobs list"]')) === null;
@@ -382,7 +393,7 @@ async function runSuite() {
 
     // Step D: Real Browser Forward Navigation
     await page.goForward();
-    await new Promise((r) => setTimeout(r, 600));
+    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
     const urlAfterForward = page.url();
     assert.ok(urlAfterForward.includes("id="), `Browser Forward restored id param: ${urlAfterForward}`);
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 15000 });
@@ -390,7 +401,7 @@ async function runSuite() {
 
     // Step E: Real Browser Page Reload
     await page.reload({ waitUntil: "domcontentloaded" });
-    await new Promise((r) => setTimeout(r, 1000));
+    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
     const urlAfterReload = page.url();
     assert.ok(urlAfterReload.includes("id="), `Page reload preserved id param: ${urlAfterReload}`);
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 20000 });

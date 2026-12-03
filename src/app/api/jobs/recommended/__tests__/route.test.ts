@@ -542,8 +542,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           expect(job.companyId).toBeUndefined();
           expect(typeof job.companyGroupId).toBe("string");
           expect(job.companyGroupId.length).toBeGreaterThan(0);
-          expect(job.salary).toBe("");
-          expect(job.salary_display).toBeNull();
+          expect(job.salary).not.toBe("");
+          expect(job.salary_display).not.toBeNull();
           expect(job.applyUrl).toBe("");
           expect(job.skills).toEqual([]);
           expect(job.logoUrl).toBeNull();
@@ -610,7 +610,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(res.totalCount).toBeGreaterThanOrEqual(300);
       expect(res.hasNextPage).toBe(true);
 
-      // Verify masked for Free user
+      // Verify masked: this getLiveJobs call carries no session, so the handler sees a guest
+      // and salary stays masked (signed-in Free salary is covered by the handler-level tests).
       expect(res.jobs[0].company).toBe("Verified Employer");
       expect(res.jobs[0].salary).toBe("");
       expect(res.jobs[0].applyUrl).toBe("");
@@ -1023,10 +1024,11 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     for (const j of Object.values(EXCLUDED)) expect(got.has(j.id), `leaked ${j.id}`).toBe(false);
     expect(jobs.some((j) => String(j.id).startsWith("us-ae-"))).toBe(false);
     for (const j of jobs) {
-      // Server-side masking for Free: no company, salary, apply link, description or skills
+      // Server-side masking for Free: no company, apply link, description or skills.
+      // Salary stays visible to signed-in users (owner, 24 Nov); every fixture here is salary-bearing.
       expect(j.company).toBe("Verified Employer");
       expect(j.applyUrl).toBe("");
-      expect(j.salary).toBe("");
+      expect(j.salary).not.toBe("");
       expect(j.description).toBe("");
       expect(j.skills).toEqual([]);
       expect(j.logoUrl).toBeNull();
@@ -1301,9 +1303,10 @@ describe('numeric score: signed-in Free and Pro get numbers on every server path
         for (const j of [...feed, ...list, ...detail]) {
           expect(j.description).toBe('');
           expect(j.skills).toEqual([]);
-          expect(j.salary).toBe('');
           expect(String(j.scoreRevision)).toContain('.f.');
         }
+        // Salary stays visible to signed-in Free (owner, 24 Nov); these fixtures are salary-bearing.
+        expect([...feed, ...list, ...detail].some((j: any) => typeof j.salary === 'string' && j.salary.length > 0)).toBe(true);
       }
     }
     const guestFeed = (await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25'))).json()).jobs;
@@ -1384,7 +1387,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(state.queries[0].cols).not.toMatch(WIDE);
     expect(body.jobs).toHaveLength(25);
     for (const j of body.jobs) {
-      expect(j).toMatchObject({ company: "Verified Employer", salary: "", salary_display: null, applyUrl: "", description: "", skills: [], logoUrl: null });
+      expect(j).toMatchObject({ company: "Verified Employer", applyUrl: "", description: "", skills: [], logoUrl: null });
+      // Signed-in Free keeps salary (owner, 24 Nov); these fixtures are salary-bearing.
+      expect(j.salary).not.toBe("");
+      expect(j.salary_display).not.toBeNull();
       expect(j.companyId).toBeUndefined();
       expect(j.companyGroupId).toMatch(/^[a-f0-9]{12}$/);
     }

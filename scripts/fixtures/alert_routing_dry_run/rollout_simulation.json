@@ -1,0 +1,130 @@
+{
+  "status": "DRY_RUN_ONLY",
+  "contract_version": "ingest-rollout-simulation-v1",
+  "clock": "2026-12-02T12:00:00Z",
+  "complete": true,
+  "rollout_fingerprint": "44e71f50424632019b8f0c4d2d2c46558b61be605b2c1b4a4a19f94c8210ac09",
+  "registry_plan_fingerprint": "5016ee2afad0fa54c71fa8cf4dbb57afb85ea238cb68911db0e4f5875b99156c",
+  "wave": {
+    "wave_id": "rdw-001-fixture0001",
+    "number": 1,
+    "cap": 200,
+    "count": 10
+  },
+  "wave_gate": "blocked",
+  "wave_gate_if_approved": "pause",
+  "boards": [
+    {
+      "board_key": "ashby:echo",
+      "shard_id": "ashby-001-aaaaaaaaaa",
+      "provider": "ashby",
+      "token": "echo",
+      "outcome": "pass",
+      "reason": "complete_board",
+      "cleanup_authorized": true
+    },
+    {
+      "board_key": "ashby:foxtrot",
+      "shard_id": "ashby-001-aaaaaaaaaa",
+      "provider": "ashby",
+      "token": "foxtrot",
+      "outcome": "failed",
+      "reason": "timeout",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "ashby:golf",
+      "shard_id": "ashby-001-aaaaaaaaaa",
+      "provider": "ashby",
+      "token": "golf",
+      "outcome": "conflicting",
+      "reason": "source_identity_mismatch",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "ashby:moebel",
+      "shard_id": "ashby-001-aaaaaaaaaa",
+      "provider": "ashby",
+      "token": "moebel",
+      "outcome": "warning",
+      "reason": "missing_schema_mapping_version",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "greenhouse:acmerobotics",
+      "shard_id": "greenhouse-001-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "token": "acmerobotics",
+      "outcome": "warning",
+      "reason": "threshold_breach:duplicate_repost_rate",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "greenhouse:boltlabs",
+      "shard_id": "greenhouse-001-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "token": "boltlabs",
+      "outcome": "warning",
+      "reason": "not_found_404",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "greenhouse:cobalt",
+      "shard_id": "greenhouse-001-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "token": "cobalt",
+      "outcome": "warning",
+      "reason": "threshold_breach:freshness_lag",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "greenhouse:delta",
+      "shard_id": "greenhouse-001-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "token": "delta",
+      "outcome": "warning",
+      "reason": "partial_board",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "greenhouse:existingco",
+      "shard_id": "greenhouse-001-bbbbbbbbbb",
+      "provider": "greenhouse",
+      "token": "existingco",
+      "outcome": "skipped",
+      "reason": "not_an_add_in_this_wave (registry_action=skip)",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "lever:hotel",
+      "shard_id": "lever-001-cccccccccc",
+      "provider": "lever",
+      "token": "hotel",
+      "outcome": "warning",
+      "reason": "rate_limited_429",
+      "cleanup_authorized": false
+    },
+    {
+      "board_key": "lever:india",
+      "shard_id": null,
+      "provider": "lever",
+      "token": "india",
+      "outcome": "blocked",
+      "reason": "not_in_shard_plan",
+      "cleanup_authorized": false
+    }
+  ],
+  "summary": {
+    "counts": {
+      "pass": 1,
+      "warning": 6,
+      "failed": 1,
+      "blocked": 1,
+      "skipped": 1,
+      "conflicting": 1
+    },
+    "alerts_sent": false,
+    "cleanup_performed": false,
+    "live_readiness_claim": false
+  }
+}

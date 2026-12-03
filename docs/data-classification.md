@@ -42,6 +42,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `push_subscriptions` | Web Push endpoint URL and `p256dh`/`auth` keys per browser subscription | Endpoint and keys identify a device; deleted with the account or on unsubscribe (20261106i, NOT APPLIED). |
 | `inbound_replies` | sender address, subject, truncated body excerpt of replies to product mail | Personal correspondence; service-role only, no user-facing policies (20261106j, NOT APPLIED). |
 | `ai_generations` | user id, feature type, prompt/completion tokens, model, latency, metadata | AI feature usage accounting and audit log; owner-only RLS and service-role access (20261116b, NOT APPLIED). |
+| `user_events` | user id, event type (feed impression, login, job click, filter change, search), path, session id, job ids shown, filter and search choices | Behavioral; written only for signed-in users after cookie consent; service-role only (20261202a, NOT APPLIED). Optional 180-day retention in the migration. |
 | `consent_logs` | user id (nullable), session id, consent type, granted boolean, IP address, user agent | Statutory DPDP and GDPR consent audit trail; owner-only read, service-role all (20261116b, NOT APPLIED). |
 | `user_age_attestations` | user id, age confirmation boolean, IP address, user agent, timestamp | Statutory minor data protection compliance under DPDP; owner-only read, service-role all (20261116b, NOT APPLIED). |
 
@@ -62,6 +63,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `matview_refresh_log` | Materialized-view refresh telemetry (when, duration). Service-role only (20261106d). |
 | `deleted_account_tombstones` | PII-free account-deletion audit anchor (user id, SHA-256 email hash, purge deadline). 30-day undo window, then hard-purged (20261106h). |
 | `supabase_migrations.schema_migrations` | Applied-migration ledger (Supabase-internal schema). |
+| `raw_source_snapshots` | Raw source payload bytes (public job-board responses) kept for parser/dedupe replay (row 25). Internal: service-role only, RLS on with no policies, no anon/authenticated grants and no public API route. Never holds request headers, cookies, URL credentials or user data. Proposed 30-day retention (20261130a, NOT APPLIED; see docs/raw-source-snapshots.md). |
 | `internal_ingestion.ingestion_sources` / `internal_ingestion.job_source_records` / `internal_ingestion.company_aliases` / `internal_ingestion.search_outbox` / `internal_ingestion.category_overrides` | High-volume ingestion engine configuration, raw staging records, company aliases, CDC search outbox, and category overrides. Strictly isolated internal schema, zero PostgREST exposure, service-role only (20261116b, NOT APPLIED). |
 
 ## Public data

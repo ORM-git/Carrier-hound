@@ -2,7 +2,8 @@
  * Paid-gating regression matrix (checklist #47). Test-only: asserts the CURRENT contract, changes nothing.
  *
  * Contract (src/lib/jobs/service.ts getLiveJobs doc): for non-Pro viewers the gated fields are exactly
- * company, salary, apply_url, description, skills. Paid score inputs (PAID_SCORE_INPUT_COLUMNS in
+ * company, apply_url, description, skills. Salary is shown to every signed-in user (owner, 24 Nov)
+ * and stays masked for guests. Paid score inputs (PAID_SCORE_INPUT_COLUMNS in
  * src/lib/matcher/scoring.ts) never enter an unpaid scoreRevision; displayScore strips them for unpaid
  * viewers. Pro is the positive control on every surface.
  *
@@ -181,13 +182,24 @@ const expectProUnlocked = (surface: string, body: unknown) => {
   // Detector self-check: the same scanner that passes non-Pro bodies must flag this one.
   expect(findLeaks(body).length, `${surface} leak detector did not fire on a Pro body`).toBeGreaterThan(0);
 };
-/** Masked-list field contract for non-Pro job objects. */
+/** The fixture's salary range as formatSalary renders it ("$987,654 - $987,659 /yr"). */
+const FORMATTED_FIXTURE_SALARY = /987,?654/;
+/** Masked-list field contract for guests (and any anonymous-equivalent response). */
 const expectMaskedJob = (job: any) => {
   expect(job.company).toBe("Verified Employer");
   expect(job.salary || "").toBe("");
   expect(job.applyUrl || "").toBe("");
   expect(job.description || "").toBe("");
   expect(job.skills || []).toEqual([]);
+  expect(JSON.stringify(job), "guest payload carries no salary value").not.toMatch(FORMATTED_FIXTURE_SALARY);
+};
+/** Signed-in Free contract (owner, 24 Nov): salary visible; company/applyUrl/description/skills stay masked. */
+const expectFreeJob = (job: any) => {
+  expect(job.company).toBe("Verified Employer");
+  expect(job.applyUrl || "").toBe("");
+  expect(job.description || "").toBe("");
+  expect(job.skills || []).toEqual([]);
+  expect(String(job.salary || ""), "signed-in Free sees the job's salary").toMatch(FORMATTED_FIXTURE_SALARY);
 };
 
 // ---- Request helpers ------------------------------------------------------------------------------------
@@ -243,13 +255,22 @@ afterEach(() => {
 
 // ---- S1-S7 Next routes ------------------------------------------------------------------------------------
 describe("S1 GET /api/jobs/search (list)", () => {
-  it.each(["guest", "free"] as Tier[])("%s: masked, no sentinel anywhere", async (tier) => {
+  it("guest: masked incl. salary, no sentinel anywhere", async () => {
     const { GET } = await import("@/app/api/jobs/search/route");
-    const body = await (await GET(req("/api/jobs/search?limit=10", TOKENS[tier]))).json();
+    const body = await (await GET(req("/api/jobs/search?limit=10", TOKENS.guest))).json();
     expect(body.jobs.length).toBeGreaterThan(0);
     expect(body.isPro).toBe(false);
     body.jobs.forEach(expectMaskedJob);
-    expectNoLeak(`S1 ${tier}`, body);
+    expectNoLeak("S1 guest", body);
+  });
+
+  it("free: salary visible, other paid fields masked, no sentinel anywhere", async () => {
+    const { GET } = await import("@/app/api/jobs/search/route");
+    const body = await (await GET(req("/api/jobs/search?limit=10", TOKENS.free))).json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.isPro).toBe(false);
+    body.jobs.forEach(expectFreeJob);
+    expectNoLeak("S1 free", body);
   });
 
   it("no-service-key fallback (Pro token): still masked", async () => {
@@ -269,12 +290,20 @@ describe("S1 GET /api/jobs/search (list)", () => {
 });
 
 describe("S2 GET /api/jobs/search?id= (detail)", () => {
-  it.each(["guest", "free"] as Tier[])("%s: masked, no sentinel anywhere", async (tier) => {
+  it("guest: masked incl. salary, no sentinel anywhere", async () => {
     const { GET } = await import("@/app/api/jobs/search/route");
-    const body = await (await GET(req(`/api/jobs/search?id=${ID}`, TOKENS[tier]))).json();
+    const body = await (await GET(req(`/api/jobs/search?id=${ID}`, TOKENS.guest))).json();
     expect(body.jobs.map((j: any) => j.id)).toEqual([ID]);
     body.jobs.forEach(expectMaskedJob);
-    expectNoLeak(`S2 ${tier}`, body);
+    expectNoLeak("S2 guest", body);
+  });
+
+  it("free: salary visible, other paid fields masked, no sentinel anywhere", async () => {
+    const { GET } = await import("@/app/api/jobs/search/route");
+    const body = await (await GET(req(`/api/jobs/search?id=${ID}`, TOKENS.free))).json();
+    expect(body.jobs.map((j: any) => j.id)).toEqual([ID]);
+    body.jobs.forEach(expectFreeJob);
+    expectNoLeak("S2 free", body);
   });
 
   it("Pro positive control: unlocked", async () => {
@@ -284,12 +313,20 @@ describe("S2 GET /api/jobs/search?id= (detail)", () => {
 });
 
 describe("S3 GET /api/jobs/recommended", () => {
-  it.each(["guest", "free"] as Tier[])("%s: masked, no sentinel anywhere", async (tier) => {
+  it("guest: masked incl. salary, no sentinel anywhere", async () => {
     const { GET } = await import("@/app/api/jobs/recommended/route");
-    const body = await (await GET(req("/api/jobs/recommended?pageSize=10", TOKENS[tier]))).json();
+    const body = await (await GET(req("/api/jobs/recommended?pageSize=10", TOKENS.guest))).json();
     expect(body.jobs.length).toBeGreaterThan(0);
     body.jobs.forEach(expectMaskedJob);
-    expectNoLeak(`S3 ${tier}`, body);
+    expectNoLeak("S3 guest", body);
+  });
+
+  it("free: salary visible, other paid fields masked, no sentinel anywhere", async () => {
+    const { GET } = await import("@/app/api/jobs/recommended/route");
+    const body = await (await GET(req("/api/jobs/recommended?pageSize=10", TOKENS.free))).json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    body.jobs.forEach(expectFreeJob);
+    expectNoLeak("S3 free", body);
   });
 
   it("anon no-service-key branch (jobs_public): masked", async () => {
@@ -370,14 +407,25 @@ describe("S8 netlify jobs-search", () => {
     (await import("../../../netlify/functions/jobs-search"))._resetSearchRateLimitStore();
   });
 
-  it.each(["guest", "free"] as Tier[])("%s: list and detail masked, no sentinel anywhere", async (tier) => {
+  it("guest: list and detail masked incl. salary, no sentinel anywhere", async () => {
     const { handler } = await import("../../../netlify/functions/jobs-search");
     for (const query of [{ limit: "10" }, { id: ID }] as Array<Record<string, string>>) {
-      const res = await handler(netlifyEvent(TOKENS[tier], query));
+      const res = await handler(netlifyEvent(TOKENS.guest, query));
       const body = JSON.parse(res.body);
       expect(body.jobs.length, JSON.stringify(query)).toBeGreaterThan(0);
       body.jobs.forEach(expectMaskedJob);
-      expectNoLeak(`S8 ${tier} ${JSON.stringify(query)}`, body);
+      expectNoLeak(`S8 guest ${JSON.stringify(query)}`, body);
+    }
+  });
+
+  it("free: list and detail show salary, other paid fields masked, no sentinel anywhere", async () => {
+    const { handler } = await import("../../../netlify/functions/jobs-search");
+    for (const query of [{ limit: "10" }, { id: ID }] as Array<Record<string, string>>) {
+      const res = await handler(netlifyEvent(TOKENS.free, query));
+      const body = JSON.parse(res.body);
+      expect(body.jobs.length, JSON.stringify(query)).toBeGreaterThan(0);
+      body.jobs.forEach(expectFreeJob);
+      expectNoLeak(`S8 free ${JSON.stringify(query)}`, body);
     }
   });
 
@@ -450,6 +498,9 @@ describe("S11 service.getLiveJobs", () => {
     const res = await getLiveJobs({ pageSize: 10, isPro: true });
     expect(calls).toContain("POST /api/jobs/pro");
     expect(res.jobs.length).toBeGreaterThan(0);
+    // The direct jobs_public path (node test env, no window) has no salary columns at the
+    // view level, so Free salary stays masked here; the browser server-route path that
+    // actually ships salary to Free is covered by S1/S3.
     res.jobs.forEach(expectMaskedJob);
     expectNoLeak("S11 claimed-pro free", res);
   });
@@ -463,18 +514,28 @@ describe("S11 service.getLiveJobs", () => {
 });
 
 describe("S12 service.getLiveJobById", () => {
-  it.each([["guest", false], ["free", false], ["free", true]] as Array<[Tier, boolean]>)(
-    "%s session, isPro=%s: masked, no sentinel",
-    async (tier, claimedPro) => {
-      db.sessionToken = TOKENS[tier] ?? null;
-      await stubFetchToRoutes();
-      const { getLiveJobById } = await import("@/lib/jobs/service");
-      const job = await getLiveJobById(ID, claimedPro);
-      expect(job?.id).toBe(ID);
-      expectMaskedJob(job);
-      expectNoLeak(`S12 ${tier} claimed=${claimedPro}`, job);
-    },
-  );
+  it("guest session: masked incl. salary, no sentinel", async () => {
+    db.sessionToken = null;
+    await stubFetchToRoutes();
+    const { getLiveJobById } = await import("@/lib/jobs/service");
+    const job = await getLiveJobById(ID, false);
+    expect(job?.id).toBe(ID);
+    expectMaskedJob(job);
+    expectNoLeak("S12 guest", job);
+  });
+
+  // Node env has no window, so loadLiveJobById skips its /api/jobs/search?id= fetch and lands
+  // on the direct jobs_public fallback, whose view carries no salary columns: masked even for
+  // Free. The browser detail path (search?id= with the session token) is covered by S2.
+  it.each([[false], [true]])("free session, isPro=%s (direct fallback): masked, no sentinel", async (claimedPro) => {
+    db.sessionToken = TOKENS.free;
+    await stubFetchToRoutes();
+    const { getLiveJobById } = await import("@/lib/jobs/service");
+    const job = await getLiveJobById(ID, claimedPro);
+    expect(job?.id).toBe(ID);
+    expectMaskedJob(job);
+    expectNoLeak(`S12 free claimed=${claimedPro}`, job);
+  });
 
   it("Pro positive control", async () => {
     db.sessionToken = TOKENS.pro;

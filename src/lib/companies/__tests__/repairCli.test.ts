@@ -162,3 +162,26 @@ describe("shared-hash lookup fails closed through real buildDeps", () => {
     });
   }
 });
+
+describe("repair-company-logos --ids (dry-run preview of chosen companies)", () => {
+  const A = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  it("accepts 1..20 UUIDs in a dry run with no verification pass", () => {
+    const a = parseArgs(["--limit", "5", "--ids", `${A}, ${B.toUpperCase()},${A}`]);
+    expect(a.ids).toEqual([A, B]);
+    expect(a.write).toBe(false);
+    expect(a.verify).toBe(0);
+  });
+  it("refuses write, manifest, a verify pass, bad ids and more than 20", () => {
+    expect(() => parseArgs(["--limit", "5", "--write", "--ids", A])).toThrow(/dry-run only/);
+    expect(() => parseArgs(["--limit", "5", "--manifest", "m.json", "--ids", A])).toThrow(/cannot be combined/);
+    expect(() => parseArgs(["--limit", "5", "--verify", "5", "--ids", A])).toThrow(/--verify 0/);
+    expect(() => parseArgs(["--limit", "5", "--ids", "not-a-uuid"])).toThrow(/UUIDs/);
+    expect(() => parseArgs(["--limit", "5", "--ids", ""])).toThrow(/needs a value|UUIDs/);
+    const many = Array.from({ length: 21 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`).join(",");
+    expect(() => parseArgs(["--limit", "5", "--ids", many])).toThrow(/UUIDs/);
+  });
+  it("leaves ids null by default", () => {
+    expect(parseArgs(["--limit", "5"]).ids).toBeNull();
+  });
+});

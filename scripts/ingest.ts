@@ -5,6 +5,44 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import type { FetchContext } from './adapters/types';
+
+/** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
+let fetchEvidenceDisabled = false;
+const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
+async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
+  if (fetchEvidenceDisabled) return;
+  try {
+    const evidence = buildSourceRunEvidence(input);
+    let rpcTimer: ReturnType<typeof setTimeout> | undefined;
+    let persisted: PersistResult;
+    try {
+      persisted = await Promise.race([
+        persistFetchEvidence(supabase, evidence),
+        new Promise<PersistResult>((resolve) => {
+          rpcTimer = setTimeout(
+            () => resolve({ ok: false as const, error: `evidence rpc timed out after ${FETCH_EVIDENCE_RPC_TIMEOUT_MS}ms` }),
+            FETCH_EVIDENCE_RPC_TIMEOUT_MS
+          );
+        }),
+      ]);
+    } finally {
+      if (rpcTimer !== undefined) clearTimeout(rpcTimer); // never hold process exit open for the timeout
+    }
+    if (!persisted.ok) {
+      console.warn(`   [Fetch Evidence] persist failed (non-fatal): ${persisted.error}`);
+      if (/does not exist|PGRST202|42883|function not found/i.test(persisted.error)) {
+        fetchEvidenceDisabled = true;
+        console.warn('   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run');
+      }
+    }
+  } catch (e) {
+    console.warn(`   [Fetch Evidence] evidence build failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -26,6 +64,8 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
+import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
 // ISO alpha-2 -> display name for the legacy `country` text column (kept in sync with country_code)
 const COUNTRY_NAMES: Record<string, string> = {
@@ -627,6 +667,12 @@ async function main() {
     cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
   };
 
+  // Row 25 raw source snapshots (migration 20261130a): off unless RAW_SOURCE_SNAPSHOTS_ENABLED=true, live runs only.
+  // Results go to the run log only; they never change job writes, stats, ingest_runs or the exit code.
+  const snapshotCfg = rawSnapshotConfig();
+  const snapshotsOn = snapshotCfg.enabled && Boolean(supabase) && !isDryRun;
+  const snapshotTotals = emptySnapshotTotals();
+
   // In-run dedupe by requisition identity (same source+id, or apply URL held by another source)
   const seenRequisitions = new RequisitionTracker();
   let totalAccumulatedJobs = 0;
@@ -650,13 +696,27 @@ async function main() {
 
     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
+    const sourceStartedAt = new Date().toISOString();
     try {
-      const adapter = getAdapter(source.type);
-      if (!adapter) {
+      const sourceAdapter = getAdapter(source.type);
+      if (!sourceAdapter) {
         throw new Error(`No adapter implemented for source type: ${source.type}`);
       }
+      // Row 25: with snapshots off this is the unchanged adapter.
+      const capture = snapshotsOn ? createRawCapture() : null;
+      const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
-      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source), getSourceTimeoutMs(source), source.name);
+      const fetchCtx: FetchContext = {};
+      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+      if (capture) {
+        const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
+        const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
+        console.log(
+          `   [Raw Snapshots] ${results.length} captured: ${results.map((r) => (r.status === 'skipped' || r.status === 'failed' ? `${r.status}:${r.reason}` : r.status)).join(', ') || 'none'}` +
+            (capture.dropped ? ` (+${capture.dropped} over per-source cap)` : '') +
+            (problem && 'detail' in problem && problem.detail ? ` | ${problem.detail}` : '')
+        );
+      }
       stats.fetched = rawJobs.length;
       summary.totalFetched += rawJobs.length;
 
@@ -704,6 +764,18 @@ async function main() {
 
       stats.normalized = validJobs.length;
       console.log(`   Fetched: ${stats.fetched} | Valid: ${stats.normalized} | Skipped: ${stats.skipped}`);
+
+      // Row 78: persist this run's fetch evidence (best-effort; never blocks ingestion).
+      if (supabase && !isDryRun) {
+        await recordSourceEvidence(supabase, {
+          source: source.type, board: source.target, startedAt: sourceStartedAt,
+          finishedAt: new Date().toISOString(),
+          // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
+          outcome: { ok: true, fetched: rawJobs.length, mapped: rawJobs.length },
+          report: fetchCtx.report,
+          capped: Boolean(MAX_PER_SOURCE),
+        });
+      }
 
       if (validJobs.length > 0) {
         if (isDryRun || !supabase) {
@@ -1015,6 +1087,14 @@ async function main() {
       }
     } catch (err: any) {
       recordSourceFailure(stats, err);
+      // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
+      if (supabase && !isDryRun) {
+        await recordSourceEvidence(supabase, {
+          source: source.type, board: source.target, startedAt: sourceStartedAt,
+          finishedAt: new Date().toISOString(),
+          outcome: { ok: false },
+        });
+      }
       console.warn(`   ⚠️ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
 
       // Track consecutive board failures
@@ -1191,6 +1271,9 @@ async function main() {
   if (!isSkipCleanup && supabase) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
+  }
+  if (snapshotsOn) {
+    console.log(`Raw Snapshots:    written=${snapshotTotals.written} duplicate=${snapshotTotals.duplicate} skipped=${snapshotTotals.skipped} failed=${snapshotTotals.failed}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
   console.log(`======================================================\n`);

@@ -555,7 +555,7 @@ export default function OnboardingStep2({
         </aside>
 
         {/* 2. RIGHT FORM PANEL */}
-        <section className="flex-1 flex flex-col justify-between min-h-screen bg-white dark:bg-zinc-950 overflow-y-auto">
+        <section className="flex-1 flex flex-col justify-between min-h-screen bg-white dark:bg-zinc-950">
           <div>
             {/* Top Header Row with Back and Logout */}
             <div className="w-full flex items-center justify-between px-8 pt-6 pb-2">
@@ -582,7 +582,7 @@ export default function OnboardingStep2({
             </div>
 
             {/* Form Content / Cards */}
-            <div className="max-w-xl w-full mx-auto px-8 py-6 space-y-6">
+            <div className="max-w-xl w-full mx-auto px-8 py-6 space-y-6 [@media(max-height:820px)]:py-3 [@media(max-height:820px)]:space-y-4">
               {!isFeatureEnabled ? (
                 <div className="space-y-4">
                   {[
@@ -801,7 +801,7 @@ export default function OnboardingStep2({
           </div>
 
           {/* 3. Bottom Navigation Bar */}
-          <div className="w-full bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md border-t border-zinc-100 dark:border-zinc-800 p-6 mt-6">
+          <div className="w-full bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md border-t border-zinc-100 dark:border-zinc-800 p-6 mt-6 lg:sticky lg:bottom-[var(--cm-cookie-notice-height,0px)] lg:z-30 [@media(max-height:820px)]:p-3 [@media(max-height:820px)]:mt-2">
             <div className="max-w-xl mx-auto space-y-3">
               <div className="w-full bg-zinc-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
                 <div className="bg-brand-500 h-full rounded-full" style={{ width: "100%" }} />

@@ -1,0 +1,33 @@
+{
+  "candidates": 156300,
+  "candidatesByTier": {
+    "common_path": 87434,
+    "sheet_url": 4381,
+    "sitemap": 38769,
+    "subdomain": 25716
+  },
+  "domainsWithCandidates": 12923,
+  "domainsWithSheetCareersUrl": 4381,
+  "inputCustomOrUnknown": 14016,
+  "inputSha256": "6bcad63af9c78909dd023a21b10856328281554216861b50df16d677a332f615",
+  "keptByPriorClassification": {
+    "ats_ambiguous": 45,
+    "custom_no_ats_detected": 10261,
+    "not_crawled_fetch_error": 1126,
+    "not_crawled_http": 957,
+    "not_crawled_robots_robots": 87,
+    "not_crawled_robots_robots_blocked": 349,
+    "page_parse_error": 98
+  },
+  "liveFetch": false,
+  "note": "Counts only, from discovery.py --sheet-csv over the owner-supplied custom_or_unknown export (14,016 rows; sha256 in inputSha256). The per-domain candidate list is not committed. ats_classification values come from an earlier crawl the owner ran, not from this PR.",
+  "skipped": 1093,
+  "skippedByReason": {
+    "ats_found_previously": 1081,
+    "duplicate_domain": 0,
+    "invalid_host": 0,
+    "ip_address": 0,
+    "no_domain": 0,
+    "third_party_host": 12
+  }
+}

@@ -14,6 +14,7 @@ import {
   normalizeDate,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 
 export interface LeverSalaryRange {
@@ -195,7 +196,7 @@ export class LeverAdapter implements SourceAdapter {
             salaryPeriodStated = false;
             // Interval is missing: infer only if currency is USD and text says hour
             const textContext = `${j.text || ''}`;
-            if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(textContext)) {
+            if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(textContext) && plausibleHourlyUsd(salaryMin, salaryMax)) {
               salaryPeriod = 'hourly';
             } else {
               salaryPeriod = undefined;
@@ -203,7 +204,7 @@ export class LeverAdapter implements SourceAdapter {
           }
 
           if (salaryMin != null || salaryMax != null) {
-            salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
           }
         }
 
@@ -261,4 +262,10 @@ export class LeverAdapter implements SourceAdapter {
         };
       });
   }
+}
+
+// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
+function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
+  const v = [min, max].filter((n): n is number => typeof n === 'number');
+  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
 }
