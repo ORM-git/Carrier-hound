@@ -1,7 +1,7 @@
 # Source alerts (row 82 gap): record shape and future slot
 
 Status: **design only**. Nothing here is wired, scheduled, persisted or sent. No notifications.
-Code: `scripts/analysis/alerts_sources.py` (offline). Tests: `scripts/analysis/test_alerts_sources.py`.
+Code: `scripts/analysis/alerts_sources.py` (offline). Tests: `scripts/scraper/test_alerts_sources.py` (collected by CI's `pytest scripts/scraper/`).
 Fixtures: `scripts/fixtures/alerts_sources_*.json` (synthetic, not production evidence).
 
 ## What already exists (not redone)
@@ -81,5 +81,5 @@ Until those owner steps happen this module is a reader-side tool over fixtures a
 * `source_silent` cannot tell a board that legitimately has zero openings from a broken fetch.
 * `stale_but_listed` depends on `last_seen_at` being refreshed on every successful fetch; that has not been
   checked against the writer here.
-* CI note: `ci.yml` runs `pytest scripts/scraper/` only, so `scripts/analysis/test_alerts_sources.py` is not
-  collected by CI today. Run locally: `python -m pytest -q scripts/analysis/`.
+* CI: the tests live in `scripts/scraper/test_alerts_sources.py`, which `ci.yml` collects via
+  `python -m pytest -q scripts/scraper/`.

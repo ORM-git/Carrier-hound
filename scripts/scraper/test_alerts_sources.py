@@ -1,4 +1,4 @@
-"""Fixture tests for scripts/analysis/alerts_sources.py (offline; injected clock; no network)."""
+"""Fixture tests for scripts/analysis/alerts_sources.py (lives here so CI's `pytest scripts/scraper/` collects it) (offline; injected clock; no network)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import alerts_sources as al  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from scripts.analysis import alerts_sources as al  # noqa: E402
 
 FIX = Path(__file__).resolve().parent.parent / "fixtures"
 NOW = datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc)
