@@ -1,0 +1,114 @@
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 97a142bc..341b97b4 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -8335,5 +8335,96 @@
+     "type": "pinpoint",
+     "target": "infor",
+     "enabled": true
++  },
++  {
++    "id": "breezy-20four7va",
++    "name": "20four7VA",
++    "type": "breezy",
++    "target": "20four7va",
++    "enabled": true
++  },
++  {
++    "id": "breezy-amity-solutions",
++    "name": "Amity",
++    "type": "breezy",
++    "target": "amity-solutions",
++    "enabled": true
++  },
++  {
++    "id": "breezy-arpio",
++    "name": "Arpio",
++    "type": "breezy",
++    "target": "arpio",
++    "enabled": true
++  },
++  {
++    "id": "breezy-aviron",
++    "name": "Aviron Interactive",
++    "type": "breezy",
++    "target": "aviron",
++    "enabled": true
++  },
++  {
++    "id": "breezy-contrarian-thinking",
++    "name": "BizScout",
++    "type": "breezy",
++    "target": "contrarian-thinking",
++    "enabled": true
++  },
++  {
++    "id": "breezy-destro-ai",
++    "name": "Destro AI",
++    "type": "breezy",
++    "target": "destro-ai",
++    "enabled": true
++  },
++  {
++    "id": "breezy-driver-ai-inc",
++    "name": "Driver",
++    "type": "breezy",
++    "target": "driver-ai-inc",
++    "enabled": true
++  },
++  {
++    "id": "breezy-duolingo",
++    "name": "Duolingo",
++    "type": "breezy",
++    "target": "duolingo",
++    "enabled": true
++  },
++  {
++    "id": "breezy-engage-squared",
++    "name": "Engage Squared",
++    "type": "breezy",
++    "target": "engage-squared",
++    "enabled": true
++  },
++  {
++    "id": "breezy-ishir",
++    "name": "ISHIR",
++    "type": "breezy",
++    "target": "ishir",
++    "enabled": true
++  },
++  {
++    "id": "breezy-netrix-global",
++    "name": "Netrix",
++    "type": "breezy",
++    "target": "netrix-global",
++    "enabled": true
++  },
++  {
++    "id": "breezy-vagaro",
++    "name": "Vagaro Inc",
++    "type": "breezy",
++    "target": "vagaro",
++    "enabled": true
++  },
++  {
++    "id": "breezy-zendar",
++    "name": "Zendar",
++    "type": "breezy",
++    "target": "zendar",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-ingest-board-scale.ts b/scripts/test-ingest-board-scale.ts
+index 736e51ff..5a8a00f2 100644
+--- a/scripts/test-ingest-board-scale.ts
++++ b/scripts/test-ingest-board-scale.ts
+@@ -36,7 +36,7 @@ interface ScheduledBoard {
+   enabled: boolean;
+ }
+ 
+-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint']);
++const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy']);
+ const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
+ // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
+ const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
