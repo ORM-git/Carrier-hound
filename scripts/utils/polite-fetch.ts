@@ -123,13 +123,18 @@ export function isForbiddenDomain(url: string): boolean {
   }
 }
 
+// Hosts whose own robots.txt governs them. The registrable domain's robots.txt belongs to a
+// different property (rippling.com marketing site disallows /api, ats.rippling.com does not).
+const ROBOTS_OWN_HOSTS = new Set(['ats.rippling.com']);
+
 /**
  * Inspects registrable domain robots.txt for disallow rules matching User-Agent or *.
  */
 export async function isAllowedByRobotsTxt(url: string): Promise<boolean> {
   try {
     const parsedUrl = new URL(url);
-    const domainKey = getRegistrableDomain(parsedUrl.hostname);
+    const host = parsedUrl.hostname.toLowerCase();
+    const domainKey = ROBOTS_OWN_HOSTS.has(host) ? host : getRegistrableDomain(parsedUrl.hostname);
     const pathname = parsedUrl.pathname;
 
     if (!robotsCache.has(domainKey)) {
