@@ -184,7 +184,11 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
     currency_raw = chosen.get("currency_type")
     currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
     context = f"{chosen.get('title') or ''} {chosen.get('blurb') or ''}"
-    period = "hourly" if currency == "USD" and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
+    # An hour word anywhere in a blurb ("hourly employees", "bonus per hour worked") is not enough: the amount itself must be
+    # plausible hourly pay (same bounds as the TS scale check: 10..600), else a yearly range is mislabelled "/hr".
+    hour_amounts = [a for a in (salary_min, salary_max) if a is not None]
+    plausible_hourly = bool(hour_amounts) and min(hour_amounts) >= 10 and max(hour_amounts) <= 600
+    period = "hourly" if currency == "USD" and plausible_hourly and re.search(r"\b(hour|hourly|/hr)\b", context, re.I) else None
     format_currency = currency or "USD"
     prefix = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "CAD": "CA$", "AUD": "AU$", "SGD": "SG$", "CHF": "CHF "}.get(format_currency, f"{format_currency} ")
     suffix = " /hr" if period == "hourly" else " /yr"

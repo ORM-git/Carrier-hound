@@ -33,6 +33,27 @@ class TestAnnualizationDrift(unittest.TestCase):
             self.assertEqual(ts[period], rule, period)
 
 
+class TestGreenhouseHourlyPlausibility(unittest.TestCase):
+    def _range(self, lo, hi, blurb):
+        return _greenhouse_salary({"pay_input_ranges": [{"min_cents": lo * 100, "max_cents": hi * 100, "currency_type": "USD",
+                                                         "title": "Pay", "blurb": blurb}]})
+
+    def test_yearly_amount_with_hour_word_is_not_hourly(self) -> None:
+        for blurb in ("Applies to hourly employees", "overtime paid per hour worked", "40 hours per week"):
+            got = self._range(130600, 192000, blurb)
+            self.assertIsNone(got["salary_period"], blurb)
+            self.assertFalse(got["salary_period_stated"], blurb)
+            self.assertNotIn("/hr", got["salary_text"], blurb)
+
+    def test_plausible_hourly_amount_with_hour_word_is_hourly(self) -> None:
+        got = self._range(45, 65, "hourly rate")
+        self.assertEqual((got["salary_period"], got["salary_period_stated"]), ("hourly", True))
+        self.assertIn("/hr", got["salary_text"])
+
+    def test_hour_word_absent_stays_unset(self) -> None:
+        self.assertIsNone(self._range(45, 65, "annual pay")["salary_period"])
+
+
 class TestStatedMatrix(unittest.TestCase):
     def test_lever_native_interval(self) -> None:
         cases = {"per-year-salary": "yearly", "per-month-salary": "monthly", "per-hour-wage": "hourly",
