@@ -1,0 +1,806 @@
+From 71690d8e37819239cfd534592d748c631e5e4ac8 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 20:25:56 +0530
+Subject: [PATCH] chore: delete 6 unreferenced files (MegaMenu, DotPattern,
+ Buttons, lib/theme, lib/supabase/server, data/guides/hub)
+
+---
+ src/components/Buttons.tsx    |  74 ------------
+ src/components/DotPattern.tsx |  47 --------
+ src/components/MegaMenu.tsx   | 212 ----------------------------------
+ src/data/guides/hub.ts        | 208 ---------------------------------
+ src/lib/supabase/server.ts    |  82 -------------
+ src/lib/theme.ts              | 123 --------------------
+ 6 files changed, 746 deletions(-)
+ delete mode 100644 src/components/Buttons.tsx
+ delete mode 100644 src/components/DotPattern.tsx
+ delete mode 100644 src/components/MegaMenu.tsx
+ delete mode 100644 src/data/guides/hub.ts
+ delete mode 100644 src/lib/supabase/server.ts
+ delete mode 100644 src/lib/theme.ts
+
+diff --git a/src/components/Buttons.tsx b/src/components/Buttons.tsx
+deleted file mode 100644
+index 75646d6c..00000000
+--- a/src/components/Buttons.tsx
++++ /dev/null
+@@ -1,74 +0,0 @@
+-import React, { ButtonHTMLAttributes } from "react";
+-import { cn } from "@/lib/utils";
+-import { ArrowRight } from "lucide-react";
+-
+-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+-  children: React.ReactNode;
+-  className?: string;
+-}
+-
+-export function PrimaryButton({ children, className, ...props }: ButtonProps) {
+-  return (
+-    <button
+-      className={cn(
+-        "inline-flex items-center justify-center bg-[#2563EB] text-white px-7 py-3 min-h-[44px] rounded-[6px] font-medium text-base transition-all duration-150 ease-in-out hover:bg-[#1D4ED8] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none cursor-pointer shadow-sm",
+-        className
+-      )}
+-      {...props}
+-    >
+-      {children}
+-    </button>
+-  );
+-}
+-
+-export function WhiteHeroButton({ children, className, ...props }: ButtonProps) {
+-  return (
+-    <button
+-      className={cn(
+-        "inline-flex items-center justify-center gap-2 bg-white text-[#09090B] font-semibold text-base px-6 h-[56px] min-h-[48px] min-w-[175px] rounded-[6px] shadow-sm transition-all duration-150 ease-in-out hover:bg-gray-100 hover:text-black active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-blue-600 cursor-pointer",
+-        className
+-      )}
+-      {...props}
+-    >
+-      <span>{children}</span>
+-      <ArrowRight className="w-5 h-5 ml-1 transition-transform group-hover:translate-x-1" />
+-    </button>
+-  );
+-}
+-
+-export function GhostButton({
+-  children,
+-  className,
+-  onBlue = false,
+-  ...props
+-}: ButtonProps & { onBlue?: boolean }) {
+-  return (
+-    <button
+-      className={cn(
+-        "inline-flex items-center justify-center px-7 py-3 min-h-[44px] rounded-[6px] font-medium text-base transition-colors duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-2 active:scale-[0.98] cursor-pointer",
+-        onBlue
+-          ? "bg-transparent text-white border border-white/40 hover:bg-white/10 focus-visible:ring-white"
+-          : "bg-transparent text-[#09090B] border border-[#E4E4E7] hover:bg-gray-50 focus-visible:ring-blue-600",
+-        className
+-      )}
+-      {...props}
+-    >
+-      {children}
+-    </button>
+-  );
+-}
+-
+-export function OutlineSmallButton({ children, className, ...props }: ButtonProps) {
+-  return (
+-    <button
+-      className={cn(
+-        "inline-flex items-center justify-center text-sm font-medium text-gray-500 p-3 min-h-[44px] min-w-[44px] border border-gray-300 rounded-md hover:bg-slate-100 hover:text-gray-900 active:scale-[0.98] transition-colors duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 cursor-pointer",
+-        className
+-      )}
+-      {...props}
+-    >
+-      {children}
+-    </button>
+-  );
+-}
+-
+diff --git a/src/components/DotPattern.tsx b/src/components/DotPattern.tsx
+deleted file mode 100644
+index d4b475b8..00000000
+--- a/src/components/DotPattern.tsx
++++ /dev/null
+@@ -1,47 +0,0 @@
+-import React from "react";
+-import { cn } from "@/lib/utils";
+-
+-interface DotPatternProps {
+-  className?: string;
+-  width?: number;
+-  height?: number;
+-  dotColor?: string;
+-  rows?: number;
+-  cols?: number;
+-}
+-
+-export default function DotPattern({
+-  className,
+-  width = 160,
+-  height = 120,
+-  dotColor = "rgba(255, 255, 255, 0.45)",
+-  rows = 6,
+-  cols = 8,
+-}: DotPatternProps) {
+-  const dots: { x: number; y: number }[] = [];
+-  const spacingX = width / cols;
+-  const spacingY = height / rows;
+-
+-  for (let r = 0; r < rows; r++) {
+-    for (let c = 0; c < cols; c++) {
+-      dots.push({
+-        x: c * spacingX + spacingX / 2,
+-        y: r * spacingY + spacingY / 2,
+-      });
+-    }
+-  }
+-
+-  return (
+-    <svg
+-      width={width}
+-      height={height}
+-      viewBox={`0 0 ${width} ${height}`}
+-      className={cn("pointer-events-none select-none", className)}
+-      aria-hidden="true"
+-    >
+-      {dots.map((dot, i) => (
+-        <circle key={i} cx={dot.x} cy={dot.y} r="2" fill={dotColor} />
+-      ))}
+-    </svg>
+-  );
+-}
+diff --git a/src/components/MegaMenu.tsx b/src/components/MegaMenu.tsx
+deleted file mode 100644
+index 6867d2c8..00000000
+--- a/src/components/MegaMenu.tsx
++++ /dev/null
+@@ -1,212 +0,0 @@
+-"use client";
+-
+-import React from "react";
+-import Link from "next/link";
+-import { ArrowRight, ChevronRight } from "lucide-react";
+-
+-interface MegaMenuProps {
+-  isOpen: boolean;
+-  onClose: () => void;
+-}
+-
+-export default function MegaMenu({ isOpen, onClose }: MegaMenuProps) {
+-  if (!isOpen) return null;
+-
+-  return (
+-    <div className="fixed inset-x-0 top-[65px] z-40 px-4 pt-2">
+-      {/* Backdrop */}
+-      <div
+-        className="fixed inset-0 top-[64px] bg-black/25 backdrop-blur-[2px] transition-opacity"
+-        onClick={onClose}
+-      />
+-
+-      {/* Menu container */}
+-      <div className="relative max-w-content mx-auto bg-white rounded-[14px] shadow-[0_20px_50px_rgba(9,14,52,0.2)] border border-[#E4E4E7] overflow-hidden max-h-[calc(100vh-90px)] overflow-y-auto">
+-        {/* Top Header line */}
+-        <div className="bg-gray-50/80 px-6 sm:px-8 py-3.5 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+-          <div className="flex items-center gap-2 text-sm">
+-            <span className="font-bold text-[#09090B]">Explore Career Monke Guides</span>
+-            <span className="text-gray-400">•</span>
+-            <span className="text-gray-500 hidden sm:inline">Tactical intel for bypassing public queues</span>
+-          </div>
+-          <Link
+-            href="/remote"
+-            onClick={onClose}
+-            className="text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] flex items-center gap-1 group"
+-          >
+-            <span>View all guides</span>
+-            <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+-          </Link>
+-        </div>
+-
+-        {/* 3 Columns: 1.1fr / 2fr / 1.1fr */}
+-        <div className="p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-[1.1fr_2fr_1.1fr] gap-8 divide-y lg:divide-y-0 lg:divide-x divide-gray-100">
+-          {/* Col 1: START HERE */}
+-          <div className="space-y-4">
+-            <div className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">
+-              Start Here
+-            </div>
+-            <div className="space-y-3">
+-              <Link
+-                href="/remote/hidden-job-market-guide"
+-                onClick={onClose}
+-                className="block p-3 rounded-lg hover:bg-blue-50/50 transition-colors group"
+-              >
+-                <div className="font-bold text-[#09090B] text-sm group-hover:text-blue-600 flex items-center justify-between">
+-                  <span>The Stealth Job Market</span>
+-                  <ChevronRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-600" />
+-                </div>
+-                <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">
+-                  How high-growth tech ventures hire before syndicating to public boards.
+-                </p>
+-              </Link>
+-
+-              <Link
+-                href="/remote/flexjobs-alternative-review"
+-                onClick={onClose}
+-                className="block p-3 rounded-lg hover:bg-blue-50/50 transition-colors group"
+-              >
+-                <div className="font-bold text-[#09090B] text-sm group-hover:text-blue-600 flex items-center justify-between">
+-                  <span>Paid Boards Breakdown</span>
+-                  <ChevronRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-600" />
+-                </div>
+-                <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">
+-                  Comparing closed subscription boards against direct employer career feeds.
+-                </p>
+-              </Link>
+-
+-              <Link
+-                href="/remote/remote-job-search-secrets"
+-                onClick={onClose}
+-                className="block p-3 rounded-lg hover:bg-blue-50/50 transition-colors group"
+-              >
+-                <div className="font-bold text-[#09090B] text-sm group-hover:text-blue-600 flex items-center justify-between">
+-                  <span>The Zero-Ghost Protocol</span>
+-                  <ChevronRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-600" />
+-                </div>
+-                <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">
+-                  Spotting ghost listings and expired postings before submitting applications.
+-                </p>
+-              </Link>
+-            </div>
+-          </div>
+-
+-          {/* Col 2: ROLE GUIDES (2-column link grid with arrow markers + blue subheading group) */}
+-          <div className="pt-6 lg:pt-0 lg:px-8 space-y-4">
+-            <div className="flex items-center justify-between">
+-              <div className="text-xs font-bold uppercase tracking-wider text-gray-400">
+-                Role Guides & Ladders
+-              </div>
+-              <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+-                Title Taxonomy
+-              </span>
+-            </div>
+-
+-            {/* 2-column link grid */}
+-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+-              <Link
+-                href="/remote/devops-engineer/titles"
+-                onClick={onClose}
+-                className="flex items-center gap-2 p-2 rounded-md hover:bg-gray-50 text-sm text-[#09090B] font-medium group"
+-              >
+-                <ArrowRight className="w-3.5 h-3.5 text-blue-600 transition-transform group-hover:translate-x-1" />
+-                <span>DevOps & SRE Ladders</span>
+-              </Link>
+-
+-              <Link
+-                href="/remote/product-designer/titles"
+-                onClick={onClose}
+-                className="flex items-center gap-2 p-2 rounded-md hover:bg-gray-50 text-sm text-[#09090B] font-medium group"
+-              >
+-                <ArrowRight className="w-3.5 h-3.5 text-blue-600 transition-transform group-hover:translate-x-1" />
+-                <span>Product Design Titles</span>
+-              </Link>
+-
+-              <Link
+-                href="/remote/jobs/devops"
+-                onClick={onClose}
+-                className="flex items-center gap-2 p-2 rounded-md hover:bg-gray-50 text-sm text-[#09090B] font-medium group"
+-              >
+-                <ArrowRight className="w-3.5 h-3.5 text-blue-600 transition-transform group-hover:translate-x-1" />
+-                <span>Infrastructure Roles</span>
+-              </Link>
+-
+-              <Link
+-                href="/remote/jobs/design"
+-                onClick={onClose}
+-                className="flex items-center gap-2 p-2 rounded-md hover:bg-gray-50 text-sm text-[#09090B] font-medium group"
+-              >
+-                <ArrowRight className="w-3.5 h-3.5 text-blue-600 transition-transform group-hover:translate-x-1" />
+-                <span>Design & UX Feed</span>
+-              </Link>
+-
+-              <Link
+-                href="/remote/jobs/marketing"
+-                onClick={onClose}
+-                className="flex items-center gap-2 p-2 rounded-md hover:bg-gray-50 text-sm text-[#09090B] font-medium group"
+-              >
+-                <ArrowRight className="w-3.5 h-3.5 text-blue-600 transition-transform group-hover:translate-x-1" />
+-                <span>Growth Marketing Feed</span>
+-              </Link>
+-
+-              <Link
+-                href="/remote/jobs/data"
+-                onClick={onClose}
+-                className="flex items-center gap-2 p-2 rounded-md hover:bg-gray-50 text-sm text-[#09090B] font-medium group"
+-              >
+-                <ArrowRight className="w-3.5 h-3.5 text-blue-600 transition-transform group-hover:translate-x-1" />
+-                <span>Data Engineering Feed</span>
+-              </Link>
+-            </div>
+-
+-            {/* Blue subheading group */}
+-            <div className="mt-4 pt-3 border-t border-gray-100 bg-[#F8FAFF] p-3 rounded-lg border border-[#DBE3EF]">
+-              <h5 className="text-xs font-bold text-[#2563EB] uppercase tracking-wider mb-1">
+-                Verified Compensation Benchmarks
+-              </h5>
+-              <p className="text-xs text-[#4B5563]">
+-                Access verified salary bands sourced directly from verified employer disclosures.
+-              </p>
+-            </div>
+-          </div>
+-
+-          {/* Col 3: FOR HOW YOU WORK (rich links) */}
+-          <div className="pt-6 lg:pt-0 lg:pl-8 space-y-4">
+-            <div className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">
+-              For How You Work
+-            </div>
+-            <div className="space-y-3">
+-              <Link
+-                href="/worldwide"
+-                onClick={onClose}
+-                className="block p-3 rounded-lg hover:bg-blue-50/50 transition-colors group"
+-              >
+-                <div className="font-bold text-[#09090B] text-sm group-hover:text-blue-600 flex items-center justify-between">
+-                  <span>Worldwide Hiring</span>
+-                  <ChevronRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-600" />
+-                </div>
+-                <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">
+-                  Verified employers hiring without local residency barriers.
+-                </p>
+-              </Link>
+-
+-              <Link
+-                href="/job-search/all?remote=true"
+-                onClick={onClose}
+-                className="block p-3 rounded-lg hover:bg-blue-50/50 transition-colors group"
+-              >
+-                <div className="font-bold text-[#09090B] text-sm group-hover:text-blue-600 flex items-center justify-between">
+-                  <span>Asynchronous Teams</span>
+-                  <ChevronRight className="w-3.5 h-3.5 text-gray-400 group-hover:text-blue-600" />
+-                </div>
+-                <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">
+-                  Companies prioritizing documentation over synchronous status meetings.
+-                </p>
+-              </Link>
+-            </div>
+-          </div>
+-        </div>
+-      </div>
+-    </div>
+-  );
+-}
+diff --git a/src/data/guides/hub.ts b/src/data/guides/hub.ts
+deleted file mode 100644
+index c56ad22d..00000000
+--- a/src/data/guides/hub.ts
++++ /dev/null
+@@ -1,208 +0,0 @@
+-// TODO: REPLACE WITH REAL CONTENT
+-export interface Trailhead {
+-  id: string;
+-  title: string;
+-  description: string;
+-  href: string;
+-}
+-
+-export interface HubGuideItem {
+-  id: string;
+-  title: string;
+-  description: string;
+-  href: string;
+-  tag?: string;
+-}
+-
+-export interface CareerRoute {
+-  id: string;
+-  title: string;
+-  description: string;
+-  href: string;
+-  roleCount: number;
+-}
+-
+-export interface WorkStyleItem {
+-  id: string;
+-  title: string;
+-  description: string;
+-  href: string;
+-}
+-
+-export const HUB_DATA = {
+-  hero: {
+-    title: "Navigate the unindexed job market with verified employer intel.",
+-    lede: "Curated trailheads, compensation breakdowns, and battle-tested strategies to bypass 500-applicant queues and land directly on company hiring desks.",
+-  },
+-  trailheads: [
+-    {
+-      id: "trail-1",
+-      title: "Discover Stealth Opportunities",
+-      description: "Learn how modern high-growth ventures hire before syndicating roles to public aggregators.",
+-      href: "/remote/hidden-job-market-guide",
+-    },
+-    {
+-      id: "trail-2",
+-      title: "Evaluate Subscription Boards",
+-      description: "A comprehensive breakdown comparing traditional paid databases against direct employer career feeds.",
+-      href: "/remote/flexjobs-alternative-review",
+-    },
+-    {
+-      id: "trail-3",
+-      title: "Master Role Title Ladders",
+-      description: "Map title conventions, seniority benchmarks, and salary ranges across global tech employers.",
+-      href: "/remote/devops-engineer/titles",
+-    },
+-  ] as Trailhead[],
+-  fieldNote: {
+-    badge: "FIELD NOTE #42",
+-    heading: "The 72-Hour Application Window Hypothesis",
+-    text: "Empirical telemetry across 45,000 engineering requisitions indicates that candidates applying within 72 hours of initial posting receive a 4.2x higher interview invitation rate compared to later cycles.",
+-    buttonText: "Read telemetry report",
+-    buttonHref: "/remote/remote-job-search-secrets",
+-    secondaryLinkText: "View live data feed",
+-    secondaryLinkHref: "/job-search/all",
+-  },
+-  practicalGuides: [
+-    {
+-      id: "pg-1",
+-      title: "The Unadvertised Pipeline: How High-Growth Startups Actually Source Talent",
+-      description: "Why 65% of specialized engineering and design requisitions are filled through direct career links before recruiter syndication.",
+-      href: "/remote/hidden-job-market-guide",
+-      tag: "STRATEGY",
+-    },
+-    {
+-      id: "pg-2",
+-      title: "Independent Review: Paid Membership Boards vs. Direct Job Discovery",
+-      description: "An unbiased analysis comparing traditional closed job boards against verified direct employer listings.",
+-      href: "/remote/flexjobs-alternative-review",
+-      tag: "ANALYSIS",
+-    },
+-    {
+-      id: "pg-3",
+-      title: "The Zero-Ghost Protocol: Identifying Phantom Job Listings in 3 Seconds",
+-      description: "Five structural indicators that reveal whether an open requisition has active budget or is merely a placeholder.",
+-      href: "/remote/remote-job-search-secrets",
+-      tag: "TACTICS",
+-    },
+-    {
+-      id: "pg-4",
+-      title: "International Remote Compliance & Tax Jurisdictions Explained",
+-      description: "Navigating EOR contracts, 1099 versus W-8BEN agreements, and cross-border currency clauses.",
+-      href: "/remote/hidden-job-market-guide",
+-      tag: "COMPLIANCE",
+-    },
+-    {
+-      id: "pg-5",
+-      title: "Engineering Compensation Bands in 2026: North America vs. Western Europe",
+-      description: "Realized median salary benchmarks for Staff and Principal IC levels across Tier 1 through Tier 3 markets.",
+-      href: "/remote/devops-engineer/titles",
+-      tag: "SALARY",
+-    },
+-    {
+-      id: "pg-6",
+-      title: "Asynchronous Work Playbook: Screening for Culture Fit Before You Sign",
+-      description: "How to evaluate documentation maturity, meeting volume, and communication norms during technical interviews.",
+-      href: "/remote/remote-job-search-secrets",
+-      tag: "CULTURE",
+-    },
+-    {
+-      id: "pg-7",
+-      title: "Direct Outreach to Engineering Managers: Email Templates That Don't Get Ignored",
+-      description: "Three concise outreach scripts tailored for GitHub, personal domains, and technical Discord communities.",
+-      href: "/remote/hidden-job-market-guide",
+-      tag: "OUTREACH",
+-    },
+-    {
+-      id: "pg-8",
+-      title: "Portfolios That Convert: Showcasing Distributed Systems and Infrastructure",
+-      description: "A framework for presenting architecture diagrams, post-mortems, and RFC writeups to hiring managers.",
+-      href: "/remote/devops-engineer/titles",
+-      tag: "PORTFOLIO",
+-    },
+-    {
+-      id: "pg-9",
+-      title: "The First 90 Days in a Fully Remote Leadership Role",
+-      description: "Establishing visibility, trust, and cross-timezone momentum when leading distributed teams.",
+-      href: "/remote/remote-job-search-secrets",
+-      tag: "LEADERSHIP",
+-    },
+-    {
+-      id: "pg-10",
+-      title: "Modern Equity Compensation: RSUs, Incentive Stock Options, and Liquidity Events",
+-      description: "Evaluating strike prices, dilution scenarios, and secondary market opportunities in early-stage tech.",
+-      href: "/remote/hidden-job-market-guide",
+-      tag: "EQUITY",
+-    },
+-  ] as HubGuideItem[],
+-  careerRoutes: [
+-    {
+-      id: "cr-1",
+-      title: "DevOps & Cloud Infrastructure",
+-      description: "Kubernetes, Terraform, AWS/GCP architecture, and platform engineering ladders.",
+-      href: "/remote/devops-engineer/titles",
+-      roleCount: 14,
+-    },
+-    {
+-      id: "cr-2",
+-      title: "Product & UI/UX Design",
+-      description: "Design systems, interaction design, UX research, and creative leadership progressions.",
+-      href: "/remote/product-designer/titles",
+-      roleCount: 11,
+-    },
+-    {
+-      id: "cr-3",
+-      title: "Full Stack & Frontend Engineering",
+-      description: "Next.js, TypeScript, React internals, and web performance engineering trajectories.",
+-      href: "/remote/jobs/software",
+-      roleCount: 18,
+-    },
+-    {
+-      id: "cr-4",
+-      title: "Data Platform & Analytics Engineering",
+-      description: "dbt, Snowflake, Databricks, BigQuery, and modern ELT data pipelines.",
+-      href: "/remote/jobs/data",
+-      roleCount: 12,
+-    },
+-    {
+-      id: "cr-5",
+-      title: "Machine Learning & AI Systems",
+-      description: "LLM fine-tuning, inference serving, multimodal pipelines, and research tracks.",
+-      href: "/remote/jobs/devops",
+-      roleCount: 15,
+-    },
+-    {
+-      id: "cr-6",
+-      title: "Product Management & Operations",
+-      description: "Technical product discovery, roadmap orchestration, and growth optimization.",
+-      href: "/remote/jobs/marketing",
+-      roleCount: 16,
+-    },
+-  ] as CareerRoute[],
+-  workStyles: [
+-    {
+-      id: "ws-1",
+-      title: "Fully Asynchronous Workplaces",
+-      description: "Companies with zero mandatory real-time meetings and documentation-first cultures.",
+-      href: "/remote/hidden-job-market-guide",
+-    },
+-    {
+-      id: "ws-2",
+-      title: "Timezone-Agnostic Global Teams",
+-      description: "Employers hiring worldwide with no geographic restrictions or pay localization penalties.",
+-      href: "/remote/remote-job-search-secrets",
+-    },
+-    {
+-      id: "ws-3",
+-      title: "Four-Day Work Week Organizations",
+-      description: "Verified companies operating on a 32-hour standard work week with 100% compensation.",
+-      href: "/remote/flexjobs-alternative-review",
+-    },
+-    {
+-      id: "ws-4",
+-      title: "High-Autonomy Flat Structures",
+-      description: "Engineering-led startups with minimal middle management and high individual contributor leverage.",
+-      href: "/remote/devops-engineer/titles",
+-    },
+-  ] as WorkStyleItem[],
+-};
+diff --git a/src/lib/supabase/server.ts b/src/lib/supabase/server.ts
+deleted file mode 100644
+index 7268bb2a..00000000
+--- a/src/lib/supabase/server.ts
++++ /dev/null
+@@ -1,82 +0,0 @@
+-import { createServerClient } from "@supabase/ssr";
+-import { cookies } from "next/headers";
+-
+-/**
+- * Server-side Supabase client.
+- * Use this in Server Components, Route Handlers, and middleware.
+- * Reads the session from HTTP cookies so auth state is always current.
+- * NEVER import this in "use client" components.
+- * Throws when the public Supabase env vars are missing. No placeholder fallbacks.
+- */
+-export async function createClient() {
+-  const cookieStore = await cookies();
+-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+-
+-  if (!supabaseUrl || !supabaseAnonKey) {
+-    throw new Error(
+-      "Missing Supabase environment variables: NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY must be set."
+-    );
+-  }
+-
+-  return createServerClient(
+-    supabaseUrl,
+-    supabaseAnonKey,
+-    {
+-      cookies: {
+-        getAll() {
+-          return cookieStore.getAll();
+-        },
+-        setAll(cookiesToSet) {
+-          try {
+-            cookiesToSet.forEach(({ name, value, options }) =>
+-              cookieStore.set(name, value, options)
+-            );
+-          } catch {
+-            // setAll is called from Server Components where cookies are read-only.
+-            // Middleware handles the actual cookie writes.
+-          }
+-        },
+-      },
+-    }
+-  );
+-}
+-
+-/**
+- * Server-side Supabase client with the service-role key.
+- * Bypasses RLS - use ONLY in trusted server-side admin scripts and workers.
+- * Never expose to the browser.
+- * Throws when SUPABASE_SERVICE_ROLE_KEY is missing. Never falls back to the anon key.
+- */
+-export async function createAdminClient() {
+-  const cookieStore = await cookies();
+-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+-
+-  if (!supabaseUrl || !supabaseKey) {
+-    throw new Error(
+-      "Missing Supabase environment variables: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set for admin access."
+-    );
+-  }
+-
+-  return createServerClient(
+-    supabaseUrl,
+-    supabaseKey,
+-    {
+-      cookies: {
+-        getAll() {
+-          return cookieStore.getAll();
+-        },
+-        setAll(cookiesToSet) {
+-          try {
+-            cookiesToSet.forEach(({ name, value, options }) =>
+-              cookieStore.set(name, value, options)
+-            );
+-          } catch {
+-            // Server Component - middleware handles writes
+-          }
+-        },
+-      },
+-    }
+-  );
+-}
+diff --git a/src/lib/theme.ts b/src/lib/theme.ts
+deleted file mode 100644
+index 1191a56a..00000000
+--- a/src/lib/theme.ts
++++ /dev/null
+@@ -1,123 +0,0 @@
+-/**
+- * Centralized Design System & Theme Configuration
+- * CareerMonke / CareerHound
+- * 
+- * Strict specifications:
+- * - Brand Colors: Primary #2563EB, Primary Hover #1D4ED8, Foreground #09090B, Muted #4B5563, Border #E4E4E7
+- * - Subtle transitions under 200ms (duration-150)
+- * - Mobile tap targets at least 44px (min-h-[44px], min-w-[44px])
+- * - WCAG AA compliant contrast ratios
+- */
+-
+-export const THEME = {
+-  colors: {
+-    brand: {
+-      primary: "#2563EB",
+-      primaryHover: "#1D4ED8",
+-      primaryLight: "#EFF6FF",
+-      navy: "#090E34",
+-      darkBg: "#040610",
+-      foreground: "#09090B",
+-      muted: "#4B5563",
+-      border: "#E4E4E7",
+-      bgLight: "#F8FAFC",
+-      bgFaq: "#F3F4F6",
+-      bgContact: "#F9FAFB",
+-    },
+-    status: {
+-      success: "#10B981", // emerald-500
+-      successBg: "#ECFDF5", // emerald-50
+-      successBorder: "#A7F3D0", // emerald-200
+-      warning: "#F59E0B", // amber-500
+-      warningBg: "#FFFBEB", // amber-50
+-      warningBorder: "#FDE68A", // amber-200
+-      error: "#EF4444", // red-500
+-      errorBg: "#FEF2F2", // red-50
+-      errorBorder: "#FECACA", // red-200
+-      info: "#3B82F6", // blue-500
+-      infoBg: "#EFF6FF", // blue-50
+-      infoBorder: "#BFDBFE", // blue-200
+-    },
+-    stages: {
+-      saved: { text: "text-slate-700", bg: "bg-slate-100", border: "border-slate-200" },
+-      applied: { text: "text-blue-700", bg: "bg-blue-50", border: "border-blue-200" },
+-      interview: { text: "text-purple-700", bg: "bg-purple-50", border: "border-purple-200" },
+-      offer: { text: "text-emerald-700", bg: "bg-emerald-50", border: "border-emerald-200" },
+-      rejected: { text: "text-rose-700", bg: "bg-rose-50", border: "border-rose-200" },
+-    },
+-  },
+-  typography: {
+-    fontFamily: "var(--font-inter), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+-    sizes: {
+-      xs: "text-xs", // 12px
+-      sm: "text-sm", // 14px
+-      base: "text-base", // 16px (mobile-safe)
+-      lg: "text-lg", // 18px
+-      xl: "text-xl", // 20px
+-      "2xl": "text-2xl", // 24px
+-      "3xl": "text-3xl", // 30px
+-      "4xl": "text-4xl", // 36px
+-    },
+-  },
+-  radius: {
+-    sm: "rounded-md", // 6px
+-    md: "rounded-lg", // 8px
+-    lg: "rounded-xl", // 12px
+-    full: "rounded-full",
+-  },
+-  shadows: {
+-    sm: "shadow-xs",
+-    card: "shadow-sm hover:shadow-md",
+-    modal: "shadow-2xl",
+-  },
+-  transitions: {
+-    fast: "transition-all duration-150 ease-in-out",
+-    color: "transition-colors duration-150 ease-in-out",
+-  },
+-  touchTarget: "min-h-[44px] min-w-[44px]",
+-} as const;
+-
+-/**
+- * Standardized utility class presets for high UI consistency
+- */
+-export const UI_CLASSES = {
+-  // Buttons
+-  buttonPrimary:
+-    "inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.98] text-white font-semibold text-sm rounded-xl shadow-xs transition-all duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none cursor-pointer",
+-  buttonSecondary:
+-    "inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-white hover:bg-slate-50 active:scale-[0.98] text-[#09090B] border border-[#E4E4E7] font-medium text-sm rounded-xl shadow-xs transition-all duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none cursor-pointer",
+-  buttonGhost:
+-    "inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] text-slate-600 hover:text-slate-900 hover:bg-slate-100 active:scale-[0.98] font-medium text-xs sm:text-sm rounded-lg transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer",
+-  buttonDanger:
+-    "inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-semibold text-sm rounded-xl shadow-xs transition-all duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:opacity-50 cursor-pointer",
+-
+-  // Inputs
+-  inputBase:
+-    "w-full min-h-[44px] px-3.5 py-2.5 bg-white text-[#09090B] text-base placeholder:text-slate-400 border border-[#E4E4E7] rounded-xl shadow-xs transition-colors duration-150 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] disabled:bg-slate-100 disabled:cursor-not-allowed",
+-  inputError:
+-    "w-full min-h-[44px] px-3.5 py-2.5 bg-white text-[#09090B] text-base placeholder:text-slate-400 border border-rose-500 rounded-xl shadow-xs transition-colors duration-150 ease-in-out focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-rose-500",
+-
+-  // Cards
+-  cardBase:
+-    "bg-white border border-[#E4E4E7] rounded-xl p-5 sm:p-6 shadow-sm hover:shadow-md transition-shadow duration-150 ease-in-out",
+-  cardInteractive:
+-    "bg-white border border-[#E4E4E7] rounded-xl p-5 sm:p-6 shadow-sm hover:shadow-md hover:border-slate-300 transition-all duration-150 ease-in-out cursor-pointer",
+-
+-  // Modals & Dialogs
+-  modalBackdrop:
+-    "fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs transition-opacity duration-150",
+-  modalDialog:
+-    "relative w-full bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden flex flex-col max-h-[92dvh] transition-transform duration-150",
+-  modalCloseButton:
+-    "w-10 h-10 min-h-[44px] min-w-[44px] rounded-full bg-black/10 sm:bg-white/10 hover:bg-black/20 sm:hover:bg-white/20 text-current flex items-center justify-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+-
+-  // Skeleton loading
+-  skeletonLine: "bg-slate-200 rounded-md animate-pulse",
+-  skeletonCard: "bg-white border border-[#E4E4E7] rounded-xl p-6 shadow-sm animate-pulse space-y-4",
+-
+-  // State Containers
+-  emptyState:
+-    "bg-white border border-[#E4E4E7] rounded-xl p-10 sm:p-12 text-center space-y-4 shadow-xs",
+-  errorState:
+-    "bg-white border border-rose-200 rounded-xl p-8 sm:p-10 text-center space-y-3 shadow-xs",
+-};
+-- 
+2.34.1
+

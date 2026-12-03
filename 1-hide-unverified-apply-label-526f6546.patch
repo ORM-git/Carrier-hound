@@ -1,0 +1,139 @@
+diff --git a/src/components/jobs/JobCardContent.tsx b/src/components/jobs/JobCardContent.tsx
+index b72bfceb..9e3fc179 100644
+--- a/src/components/jobs/JobCardContent.tsx
++++ b/src/components/jobs/JobCardContent.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ 
+-import { applyDestinationLabel } from "@/lib/jobs/applyDestination";
++import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+ import React, { useId } from "react";
+ import Link from "next/link";
+ import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
+@@ -65,6 +65,8 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
+ export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+   const mode = workModelLabel(job);
+   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
++  // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
++  const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
+   const canSeeLocation = locationVisible ?? isPro;
+   const canSeeSalary = salaryVisible ?? isPro;
+   const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(locInfo.primary, mode, locInfo.extraCount);
+@@ -321,7 +323,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                     </div>
+                                   </div>
+ 
+-                                  {isPro && job.applyUrl && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
++                                  {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
+                                   <div className="w-full pt-2 border-t border-white/10 mt-2">
+                                     <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">
+                                       <div className="flex items-center gap-1.5 text-slate-300">
+@@ -419,7 +421,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                 {mobilePreviewTitle || job.title}
+                               </h2>
+ 
+-                              {isPro && job.applyUrl && <p data-testid="mobile-apply-destination" className="text-[11px] text-[#64748B]" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</p>}
++                              {isPro && job.applyUrl && showDestinationLabel && <p data-testid="mobile-apply-destination" className="text-[11px] text-[#64748B]" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</p>}
+ 
+                               {/* Title and metadata remain one uninterrupted group. */}
+ 
+diff --git a/src/components/jobs/JobDetailView.tsx b/src/components/jobs/JobDetailView.tsx
+index f0ed6e11..7a367b8d 100644
+--- a/src/components/jobs/JobDetailView.tsx
++++ b/src/components/jobs/JobDetailView.tsx
+@@ -1,5 +1,13 @@
+ "use client";
+-import { applyDestinationLabel } from "@/lib/jobs/applyDestination";
++import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
++
++/** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
++function applyLinkTitle(applyUrl: string | null | undefined): string {
++  const label = applyDestinationLabel(applyUrl);
++  return label === UNVERIFIED_APPLY_LABEL
++    ? "Initial URL only; ownership and redirects not verified."
++    : `${label}. Initial URL only; ownership and redirects not verified.`;
++}
+ import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
+ 
+ import { copyTextToClipboard } from "@/lib/clipboard";
+@@ -533,7 +541,7 @@ export default function JobDetailView({
+               </button>
+             ) : isUnlocked && job.applyUrl ? (
+               <a
+-                title={`${applyDestinationLabel(job.applyUrl)}. Initial URL only; ownership and redirects not verified.`}
++                title={applyLinkTitle(job.applyUrl)}
+                 href={job.applyUrl}
+                 target="_blank"
+                 rel="noopener noreferrer"
+@@ -694,7 +702,7 @@ export default function JobDetailView({
+ 
+                   {isUnlocked && job.applyUrl && (
+                     <a
+-                      title={`${applyDestinationLabel(job.applyUrl)}. Initial URL only; ownership and redirects not verified.`}
++                      title={applyLinkTitle(job.applyUrl)}
+                       href={job.applyUrl}
+                       target="_blank"
+                       rel="noopener noreferrer"
+@@ -753,7 +761,7 @@ export default function JobDetailView({
+             </button>
+           ) : isUnlocked && job.applyUrl ? (
+             <a
+-              title={`${applyDestinationLabel(job.applyUrl)}. Initial URL only; ownership and redirects not verified.`}
++              title={applyLinkTitle(job.applyUrl)}
+                 href={job.applyUrl}
+               target="_blank"
+               rel="noopener noreferrer"
+@@ -819,7 +827,7 @@ export default function JobDetailView({
+               {job.title}
+             </h1>
+ 
+-            {isUnlocked && job.applyUrl && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
++            {isUnlocked && job.applyUrl && applyDestinationLabel(job.applyUrl) !== UNVERIFIED_APPLY_LABEL && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
+ 
+             {/* Mobile meta line: company / skill - skill - ... grey tags, single line, real data only */}
+             {(job.company || (job.skills && job.skills.length > 0)) && (
+diff --git a/src/components/jobs/__tests__/applyDestinationLabels.test.tsx b/src/components/jobs/__tests__/applyDestinationLabels.test.tsx
+index 4a80f7f9..a45f252a 100644
+--- a/src/components/jobs/__tests__/applyDestinationLabels.test.tsx
++++ b/src/components/jobs/__tests__/applyDestinationLabels.test.tsx
+@@ -12,7 +12,6 @@ describe("source provenance never becomes verified apply-destination claims",()=
+  it.each([
+   ["https://www.indeed.com/viewjob?jk=x","Aggregator link"],
+   ["https://boards.greenhouse.io/stripe/jobs/123","Registered ATS link"],
+-  ["https://careers.example.org/job","Unverified apply link"],
+  ])("desktop and phone label the initial URL %s, not provider/verified flags",(url,label)=>{
+    const r=render(<JobCardContent {...props} job={{...base,applyUrl:url,applyDestination:{kind:"employer_board",domain:"spoofed"}}}/>);
+    expect(r.getByTestId("desktop-apply-destination").textContent).toBe(label);
+@@ -20,6 +19,15 @@ describe("source provenance never becomes verified apply-destination claims",()=
+    expect(r.queryByText("Verified Direct")).toBeNull();expect(r.queryByText("Direct Feed")).toBeNull();
+    expect(r.getByText("Source Feed")).toBeTruthy();
+  });
++ it.each([
++  "https://careers.example.org/job",
++  "https://boards.greenhouse.io/unknown-tenant/jobs/x",
++ ])("the unverified label is never shown (%s renders no destination element)",(url)=>{
++   const r=render(<JobCardContent {...props} job={{...base,applyUrl:url}}/>);
++   expect(r.queryByTestId("desktop-apply-destination")).toBeNull();
++   expect(r.queryByTestId("mobile-apply-destination")).toBeNull();
++   expect(r.queryByText("Unverified apply link")).toBeNull();
++ });
+  it("Free and guests never derive or show a protected URL label from a leaked/stale object",()=>{
+   const r=render(<JobCardContent {...props} isPro={false} job={{...base,applyUrl:"https://indeed.com/private"}}/>);
+   expect(r.queryByTestId("desktop-apply-destination")).toBeNull();expect(r.queryByTestId("mobile-apply-destination")).toBeNull();
+diff --git a/src/lib/jobs/applyDestination.ts b/src/lib/jobs/applyDestination.ts
+index e54a4ffd..eb795a95 100644
+--- a/src/lib/jobs/applyDestination.ts
++++ b/src/lib/jobs/applyDestination.ts
+@@ -72,8 +72,11 @@ export function classifyApplyDestination(applyUrl: string | null | undefined): A
+   return { kind: "unknown", domain: host };
+ }
+ 
++/** The unknown-kind label. Owner (3 Dec): never rendered to users; renderers compare against this. */
++export const UNVERIFIED_APPLY_LABEL = "Unverified apply link";
++
+ /** Honest display of the INITIAL URL only. Never proof of employer ownership or the final redirect. */
+ export function applyDestinationLabel(applyUrl: string | null | undefined): string {
+   const { kind } = classifyApplyDestination(applyUrl);
+-  return kind === "employer_board" ? "Registered ATS link" : kind === "aggregator_platform" ? "Aggregator link" : "Unverified apply link";
++  return kind === "employer_board" ? "Registered ATS link" : kind === "aggregator_platform" ? "Aggregator link" : UNVERIFIED_APPLY_LABEL;
+ }

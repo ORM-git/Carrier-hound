@@ -1,0 +1,27 @@
+diff --git a/src/components/jobs/__tests__/applyDestinationLabels.test.tsx b/src/components/jobs/__tests__/applyDestinationLabels.test.tsx
+index 4a80f7f9..9ece2561 100644
+--- a/src/components/jobs/__tests__/applyDestinationLabels.test.tsx
++++ b/src/components/jobs/__tests__/applyDestinationLabels.test.tsx
+@@ -26,6 +26,9 @@ describe("source provenance never becomes verified apply-destination claims",()=
+  });
+  it("source and remote status do not upgrade unknown URLs or unregistered ATS tenants",()=>{
+   expect(applyDestinationLabel("https://boards.greenhouse.io/unknown-tenant/jobs/x")).toBe("Unverified apply link");
++  // Greenhouse's current host: a registry tenant is employer_board there too, an unknown tenant is not.
++  expect(applyDestinationLabel("https://job-boards.greenhouse.io/twilio/jobs/8406761")).toBe("Registered ATS link");
++  expect(applyDestinationLabel("https://job-boards.greenhouse.io/unknown-tenant/jobs/x")).toBe("Unverified apply link");
+   expect(classifyApplyDestination("https://indeed.com.attacker.example/job").kind).toBe("unknown");
+   expect(applyDestinationLabel("javascript:alert(1)")).toBe("Unverified apply link");
+  });
+diff --git a/src/lib/jobs/applyDestination.ts b/src/lib/jobs/applyDestination.ts
+index e54a4ffd..d748c35c 100644
+--- a/src/lib/jobs/applyDestination.ts
++++ b/src/lib/jobs/applyDestination.ts
+@@ -35,6 +35,8 @@ export const AGGREGATOR_DOMAINS = [
+ /** Board hosts in the documented shape <host>/<token>/... (scripts/test-board-discovery.ts fixtures). */
+ const ATS_BOARD_HOSTS: Record<string, string> = {
+   "boards.greenhouse.io": "greenhouse",
++  // Greenhouse's current board host; same <host>/<token>/... shape as boards.greenhouse.io.
++  "job-boards.greenhouse.io": "greenhouse",
+   "jobs.lever.co": "lever",
+   "jobs.ashbyhq.com": "ashby",
+ };
