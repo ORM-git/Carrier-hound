@@ -1,0 +1,68 @@
+From f2bff8148a451ce446cab29c527b562fcdbf1e25 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:56:33 +0530
+Subject: [PATCH] test(pricing): derive monthly price from PLAN_PRICING (799)
+ in pricing-autorenew and pricing-mobile-expanded tests
+
+---
+ src/app/pricing/__tests__/pricing-autorenew.test.tsx | 12 +++++++-----
+ .../__tests__/pricing-mobile-expanded.test.tsx       |  4 ++--
+ 2 files changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/src/app/pricing/__tests__/pricing-autorenew.test.tsx b/src/app/pricing/__tests__/pricing-autorenew.test.tsx
+index d9d5e5d7..edfd7f76 100644
+--- a/src/app/pricing/__tests__/pricing-autorenew.test.tsx
++++ b/src/app/pricing/__tests__/pricing-autorenew.test.tsx
+@@ -49,6 +49,8 @@ vi.mock("react-toastify", () => ({
+ }));
+ 
+ import PricingPage from "../page";
++import { PLAN_PRICING } from "@/config/plans";
++const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+ 
+ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", () => {
+   let root: Root | null = null;
+@@ -314,7 +316,7 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
+ 
+     const textContent = container?.textContent || "";
+     expect(textContent).toContain(
+-      "Plans are prepaid for a fixed duration and do not auto-renew. (Weekly: ₹399 for 7 days, Monthly: ₹499 for 30 days, Quarterly: ₹2,199 for 90 days). Access ends automatically when the plan period expires."
++      `Plans are prepaid for a fixed duration and do not auto-renew. (Weekly: ${inr(PLAN_PRICING.weekly.price_inr)} for 7 days, Monthly: ${inr(PLAN_PRICING.monthly.price_inr)} for 30 days, Quarterly: ${inr(PLAN_PRICING.quarterly.price_inr)} for 90 days). Access ends automatically when the plan period expires.`
+     );
+     expect(textContent).toContain("7 days access");
+     expect(textContent).toContain("30 days access");
+@@ -328,10 +330,10 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
+     await mountPage();
+ 
+     const textContent = container?.textContent || "";
+-    expect(textContent).toContain("Flat ₹499/mo monthly auto-renew, cancel anytime.");
+-    expect(textContent).toContain("₹399");
+-    expect(textContent).toContain("₹499");
+-    expect(textContent).toContain("₹2,199");
++    expect(textContent).toContain(`Flat ${inr(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.`);
++    expect(textContent).toContain(inr(PLAN_PRICING.weekly.price_inr));
++    expect(textContent).toContain(inr(PLAN_PRICING.monthly.price_inr));
++    expect(textContent).toContain(inr(PLAN_PRICING.quarterly.price_inr));
+     expect(textContent).toContain("7 days access");
+     expect(textContent).toContain("Auto-renews monthly");
+     expect(textContent).toContain("90 days access");
+diff --git a/src/app/pricing/__tests__/pricing-mobile-expanded.test.tsx b/src/app/pricing/__tests__/pricing-mobile-expanded.test.tsx
+index 579758ae..d9d7634c 100644
+--- a/src/app/pricing/__tests__/pricing-mobile-expanded.test.tsx
++++ b/src/app/pricing/__tests__/pricing-mobile-expanded.test.tsx
+@@ -154,10 +154,10 @@ describe("mobile plan picker: selection, explicit CTA, lock and recovery (item 2
+     }
+   );
+ 
+-  it("price and duration contract is unchanged: ₹399/7d, ₹499/30d, ₹2,199/90d", () => {
++  it("price and duration contract: ₹399/7d, ₹799/30d, ₹2,199/90d", () => {
+     expect([PLAN_PRICING.weekly, PLAN_PRICING.monthly, PLAN_PRICING.quarterly].map((p) => [p.price_inr, p.duration_days])).toEqual([
+       [399, 7],
+-      [499, 30],
++      [799, 30],
+       [2199, 90],
+     ]);
+   });
+-- 
+2.34.1
+

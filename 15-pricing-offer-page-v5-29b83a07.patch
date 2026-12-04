@@ -1,0 +1,2127 @@
+diff --git a/src/app/pricing/__tests__/pricing-offer.test.tsx b/src/app/pricing/__tests__/pricing-offer.test.tsx
+new file mode 100644
+index 00000000..17f4833c
+--- /dev/null
++++ b/src/app/pricing/__tests__/pricing-offer.test.tsx
+@@ -0,0 +1,391 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { createElement, act } from "react";
++import { createRoot, type Root } from "react-dom/client";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++// Owner's pricing design (4 Dec): mobile per-day framing + spin-to-unlock offer.
++// The discount is UI/state only: checkout mocks must never see a discounted amount.
++const mockHandleProCheckout = vi.fn();
++const mockOpenSubscription = vi.fn();
++vi.mock("@/lib/billing/checkout", () => ({
++  handleProCheckout: (...a: any[]) => mockHandleProCheckout(...a),
++  openRazorpaySubscription: (...a: any[]) => mockOpenSubscription(...a),
++}));
++const mockAuth = vi.hoisted(() => ({ session: null as any }));
++vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { getSession: async () => ({ data: { session: mockAuth.session } }) } }) }));
++vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: false }) }));
++vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: { children: React.ReactNode }) => createElement("div", null, children) }));
++vi.mock("@/components/Footer", () => ({ default: () => null }));
++vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
++vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
++
++import PricingPage from "../page";
++
++const reducedMotion = { matches: true, media: "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false };
++
++describe("pricing offer + mobile per-day design", () => {
++  let root: Root | null = null;
++  let container: HTMLElement;
++  const env = { ...process.env };
++
++  beforeEach(async () => {
++    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
++    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
++    mockHandleProCheckout.mockReset();
++    mockOpenSubscription.mockReset();
++    mockAuth.session = { user: { id: "fixture-user" } }; // no access_token: guest offer flow
++    localStorage.clear();
++    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
++    window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
++    (Element.prototype as any).scrollIntoView = vi.fn();
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++    await act(async () => {
++      root!.render(createElement(PricingPage));
++      await Promise.resolve();
++    });
++  });
++
++  afterEach(() => {
++    act(() => root?.unmount());
++    container.remove();
++    document.body.style.paddingTop = "";
++    document.documentElement.style.removeProperty("--cm-bar-h");
++    vi.useRealTimers();
++    process.env = { ...env };
++  });
++
++  const spinToWin = async () => {
++    // Auto-open after 1200ms, then spin (reduced motion: 1200ms) + 450ms finish delay.
++    await act(async () => {
++      vi.advanceTimersByTime(1300);
++    });
++    const spinBtn = container.querySelector<HTMLButtonElement>("#cmSpinBtn")!;
++    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
++    await act(async () => {
++      spinBtn.click();
++      vi.advanceTimersByTime(1300);
++    });
++    await act(async () => {
++      vi.advanceTimersByTime(500);
++    });
++  };
++
++  it("mobile tabs show per-day price and total derived from plan config", () => {
++    const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
++    const text = picker.textContent!;
++    expect(text).toContain("₹57/day");
++    expect(text).toContain("₹399/wk");
++    expect(text).toContain("₹27/day");
++    expect(text).toContain("₹799/mo");
++    expect(text).toContain("₹24/day");
++    expect(text).toContain("₹2,199/3 mo");
++  });
++
++  it("mobile card shows the billed line and big per-day price for the selected plan", async () => {
++    const card = () => container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card().textContent).toContain("₹799");
++    expect(card().textContent).toContain("/month · billed monthly");
++    expect(card().textContent).toContain("₹27");
++    expect(card().textContent).toContain("/day");
++    await act(async () => {
++      container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="weekly"]')!.click();
++    });
++    const weekly = container.querySelector('[data-plan-card="weekly"]')!;
++    expect(weekly.textContent).toContain("/week · billed weekly");
++    expect(weekly.textContent).toContain("₹57");
++  });
++
++  it("spin to win shows the timer bar and discounts only the monthly display", async () => {
++    await spinToWin();
++    expect(container.querySelector("#cmResultSheet")!.className).toContain("show");
++    expect(container.querySelector("#cmBar")!.className).toContain("show");
++    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("You won a discount");
++    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("₹499");
++    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("₹17");
++    // 799 -> 499 is 37.5%, so no text may claim a percent figure; the wheel graphic keeps its segments.
++    expect(container.querySelector("#cmResultSheet")!.textContent).not.toContain("%");
++    expect(container.querySelector("#cmBar")!.textContent).not.toContain("%");
++    const saved = JSON.parse(localStorage.getItem("cm_offer_v1")!);
++    expect(saved.offer).toBe(40);
++    expect(saved.expiresAt).toBeGreaterThan(Date.now());
++
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).toContain("Offer applied");
++    expect(card.textContent).toContain("then ₹799/month");
++    expect(card.textContent).toContain("first month");
++    expect(card.textContent).toContain("₹17");
++    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹499");
++    const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
++    expect(picker.textContent).toContain("₹17/day");
++    expect(picker.textContent).toContain("₹499/mo");
++
++    // Guests must sign in before the claim is honored: claim navigates to login, no checkout fired.
++    await act(async () => {
++      container.querySelector<HTMLButtonElement>("#cmClaimBtn")!.click();
++    });
++    await act(async () => {
++      vi.advanceTimersByTime(200);
++    });
++    expect(card.textContent).toContain("Offer applied");
++    expect(mockHandleProCheckout).not.toHaveBeenCalled();
++    expect(mockOpenSubscription).not.toHaveBeenCalled();
++  });
++
++  it("expiry ends the offer and restores the regular monthly display", async () => {
++    await spinToWin();
++    await act(async () => {
++      vi.advanceTimersByTime(10 * 60 * 1000 + 500);
++    });
++    const bar = container.querySelector("#cmBar")!;
++    expect(bar.className).toContain("expired");
++    expect(bar.textContent).toContain("Your offer has expired");
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).not.toContain("40% off applied");
++    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly");
++  });
++
++  it("restores a saved unexpired offer from localStorage", async () => {
++    // Single live page only: the offer widget uses document-level ids.
++    act(() => root?.unmount());
++    container.remove();
++    localStorage.setItem("cm_offer_v1", JSON.stringify({ offer: 40, expiresAt: Date.now() + 5 * 60 * 1000 }));
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++    await act(async () => {
++      root!.render(createElement(PricingPage));
++      await Promise.resolve();
++    });
++    await act(async () => {
++      vi.advanceTimersByTime(100);
++    });
++    expect(container.querySelector("#cmBar")!.className).toContain("show");
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).toContain("Offer applied");
++    // The wheel does not auto-open for a returning visitor.
++    await act(async () => {
++      vi.advanceTimersByTime(2000);
++    });
++    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
++  });
++
++  it("?resetoffer clears the saved offer and the wheel reopens", async () => {
++    localStorage.setItem("cm_offer_v1", JSON.stringify({ offer: 40, expiresAt: Date.now() + 5 * 60 * 1000 }));
++    const { location } = window;
++    // jsdom location is read-only; emulate the query by clearing via the exposed reset.
++    await act(async () => {
++      (window as any).CareermonkeOffer.reset();
++      vi.advanceTimersByTime(400);
++    });
++    expect(localStorage.getItem("cm_offer_v1")).toBeNull();
++    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).not.toContain("40% off applied");
++    void location;
++  });
++
++  it("Get my plan scrolls the selected card into view", async () => {
++    await spinToWin();
++    (Element.prototype.scrollIntoView as any).mockClear();
++    await act(async () => {
++      container.querySelector<HTMLButtonElement>("#cmBarBtn")!.click();
++    });
++    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
++  });
++});
++
++describe("signed-in offer (server API)", () => {
++  let root: Root | null = null;
++  let container: HTMLElement;
++  const env = { ...process.env };
++  const mockFetch = vi.fn();
++  const activeOffer = (over: Record<string, any> = {}) => ({
++    offer: {
++      id: "off_1",
++      status: "active",
++      percent: 40,
++      plan: "monthly",
++      issuedAt: new Date(Date.now() - 60_000).toISOString(),
++      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
++      serverNow: new Date(Date.now()).toISOString(),
++      regularPaise: 79900,
++      discountedPaise: 49900,
++      ...over,
++    },
++  });
++
++  beforeEach(() => {
++    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
++    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
++    mockAuth.session = { user: { id: "fixture-user" }, access_token: "tok-1" };
++    localStorage.clear();
++    mockFetch.mockReset();
++    vi.stubGlobal("fetch", mockFetch);
++    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
++    window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
++    (Element.prototype as any).scrollIntoView = vi.fn();
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++  });
++
++  afterEach(() => {
++    act(() => root?.unmount());
++    container.remove();
++    document.body.style.paddingTop = "";
++    document.documentElement.style.removeProperty("--cm-bar-h");
++    vi.unstubAllGlobals();
++    vi.useRealTimers();
++    process.env = { ...env };
++  });
++
++  const mount = async () => {
++    await act(async () => {
++      root!.render(createElement(PricingPage));
++      await Promise.resolve();
++    });
++    await act(async () => {
++      await Promise.resolve();
++    });
++  };
++
++  it("active server offer: bar shows with server amounts, wheel stays closed", async () => {
++    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(2000);
++    });
++    expect(mockFetch).toHaveBeenCalledWith("/api/billing/offer", expect.objectContaining({ headers: { Authorization: "Bearer tok-1" } }));
++    expect(container.querySelector("#cmBar")!.className).toContain("show");
++    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).toContain("Offer applied");
++    expect(card.textContent).toContain("then ₹799/month");
++    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹499");
++  });
++
++  it("used offer: no wheel, no discount", async () => {
++    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "used" }) });
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(2000);
++    });
++    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
++    expect(container.querySelector("#cmBar")!.className).not.toContain("show");
++    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
++  });
++
++  it("no offer yet: wheel opens, spin POSTs once and shows server amounts, claim closes sheets", async () => {
++    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
++      if (init?.method === "POST") return { ok: true, json: async () => activeOffer() };
++      return { ok: true, json: async () => ({ offer: null }) };
++    });
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(1300);
++    });
++    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
++    await act(async () => {
++      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
++      vi.advanceTimersByTime(1300);
++    });
++    await act(async () => {
++      await Promise.resolve();
++      vi.advanceTimersByTime(600);
++    });
++    expect(mockFetch).toHaveBeenCalledWith("/api/billing/offer", expect.objectContaining({ method: "POST", headers: { Authorization: "Bearer tok-1" } }));
++    const sheet = container.querySelector("#cmResultSheet")!;
++    expect(sheet.className).toContain("show");
++    expect(sheet.textContent).toContain("₹499");
++    expect(sheet.textContent).toContain("₹17");
++    expect(container.querySelector("#cmBar")!.className).toContain("show");
++    await act(async () => {
++      container.querySelector<HTMLButtonElement>("#cmClaimBtn")!.click();
++      vi.advanceTimersByTime(300);
++    });
++    expect(sheet.className).not.toContain("show");
++    expect(mockHandleProCheckout).not.toHaveBeenCalled();
++  });
++
++  it("POST failure degrades gracefully: no discount, spin re-enabled", async () => {
++    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
++      if (init?.method === "POST") return { ok: false, status: 503, json: async () => ({ error: "OFFER_UNAVAILABLE", code: "OFFER_UNAVAILABLE" }) };
++      return { ok: true, json: async () => ({ offer: null }) };
++    });
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(1300);
++    });
++    await act(async () => {
++      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
++      vi.advanceTimersByTime(1300);
++    });
++    await act(async () => {
++      await Promise.resolve();
++      vi.advanceTimersByTime(300);
++    });
++    expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
++    expect(container.querySelector("#cmBar")!.className).not.toContain("show");
++    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
++    expect(container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.disabled).toBe(false);
++    expect(container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.textContent).toBe("Spin");
++  });
++
++  it("buy with an active offer uses the one-time path with offerId, never the subscription path", async () => {
++    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true"; // even with auto-renew on, the offer is a one-time order
++    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(2000);
++      await Promise.resolve();
++    });
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).toContain("Offer applied");
++    // No auto-renew consent checkbox while the offer covers the first month.
++    expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
++    await act(async () => {
++      card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
++      await Promise.resolve();
++      await Promise.resolve();
++      await Promise.resolve();
++    });
++    expect(mockOpenSubscription).not.toHaveBeenCalled();
++    expect(mockHandleProCheckout).toHaveBeenCalledWith(
++      expect.objectContaining({ planCode: "monthly", offerId: "off_1" })
++    );
++  });
++
++  it("a 409 offer rejection at order creation clears the offer state and hides the bar", async () => {
++    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
++    mockHandleProCheckout.mockImplementation((opts: any) => opts.onOfferRejected?.("OFFER_EXPIRED"));
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(2000);
++      await Promise.resolve();
++    });
++    const card = container.querySelector('[data-plan-card="monthly"]')!;
++    expect(card.textContent).toContain("Offer applied");
++    await act(async () => {
++      card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
++      await Promise.resolve();
++      await Promise.resolve();
++      await Promise.resolve();
++    });
++    expect(card.textContent).not.toContain("Offer applied");
++    expect(card.textContent).toContain("₹799");
++    expect(container.querySelector("#cmBar")!.className).not.toContain("show");
++  });
++
++  it("GET failure (503) degrades to the local flow", async () => {
++    mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: "x", code: "OFFER_UNAVAILABLE" }) });
++    await mount();
++    await act(async () => {
++      vi.advanceTimersByTime(1300);
++    });
++    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
++  });
++});
+diff --git a/src/app/pricing/__tests__/pricing-plan-lock.test.tsx b/src/app/pricing/__tests__/pricing-plan-lock.test.tsx
+new file mode 100644
+index 00000000..3a9ebd49
+--- /dev/null
++++ b/src/app/pricing/__tests__/pricing-plan-lock.test.tsx
+@@ -0,0 +1,112 @@
++// @vitest-environment jsdom
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { createElement, act } from "react";
++import { createRoot, type Root } from "react-dom/client";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++// Plan-lock UI (owner decision 4 Dec): own weekly -> Weekly disabled, Monthly/Quarterly "Upgrade";
++// own monthly -> Weekly+Monthly disabled, Quarterly "Upgrade"; own quarterly -> all disabled.
++const mockHandleProCheckout = vi.fn();
++const mockOpenSubscription = vi.fn();
++vi.mock("@/lib/billing/checkout", () => ({
++  handleProCheckout: (...a: any[]) => mockHandleProCheckout(...a),
++  openRazorpaySubscription: (...a: any[]) => mockOpenSubscription(...a),
++}));
++vi.mock("@/lib/supabase/client", () => ({
++  createClient: () => ({
++    auth: {
++      getSession: async () => ({ data: { session: { user: { id: "fixture-user" }, access_token: "fixture-token" } } }),
++    },
++  }),
++}));
++vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: true }) }));
++vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: { children: React.ReactNode }) => createElement("div", null, children) }));
++vi.mock("@/components/Footer", () => ({ default: () => null }));
++vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
++vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
++const mockGetOwnedPlan = vi.hoisted(() => vi.fn());
++vi.mock("@/lib/billing/ownedPlan", async (importOriginal) => {
++  const orig = await importOriginal<typeof import("@/lib/billing/ownedPlan")>();
++  return { ...orig, getOwnedPlan: (...a: any[]) => mockGetOwnedPlan(...a) };
++});
++
++import PricingPage from "../page";
++
++describe("plan-lock UI", () => {
++  let root: Root | null = null;
++  let container: HTMLElement;
++  const env = { ...process.env };
++
++  beforeEach(async () => {
++    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
++    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
++    mockHandleProCheckout.mockReset();
++    mockOpenSubscription.mockReset();
++    mockGetOwnedPlan.mockReset();
++    container = document.createElement("div");
++    document.body.appendChild(container);
++    root = createRoot(container);
++  });
++
++  afterEach(() => {
++    act(() => root?.unmount());
++    container.remove();
++    process.env = { ...env };
++  });
++
++  const mount = async (owned: string | null) => {
++    mockGetOwnedPlan.mockResolvedValue(owned);
++    await act(async () => {
++      root!.render(createElement(PricingPage));
++      await Promise.resolve();
++    });
++    await act(async () => {
++      await Promise.resolve();
++    });
++  };
++  const btn = (id: string) => container.querySelector<HTMLButtonElement>(`button[data-plan-code="${id}"]`)!;
++
++  it("owns weekly: Weekly disabled, Monthly and Quarterly show Upgrade", async () => {
++    await mount("weekly");
++    expect(btn("weekly").disabled).toBe(true);
++    expect(btn("weekly").textContent).toBe("Buy Weekly");
++    expect(btn("monthly").disabled).toBe(false);
++    expect(btn("monthly").textContent).toBe("Upgrade");
++    expect(btn("quarterly").disabled).toBe(false);
++    expect(btn("quarterly").textContent).toBe("Upgrade");
++  });
++
++  it("owns monthly: Weekly and Monthly disabled, Quarterly shows Upgrade", async () => {
++    await mount("monthly");
++    expect(btn("weekly").disabled).toBe(true);
++    expect(btn("monthly").disabled).toBe(true);
++    expect(btn("quarterly").disabled).toBe(false);
++    expect(btn("quarterly").textContent).toBe("Upgrade");
++  });
++
++  it("owns quarterly: all three disabled", async () => {
++    await mount("quarterly");
++    expect(btn("weekly").disabled).toBe(true);
++    expect(btn("monthly").disabled).toBe(true);
++    expect(btn("quarterly").disabled).toBe(true);
++  });
++
++  it("owns nothing: all buttons buyable with normal labels", async () => {
++    await mount(null);
++    expect(btn("weekly").disabled).toBe(false);
++    expect(btn("weekly").textContent).toBe("Buy Weekly");
++    expect(btn("monthly").textContent).toBe("Buy Monthly");
++    expect(btn("quarterly").textContent).toBe("Buy Quarterly");
++  });
++
++  it("locked buttons never start checkout", async () => {
++    await mount("monthly");
++    await act(async () => {
++      btn("weekly").click();
++      btn("monthly").click();
++    });
++    expect(mockHandleProCheckout).not.toHaveBeenCalled();
++    expect(mockOpenSubscription).not.toHaveBeenCalled();
++  });
++});
+diff --git a/src/app/pricing/layout.tsx b/src/app/pricing/layout.tsx
+index 3d9c0fd5..0077fed5 100644
+--- a/src/app/pricing/layout.tsx
++++ b/src/app/pricing/layout.tsx
+@@ -1,4 +1,6 @@
+ import type { Metadata } from "next";
++import "@/styles/jakarta-local.css";
++import "@/styles/pricing-mobile-font.css";
+ import type { ReactNode } from "react";
+ 
+ export const metadata: Metadata = {
+diff --git a/src/app/pricing/page.tsx b/src/app/pricing/page.tsx
+index a89753b9..040f00c0 100644
+--- a/src/app/pricing/page.tsx
++++ b/src/app/pricing/page.tsx
+@@ -20,6 +20,8 @@ import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/check
+ import { phCapture } from "@/lib/analytics/posthog";
+ import {getRazorpayKeyMode} from "@/lib/billing/mode";
+ import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
++import PricingOffer from "@/components/billing/PricingOffer";
++import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan } from "@/lib/billing/ownedPlan";
+ import { toast } from "react-toastify";
+ 
+ // Every plan unlocks the same product: full access to job listings.
+@@ -37,10 +39,23 @@ const policyLinks = [
+   { href: "/contact", label: "Contact Us" },
+ ];
+ 
++// Owner's mobile pricing design (4 Dec): per-day framing and billed line on the card.
++// Prices always come from the plan config; only the framing is mobile-only.
++const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short: string }> = {
++  weekly: { unit: "/week", billed: "billed weekly", short: "/wk" },
++  monthly: { unit: "/month", billed: "billed monthly", short: "/mo" },
++  quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo" },
++};
++const perDayINR = (priceInr: number, days: number) =>
++  `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
++
+ export default function PricingPage() {
+   const [user, setUser] = useState<User | null>(null);
+   const [isPro, setIsPro] = useState(false);
+   const [authReady, setAuthReady] = useState(false);
++  const [accessToken, setAccessToken] = useState<string | null>(null);
++  // Plan-lock UI (owner decision 4 Dec): the plan the user owns, from the typed stub until the backend shape lands.
++  const [ownedPlan, setOwnedPlan] = useState<OwnedPlan>(null);
+ 
+   useEffect(() => {
+     let mounted = true;
+@@ -55,6 +70,7 @@ export default function PricingPage() {
+         if (!mounted || version !== authVersion) return;
+ 
+         setUser(session?.user || null);
++        setAccessToken(session?.access_token ?? null);
+         setAuthReady(true);
+         if (!session?.user) setIsPro(false);
+         if (session?.user) {
+@@ -78,6 +94,7 @@ export default function PricingPage() {
+       ++authVersion;
+       setAuthReady(false);
+       setUser(session?.user || null);
++      setAccessToken(session?.access_token ?? null);
+       setIsPro(false);
+       // Do not await Supabase calls inside its auth callback.
+       if (authRefreshTimer !== undefined) clearTimeout(authRefreshTimer);
+@@ -108,6 +125,46 @@ export default function PricingPage() {
+   // Mobile plan picker: Monthly (middle tier) preselected; selecting never starts checkout.
+   const [selectedPlan, setSelectedPlan] = useState<string>("monthly");
+ 
++  // Spin-to-unlock offer (owner's design): claimed discount is UI/state only.
++  // It never changes what the payment server charges.
++  type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
++  const [offer, setOffer] = useState<ClaimedOffer | null>(null);
++  useEffect(() => {
++    const onClaimed = (e: Event) => {
++      setOffer((e as CustomEvent<ClaimedOffer>).detail);
++      setSelectedPlan("monthly");
++    };
++    const onExpired = () => setOffer(null);
++    const onReset = () => {
++      setOffer(null);
++      setSelectedPlan("monthly");
++    };
++    const onGetPlan = () => {
++      const checked = document.querySelector<HTMLInputElement>(
++        '[data-testid="mobile-plan-picker"] input[type="radio"]:checked'
++      );
++      const id = checked?.value || "monthly";
++      document.querySelector(`[data-plan-card="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
++    };
++    let ownedPlanLive = true;
++    if (authReady) {
++      void getOwnedPlan(accessToken).then((plan) => {
++        if (ownedPlanLive) setOwnedPlan(plan);
++      });
++    }
++    document.addEventListener("cm:offer-claimed", onClaimed);
++    document.addEventListener("cm:offer-expired", onExpired);
++    document.addEventListener("cm:offer-reset", onReset);
++    document.addEventListener("cm:get-plan", onGetPlan);
++    return () => {
++      ownedPlanLive = false;
++      document.removeEventListener("cm:offer-claimed", onClaimed);
++      document.removeEventListener("cm:offer-expired", onExpired);
++      document.removeEventListener("cm:offer-reset", onReset);
++      document.removeEventListener("cm:get-plan", onGetPlan);
++    };
++  }, [authReady, accessToken]);
++
+   // Single synchronous purchase lock shared by all plan buttons
+   const checkoutLockRef = useRef<boolean>(false);
+   const [loadingCheckout, setLoadingCheckout] = useState<string | null>(null);
+@@ -213,7 +270,7 @@ export default function PricingPage() {
+       return;
+     }
+ 
+-    if (planCode === "monthly" && isAutoRenewEnabled) {
++    if (planCode === "monthly" && isAutoRenewEnabled && !offer) {
+       if (!autoRenewConsent) {
+         resetLock();
+         toast.error("Please authorize auto-renewal before subscribing.");
+@@ -257,6 +314,19 @@ export default function PricingPage() {
+       phCapture("payment_started", { plan: planCode, mode: "one_time" });
+       await handleProCheckout({
+         planCode,
++        offerId: planCode === "monthly" && offer ? offer.offerId || undefined : undefined,
++        onOfferRejected: (code) => {
++          if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
++          // Server rejected the offer at order creation: drop the local offer state.
++          setOffer(null);
++          document.dispatchEvent(new CustomEvent("cm:offer-revoked"));
++          resetLock();
++          toast.error(
++            code === "OFFER_USED"
++              ? "Your offer was already used. The regular price applies."
++              : "Your offer is no longer valid. The regular price applies."
++          );
++        },
+         onPending: (payment) => {
+           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
+           setPendingPayment(payment);
+@@ -299,7 +369,7 @@ export default function PricingPage() {
+       q: "Does my plan renew automatically?",
+       a: isAutoRenewEnabled ? (
+         <>
+-          The Monthly plan auto-renews at flat ₹499/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
++          The Monthly plan auto-renews at flat {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
+         </>
+       ) : (
+         <>
+@@ -327,7 +397,7 @@ export default function PricingPage() {
+   ];
+ 
+   const pricingContent = (
+-    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-20 flex flex-col gap-16 sm:gap-20">
++    <div className="w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 pt-12 max-md:pt-[49px] pb-8 md:py-20 flex flex-col gap-12 md:gap-20 cm-pricing-font">
+       {/* Header */}
+       <header className="text-center max-w-2xl mx-auto">
+         <h1 className="text-3xl sm:text-5xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
+@@ -335,8 +405,8 @@ export default function PricingPage() {
+         </h1>
+         <p className="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
+           <span className="sm:block">Full access to verified unindexed remote job listings.</span>{" "}
+-          <span className="block whitespace-normal break-words sm:whitespace-nowrap">
+-            {isAutoRenewEnabled ? "Flat ₹499/mo monthly auto-renew, cancel anytime." : "One-time payment, no auto-renewal."}
++          <span className="hidden md:block whitespace-normal break-words sm:whitespace-nowrap">
++            {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
+           </span>
+         </p>
+       </header>
+@@ -345,38 +415,53 @@ export default function PricingPage() {
+ 
+       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
+           md+: the three cards side by side, unchanged. */}
+-      <fieldset data-testid="mobile-plan-picker" className="md:hidden -mb-10 sm:-mb-14">
++      <fieldset data-testid="mobile-plan-picker" className="md:hidden -mb-6 max-w-[520px] mx-auto w-full">
+         <legend className="sr-only">Choose a plan</legend>
+-        <div className="grid grid-cols-3 gap-2">
+-          {paidPlansToDisplay.map((plan) => (
+-            <label
+-              key={plan.id}
+-              className={cnTokens(
+-                "min-h-[64px] rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
+-                selectedPlan === plan.id
+-                  ? "border-2 border-[#2563EB] bg-blue-50 text-[#090E34] dark:bg-slate-900 dark:text-white"
+-                  : "border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+-              )}
+-            >
+-              <input
+-                type="radio"
+-                name="mobile-plan"
+-                value={plan.id}
+-                checked={selectedPlan === plan.id}
+-                onChange={() => setSelectedPlan(plan.id)}
+-                className="sr-only"
+-              />
+-              <span className="text-sm font-semibold">{plan.name}</span>
+-              <span className="text-xs">{formatPriceINR(plan.price)}</span>
+-            </label>
+-          ))}
++        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
++          {paidPlansToDisplay.map((plan) => {
++            const durationDays = PLAN_PRICING[plan.id].duration_days;
++            const discounted = plan.id === "monthly" && offer;
++            const tabPrice = discounted ? offer.firstMonth : plan.price;
++            return (
++              <label
++                key={plan.id}
++                className={cnTokens(
++                  "rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
++                  selectedPlan === plan.id
++                    ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
++                    : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
++                )}
++              >
++                <input
++                  type="radio"
++                  name="mobile-plan"
++                  value={plan.id}
++                  checked={selectedPlan === plan.id}
++                  onChange={() => setSelectedPlan(plan.id)}
++                  className="sr-only"
++                />
++                <span className={cnTokens("text-sm leading-[normal] font-semibold", selectedPlan === plan.id ? "text-[#090E34] dark:text-white" : "text-[#334155] dark:text-slate-300")}>{plan.name}</span>
++                <span className="text-[13px] leading-[normal] font-semibold text-[#090E34] dark:text-white">
++                  {perDayINR(tabPrice, durationDays)}/day
++                </span>
++                <span className="text-xs leading-[normal] text-[#64748B] dark:text-slate-400">
++                  {formatPriceINR(tabPrice)}{MOBILE_PLAN_DISPLAY[plan.id].short}
++                </span>
++              </label>
++            );
++          })}
+         </div>
+       </fieldset>
+ 
+-      <section aria-label="Plans" className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 items-stretch">
++      <section aria-label="Plans" className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 items-stretch max-md:max-w-[520px] max-md:mx-auto max-md:w-full">
+         {paidPlansToDisplay.map((plan) => {
+           const isPopular = plan.id === "monthly";
+           const durationDays = PLAN_PRICING[plan.id].duration_days;
++          const planRank = (OWNED_PLAN_RANK as Record<string, number>)[plan.id] ?? 0;
++          const ownedRank = ownedPlan ? OWNED_PLAN_RANK[ownedPlan] : 0;
++          // Plan-lock UI (owner decision 4 Dec): owned or lower plans disabled, higher plans show "Upgrade".
++          const planLocked = ownedRank > 0 && planRank <= ownedRank;
++          const planUpgrade = ownedRank > 0 && planRank > ownedRank;
+ 
+           return (
+             <article
+@@ -386,12 +471,12 @@ export default function PricingPage() {
+                 "flex flex-col rounded-2xl p-6 sm:p-8 bg-white dark:bg-slate-950 min-w-0",
+                 selectedPlan !== plan.id && "max-md:hidden",
+                 isPopular
+-                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10"
+-                  : "border border-slate-200 dark:border-slate-800"
++                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 max-md:shadow-none"
++                  : "border border-slate-200 dark:border-slate-800 max-md:border-2 max-md:border-[#2563EB]"
+               )}
+             >
+-              <div className="flex items-center justify-between gap-2 min-h-[28px]">
+-                <h2 className="text-xl font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
++              <div className="flex items-center justify-between gap-2 min-h-[28px] max-md:min-h-0">
++                <h2 className="text-xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
+                 {isPopular && (
+                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
+                     Most popular
+@@ -399,7 +484,37 @@ export default function PricingPage() {
+                 )}
+               </div>
+ 
+-              <div className="mt-6 flex items-baseline gap-2">
++              {/* Mobile (<md): owner's per-day framing. The discount shown here is display only; checkout charges the configured price. */}
++              {(() => {
++                const discounted = plan.id === "monthly" && offer;
++                const shownPrice = discounted ? offer.firstMonth : plan.price;
++                return (
++                  <div className="md:hidden mt-4">
++                    <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] border-b border-[#E2E8F0] dark:border-slate-800">
++                      {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
++                      <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
++                      <span className="text-sm text-[#64748B] dark:text-slate-400">
++                        {discounted ? "first month" : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
++                      </span>
++                    </div>
++                    <div className="mt-[14px] flex items-baseline gap-2.5 flex-wrap">
++                      <strong className="text-[44px] leading-none font-bold tracking-[-0.02em] text-[#090E34] dark:text-white whitespace-nowrap">
++                        {perDayINR(shownPrice, durationDays)}
++                        <span className="text-base font-medium tracking-normal text-[#64748B] dark:text-slate-400 ml-1">/day</span>
++                      </strong>
++                      {discounted && <s className="text-[15px] text-[#64748B]">{perDayINR(plan.price, durationDays)}/day</s>}
++                    </div>
++                    {discounted && (
++                      <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
++                        <span className="text-[#2563EB] font-semibold">Offer applied</span>
++                        {` \u00B7 then ${formatPriceINR(offer.regular)}/month`}
++                      </p>
++                    )}
++                  </div>
++                );
++              })()}
++
++              <div className="max-md:hidden mt-6 flex items-baseline gap-2">
+                 <span className="text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight">
+                   {formatPriceINR(plan.price)}
+                 </span>
+@@ -407,17 +522,27 @@ export default function PricingPage() {
+                   {isPopular && isAutoRenewEnabled ? "/month" : "one-time"}
+                 </span>
+               </div>
+-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
++              <p className="max-md:hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
+                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
+               </p>
+ 
+-              <ul className="mt-8 space-y-3 text-sm text-slate-700 dark:text-slate-300 flex-1">
++              <ul className="mt-8 max-md:mt-[23px] space-y-3 text-sm max-md:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
+                 {JOB_LISTING_FEATURES.map((feature) => (
+-                  <li key={feature} className="flex items-start gap-2.5">
++                  <li key={feature} className="flex items-start gap-2.5 max-md:gap-3">
++                    <svg
++                      aria-hidden="true"
++                      viewBox="0 0 16 20"
++                      className="md:hidden h-5 w-4 shrink-0 text-[#2563EB]"
++                      fill="none"
++                      stroke="currentColor"
++                      strokeWidth="2"
++                    >
++                      <path d="M2 10.5l4 4 8-9" strokeLinecap="round" strokeLinejoin="round" />
++                    </svg>
+                     <svg
+                       aria-hidden="true"
+                       viewBox="0 0 20 20"
+-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]"
++                      className="max-md:hidden mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]"
+                       fill="none"
+                       stroke="currentColor"
+                       strokeWidth="2.25"
+@@ -429,8 +554,8 @@ export default function PricingPage() {
+                 ))}
+               </ul>
+ 
+-              <div className="mt-8">
+-                {isPopular && isAutoRenewEnabled && isBillingEnabled && (
++              <div className="mt-8 max-md:mt-7">
++                {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
+                   <div className="mb-4">
+                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+                       <input
+@@ -442,7 +567,7 @@ export default function PricingPage() {
+                         className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                       />
+                       <span>
+-                        I authorize Career Monke to charge ₹499/month until cancelled. I can cancel anytime from Settings.
++                        I authorize Career Monke to charge {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. I can cancel anytime from Settings.
+                       </span>
+                     </label>
+                   </div>
+@@ -451,16 +576,24 @@ export default function PricingPage() {
+                   <button
+                     type="button"
+                     data-plan-code={plan.id}
+-                    disabled={isCheckoutLocked || (isPopular && isAutoRenewEnabled && !autoRenewConsent)}
++                    disabled={isCheckoutLocked || planLocked || (isPopular && isAutoRenewEnabled && !offer && !autoRenewConsent)}
+                     onClick={() => handleBuyPlan(plan.id)}
+                     className={cnTokens(
+-                      "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed",
++                      "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed max-md:bg-[#2563EB] max-md:text-white max-md:hover:bg-[#1D4ED8] max-md:dark:bg-[#2563EB] max-md:dark:text-white",
+                       isPopular
+                         ? "bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
+                         : "bg-[#090E34] text-white hover:bg-slate-800 dark:bg-white dark:text-[#090E34] dark:hover:bg-slate-200"
+                     )}
+                   >
+-                    Buy {plan.name}
++                    {planLocked ? (
++                      <>Buy {plan.name}</>
++                    ) : plan.id === "monthly" && offer && !planUpgrade ? (
++                      `Buy Monthly \u00B7 ${formatPriceINR(offer.firstMonth)}`
++                    ) : planUpgrade ? (
++                      "Upgrade"
++                    ) : (
++                      <>Buy {plan.name}</>
++                    )}
+                   </button>
+                 ) : (
+                   <>
+@@ -484,16 +617,16 @@ export default function PricingPage() {
+       </section>
+ 
+       {/* FAQ */}
+-      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl mx-auto">
+-        <h2 id="pricing-faq-heading" className="text-xl sm:text-2xl font-semibold text-[#090E34] dark:text-white text-center">
++      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl max-md:max-w-[520px] mx-auto">
++        <h2 id="pricing-faq-heading" className="text-xl md:text-2xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white text-center max-md:text-left">
+           Frequently asked questions
+         </h2>
+-        <div className="mt-8 divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
++        <div className="mt-8 max-md:mt-2 divide-y divide-slate-200 dark:divide-slate-800 border-y max-md:border-t-0 border-slate-200 dark:border-slate-800">
+           {faqItems.map((item) => (
+-            <details key={item.q} className="group py-5">
+-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm sm:text-base font-medium text-[#090E34] dark:text-white [&::-webkit-details-marker]:hidden">
++            <details key={item.q} className="group py-5 max-md:py-4">
++              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm max-md:leading-[normal] md:text-base font-medium text-[#0F172A] md:text-[#090E34] dark:text-white [&::-webkit-details-marker]:hidden">
+                 <span className="min-w-0">{item.q}</span>
+-                <span aria-hidden="true" className="shrink-0 text-slate-400 transition-transform group-open:rotate-45 text-xl leading-none">
++                <span aria-hidden="true" className="shrink-0 text-[#64748B] md:text-slate-400 transition-transform group-open:rotate-45 text-sm max-md:leading-[normal] md:text-xl md:leading-none">
+                   +
+                 </span>
+               </summary>
+@@ -504,19 +637,20 @@ export default function PricingPage() {
+       </section>
+ 
+       {/* Final-sale note and policy links */}
+-      <div className="w-full max-w-3xl mx-auto text-center space-y-3 text-xs text-slate-500 dark:text-slate-400">
+-        <p className="font-semibold text-[#090E34] dark:text-white">All sales final · no refunds</p>
+-        <p>
++      <div className="w-full max-w-3xl max-md:max-w-[520px] mx-auto text-center space-y-3 max-md:space-y-0 text-xs leading-[18px] text-[#64748B] md:text-slate-500 dark:text-slate-400">
++        <p className="font-semibold max-md:font-bold text-[13px] max-md:text-[#0F172A] text-[#090E34] dark:text-white max-md:mb-2">All sales final · no refunds</p>
++        <p className="max-md:hidden">
+           {isAutoRenewEnabled
+-            ? "Monthly plan auto-renews at flat ₹499/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration."
++            ? `Monthly plan auto-renews at flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.`
+             : `Plans are prepaid for a fixed duration and do not auto-renew. (${PREPAID_PRICE_SUMMARY}). Access ends automatically when the plan period expires.`}
+         </p>
+-        <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
++        <p className="md:hidden">Payments in INR via Razorpay: UPI, NetBanking and cards.</p>
++        <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 max-md:gap-y-1 max-md:mt-3 max-md:text-[#2563EB]">
+           {policyLinks.map((link) => (
+             <Link
+               key={link.href}
+               href={link.href}
+-              className="hover:text-[#2563EB] dark:hover:text-blue-400 underline underline-offset-2 transition-colors"
++              className="hover:text-[#2563EB] dark:hover:text-blue-400 underline max-md:no-underline underline-offset-2 transition-colors"
+             >
+               {link.label}
+             </Link>
+@@ -530,6 +664,7 @@ export default function PricingPage() {
+     <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro}>
+       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
+       {pricingContent}
++      <PricingOffer authReady={authReady} accessToken={accessToken} />
+       <Footer />
+     </LoggedInAppShell>
+   );
+diff --git a/src/components/billing/PricingOffer.tsx b/src/components/billing/PricingOffer.tsx
+new file mode 100644
+index 00000000..651c08e3
+--- /dev/null
++++ b/src/components/billing/PricingOffer.tsx
+@@ -0,0 +1,905 @@
++"use client";
++
++/**
++ * Pricing offer (owner's design, 4 Dec): the 10-minute "% off expires" bar, the
++ * "Spin to unlock your personal plan!" sheet and the "You won a discount" sheet,
++ * ported from the owner's HTML preview. His markup, styles and behavior are kept as-is.
++ *
++ * Money boundary: the discount is UI/state only. CONFIG.checkoutUrl stays null and
++ * nothing here touches plan prices, Razorpay amounts or the payment server. The monthly
++ * reference price comes from PLAN_PRICING (the single source of truth), never hardcoded.
++ *
++ * The page listens for the same CustomEvents as the preview: cm:offer-claimed,
++ * cm:offer-expired, cm:get-plan, cm:offer-reset.
++ */
++import React, { useEffect, useRef } from "react";
++import { PLAN_PRICING } from "@/config/plans";
++import { toast } from "react-toastify";
++
++const OFFER_CSS = `
++  :root {
++    --cm-blue:          #2540E8;
++    --cm-lime:          #D4F73A;
++    --cm-ink:           #0E1330;
++    --cm-muted:         #6B7290;
++
++    --cm-wheel-sheet:   #2540E8;
++    --cm-wheel-text:    #FFFFFF;
++    --cm-wheel-soft:    rgba(255,255,255,0.75);
++    --cm-cta:           #D4F73A;
++    --cm-cta-text:      #0B0B0B;
++
++    --cm-seg-light:     #5470FF;
++    --cm-seg-dark:      #1A2CB5;
++    --cm-seg-line:      rgba(255,255,255,0.9);
++    --cm-seg-label:     #FFFFFF;
++    --cm-rim:           #1A2CB5;
++    --cm-rim-inner:     #EEF1FF;
++    --cm-bulb:          #FFD84D;
++    --cm-bulb-dim:      #FFF3C4;
++    --cm-hub:           #FFFFFF;
++    --cm-hub-dot:       #2540E8;
++    --cm-pointer:       #D4F73A;
++
++    --cm-scrim:         rgba(8, 14, 60, 0.5);
++    --cm-sheet:         #FFFFFF;
++    --cm-sheet-title:   #2540E8;
++    --cm-win-bg:        #F5F7FF;
++    --cm-win-line:      #D9DFFF;
++    --cm-win-amount:    #2540E8;
++
++    --cm-confetti-1:    #D4F73A;
++    --cm-confetti-2:    #2540E8;
++    --cm-confetti-3:    #7C8CFF;
++    --cm-confetti-4:    #FF7AB8;
++    --cm-confetti-5:    #FFD24A;
++
++    --cm-urgent:        #D92D20;   /* timer red */
++    --cm-bar-bg:        #FFFFFF;
++    --cm-bar-line:      #E5E8F2;
++    --cm-bar-btn:       #2540E8;
++    --cm-bar-btn-text:  #FFFFFF;
++
++    --cm-font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
++  }
++
++  :where(#cm-offer, #cm-offer *) { box-sizing: border-box; margin: 0; padding: 0; }
++  #cm-offer { font-family: var(--cm-font); -webkit-font-smoothing: antialiased; }
++
++  .cm-scrim {
++    position: fixed; inset: 0;
++    background: var(--cm-scrim);
++    opacity: 0; pointer-events: none;
++    transition: opacity .3s ease;
++    z-index: 9000;
++  }
++  .cm-scrim.show { opacity: 1; pointer-events: auto; }
++  .cm-scrim.light { background: rgba(8, 14, 60, 0.25); z-index: 9002; }
++
++  .cm-sheet {
++    position: fixed; left: 0; right: 0; bottom: 0;
++    margin: 0 auto;
++    width: 100%; max-width: 480px; max-height: 92dvh;
++    overflow-y: auto;
++    border-radius: 28px 28px 0 0;
++    text-align: center;
++    transform: translateY(105%);
++    transition: transform .5s cubic-bezier(.22, 1, .36, 1);
++    box-shadow: 0 -10px 40px rgba(0,0,0,0.2);
++  }
++  .cm-sheet.show { transform: translateY(0); }
++  .cm-handle { width: 40px; height: 5px; border-radius: 99px; margin: 0 auto; }
++
++  #cmWheelSheet {
++    background: var(--cm-wheel-sheet);
++    color: var(--cm-wheel-text);
++    padding: 10px 22px max(22px, env(safe-area-inset-bottom));
++    z-index: 9001;
++  }
++  #cmWheelSheet .cm-handle { background: rgba(255,255,255,0.35); }
++  .cm-close {
++    position: absolute; top: 14px; right: 14px;
++    width: 34px; height: 34px;
++    border: 0; border-radius: 50%;
++    background: rgba(255,255,255,0.14);
++    color: var(--cm-wheel-text);
++    font: 400 20px/34px var(--cm-font);
++    cursor: pointer;
++  }
++  .cm-title {
++    margin-top: 22px;
++    font-size: clamp(24px, 7vw, 28px);
++    line-height: 1.15; font-weight: 800; letter-spacing: -0.03em;
++    color: var(--cm-wheel-text);
++  }
++  .cm-title em { font-style: normal; color: var(--cm-lime); display: block; }
++  .cm-sub {
++    margin: 8px auto 0;
++    font-size: 14.5px; line-height: 1.45;
++    color: var(--cm-wheel-soft);
++    max-width: 290px;
++  }
++
++  .cm-wheel-box {
++    position: relative;
++    width: min(76vw, 310px, 44dvh);
++    aspect-ratio: 1;
++    margin: 24px auto 26px;
++  }
++  #cmWheel { width: 100%; height: 100%; will-change: transform; }
++  #cmWheel svg { width: 100%; height: 100%; display: block; overflow: visible; }
++
++  .cm-seg-light { fill: var(--cm-seg-light); }
++  .cm-seg-dark  { fill: var(--cm-seg-dark); }
++  .cm-seg-sep   { stroke: var(--cm-seg-line); stroke-width: 1.2; }
++  .cm-seg-label { fill: var(--cm-seg-label); font-family: var(--cm-font); font-weight: 800; font-size: 17px; }
++  .cm-rim       { fill: var(--cm-rim); }
++  .cm-rim-inner { fill: none; stroke: var(--cm-rim-inner); stroke-width: 2.5; }
++  .cm-bulb      { fill: var(--cm-bulb-dim); transition: fill .15s; }
++  .cm-bulb.on   { fill: var(--cm-bulb); }
++  .cm-hub       { fill: var(--cm-hub); }
++  .cm-hub-ring  { fill: none; stroke: var(--cm-seg-dark); stroke-width: 3; }
++  .cm-hub-dot   { fill: var(--cm-hub-dot); }
++
++  .cm-pointer {
++    position: absolute; top: -6px; left: 50%;
++    width: 28px; height: 28px;
++    transform: translateX(-50%);
++    transform-origin: 50% 15%;
++    z-index: 3;
++    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.3));
++  }
++  .cm-pointer path { fill: var(--cm-pointer); }
++  .cm-pointer.tick { animation: cmTick .12s ease-out; }
++  @keyframes cmTick { 40% { transform: translateX(-50%) rotate(-12deg); } }
++
++  .cm-cta {
++    appearance: none; border: 0; cursor: pointer;
++    width: 100%; display: block;
++    padding: 18px 24px;
++    border-radius: 16px;
++    background: var(--cm-cta);
++    color: var(--cm-cta-text);
++    font: 800 17px var(--cm-font);
++    letter-spacing: 0.04em;
++    text-transform: uppercase;
++    transition: transform .1s ease, opacity .2s;
++    -webkit-tap-highlight-color: transparent;
++  }
++  .cm-cta:active { transform: scale(0.98); }
++  .cm-cta:disabled { opacity: .6; cursor: default; transform: none; }
++
++  #cmResultSheet {
++    background: var(--cm-sheet);
++    color: var(--cm-ink);
++    padding: 10px 22px max(22px, env(safe-area-inset-bottom));
++    max-height: 70dvh;
++    z-index: 9003;
++  }
++  #cmResultSheet .cm-handle { background: #DDE1EE; margin-bottom: 18px; }
++  #cmResultSheet h2 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--cm-sheet-title); }
++  .cm-win-box {
++    margin: 16px 0 14px;
++    padding: 18px 16px;
++    border: 1.5px solid var(--cm-win-line);
++    background: var(--cm-win-bg);
++    border-radius: 18px;
++  }
++  .cm-win-label  { font-size: 15px; font-weight: 600; }
++  .cm-win-amount { font-size: 44px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; color: var(--cm-win-amount); margin: 4px 0 2px; }
++  .cm-win-note   { font-size: 13.5px; color: var(--cm-muted); font-weight: 500; }
++  .cm-perday { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
++  .cm-perday strong { font-size: 48px; line-height: 1; font-weight: 800; letter-spacing: -0.03em; }
++  .cm-perday span { font-size: 18px; font-weight: 600; color: var(--cm-muted); }
++  .cm-perday s { font-size: 18px; font-weight: 600; color: var(--cm-muted); margin-left: 6px; }
++  .cm-renews { margin: 8px 0 10px; font-size: 14.5px; line-height: 1.4; color: var(--cm-muted); font-weight: 500; }
++  .cm-renews b { color: var(--cm-ink); font-weight: 700; }
++  .cm-timer-line { margin: 0 0 14px; font-size: 13.5px; font-weight: 700; color: var(--cm-urgent); font-variant-numeric: tabular-nums; }
++
++  /* Timer bar */
++  .cm-bar {
++    position: fixed; top: 0; left: 0; right: 0; z-index: 8999;
++    display: flex; align-items: center; justify-content: space-between; gap: 12px;
++    padding: max(8px, env(safe-area-inset-top)) 16px 8px;
++    background: var(--cm-bar-bg); border-bottom: 1px solid var(--cm-bar-line);
++    font-family: var(--cm-font); color: var(--cm-ink);
++    transform: translateY(-110%); transition: transform .4s ease;
++  }
++  .cm-bar.show { transform: none; }
++  .cm-bar-label { font-size: 12px; font-weight: 700; }
++  .cm-clock { display: flex; align-items: flex-start; gap: 4px; margin-top: 2px; font-variant-numeric: tabular-nums; }
++  .cm-clock b { display: block; font-size: 26px; line-height: 1; font-weight: 800; letter-spacing: -0.02em; }
++  .cm-clock small { display: block; text-align: center; font-size: 10px; font-weight: 500; color: var(--cm-muted); margin-top: 2px; }
++  .cm-clock i { font-style: normal; font-size: 22px; line-height: 1; font-weight: 800; }
++  .cm-bar.urgent .cm-clock b, .cm-bar.urgent .cm-clock i { color: var(--cm-urgent); }
++  .cm-bar-btn {
++    border: 0; border-radius: 12px; padding: 13px 16px; cursor: pointer; white-space: nowrap;
++    background: var(--cm-bar-btn); color: var(--cm-bar-btn-text);
++    font: 800 13px var(--cm-font); letter-spacing: 0.04em; text-transform: uppercase;
++  }
++  .cm-bar-expired { display: none; font-size: 14px; font-weight: 700; }
++  .cm-bar.expired .cm-bar-expired { display: block; }
++  .cm-bar.expired .cm-bar-live, .cm-bar.expired .cm-bar-btn { display: none; }
++
++  #cmConfetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9010; }
++`;
++
++const CONFIG = {
++  segments: [10, 30, 15, 50, 20, 40], // clockwise from top
++  offer: 40,
++  monthly: PLAN_PRICING.monthly.price_inr, // single source of truth, never hardcoded
++  daysInMonth: PLAN_PRICING.monthly.duration_days,
++  autoOpenDelayMs: 1200,
++  offerMinutes: 10, // the offer really ends when the timer hits zero
++  showOncePerUser: true, // add ?resetoffer to the URL to see it again
++  checkoutUrl: null as string | null, // discount is UI/state only; never a payment-amount change
++  spinMs: 5400,
++  fullTurns: 6,
++  storageKey: "cm_offer_v1",
++};
++
++/* Signed-out fallback for the first payment: pinned at Rs 499 (the server pins 49900 paise
++   for signed-in users). The wheel graphic keeps its 40% segment, but no TEXT may claim
++   "40% off": the real 799 -> 499 discount is 37.5%, so text stays percent-free. */
++const GUEST_FIRST_MONTH_INR = 499;
++
++export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
++  const started = useRef(false);
++  const startFired = useRef(false);
++  const startImpl = useRef<(token: string | null) => void>(() => {});
++  const tokenRef = useRef<string | null>(null);
++  tokenRef.current = accessToken;
++
++  useEffect(() => {
++    if (started.current) return; // init once; the widget lives for the page's lifetime
++    started.current = true;
++
++    const $ = (id: string) => document.getElementById(id)!;
++    // Guest fallback: first month is pinned at Rs 499; signed-in amounts come from the server only.
++    const firstMonth = GUEST_FIRST_MONTH_INR;
++    const inr = (n: number) => "₹" + n.toLocaleString("en-IN");
++    const fill = (k: string, v: string) =>
++      document.querySelectorAll(`[data-cm="${k}"]`).forEach((el) => (el.textContent = v));
++    // Displayed offer values. When the user is signed in, the server's issued offer replaces these.
++    let current = { offer: CONFIG.offer, firstMonth, regular: CONFIG.monthly, offerId: null as string | null };
++    const applyValues = (v: typeof current) => {
++      fill("win-amount", inr(v.firstMonth));
++      fill("regular", inr(v.regular));
++      fill("final", inr(v.firstMonth));
++      fill("perday", inr(Math.round(v.firstMonth / CONFIG.daysInMonth)));
++      fill("perday-regular", inr(Math.round(v.regular / CONFIG.daysInMonth)));
++    };
++    applyValues(current);
++
++    // Signed-in state: server issues/validates the ONE offer per user.
++    let isAuthed = false;
++    let accessToken = "";
++
++    const store = {
++      get(): any {
++        try {
++          return JSON.parse(localStorage.getItem(CONFIG.storageKey) || "null");
++        } catch (e) {
++          return null;
++        }
++      },
++      set(v: any) {
++        try {
++          localStorage.setItem(CONFIG.storageKey, JSON.stringify(v));
++        } catch (e) {}
++      },
++      clear() {
++        try {
++          localStorage.removeItem(CONFIG.storageKey);
++        } catch (e) {}
++      },
++    };
++    if (/[?&]resetoffer\b/.test(location.search)) store.clear();
++
++    /* Haptics: Vibration API on Android; hidden native switch on iOS 18+ Safari */
++    const haptic = (() => {
++      const canVibrate = typeof navigator.vibrate === "function";
++      let label: HTMLLabelElement | null = null;
++      if (!canVibrate) {
++        label = document.createElement("label");
++        label.setAttribute("aria-hidden", "true");
++        label.style.display = "none";
++        const input = document.createElement("input");
++        input.type = "checkbox";
++        input.setAttribute("switch", "");
++        label.appendChild(input);
++        document.body.appendChild(label);
++      }
++      const tapIOS = () => {
++        try {
++          label && label.click();
++        } catch (e) {}
++      };
++      return {
++        tap(ms = 12) {
++          canVibrate ? navigator.vibrate(ms) : tapIOS();
++        },
++        tick() {
++          canVibrate ? navigator.vibrate(6) : tapIOS();
++        },
++        success() {
++          if (canVibrate) navigator.vibrate([40, 60, 40, 60, 120]);
++          else [0, 110, 220, 380].forEach((d) => setTimeout(tapIOS, d));
++        },
++      };
++    })();
++
++    /* Wheel */
++    const N = CONFIG.segments.length,
++      SLICE = 360 / N;
++    const R_RIM = 110,
++      R_SEG = 94,
++      R_BULB = 102.5,
++      R_LABEL = 64,
++      BULBS = 18;
++    const rad = (d: number) => ((d - 90) * Math.PI) / 180;
++    const pt = (r: number, d: number) => [r * Math.cos(rad(d)), r * Math.sin(rad(d))];
++    const f = (n: number) => n.toFixed(2);
++    const SVG_NS = "http://www.w3.org/2000/svg";
++    const wheel = $("cmWheel");
++    const svgEl = document.createElementNS(SVG_NS, "svg");
++    svgEl.setAttribute("viewBox", "-112 -112 224 224");
++    const rim = document.createElementNS(SVG_NS, "circle");
++    rim.setAttribute("class", "cm-rim");
++    rim.setAttribute("r", String(R_RIM));
++    svgEl.appendChild(rim);
++    CONFIG.segments.forEach((val, i) => {
++      const a0 = i * SLICE,
++        mid = a0 + SLICE / 2;
++      const [x0, y0] = pt(R_SEG, a0),
++        [x1, y1] = pt(R_SEG, a0 + SLICE);
++      const flip = mid > 90 && mid < 270 ? 180 : 0;
++      const path = document.createElementNS(SVG_NS, "path");
++      path.setAttribute("class", i % 2 ? "cm-seg-dark" : "cm-seg-light");
++      path.setAttribute(
++        "d",
++        `M0 0 L${f(x0)} ${f(y0)} A${R_SEG} ${R_SEG} 0 0 1 ${f(x1)} ${f(y1)} Z`
++      );
++      svgEl.appendChild(path);
++      const g = document.createElementNS(SVG_NS, "g");
++      g.setAttribute("transform", `rotate(${mid})`);
++      const text = document.createElementNS(SVG_NS, "text");
++      text.setAttribute("class", "cm-seg-label");
++      text.setAttribute("x", "0");
++      text.setAttribute("y", String(-R_LABEL));
++      text.setAttribute("text-anchor", "middle");
++      text.setAttribute("dominant-baseline", "middle");
++      text.setAttribute("transform", `rotate(${flip} 0 ${-R_LABEL})`);
++      text.textContent = `${val}%`;
++      g.appendChild(text);
++      svgEl.appendChild(g);
++    });
++    CONFIG.segments.forEach((_, i) => {
++      const [x, y] = pt(R_SEG, i * SLICE);
++      const sep = document.createElementNS(SVG_NS, "line");
++      sep.setAttribute("class", "cm-seg-sep");
++      sep.setAttribute("x1", "0");
++      sep.setAttribute("y1", "0");
++      sep.setAttribute("x2", f(x));
++      sep.setAttribute("y2", f(y));
++      svgEl.appendChild(sep);
++    });
++    const rimInner = document.createElementNS(SVG_NS, "circle");
++    rimInner.setAttribute("class", "cm-rim-inner");
++    rimInner.setAttribute("r", String(R_SEG + 1));
++    svgEl.appendChild(rimInner);
++    for (let i = 0; i < BULBS; i++) {
++      const [x, y] = pt(R_BULB, (i * 360) / BULBS + 10);
++      const bulb = document.createElementNS(SVG_NS, "circle");
++      bulb.setAttribute("class", "cm-bulb");
++      bulb.setAttribute("cx", f(x));
++      bulb.setAttribute("cy", f(y));
++      bulb.setAttribute("r", "3.4");
++      svgEl.appendChild(bulb);
++    }
++    for (const [cls, r] of [
++      ["cm-hub", 17],
++      ["cm-hub-ring", 15],
++      ["cm-hub-dot", 7],
++    ] as const) {
++      const hub = document.createElementNS(SVG_NS, "circle");
++      hub.setAttribute("class", cls);
++      hub.setAttribute("r", String(r));
++      svgEl.appendChild(hub);
++    }
++    wheel.replaceChildren(svgEl);
++
++    const bulbs = Array.from(wheel.querySelectorAll(".cm-bulb"));
++    let step = 0,
++      bulbTimer: ReturnType<typeof setInterval>;
++    const runBulbs = (ms: number) => {
++      clearInterval(bulbTimer);
++      bulbTimer = setInterval(() => {
++        step++;
++        bulbs.forEach((b, i) => b.classList.toggle("on", (i + step) % 2 === 0));
++      }, ms);
++    };
++
++    /* Drawers */
++    const wheelSheet = $("cmWheelSheet"),
++      resultSheet = $("cmResultSheet");
++    const scrim = $("cmScrim"),
++      scrim2 = $("cmScrim2");
++    let angle = 0,
++      spun = false,
++      spinning = false;
++
++    function openWheel() {
++      document.body.classList.add("cm-locked");
++      document.body.style.overflow = "hidden";
++      scrim.classList.add("show");
++      wheelSheet.classList.add("show");
++      runBulbs(600);
++    }
++    function closeWheel() {
++      if (spinning) return;
++      wheelSheet.classList.remove("show");
++      scrim.classList.remove("show");
++      document.body.classList.remove("cm-locked");
++      document.body.style.overflow = "";
++      clearInterval(bulbTimer);
++    }
++    const openResult = () => {
++      scrim2.classList.add("show");
++      resultSheet.classList.add("show");
++    };
++    const closeResult = () => {
++      resultSheet.classList.remove("show");
++      scrim2.classList.remove("show");
++    };
++
++    scrim.addEventListener("click", closeWheel);
++    scrim2.addEventListener("click", closeResult);
++    $("cmClose").addEventListener("click", () => {
++      haptic.tap();
++      closeWheel();
++    });
++
++    function swipeToClose(el: HTMLElement, onClose: () => void) {
++      let y0: number | null = null;
++      el.addEventListener(
++        "touchstart",
++        (e) => {
++          if (el.scrollTop > 0 || spinning) return;
++          y0 = e.touches[0].clientY;
++        },
++        { passive: true }
++      );
++      el.addEventListener(
++        "touchmove",
++        (e) => {
++          if (y0 === null) return;
++          el.style.transition = "none";
++          el.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - y0)}px)`;
++        },
++        { passive: true }
++      );
++      el.addEventListener("touchend", (e) => {
++        if (y0 === null) return;
++        const dy = e.changedTouches[0].clientY - y0;
++        el.style.transition = "";
++        el.style.transform = "";
++        if (dy > 90) onClose();
++        y0 = null;
++      });
++    }
++    swipeToClose(wheelSheet, closeWheel);
++    swipeToClose(resultSheet, closeResult);
++
++    /* Tell the page the offer was claimed (the pricing page listens for this) */
++    const announceWith = (v: typeof current) =>
++      document.dispatchEvent(
++        new CustomEvent("cm:offer-claimed", {
++          detail: { offer: v.offer, firstMonth: v.firstMonth, regular: v.regular, offerId: v.offerId },
++        })
++      );
++    const announce = () => announceWith(current);
++
++    /* ----- Countdown: the offer genuinely ends at zero ----- */
++    const bar = $("cmBar");
++    let timer: ReturnType<typeof setInterval> | null = null;
++    const pad = (n: number) => String(n).padStart(2, "0");
++
++    function setBarSpace(on: boolean) {
++      const h = on ? bar.offsetHeight : 0;
++      document.documentElement.style.setProperty("--cm-bar-h", h + "px");
++      document.body.style.paddingTop = on ? h + "px" : "";
++    }
++
++    function startTimer(expiresAt: number) {
++      if (timer) clearInterval(timer);
++      bar.classList.remove("expired", "urgent");
++      bar.classList.add("show");
++      setBarSpace(true);
++      const tick = () => {
++        const left = Math.max(0, expiresAt - Date.now());
++        const m = Math.floor(left / 60000),
++          s = Math.floor(left / 1000) % 60;
++        $("cmMin").textContent = pad(m);
++        $("cmSec").textContent = pad(s);
++        fill("clock", `${pad(m)}:${pad(s)}`);
++        bar.classList.toggle("urgent", left < 60000);
++        if (left <= 0) expire();
++      };
++      tick();
++      timer = setInterval(tick, 250);
++    }
++
++    function expire() {
++      if (timer) clearInterval(timer);
++      const saved = store.get() || {};
++      if (!isAuthed) store.set({ ...saved, expired: true });
++      bar.classList.add("expired");
++      setBarSpace(true);
++      closeResult();
++      spinning = false;
++      closeWheel();
++      document.dispatchEvent(new CustomEvent("cm:offer-expired"));
++      setTimeout(() => {
++        bar.classList.remove("show");
++        setBarSpace(false);
++      }, 5000);
++    }
++
++    $("cmBarBtn").addEventListener("click", () => {
++      haptic.tap();
++      if (CONFIG.checkoutUrl) {
++        location.href = CONFIG.checkoutUrl;
++        return;
++      }
++      document.dispatchEvent(new CustomEvent("cm:get-plan"));
++    });
++
++    $("cmClaimBtn").addEventListener("click", () => {
++      haptic.tap(15);
++      if (CONFIG.checkoutUrl) {
++        location.href = CONFIG.checkoutUrl;
++        return;
++      }
++      // Signed-out visitors can spin locally but must sign in before the claim is honored.
++      if (!isAuthed) {
++        location.href = `/login?returnTo=${encodeURIComponent("/pricing")}`;
++        return;
++      }
++      closeResult();
++      setTimeout(closeWheel, 150);
++    });
++
++    /* Spin */
++    const pointer = $("cmPointer"),
++      spinBtn = $("cmSpinBtn") as HTMLButtonElement;
++    const ease = (t: number) => 1 - Math.pow(1 - t, 4);
++
++    function spin() {
++      if (spun) {
++        haptic.tap();
++        openResult();
++        return;
++      }
++      spun = spinning = true;
++      haptic.tap(18);
++      spinBtn.disabled = true;
++      spinBtn.textContent = "Spinning…";
++      $("cmClose").style.visibility = "hidden";
++      runBulbs(110);
++
++      const idx = CONFIG.segments.indexOf(CONFIG.offer);
++      const mid = idx * SLICE + SLICE / 2;
++      const jitter = (Math.random() - 0.5) * SLICE * 0.6;
++      const start = angle;
++      const target = start - (start % 360) + CONFIG.fullTurns * 360 + (360 - mid) + jitter;
++      const dur = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1200 : CONFIG.spinMs;
++      let lastSlice = Math.floor(start / SLICE),
++        lastBuzz = 0;
++      const t0 = performance.now();
++
++      (function frame(now: number) {
++        const t = Math.min(1, (now - t0) / dur);
++        angle = start + (target - start) * ease(t);
++        wheel.style.transform = `rotate(${angle}deg)`;
++        const s = Math.floor(angle / SLICE);
++        if (s !== lastSlice) {
++          lastSlice = s;
++          pointer.classList.remove("tick");
++          void pointer.getBoundingClientRect();
++          pointer.classList.add("tick");
++          if (now - lastBuzz > 45) {
++            haptic.tick();
++            lastBuzz = now;
++          }
++        }
++        if (t < 1) requestAnimationFrame(frame);
++        else finish();
++      })(t0);
++    }
++
++    const showResult = () => {
++      setTimeout(() => {
++        spinning = false;
++        haptic.success();
++        openResult();
++        confetti();
++        spinBtn.disabled = false;
++        spinBtn.textContent = "Claim my discount";
++        $("cmClose").style.visibility = "";
++      }, 450);
++    };
++
++    // Server expiry uses expiresAt - serverNow, never the device clock alone.
++    const serverDeadline = (o: { expiresAt: string; serverNow: string }) =>
++      Date.now() + Math.max(0, new Date(o.expiresAt).getTime() - new Date(o.serverNow).getTime());
++
++    async function finish() {
++      runBulbs(250);
++      if (isAuthed) {
++        try {
++          const res = await fetch("/api/billing/offer", {
++            method: "POST",
++            headers: { Authorization: `Bearer ${accessToken}` },
++          });
++          if (res.ok) {
++            const body = await res.json();
++            const o = body?.offer;
++            if (o && o.status === "active") {
++              current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
++              applyValues(current);
++              announce();
++              startTimer(serverDeadline(o));
++              showResult();
++              return;
++            }
++          }
++          throw new Error(`offer issue failed: ${res.status}`);
++        } catch (e) {
++          // Degrade gracefully: no claim, no discounted display; the user can retry.
++          spun = spinning = false;
++          spinBtn.disabled = false;
++          spinBtn.textContent = "Spin";
++          $("cmClose").style.visibility = "";
++          runBulbs(600);
++          toast.error("Couldn't create your offer right now. Please try again.");
++          return;
++        }
++      }
++      const expiresAt = Date.now() + CONFIG.offerMinutes * 60000;
++      store.set({ offer: CONFIG.offer, expiresAt });
++      announce();
++      startTimer(expiresAt);
++      showResult();
++    }
++    spinBtn.addEventListener("click", spin);
++
++    /* Confetti */
++    const canvas = $("cmConfetti") as HTMLCanvasElement,
++      ctx = canvas.getContext("2d");
++    function confetti() {
++      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
++      if (!ctx) return;
++      const dpr = window.devicePixelRatio || 1,
++        W = innerWidth,
++        H = innerHeight;
++      canvas.width = W * dpr;
++      canvas.height = H * dpr;
++      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
++      const cs = getComputedStyle(document.documentElement);
++      const colors = [1, 2, 3, 4, 5].map((i) => cs.getPropertyValue(`--cm-confetti-${i}`).trim());
++      const burst = (x: number, dir: number) =>
++        Array.from({ length: 80 }, () => ({
++          x,
++          y: H * 0.6,
++          vx: dir * (Math.random() * 9 + 3),
++          vy: -Math.random() * 16 - 6,
++          w: 6 + Math.random() * 5,
++          h: 9 + Math.random() * 7,
++          rot: Math.random() * 360,
++          vr: (Math.random() - 0.5) * 18,
++          c: colors[(Math.random() * colors.length) | 0],
++          round: Math.random() < 0.3,
++        }));
++      const parts = [...burst(0, 1), ...burst(W, -1)];
++      const t0 = performance.now(),
++        LIFE = 3800;
++      (function draw(now: number) {
++        const t = now - t0;
++        ctx.clearRect(0, 0, W, H);
++        ctx.globalAlpha = Math.max(0, 1 - t / LIFE);
++        parts.forEach((p) => {
++          p.vy += 0.4;
++          p.vx *= 0.985;
++          p.x += p.vx;
++          p.y += p.vy;
++          p.rot += p.vr;
++          ctx.save();
++          ctx.translate(p.x, p.y);
++          ctx.rotate((p.rot * Math.PI) / 180);
++          ctx.fillStyle = p.c;
++          if (p.round) {
++            ctx.beginPath();
++            ctx.arc(0, 0, p.w / 2, 0, Math.PI * 2);
++            ctx.fill();
++          } else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
++          ctx.restore();
++        });
++        if (t < LIFE) requestAnimationFrame(draw);
++        else ctx.clearRect(0, 0, W, H);
++      })(t0);
++    }
++
++    /* Checkout rejected the offer server-side (409): hide the bar, clear any saved spin. */
++    const onRevoked = () => {
++      if (timer) clearInterval(timer);
++      store.clear();
++      bar.classList.remove("show", "expired", "urgent");
++      setBarSpace(false);
++      spun = spinning = false;
++    };
++    document.addEventListener("cm:offer-revoked", onRevoked);
++
++    /* Start: signed-in users get the server's one offer; guests get the local flow. */
++    const localStart = () => {
++      const saved = store.get();
++      if (saved && !saved.expired && saved.expiresAt > Date.now()) {
++        spun = true;
++        spinBtn.textContent = "Claim my discount";
++        setTimeout(() => {
++          announce();
++          startTimer(saved.expiresAt);
++        }, 0);
++      }
++      if (!(CONFIG.showOncePerUser && saved)) setTimeout(openWheel, CONFIG.autoOpenDelayMs);
++    };
++    startImpl.current = (token: string | null) => {
++      if (!token) {
++        localStart();
++        return;
++      }
++      (async () => {
++        try {
++          isAuthed = true;
++          accessToken = token;
++          const res = await fetch("/api/billing/offer", {
++            headers: { Authorization: `Bearer ${accessToken}` },
++          });
++          if (!res.ok) {
++            isAuthed = false;
++            localStart(); // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE: degrade gracefully
++            return;
++          }
++          const body = await res.json();
++          const o = body?.offer;
++          if (o && o.status === "active") {
++            current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
++            applyValues(current);
++            spun = true;
++            spinBtn.textContent = "Claim my discount";
++            setTimeout(() => {
++              announce();
++              startTimer(serverDeadline(o));
++            }, 0);
++            return; // already claimed: bar shows, wheel stays closed
++          }
++          if (o && (o.status === "used" || o.status === "expired")) return; // once per user
++          setTimeout(openWheel, CONFIG.autoOpenDelayMs); // no offer yet: eligible
++        } catch {
++          isAuthed = false;
++          localStart(); // network or auth failure: degrade gracefully
++        }
++      })();
++    };
++
++    /* Full reset: clears the saved spin and puts the wheel back to the start */
++    function reset() {
++      store.clear();
++      if (timer) clearInterval(timer);
++      bar.classList.remove("show", "expired", "urgent");
++      setBarSpace(false);
++      spun = spinning = false;
++      angle = 0;
++      wheel.style.transform = "rotate(0deg)";
++      spinBtn.disabled = false;
++      spinBtn.textContent = "Spin";
++      $("cmClose").style.visibility = "";
++      ctx?.clearRect(0, 0, canvas.width, canvas.height);
++      closeResult();
++      document.dispatchEvent(new CustomEvent("cm:offer-reset"));
++      setTimeout(openWheel, 300);
++    }
++
++    (window as any).CareermonkeOffer = { open: openWheel, reset };
++  }, []);
++
++  // Start once the page's auth state is known (guest vs signed-in decides the flow).
++  useEffect(() => {
++    if (!authReady || startFired.current) return;
++    startFired.current = true;
++    startImpl.current(tokenRef.current);
++  }, [authReady]);
++
++  return (
++    <div id="cm-offer">
++      <style id="cm-offer-css">{OFFER_CSS}</style>
++      <div className="cm-bar" id="cmBar" role="status">
++        <div className="cm-bar-live">
++          <div className="cm-bar-label">
++            Offer expires in
++          </div>
++          <div className="cm-clock">
++            <div>
++              <b id="cmMin">10</b>
++              <small>min</small>
++            </div>
++            <i>:</i>
++            <div>
++              <b id="cmSec">00</b>
++              <small>sec</small>
++            </div>
++          </div>
++        </div>
++        <div className="cm-bar-expired">
++          Your offer has expired
++        </div>
++        <button className="cm-bar-btn" id="cmBarBtn" type="button">
++          Get my plan
++        </button>
++      </div>
++      <div className="cm-scrim" id="cmScrim"></div>
++      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
++        <div className="cm-handle"></div>
++        <button className="cm-close" id="cmClose" type="button" aria-label="Close">
++          ×
++        </button>
++        <h2 className="cm-title" id="cmTitle">
++          Spin to unlock your <em>personal plan!</em>
++        </h2>
++        <p className="cm-sub">Your job-search plan is ready. Spin to reveal your personal offer 🎁</p>
++        <div className="cm-wheel-box">
++          <svg className="cm-pointer" id="cmPointer" viewBox="0 0 30 30" aria-hidden="true">
++            <path d="M3 3 H27 L15 26 Z" />
++          </svg>
++          <div id="cmWheel" role="img" aria-label="Discount wheel"></div>
++        </div>
++        <button className="cm-cta" id="cmSpinBtn" type="button">
++          Spin
++        </button>
++      </section>
++
++      <div className="cm-scrim light" id="cmScrim2"></div>
++      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle">
++        <div className="cm-handle"></div>
++        <h2 id="cmWinTitle">Woo hoo! 🥳</h2>
++        <div className="cm-win-box">
++          <div className="cm-win-label">You won a discount</div>
++          <div className="cm-win-amount">
++            <span data-cm="win-amount"></span>
++          </div>
++          <div className="cm-win-note">It will be applied automatically</div>
++        </div>
++        <div className="cm-perday">
++          <strong data-cm="perday"></strong>
++          <span>/day</span>
++          <s data-cm="perday-regular"></s>
++        </div>
++        <p className="cm-renews">
++          You pay <b data-cm="final"></b> today, then{" "}
++          <b>
++            <span data-cm="regular"></span>/month
++          </b>{" "}
++          after the first month.
++        </p>
++        <p className="cm-timer-line">
++          ⏱ Offer expires in <span data-cm="clock"></span>
++        </p>
++        <button className="cm-cta" id="cmClaimBtn" type="button">
++          Claim my discount
++        </button>
++      </section>
++
++      <canvas id="cmConfetti"></canvas>
++    </div>
++  );
++}
+diff --git a/src/lib/__tests__/billingCheckoutJsdom.test.ts b/src/lib/__tests__/billingCheckoutJsdom.test.ts
+index 8c3025f3..baa3a6e1 100644
+--- a/src/lib/__tests__/billingCheckoutJsdom.test.ts
++++ b/src/lib/__tests__/billingCheckoutJsdom.test.ts
+@@ -190,6 +190,55 @@ describe("Billing Checkout & Razorpay (Browser/JSDOM Environment)", () => {
+       );
+     });
+ 
++    it("sends offerId to /api/billing/razorpay/order for the monthly offer path", async () => {
++      const mockFetch = vi.fn().mockResolvedValue(
++        new Response(
++          JSON.stringify({ orderId: "order_offer_1", amount: 49900, currency: "INR" }),
++          { status: 200, headers: { "Content-Type": "application/json" } }
++        )
++      );
++      vi.stubGlobal("fetch", mockFetch);
++      (window as any).Razorpay = class MockRazorpay {
++        constructor(public opts: any) {}
++        on() {}
++        open() {}
++      };
++
++      await openRazorpayCheckout({ authToken: "custom_token", planCode: "monthly", offerId: "off_1" });
++      const [, init] = mockFetch.mock.calls[0];
++      expect(JSON.parse(init.body)).toEqual({ planCode: "monthly", offerId: "off_1" });
++    });
++
++    it("409 OFFER_EXPIRED routes to onOfferRejected, not onError", async () => {
++      const mockFetch = vi.fn().mockResolvedValue(
++        new Response(JSON.stringify({ error: "Offer expired", code: "OFFER_EXPIRED" }), {
++          status: 409,
++          headers: { "Content-Type": "application/json" },
++        })
++      );
++      vi.stubGlobal("fetch", mockFetch);
++
++      const onError = vi.fn();
++      const onOfferRejected = vi.fn();
++      await openRazorpayCheckout({ authToken: "custom_token", planCode: "monthly", offerId: "off_1", onError, onOfferRejected });
++      expect(onOfferRejected).toHaveBeenCalledWith("OFFER_EXPIRED");
++      expect(onError).not.toHaveBeenCalled();
++    });
++
++    it("409 offer rejection falls back to onError without an onOfferRejected handler", async () => {
++      const mockFetch = vi.fn().mockResolvedValue(
++        new Response(JSON.stringify({ error: "Offer already used", code: "OFFER_USED" }), {
++          status: 409,
++          headers: { "Content-Type": "application/json" },
++        })
++      );
++      vi.stubGlobal("fetch", mockFetch);
++
++      const onError = vi.fn();
++      await openRazorpayCheckout({ authToken: "custom_token", planCode: "monthly", offerId: "off_1", onError });
++      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "Offer already used" }));
++    });
++
+     it("handles order creation API errors (!res.ok with non-JSON)", async () => {
+       const mockFetch = vi.fn().mockResolvedValue(
+         new Response("Bad Gateway", { status: 502 })
+diff --git a/src/lib/__tests__/ownedPlan.test.ts b/src/lib/__tests__/ownedPlan.test.ts
+new file mode 100644
+index 00000000..8350e796
+--- /dev/null
++++ b/src/lib/__tests__/ownedPlan.test.ts
+@@ -0,0 +1,53 @@
++// @vitest-environment node
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { getOwnedPlan } from "@/lib/billing/ownedPlan";
++
++// Plan-lock source of truth: GET /api/billing/plan-eligibility (Bearer, no-store).
++describe("getOwnedPlan (plan-eligibility wiring)", () => {
++  afterEach(() => vi.unstubAllGlobals());
++
++  it("returns the current plan code from the eligibility endpoint", async () => {
++    const mockFetch = vi.fn().mockResolvedValue(
++      new Response(
++        JSON.stringify({
++          currentPlan: { code: "monthly", expiresAt: "2027-01-01T00:00:00Z" },
++          plans: {
++            weekly: { purchasable: false, reason: "PLAN_DOWNGRADE", upgrade: false },
++            monthly: { purchasable: false, reason: "PLAN_ALREADY_OWNED", upgrade: false },
++            quarterly: { purchasable: true, reason: null, upgrade: true },
++          },
++        }),
++        { status: 200, headers: { "Content-Type": "application/json" } }
++      )
++    );
++    vi.stubGlobal("fetch", mockFetch);
++    await expect(getOwnedPlan("tok-1")).resolves.toBe("monthly");
++    expect(mockFetch).toHaveBeenCalledWith(
++      "/api/billing/plan-eligibility",
++      expect.objectContaining({ headers: { Authorization: "Bearer tok-1" }, cache: "no-store" })
++    );
++  });
++
++  it("returns null when no plan is owned", async () => {
++    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
++      new Response(JSON.stringify({ currentPlan: null, plans: {} }), { status: 200 })
++    ));
++    await expect(getOwnedPlan("tok-1")).resolves.toBeNull();
++  });
++
++  it("degrades to null on 503 PLAN_CHECK_UNAVAILABLE and on network failure", async () => {
++    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
++      new Response(JSON.stringify({ error: "x", code: "PLAN_CHECK_UNAVAILABLE" }), { status: 503 })
++    ));
++    await expect(getOwnedPlan("tok-1")).resolves.toBeNull();
++    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
++    await expect(getOwnedPlan("tok-1")).resolves.toBeNull();
++  });
++
++  it("never calls the endpoint without a token", async () => {
++    const mockFetch = vi.fn();
++    vi.stubGlobal("fetch", mockFetch);
++    await expect(getOwnedPlan(null)).resolves.toBeNull();
++    expect(mockFetch).not.toHaveBeenCalled();
++  });
++});
+diff --git a/src/lib/billing/checkout.ts b/src/lib/billing/checkout.ts
+index dddef11a..1e60fa1f 100644
+--- a/src/lib/billing/checkout.ts
++++ b/src/lib/billing/checkout.ts
+@@ -21,23 +21,27 @@ export async function handleProCheckout(
+   options: {
+     planCode?: string;
+     addonCode?: string;
++    offerId?: string;
+     redirectTarget?: string;
+     onStart?: () => void;
+     onError?: (errorMsg: string) => void;
+     onSuccess?: () => void;
+     onPending?: (payment: PendingPaymentConfirmation) => void;
+     onDismiss?: () => void;
++    onOfferRejected?: (code: string) => void;
+   } = {}
+ ) {
+   const {
+     planCode = options.addonCode ? undefined : "monthly",
+     addonCode,
++    offerId,
+     redirectTarget,
+     onStart,
+     onError,
+     onSuccess,
+     onPending,
+     onDismiss,
++    onOfferRejected,
+   } = options;
+ 
+   const supabase = createClient();
+@@ -65,6 +69,8 @@ export async function handleProCheckout(
+     userId: user.id,
+     planCode,
+     addonCode,
++    offerId,
++    onOfferRejected,
+     authToken: session?.access_token,
+     userEmail: user.email,
+     userName: user.user_metadata?.full_name,
+diff --git a/src/lib/billing/ownedPlan.ts b/src/lib/billing/ownedPlan.ts
+new file mode 100644
+index 00000000..bab43d1c
+--- /dev/null
++++ b/src/lib/billing/ownedPlan.ts
+@@ -0,0 +1,39 @@
++/**
++ * The plan the signed-in user currently owns, for the /pricing plan-lock UI
++ * (owner decision 4 Dec): own weekly -> Weekly disabled, Monthly/Quarterly "Upgrade";
++ * own monthly -> Weekly+Monthly disabled, Quarterly "Upgrade"; own quarterly -> all disabled.
++ *
++ * Source of truth: GET /api/billing/plan-eligibility (Bearer). The response also carries
++ * per-plan {purchasable, reason, upgrade} flags; currentPlan drives the same lock states
++ * here (purchasable false -> disabled, upgrade true -> "Upgrade"). A lookup failure
++ * (503 PLAN_CHECK_UNAVAILABLE, network) degrades to "no owned plan": the order and
++ * subscription routes enforce the lock server side (409 PLAN_ALREADY_OWNED / PLAN_DOWNGRADE).
++ */
++export type OwnedPlan = "weekly" | "monthly" | "quarterly" | null;
++
++export const OWNED_PLAN_RANK: Record<Exclude<OwnedPlan, null>, number> = {
++  weekly: 1,
++  monthly: 2,
++  quarterly: 3,
++};
++
++interface PlanEligibilityResponse {
++  currentPlan?: { code?: string; expiresAt?: string } | null;
++  plans?: Record<string, { purchasable: boolean; reason: string | null; upgrade: boolean }>;
++}
++
++export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPlan> {
++  if (!accessToken) return null;
++  try {
++    const res = await fetch("/api/billing/plan-eligibility", {
++      headers: { Authorization: `Bearer ${accessToken}` },
++      cache: "no-store",
++    });
++    if (!res.ok) return null;
++    const body = (await res.json()) as PlanEligibilityResponse;
++    const code = body?.currentPlan?.code;
++    return code === "weekly" || code === "monthly" || code === "quarterly" ? code : null;
++  } catch {
++    return null;
++  }
++}
+diff --git a/src/lib/billing/razorpay.ts b/src/lib/billing/razorpay.ts
+index 90937ae5..50601643 100644
+--- a/src/lib/billing/razorpay.ts
++++ b/src/lib/billing/razorpay.ts
+@@ -36,6 +36,10 @@ export interface RazorpayCheckoutOptions {
+   userId?: string;
+   planCode?: string;
+   addonCode?: string;
++  /** Server-issued spin-to-unlock offer id (monthly first-month offer only). */
++  offerId?: string;
++  /** Order creation rejected the offer (HTTP 409 OFFER_EXPIRED/USED/INVALID/PLAN_MISMATCH). */
++  onOfferRejected?: (code: string) => void;
+   authToken?: string;
+   userEmail?: string;
+   userName?: string;
+@@ -101,11 +105,22 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
+       body: JSON.stringify({
+         planCode: options.planCode,
+         addonCode: options.addonCode,
++        offerId: options.offerId,
+       }),
+     });
+ 
+     if (!res.ok) {
+       const errJson = await res.json().catch(() => ({}));
++      const code = typeof errJson.code === "string" ? errJson.code : "";
++      if (
++        res.status === 409 &&
++        options.onOfferRejected &&
++        ["OFFER_EXPIRED", "OFFER_USED", "OFFER_INVALID", "OFFER_PLAN_MISMATCH", "OFFER_ORDER_PENDING"].includes(code)
++      ) {
++        // Offer rejection takes over the flow (caller clears offer state and shows its own message).
++        options.onOfferRejected(code);
++        return;
++      }
+       options.onError?.(new Error(errJson.error || "Failed to create payment order"));
+       return;
+     }
+diff --git a/src/styles/pricing-mobile-font.css b/src/styles/pricing-mobile-font.css
+new file mode 100644
+index 00000000..f3c476e2
+--- /dev/null
++++ b/src/styles/pricing-mobile-font.css
+@@ -0,0 +1,10 @@
++/* Owner's mobile pricing design (4 Dec): his design file's body font stack and antialiasing,
++   scoped to mobile (<md, matching Tailwind max-md) so desktop rendering stays untouched.
++   The stack names the SAME variable Inter the site already self-hosts, so both loaded and
++   pending/fallback states render exactly like his HTML preview. */
++@media (width < 48rem) {
++  .cm-pricing-font {
++    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
++    -webkit-font-smoothing: antialiased;
++  }
++}
