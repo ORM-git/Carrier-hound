@@ -1,0 +1,428 @@
+diff --git a/src/app/api/jobs/recommended/__tests__/continuationPool.test.ts b/src/app/api/jobs/recommended/__tests__/continuationPool.test.ts
+new file mode 100644
+index 00000000..5f12c62b
+--- /dev/null
++++ b/src/app/api/jobs/recommended/__tests__/continuationPool.test.ts
+@@ -0,0 +1,148 @@
++// Option A: /api/jobs/recommended continuation pool behind CONTINUATION_POOL_ENABLED (default off). Mocked Supabase only.
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
++
++const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
++
++vi.mock("@supabase/supabase-js", () => {
++  function from(table: string) {
++    const preds: Array<(r: any) => boolean> = [];
++    const orders: Array<{ col: string; asc: boolean }> = [];
++    let range: [number, number] | null = null;
++    const run = () => {
++      if (table.startsWith("jobs")) {
++        state.jobQueries += 1;
++        if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
++      }
++      let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
++      data.sort((a, b) => {
++        for (const o of orders) {
++          if (a[o.col] === b[o.col]) continue;
++          if (a[o.col] == null) return 1;
++          if (b[o.col] == null) return -1;
++          return (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1);
++        }
++        return 0;
++      });
++      if (range) data = data.slice(range[0], range[1] + 1);
++      return { data, error: null };
++    };
++    const b: any = new Proxy({}, {
++      get(_t, prop) {
++        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
++        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
++        if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
++        if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
++        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
++        if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
++        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
++        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
++        return () => b;
++      },
++    });
++    return b;
++  }
++  const client = {
++    auth: { getUser: async (t: string) => (t === "tok-free" ? { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
++    from,
++  };
++  return { createClient: () => client };
++});
++vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
++
++const DAY = 864e5;
++const base = Date.now() - 5 * DAY;
++const job = (id: string, o: Record<string, unknown>) => ({
++  id, company: `Co ${id}`, company_id: `co_${id}`, category: "engineering", remote: false, remote_scope: "onsite", job_type: "full-time",
++  salary_min: 100000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$100k - $120k",
++  source_type: "direct", source: "direct", status: "active", is_active: true, posted_at: new Date(base).toISOString(), created_at: new Date(base).toISOString(), ...o,
++});
++// Strict tier: frontend roles in India. "unknown" is the known job's twin with every requirement field unknown (row 50).
++const KNOWN = job("t0-known", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
++const UNKNOWN = job("t0-unknown", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", job_type: null, salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null, remote_scope: null, remote_eligibility: null });
++const GEO = job("t1-us-frontend", { title: "Frontend Developer", location: "Austin, TX", country_code: "US", country: "US", posted_at: new Date(base + DAY).toISOString() });
++const OCC = job("t2-in-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
++const OCC_US = job("t2-us-sales", { title: "Sales Manager", category: "sales", location: "Boston, MA", country_code: "US", country: "US" });
++
++let GET: (r: Request) => Promise<Response>;
++const call = async (qs = "", token: string | null = "tok-free") => {
++  const res = await GET(new Request(`http://localhost/api/jobs/recommended?x=1${qs}&pageSize=50`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }));
++  return { status: res.status, body: await res.json() };
++};
++const ids = (body: any) => body.jobs.map((j: any) => j.id);
++
++beforeAll(async () => {
++  Object.assign(process.env, {
++    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
++    COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
++  });
++  GET = (await import("@/app/api/jobs/recommended/route")).GET;
++}, 30000);
++
++beforeEach(() => {
++  delete process.env.CONTINUATION_POOL_ENABLED;
++  state.jobQueries = 0;
++  state.failJobsQueryNo = 0;
++  const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
++  state.tables = {
++    jobs, jobs_public: jobs, subscriptions: [],
++    user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
++  };
++});
++afterEach(() => { delete process.env.CONTINUATION_POOL_ENABLED; });
++
++describe("flag off (default)", () => {
++  it("matched list only, one pool query, body shape unchanged", async () => {
++    const { body } = await call();
++    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
++    expect(state.jobQueries).toBe(1);
++    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
++  });
++});
++
++describe("flag on", () => {
++  beforeEach(() => { process.env.CONTINUATION_POOL_ENABLED = "true"; });
++
++  it("matched rows first, then the off-role rows the hard filters still allow; totalCount stays the matched count", async () => {
++    const { body } = await call();
++    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
++    expect(ids(body).slice(2)).toEqual(["t2-in-sales"]); // India sales; US rows stay out (saved country is a hard filter)
++    expect(body.totalCount).toBe(2);
++    expect(new Set(ids(body)).size).toBe(ids(body).length);
++  });
++
++  it("the list does not end at the last match: paging continues into the continuation without duplicates", async () => {
++    const p1 = (await call("&pageSize=2&page=1")).body;
++    const p2 = (await call("&pageSize=2&page=2")).body;
++    expect(ids(p1).sort()).toEqual(["t0-known", "t0-unknown"]);
++    expect(p1.hasNextPage).toBe(true);
++    expect(ids(p2)).toEqual(["t2-in-sales"]);
++    expect(p2.hasNextPage).toBeUndefined();
++  });
++
++  it("a failed continuation query serves the matched list", async () => {
++    state.failJobsQueryNo = 2;
++    const { status, body } = await call();
++    expect(status).toBe(200);
++    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
++  });
++
++  it("continuation rows obey the per-company cap (3 in the first 30): a flood from one company is deferred behind the rest", async () => {
++    const big = [1, 2, 3, 4, 5].map((n) => job(`big-${n}`, {
++      title: "Account Executive", category: "sales", company_id: "co_big", company: "Big Co", location: "Mumbai, India", country_code: "IN", country: "IN",
++      posted_at: new Date(base + 2 * DAY + n * 1000).toISOString(),
++    }));
++    const jobs = [KNOWN, UNKNOWN, OCC, ...big];
++    state.tables.jobs = jobs; state.tables.jobs_public = jobs;
++    const { body } = await call();
++    const order = ids(body);
++    expect(order.slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
++    const bigIdx = order.map((id: string, i: number) => (id.startsWith("big-") ? i : -1)).filter((i: number) => i >= 0);
++    expect(bigIdx).toHaveLength(5);
++    // Only 3 of Big Co sit before the other company's row; the other 2 are deferred behind it.
++    const other = order.indexOf("t2-in-sales");
++    expect(bigIdx.filter((i: number) => i < other)).toHaveLength(3);
++    expect(bigIdx.filter((i: number) => i > other)).toHaveLength(2);
++    expect(new Set(order).size).toBe(order.length);
++  });
++});
+diff --git a/src/app/api/jobs/recommended/route.ts b/src/app/api/jobs/recommended/route.ts
+index 18d1da89..030734e9 100644
+--- a/src/app/api/jobs/recommended/route.ts
++++ b/src/app/api/jobs/recommended/route.ts
+@@ -22,7 +22,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
+ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+ import { getRequestContext } from "@cloudflare/next-on-pages";
+ import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+-import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter } from "@/lib/jobs/recommendations";
++import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
+ import { createLogger } from "@/lib/observability/logger";
+ import { getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
+ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
+@@ -268,7 +268,7 @@ async function getHandler(req: Request) {
+ 
+     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
+     // copies, which only change the saved-country superset (step 3) and the relevance pre-filter (step 14).
+-    const buildPoolQuery = (tierAnswers: OnboardingAnswers) => {
++    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false) => {
+     let query = (excludedSkillKeys.length
+       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
+       : supabaseAdmin.from(targetTable))
+@@ -456,7 +456,7 @@ async function getHandler(req: Request) {
+     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
+     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
+     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
+-    const relevancePrefilter = buildRelevancePrefilter(tierAnswers);
++    const relevancePrefilter = skipRelevance ? null : buildRelevancePrefilter(tierAnswers);
+     if (relevancePrefilter) {
+       query = query.or(relevancePrefilter.orClause);
+     }
+@@ -483,7 +483,8 @@ async function getHandler(req: Request) {
+     let cachedIds: string[] | null = null;
+     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
+     if (getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
+-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true") {
++      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
++      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
+       const filters: Record<string, string | string[]> = {};
+       for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
+         if (k === "page" || k === "pageSize") continue;
+@@ -603,7 +604,28 @@ async function getHandler(req: Request) {
+       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
+     }
+     totalCount = cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
+-    paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
++    // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
++    // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
++    let moreAfterMatches = false;
++    let continuationRows: any[] = [];
++    if (!cachedIds && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true") {
++      const matchedCount = cappedJobs.length;
++      if (to + 1 >= matchedCount) {
++        const { data: contData, error: contError } = await buildPoolQuery(answers, true);
++        if (contError) {
++          log.warn("Continuation query failed; serving the matched list only", { error: contError.message || contError });
++        } else {
++          const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
++          continuationRows = rankContinuation((contData || []).filter((j: any) => !seen.has(j.id)), answers, scoredAt);
++        }
++      }
++      // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
++      const composed = capJobsPerCompany([...cappedJobs, ...continuationRows], 3, 30);
++      moreAfterMatches = to + 1 < composed.length;
++      paginatedJobs = composed.slice(from, to + 1);
++    } else {
++      paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
++    }
+ 
+     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
+     if (cacheKeyInput && !cachedIds) {
+@@ -745,6 +767,8 @@ async function getHandler(req: Request) {
+     return respond({
+       jobs: formattedJobs,
+       totalCount,
++      // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
++      ...(!cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+       personalized: isPersonalized || hasResume,
+       isPro,
+       page,
+diff --git a/src/lib/jobs/__tests__/rankContinuation.test.ts b/src/lib/jobs/__tests__/rankContinuation.test.ts
+new file mode 100644
+index 00000000..e4a40bb2
+--- /dev/null
++++ b/src/lib/jobs/__tests__/rankContinuation.test.ts
+@@ -0,0 +1,30 @@
++import { describe, expect, it } from "vitest";
++import { rankContinuation, rankJobsByRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
++
++const NOW = Date.parse("2026-12-04T00:00:00Z");
++const job = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
++  id, title, category: "engineering", remote: true, remote_scope: "worldwide",
++  posted_at: "2026-12-03T00:00:00Z", ...extra,
++});
++const answers = { roles: ["Data Scientist"], experienceLevel: "senior", remotePreference: "remote" } as unknown as OnboardingAnswers;
++
++describe("rankContinuation (option A)", () => {
++  it("keeps off-role jobs the role gate drops, so the list does not end at the last match", () => {
++    const pool = [job("a", "Senior Data Scientist"), job("b", "Senior Accountant"), job("c", "Senior Chef")];
++    const matched = rankJobsByRecommendation(pool, answers, NOW).map((j) => j.id);
++    const more = rankContinuation(pool, answers, NOW).map((j) => j.id);
++    expect(matched).toEqual(["a"]);
++    expect(more.sort()).toEqual(["a", "b", "c"]);
++  });
++
++  it("still applies the seniority hard filter (no entry-level roles for a senior seeker)", () => {
++    const pool = [job("x", "Senior Accountant"), job("y", "Junior Accountant Intern")];
++    const more = rankContinuation(pool, { ...answers, experienceLevel: "director" } as unknown as OnboardingAnswers, NOW).map((j) => j.id);
++    expect(more).not.toContain("y");
++  });
++
++  it("returns the pool unchanged when there are no answers", () => {
++    const pool = [job("a", "X"), job("b", "Y")];
++    expect(rankContinuation(pool, null, NOW).map((j) => j.id)).toEqual(["a", "b"]);
++  });
++});
+diff --git a/src/lib/jobs/recommendations.ts b/src/lib/jobs/recommendations.ts
+index aa0a60e7..773104f7 100644
+--- a/src/lib/jobs/recommendations.ts
++++ b/src/lib/jobs/recommendations.ts
+@@ -1133,3 +1133,29 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
+     matchScore: s.score,
+   }));
+ }
++
++/**
++ * Continuation rows (shown after the ranked matches): the same hard filters as the ranked list (seniority,
++ * country eligibility, minimum salary, work model) with only the role/field relevance gate relaxed, so the
++ * list keeps going instead of ending at the last role match. Never widens a job a hard filter excludes.
++ */
++export function rankContinuation<T extends JobScoringCandidate = JobScoringCandidate>(
++  jobs: T[],
++  answers: OnboardingAnswers | null | undefined,
++  now: number = Date.now()
++): (T & { _matchScore?: number; matchScore?: number })[] {
++  if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
++  const relaxed: OnboardingAnswers = {
++    ...answers,
++    roles: [],
++    categories: [],
++    preferredSkills: undefined,
++    resumeProfile: answers.resumeProfile
++      ? { ...answers.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] }
++      : answers.resumeProfile,
++  };
++  const ranked = rankJobsByRecommendation(jobs, relaxed, now);
++  return hasOnboardingAnswers(relaxed)
++    ? ranked.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
++    : ranked;
++}
+diff --git a/src/lib/jobs/service.ts b/src/lib/jobs/service.ts
+index 97674428..c09f650d 100644
+--- a/src/lib/jobs/service.ts
++++ b/src/lib/jobs/service.ts
+@@ -26,6 +26,7 @@ import {
+ } from "@/lib/jobs/highVolumeEnrichment";
+ import {
+   rankJobsByRecommendation,
++  rankContinuation,
+   scoreJobRecommendation,
+   hasOnboardingAnswers,
+   buildRelevancePrefilter,
+@@ -429,6 +430,8 @@ export function mergeFeedConstraints(
+  * are NEVER queried or included in the network response.
+  * When sortBy is "match", computes fit across the full corpus on the server/DB.
+  */
++const CLIENT_MATCH_POOL = 1000;
++
+ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
+   // One reference instant per response: every score and revision below is computed at it.
+   const scoredAt = Date.now();
+@@ -582,7 +585,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+           jobs: (json.jobs || []).map(normalizeLeanWireRow),
+           totalCount: count,
+           nextCursor: null,
+-          hasNextPage: (page * pageSize) < count,
++          hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
+           isDegraded: false,
+         };
+       }
+@@ -669,6 +672,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+       ? extractCandidateRelevanceTerms(candidate, preferences)
+       : [];
+ 
++    const jobTypeClause = jobTypeOrClause(jobType);
++    const workModelClause = workModelOrClause(workModel);
++    // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
++    const buildBaseQuery = () => {
+     let query = supabase
+       .from("jobs_public")
+       .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+@@ -733,7 +740,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+       }
+     }
+ 
+-    const jobTypeClause = jobTypeOrClause(jobType);
+     if (jobTypeClause) query = query.or(jobTypeClause);
+ 
+     if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
+@@ -766,7 +772,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+       }
+     }
+ 
+-    const workModelClause = workModelOrClause(workModel);
+     if (workModelClause) query = query.or(workModelClause);
+ 
+     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
+@@ -788,8 +793,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+       }
+     }
+ 
++    return query;
++    };
++    const query = buildBaseQuery();
++
+     let data: any[] | null = null;
+     let count: number | null = null;
++    let moreAfterMatches: boolean | null = null;
+ 
+     if (isMatchSort && candidate && relevanceTerms.length > 0) {
+       // 1. Corpus-wide matching for candidate profile
+@@ -797,7 +807,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+       const matchQuery = query
+         .or(matchClause)
+         .order("posted_at", { ascending: false, nullsFirst: false })
+-        .range(0, 249);
++        .range(0, CLIENT_MATCH_POOL - 1);
+ 
+       const res = await matchQuery;
+       if (res.error && !isLegacyBehavior) {
+@@ -870,7 +880,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+ 
+         catQuery = catQuery
+           .order("posted_at", { ascending: false, nullsFirst: false })
+-          .range(0, 249);
++          .range(0, CLIENT_MATCH_POOL - 1);
+         const catRes = await catQuery;
+         if (catRes.error && !isLegacyBehavior) {
+           return DEGRADED_JOBS_RESULT;
+@@ -893,8 +903,24 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+         // with the resume's titles, headline and skills added to the saved preferences.
+         const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt);
+         const cappedPool = capJobsPerCompany(ranked, 3, 30);
+-        data = cappedPool.slice(from, to + 1);
++        // Option A: the list does not end at the last match. The same filtered pool without the relevance
++        // gate (ranked by the same scorer, minus ranked rows) follows. count stays the matched total.
++        let continuation: any[] = [];
++        if (to + 1 >= cappedPool.length) {
++          const contRes = await buildBaseQuery()
++            .order("posted_at", { ascending: false, nullsFirst: false })
++            .order("id", { ascending: false })
++            .range(0, CLIENT_MATCH_POOL - 1);
++          if (!contRes.error) {
++            const seen = new Set<string>(cappedPool.map((j: any) => j.id));
++            continuation = rankContinuation((contRes.data || []).filter((j: any) => !seen.has(j.id)), answersFromCandidate(candidate, preferences), scoredAt);
++          }
++        }
++        // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
++        const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
++        data = composedPool.slice(from, to + 1);
+         count = cappedPool.length;
++        moreAfterMatches = to + 1 < composedPool.length;
+       }
+     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
+       if (hasOnboardingAnswers(preferences)) {
+@@ -1123,7 +1149,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
+         jobs: filteredJobs,
+         totalCount: count ?? 0,
+         nextCursor: null,
+-        hasNextPage: (page * pageSize) < (count ?? 0),
++        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+       };
+     }
+   } catch (err) {
