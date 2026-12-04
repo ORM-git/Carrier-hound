@@ -1,0 +1,69 @@
+From 44b8943f4c55ccc9afd7f0f245cb63ab963eb38b Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:44:17 +0530
+Subject: [PATCH] fix(billing): subscription no-downgrade guard counts active
+ AND trialing subscriptions (same rule as the order route)
+
+---
+ netlify/functions/billing-razorpay-subscription.ts | 9 +++++++--
+ src/app/api/billing/razorpay/subscription/route.ts | 9 +++++++--
+ src/lib/__tests__/planEligibility.test.ts          | 3 ++-
+ 3 files changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/netlify/functions/billing-razorpay-subscription.ts b/netlify/functions/billing-razorpay-subscription.ts
+index a17f869c..6678c980 100644
+--- a/netlify/functions/billing-razorpay-subscription.ts
++++ b/netlify/functions/billing-razorpay-subscription.ts
+@@ -596,8 +596,13 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
+           };
+         }
+ 
+-        // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed)
+-        if (isActiveAndValid && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
++        // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed).
++        // "Live" = active or trialing and the period end is in the future, the same rule as the order route.
++        const isLiveOrTrialing =
++          (existingSub?.status === "active" || existingSub?.status === "trialing") &&
++          periodEnd &&
++          periodEnd.getTime() > Date.now();
++        if (isLiveOrTrialing && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
+           const refusal = planRefusal(
+             { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
+             planCode as PlanCode
+diff --git a/src/app/api/billing/razorpay/subscription/route.ts b/src/app/api/billing/razorpay/subscription/route.ts
+index 723f9096..3e685b1b 100644
+--- a/src/app/api/billing/razorpay/subscription/route.ts
++++ b/src/app/api/billing/razorpay/subscription/route.ts
+@@ -390,8 +390,13 @@ export async function POST(req: Request) {
+         );
+       }
+ 
+-      // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed)
+-      if (isActiveAndValid && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
++      // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed).
++      // "Live" = active or trialing and the period end is in the future, the same rule as the order route.
++      const isLiveOrTrialing =
++        (existingSub?.status === "active" || existingSub?.status === "trialing") &&
++        periodEnd &&
++        periodEnd.getTime() > Date.now();
++      if (isLiveOrTrialing && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
+         const refusal = planRefusal(
+           { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
+           planCode as PlanCode
+diff --git a/src/lib/__tests__/planEligibility.test.ts b/src/lib/__tests__/planEligibility.test.ts
+index 25560a23..dd50042f 100644
+--- a/src/lib/__tests__/planEligibility.test.ts
++++ b/src/lib/__tests__/planEligibility.test.ts
+@@ -80,7 +80,8 @@ describe("subscription route guard (Next + Netlify)", () => {
+     for (const f of ["src/app/api/billing/razorpay/subscription/route.ts", "netlify/functions/billing-razorpay-subscription.ts"]) {
+       const src = fs.readFileSync(f, "utf8");
+       expect(src).toContain("planRefusal(");
+-      expect(src).toContain("isActiveAndValid && typeof existingSub?.plan_id");
++      expect(src).toContain("isLiveOrTrialing && typeof existingSub?.plan_id");
++      expect(src).toContain('existingSub?.status === "trialing"');
+       expect(src).toContain("plan_id")
+       expect(src.indexOf("planRefusal(")).toBeLessThan(src.indexOf("reuseResponse = async"));
+     }
+-- 
+2.34.1
+

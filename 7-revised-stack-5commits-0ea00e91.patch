@@ -1,0 +1,3672 @@
+From 922412645bb037528614c4fc0128ef33dd0bce54 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:35:04 +0530
+Subject: [PATCH 1/5] feat(billing): catalog Monthly Rs 799 (owner decision 4
+ Dec 2026) + owner-run price migration (NOT APPLIED); rollback NOTE per policy
+
+---
+ .../billing-razorpay-subscription.ts          |  2 +-
+ scripts/launch-smoke-test.ts                  | 16 +++---
+ scripts/test-addon-verify-and-expiry.ts       |  4 +-
+ scripts/test-autorenew-plans-postgres.ts      |  8 +--
+ scripts/test-billing-autorenew.ts             | 30 ++++++------
+ scripts/test-launch-scope-controls.ts         | 22 ++++-----
+ scripts/test-launch-smoke-pricing-probe.ts    | 49 +++++++++----------
+ scripts/test-netlify-billing.ts               |  6 +--
+ scripts/test-onboarding-persistence.ts        |  4 +-
+ scripts/test-plan-picker.ts                   |  6 +--
+ scripts/test-plan-price-sync.ts               |  1 +
+ scripts/test-policy-pages.ts                  | 14 +++---
+ scripts/test-pricing-plan-checkout.ts         | 10 ++--
+ scripts/test-quota-consume-razorpay.ts        |  4 +-
+ scripts/test-razorpay-billing.ts              |  6 +--
+ .../billing/razorpay/subscription/route.ts    |  2 +-
+ src/app/refund-policy/page.tsx                |  2 +-
+ src/app/settings/page.tsx                     |  2 +-
+ src/app/terms-and-conditions/page.tsx         |  4 +-
+ src/config/plans.ts                           |  8 +--
+ src/lib/__tests__/autorenewPlans.test.ts      |  4 +-
+ .../__tests__/billingModeAndMapping.test.ts   |  4 +-
+ src/lib/__tests__/prepaidPaymentFlow.test.ts  | 44 +++++++++--------
+ .../razorpaySubscriptionRoute.test.ts         | 16 +++---
+ src/lib/billing/validatePlan.ts               |  2 +-
+ .../20261204b_update_monthly_price_799.sql    | 39 +++++++++++++++
+ supabase/schema.generated.sql                 | 48 +++++++++++++++++-
+ 27 files changed, 221 insertions(+), 136 deletions(-)
+ create mode 100644 supabase/migrations/20261204b_update_monthly_price_799.sql
+
+diff --git a/netlify/functions/billing-razorpay-subscription.ts b/netlify/functions/billing-razorpay-subscription.ts
+index 7847c8db..b2fc9d98 100644
+--- a/netlify/functions/billing-razorpay-subscription.ts
++++ b/netlify/functions/billing-razorpay-subscription.ts
+@@ -457,7 +457,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
+         };
+       }
+ 
+-      // Plan code validation: weekly Rs 399, monthly Rs 499, quarterly Rs 2,199
++      // Plan code validation: weekly Rs 399, monthly Rs 799, quarterly Rs 2,199
+       const rawPlan = body?.planCode || body?.planId || "monthly";
+       const planCode = normalizePlanCode(rawPlan);
+       const autoRenewPlan = getAutoRenewPlan(planCode);
+diff --git a/scripts/launch-smoke-test.ts b/scripts/launch-smoke-test.ts
+index 7b724c29..53267849 100644
+--- a/scripts/launch-smoke-test.ts
++++ b/scripts/launch-smoke-test.ts
+@@ -8,8 +8,8 @@
+  *  (2) The www host redirects to the apex with a 301.
+  *  (3) The security headers are present (HSTS, X-Content-Type-Options, a frame protection header, CSP).
+  *  (4) The jobs API returns JSON with a non-empty list, and returns 401 or 403 without auth where it should.
+- *  (5) The VISIBLE text of /pricing (scripts, styles and hidden elements stripped) contains ₹399, ₹499 and ₹2,199
+- *      as whole numbers, does NOT contain 692 or 799 as whole numbers or "first month", and every auto-renew
++ *  (5) The VISIBLE text of /pricing (scripts, styles and hidden elements stripped) contains ₹399, ₹799 and ₹2,199
++ *      as whole numbers, does NOT contain 692 as a whole number or "first month", and every auto-renew
+  *      mention is a denial ("do not auto-renew").
+  *  (6) The robots.txt and sitemap.xml respond.
+  *  (7) The Razorpay order endpoint rejects an unauthenticated request.
+@@ -165,14 +165,14 @@ function escapeRegExp(value: string): string {
+   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ }
+ 
+-/** Whole-number match: "799" must not match inside "1799", "7990", "2,799" or "799.5". */
++/** Whole-number match: "499" must not match inside "1499", "4990", "2,499" or "499.5". */
+ function wholeNumberPattern(value: string, requireRupee: boolean): RegExp {
+   const prefix = requireRupee ? "₹\\s?" : "(?<![\\d.,])";
+   return new RegExp(`${prefix}${escapeRegExp(value)}(?![\\d]|[.,]\\d)`);
+ }
+ 
+-export const REQUIRED_PRICES = ["399", "499", "2,199"] as const;
+-export const FORBIDDEN_PRICES = ["692", "799"] as const;
++export const REQUIRED_PRICES = ["399", "799", "2,199"] as const;
++export const FORBIDDEN_PRICES = ["692"] as const;
+ 
+ export interface PricingEvaluation {
+   passed: boolean;
+@@ -472,8 +472,8 @@ async function checkJobsApi(apexOrigin: string): Promise<CheckResult> {
+ }
+ 
+ /**
+- * Check (5): The VISIBLE text of /pricing contains ₹399, ₹499 and ₹2,199 as whole numbers and does NOT
+- * contain 692, 799 (whole numbers), "first month" or an affirmative auto-renew claim.
++ * Check (5): The VISIBLE text of /pricing contains ₹399, ₹799 and ₹2,199 as whole numbers and does NOT
++ * contain 692 (whole number), "first month" or an affirmative auto-renew claim.
+  * Scripts, styles and hidden elements are stripped first, so asset URLs such as /_next/692-abcd.js
+  * cannot fail a correct page and hidden copy cannot pass a wrong one.
+  * Note: Sentences explicitly stating plans do not auto-renew (denials) are valid and expected.
+@@ -509,7 +509,7 @@ export async function checkPricingCopy(
+ 
+     const passed = missing.length === 0 && foundForbidden.length === 0;
+     const summary = passed
+-      ? 'Visible pricing text shows ₹399, ₹499, ₹2,199, excludes 692, 799 and "first month", and only denies auto-renewal'
++      ? 'Visible pricing text shows ₹399, ₹799, ₹2,199, excludes 692 and "first month", and only denies auto-renewal'
+       : details.join(" | ");
+ 
+     return {
+diff --git a/scripts/test-addon-verify-and-expiry.ts b/scripts/test-addon-verify-and-expiry.ts
+index 5688e4c0..d8e45d35 100644
+--- a/scripts/test-addon-verify-and-expiry.ts
++++ b/scripts/test-addon-verify-and-expiry.ts
+@@ -122,7 +122,7 @@ async function runSuite() {
+       const pMonthly = resolveOrderPricing({ planCode: "monthly" });
+       assert.strictEqual(pMonthly?.type, "plan");
+       assert.strictEqual(pMonthly?.code, "monthly");
+-      assert.strictEqual(pMonthly?.amount_paise, 49900);
++      assert.strictEqual(pMonthly?.amount_paise, 79900);
+ 
+       const pWeekly = resolveOrderPricing({ planCode: "weekly" });
+       assert.strictEqual(pWeekly?.type, "plan");
+@@ -216,7 +216,7 @@ async function runSuite() {
+                   maybeSingle: async () => ({
+                     data: {
+                       duration_days: PLAN_DEFINITIONS[code as keyof typeof PLAN_DEFINITIONS]?.duration_days || 30,
+-                      price_paise: PLAN_DEFINITIONS[code as keyof typeof PLAN_DEFINITIONS]?.price_paise || 49900,
++                      price_paise: PLAN_DEFINITIONS[code as keyof typeof PLAN_DEFINITIONS]?.price_paise || 79900,
+                     },
+                     error: null,
+                   }),
+diff --git a/scripts/test-autorenew-plans-postgres.ts b/scripts/test-autorenew-plans-postgres.ts
+index af6b1e66..0d14926e 100644
+--- a/scripts/test-autorenew-plans-postgres.ts
++++ b/scripts/test-autorenew-plans-postgres.ts
+@@ -1,7 +1,7 @@
+ /**
+  * scripts/test-autorenew-plans-postgres.ts
+  *
+- * REAL PostgreSQL check of auto-renew for the Rs 399 weekly, Rs 499 monthly and Rs 2,199 quarterly plans:
++ * REAL PostgreSQL check of auto-renew for the Rs 399 weekly, Rs 799 monthly and Rs 2,199 quarterly plans:
+  * applies 20261115a_autorenew.sql + 20261120b_autorenew_paused_resumed.sql to a disposable local cluster and
+  * drives the two webhook RPCs the way the webhook does.
+  *
+@@ -66,7 +66,7 @@ const BASELINE = `
+     sets_total int, sets_remaining int, expires_at timestamptz, order_id uuid UNIQUE, created_at timestamptz);
+   CREATE TABLE public.addon_packs (code text PRIMARY KEY, sets int, validity_days int);
+   CREATE TABLE public.webhook_events (event_id text PRIMARY KEY, provider text, event_type text);
+-  INSERT INTO public.plans (code, price_paise, duration_days) VALUES ('weekly', 39900, 7), ('monthly', 49900, 30), ('quarterly', 219900, 90);
++  INSERT INTO public.plans (code, price_paise, duration_days) VALUES ('weekly', 39900, 7), ('monthly', 79900, 30), ('quarterly', 219900, 90);
+ `;
+ 
+ const freePort = () => new Promise<number>((resolve, reject) => {
+@@ -153,7 +153,7 @@ async function main() {
+     const t0 = 1_800_000_000; // Razorpay created_at, seconds
+     for (const plan of [
+       { code: "weekly", amount: 39900, days: 7 },
+-      { code: "monthly", amount: 49900, days: 30 },
++      { code: "monthly", amount: 79900, days: 30 },
+       { code: "quarterly", amount: 219900, days: 90 },
+     ]) {
+       await check(`${plan.code}: activated grants ${plan.days} days, charged adds ${plan.days} more, replays add nothing`, async () => {
+@@ -182,7 +182,7 @@ async function main() {
+       await check(`${plan.code}: a charge for another plan's price is refused`, async () => {
+         const subId = `sub_${plan.code}_wrong_amount`;
+         const user = await newUser(subId, plan.code, plan.amount);
+-        const res = await renew(subId, `pay_${plan.code}_wrong`, plan.amount === 49900 ? 39900 : 49900, t0);
++        const res = await renew(subId, `pay_${plan.code}_wrong`, plan.amount === 79900 ? 39900 : 79900, t0);
+         assert.strictEqual(res.code, "PLAN_AMOUNT_MISMATCH");
+         assert.strictEqual(await subRow(user), undefined);
+       });
+diff --git a/scripts/test-billing-autorenew.ts b/scripts/test-billing-autorenew.ts
+index 51951dca..d0d31774 100644
+--- a/scripts/test-billing-autorenew.ts
++++ b/scripts/test-billing-autorenew.ts
+@@ -1,11 +1,11 @@
+ /**
+  * scripts/test-billing-autorenew.ts
+  *
+- * Verification suite for Auto-Renew Subscriptions (Flat Rs 499 Monthly Plan):
++ * Verification suite for Auto-Renew Subscriptions (Flat Rs 799 Monthly Plan):
+  * 1) Feature flag registration in src/lib/flags/flags.ts (strict_true, default off).
+  * 2) netlify.toml redirect for /api/billing/razorpay/subscription.
+  * 3) Policy & Pricing page copy:
+- *    - Flat 499 auto-renew.
++ *    - Flat 799 auto-renew.
+  *    - 12 monthly billing cycles limit.
+  *    - How to cancel auto-renewal in Settings.
+  *    - Excludes false promises of email renewal reminders.
+@@ -15,7 +15,7 @@
+  *    - Plan outside weekly/monthly/quarterly -> 400 UNSUPPORTED_PLAN.
+  *    - Missing consent -> 400 CONSENT_REQUIRED.
+  *    - Missing plan env var -> 503 PLAN_NOT_CONFIGURED.
+- *    - Plan validation failure (amount != 49900) -> 502 INVALID_PLAN_AMOUNT.
++ *    - Plan validation failure (amount != 79900) -> 502 INVALID_PLAN_AMOUNT.
+  *    - Success create -> 200 with subscriptionId, order stored with metadata.consent.
+  *    - Fail-closed cancellation:
+  *      * Non-2xx from Razorpay -> 502 RAZORPAY_CANCEL_FAILED (DB unchanged).
+@@ -119,7 +119,7 @@ function createMockSupabase(initialSub?: any) {
+ 
+ async function runAutorenewTests() {
+   console.log("================================================================================");
+-  console.log("   BILLING AUTO-RENEW VERIFICATION SUITE (FLAT RS 499 PLAN)                     ");
++  console.log("   BILLING AUTO-RENEW VERIFICATION SUITE (FLAT RS 799 PLAN)                     ");
+   console.log("================================================================================\n");
+ 
+   if (IS_NEGATIVE_CONTROL) {
+@@ -151,26 +151,26 @@ async function runAutorenewTests() {
+   console.log("  ✓ Redirect present.\n");
+ 
+   // TEST 3: Policy pages copy
+-  console.log("[TEST 3] Verifying flat 499 auto-renew, 12-cycle limit, cancellation and exclusion of false reminders on policy pages...");
++  console.log("[TEST 3] Verifying flat 799 auto-renew, 12-cycle limit, cancellation and exclusion of false reminders on policy pages...");
+   const termsFile = fs.readFileSync(path.join(ROOT, "src/app/terms-and-conditions/page.tsx"), "utf8");
+   const refundFile = fs.readFileSync(path.join(ROOT, "src/app/refund-policy/page.tsx"), "utf8");
+   const pricingFile = fs.readFileSync(path.join(ROOT, "src/app/pricing/page.tsx"), "utf8");
+ 
+-  assert.ok(termsFile.includes("499"), "Terms must mention 499 price");
++  assert.ok(termsFile.includes("799"), "Terms must mention 799 price");
+   assert.ok(termsFile.includes("auto-renew"), "Terms must mention auto-renew");
+   assert.ok(termsFile.includes("12 monthly billing cycles"), "Terms must mention 12 monthly cycles");
+   assert.ok(!termsFile.includes("reminder"), "Terms must NOT promise false email renewal reminders");
+   assert.ok(termsFile.includes("How to cancel auto-renewal"), "Terms must explain how to cancel");
+ 
+-  assert.ok(refundFile.includes("499"), "Refund must mention 499 price");
++  assert.ok(refundFile.includes("799"), "Refund must mention 799 price");
+   assert.ok(refundFile.includes("auto-renew"), "Refund must mention auto-renew");
+   assert.ok(refundFile.includes("12 monthly cycles"), "Refund must mention 12 monthly cycles");
+   assert.ok(!refundFile.includes("reminders"), "Refund must NOT promise false email renewal reminders");
+   assert.ok(refundFile.includes("How to cancel auto-renewal"), "Refund must explain how to cancel");
+ 
+   assert.ok(pricingFile.includes("autorenew-consent-checkbox"), "Pricing page must have auto-renew consent checkbox");
+-  assert.ok(pricingFile.includes("I authorize Career Monke to charge ₹499/month until cancelled"), "Pricing page must have consent wording");
+-  console.log("  ✓ Policy & pricing pages updated with flat 499 auto-renew terms (12 cycles, no false reminder promises).\n");
++  assert.ok(pricingFile.includes("I authorize Career Monke to charge ₹799/month until cancelled"), "Pricing page must have consent wording");
++  console.log("  ✓ Policy & pricing pages updated with flat 799 auto-renew terms (12 cycles, no false reminder promises).\n");
+ 
+   // TEST 4: Next.js route testing
+   console.log("[TEST 4] Verifying /api/billing/razorpay/subscription Next.js route semantics...");
+@@ -289,7 +289,7 @@ async function runAutorenewTests() {
+     assert.strictEqual((await resInvalidPlan.json()).code, "INVALID_PLAN_AMOUNT");
+     console.log("  ✓ Mismatched plan validation rejects with 502 INVALID_PLAN_AMOUNT");
+ 
+-    // 4g. Successful monthly subscription create (flat 499) with durable consent
++    // 4g. Successful monthly subscription create (flat 799) with durable consent
+     let capturedRzpBody: any = null;
+     const mockFetch = async (url: any, init: any) => {
+       const urlStr = String(url);
+@@ -300,7 +300,7 @@ async function runAutorenewTests() {
+             entity: "plan",
+             interval: 1,
+             period: "monthly",
+-            item: { amount: 49900, currency: "INR" },
++            item: { amount: 79900, currency: "INR" },
+           }),
+           { status: 200, headers: { "Content-Type": "application/json" } }
+         );
+@@ -339,10 +339,10 @@ async function runAutorenewTests() {
+     const orders = mockDb2._getOrders();
+     assert.strictEqual(orders.length, 1);
+     assert.strictEqual(orders[0].provider_order_id, "sub_test_monthly_499_id");
+-    assert.strictEqual(orders[0].amount_paise, 49900);
++    assert.strictEqual(orders[0].amount_paise, 79900);
+     assert.strictEqual(orders[0].metadata?.consent?.agreed, true);
+     assert.strictEqual(orders[0].metadata?.consent?.version, "2026-11-autorenew-v1");
+-    console.log("  ✓ Flat Rs 499 subscription created with validated plan and durably stored consent record");
++    console.log("  ✓ Flat Rs 799 subscription created with validated plan and durably stored consent record");
+ 
+     // 4h. Cancel fail-closed on non-2xx from Razorpay
+     const mockDbCancelFail = createMockSupabase({
+@@ -433,7 +433,7 @@ async function runAutorenewTests() {
+               entity: "plan",
+               interval: 1,
+               period: "monthly",
+-              item: { amount: 49900, currency: "INR" },
++              item: { amount: 79900, currency: "INR" },
+             }),
+             { status: 200, headers: { "Content-Type": "application/json" } }
+           );
+@@ -458,7 +458,7 @@ async function runAutorenewTests() {
+     const netlifyBody = JSON.parse(netlifyRes.body);
+     assert.strictEqual(netlifyBody.subscriptionId, "sub_netlify_monthly_499");
+     assert.strictEqual(netlifyBody.planCode, "monthly");
+-    console.log("  ✓ Netlify function creates flat 499 subscription with consent identically.\n");
++    console.log("  ✓ Netlify function creates flat 799 subscription with consent identically.\n");
+   } finally {
+     process.env = { ...originalEnv };
+   }
+diff --git a/scripts/test-launch-scope-controls.ts b/scripts/test-launch-scope-controls.ts
+index 2d1c5e44..5b28facc 100644
+--- a/scripts/test-launch-scope-controls.ts
++++ b/scripts/test-launch-scope-controls.ts
+@@ -234,7 +234,7 @@ async function runSuite() {
+       provider_order_id: testOrderId,
+       plan_code: "monthly",
+       addon_code: null,
+-      amount_paise: 49900,
++      amount_paise: 79900,
+       currency: "INR",
+       status: "created",
+       mode: "test",
+@@ -254,7 +254,7 @@ async function runSuite() {
+           id: testPaymentId,
+           order_id: testOrderId,
+           status: "authorized", // NOT captured
+-          amount: 49900,
++          amount: 79900,
+           currency: "INR",
+         }),
+       };
+@@ -279,7 +279,7 @@ async function runSuite() {
+           id: testPaymentId,
+           order_id: testOrderId,
+           status: "failed",
+-          amount: 49900,
++          amount: 79900,
+           currency: "INR",
+         }),
+       };
+@@ -330,7 +330,7 @@ async function runSuite() {
+           // missing id
+           order_id: testOrderId,
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+           currency: "INR",
+         }),
+       };
+@@ -352,7 +352,7 @@ async function runSuite() {
+           id: testPaymentId,
+           // missing order_id
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+           currency: "INR",
+         }),
+       };
+@@ -374,7 +374,7 @@ async function runSuite() {
+           id: testPaymentId,
+           order_id: testOrderId,
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+           // missing currency
+         }),
+       };
+@@ -416,7 +416,7 @@ async function runSuite() {
+         getSupabaseAdmin: () => mockDb5.client,
+         fetchRazorpayPayment: async () => ({
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+         }),
+       };
+       const res5 = await verifyNextPost(req5);
+@@ -438,7 +438,7 @@ async function runSuite() {
+         fetchRazorpayPayment: async () => ({
+           id: testPaymentId,
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+           currency: "INR",
+         }),
+       })({
+@@ -458,7 +458,7 @@ async function runSuite() {
+           id: testPaymentId,
+           order_id: testOrderId,
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+         }),
+       })({
+         httpMethod: "POST",
+@@ -475,7 +475,7 @@ async function runSuite() {
+         getSupabaseAdmin: () => mockDb3.client,
+         fetchRazorpayPayment: async () => ({
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+         }),
+       })({
+         httpMethod: "POST",
+@@ -523,7 +523,7 @@ async function runSuite() {
+           id: testPaymentId,
+           order_id: testOrderId,
+           status: "captured",
+-          amount: 49900,
++          amount: 79900,
+           currency: "INR",
+         }),
+       };
+diff --git a/scripts/test-launch-smoke-pricing-probe.ts b/scripts/test-launch-smoke-pricing-probe.ts
+index 10bf0956..4742cc86 100644
+--- a/scripts/test-launch-smoke-pricing-probe.ts
++++ b/scripts/test-launch-smoke-pricing-probe.ts
+@@ -22,7 +22,7 @@ import {
+ const CORRECT_BODY = `
+   <h1>Plans and pricing</h1>
+   <p>Weekly <span>₹399</span> one-time</p>
+-  <p>Monthly <span>&#8377;499</span> one-time</p>
++  <p>Monthly <span>&#8377;799</span> one-time</p>
+   <p>Quarterly <span>₹2,199</span> one-time</p>
+   <p>Plans are prepaid for a fixed duration and do not auto-renew.</p>
+ `;
+@@ -33,15 +33,15 @@ function page(body: string, head = ""): string {
+ 
+ // Harmless asset URLs and inline payloads that contain forbidden numbers / phrases
+ const HARMLESS_NOISE_HEAD = `
+-  <link rel="stylesheet" href="/_next/static/css/799-ef01.css">
++  <link rel="stylesheet" href="/_next/static/css/499-ef01.css">
+   <script src="/_next/static/chunks/692-abcd.js" async></script>
+-  <style>.price-799{color:red}</style>
++  <style>.price-499{color:red}</style>
+ `;
+ const HARMLESS_NOISE_BODY = `
+-  <img src="/_next/image?url=%2F692.png&w=799" alt="">
+-  <script>self.__next_f.push([1,"692:I[799,[],\\"\\"] plan auto-renews monthly first month"])</script>
+-  <noscript>₹799 first month</noscript>
+-  <svg viewBox="0 0 692 799"><text>799</text></svg>
++  <img src="/_next/image?url=%2F692.png&w=499" alt="">
++  <script>self.__next_f.push([1,"692:I[499,[],\\"\\"] plan auto-renews monthly first month"])</script>
++  <noscript>₹499 first month</noscript>
++  <svg viewBox="0 0 692 499"><text>499</text></svg>
+ `;
+ 
+ type Route = (res: http.ServerResponse) => void;
+@@ -90,7 +90,7 @@ async function run() {
+   // ---------------------------------------------------------------------------
+   // Positive controls
+   // ---------------------------------------------------------------------------
+-  await check("positive control: correct prices plus script/asset URLs containing 692/799 pass", async () => {
++  await check("positive control: correct prices plus script/asset URLs containing 692/499 pass", async () => {
+     await withServer(serveHtml(page(CORRECT_BODY + HARMLESS_NOISE_BODY, HARMLESS_NOISE_HEAD)), async (origin) => {
+       const result = await checkPricingCopy(origin);
+       assert.strictEqual(result.passed, true, result.summary);
+@@ -101,7 +101,7 @@ async function run() {
+     const html = page(
+       CORRECT_BODY +
+         `<div hidden><p>₹692 renews automatically</p></div>
+-         <span class="sr-only">Old price ₹799</span>
++         <span class="sr-only">Old price ₹499</span>
+          <div style="display:none"><div><p>first month offer</p></div></div>
+          <p aria-hidden="true">auto-renews every month</p>`
+     );
+@@ -112,21 +112,20 @@ async function run() {
+   });
+ 
+   await check("visible text extraction keeps responsive-visible content (hidden sm:block)", () => {
+-    const text = extractVisibleText(page(`<span class="hidden sm:block">₹2,199</span><span class="hidden">₹799</span>`));
++    const text = extractVisibleText(page(`<span class="hidden sm:block">₹2,199</span><span class="hidden">₹499</span>`));
+     assert.ok(text.includes("₹2,199"), text);
+-    assert.ok(!text.includes("799"), text);
++    assert.ok(!text.includes("499"), text);
+   });
+ 
+   // ---------------------------------------------------------------------------
+   // Negative controls
+   // ---------------------------------------------------------------------------
+-  await check("negative control: a wrong visible price (₹799 instead of ₹499) fails", async () => {
+-    const html = page(CORRECT_BODY.replace("&#8377;499", "₹799"));
++  await check("negative control: a wrong visible price (₹899 instead of ₹799) fails", async () => {
++    const html = page(CORRECT_BODY.replace("&#8377;799", "₹899"));
+     await withServer(serveHtml(html), async (origin) => {
+       const result = await checkPricingCopy(origin);
+       assert.strictEqual(result.passed, false, "wrong price must fail");
+-      assert.match(result.summary, /₹499/);
+-      assert.match(result.summary, /799/);
++      assert.match(result.summary, /₹799/);
+     });
+   });
+ 
+@@ -142,9 +141,9 @@ async function run() {
+   await check("negative control: required prices only in scripts/hidden markup do not count", async () => {
+     const html = page(
+       `<h1>Pricing</h1><p>Plans do not auto-renew.</p>
+-       <script>window.__prices = "₹399 ₹499 ₹2,199"</script>
+-       <div hidden>₹399 ₹499 ₹2,199</div>
+-       <a href="/plans?p=399&q=499&r=2,199">See plans</a>`
++       <script>window.__prices = "₹399 ₹799 ₹2,199"</script>
++       <div hidden>₹399 ₹799 ₹2,199</div>
++       <a href="/plans?p=399&q=799&r=2,199">See plans</a>`
+     );
+     await withServer(serveHtml(html), async (origin) => {
+       const result = await checkPricingCopy(origin);
+@@ -178,20 +177,20 @@ async function run() {
+   // ---------------------------------------------------------------------------
+   // Number boundaries
+   // ---------------------------------------------------------------------------
+-  await check("number boundaries: 1,799 / 7990 / 2,799 / 692.5 are not 799 or 692", () => {
+-    const evaluation = evaluatePricingText("₹399 ₹499 ₹2,199 do not auto-renew. ₹1,799 7990 2,799 1692 692.5");
++  await check("number boundaries: 1,499 / 4990 / 2,499 / 692.5 are not 499 or 692", () => {
++    const evaluation = evaluatePricingText("₹399 ₹799 ₹2,199 do not auto-renew. ₹1,499 4990 2,499 1692 692.5");
+     assert.deepStrictEqual(evaluation.forbidden, []);
+     assert.strictEqual(evaluation.passed, true);
+   });
+ 
+   await check("number boundaries: ₹4,399 / ₹14,99 / ₹2,1990 do not satisfy required prices", () => {
+-    const evaluation = evaluatePricingText("₹4,399 ₹1499 ₹2,1990 plans do not auto-renew.");
+-    assert.deepStrictEqual(evaluation.missing, ["₹399", "₹499", "₹2,199"]);
++    const evaluation = evaluatePricingText("₹4,399 ₹1799 ₹2,1990 plans do not auto-renew.");
++    assert.deepStrictEqual(evaluation.missing, ["₹399", "₹799", "₹2,199"]);
+   });
+ 
+-  await check("number boundaries: standalone 692 and ₹799 in visible text are caught", () => {
+-    assert.deepStrictEqual(evaluatePricingText("₹399 ₹499 ₹2,199 was 692").forbidden, ["692"]);
+-    assert.deepStrictEqual(evaluatePricingText("₹399 ₹499 ₹2,199 (₹799)").forbidden, ["799"]);
++  await check("number boundaries: standalone 692 is caught; ₹499 (first-payment offer price) is allowed", () => {
++    assert.deepStrictEqual(evaluatePricingText("₹399 ₹799 ₹2,199 was 692").forbidden, ["692"]);
++    assert.deepStrictEqual(evaluatePricingText("₹399 ₹799 ₹2,199 (₹499)").forbidden, []);
+   });
+ 
+   // ---------------------------------------------------------------------------
+diff --git a/scripts/test-netlify-billing.ts b/scripts/test-netlify-billing.ts
+index 765102b3..4744882e 100644
+--- a/scripts/test-netlify-billing.ts
++++ b/scripts/test-netlify-billing.ts
+@@ -422,8 +422,8 @@ async function runSuite() {
+     const monthlyOrder = JSON.parse(monthlyOrderRes.body);
+     assert.strictEqual(
+       monthlyOrder.amount,
+-      49900,
+-      "Monthly plan MUST resolve to 49900 paise (Rs 499)"
++      79900,
++      "Monthly plan MUST resolve to 79900 paise (Rs 799)"
+     );
+ 
+     // 3C: Free user attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
+@@ -516,7 +516,7 @@ async function runSuite() {
+     // ---------------------------------------------------------------------------
+     console.log("\nTest 5: Verifying tamper protection on payment verify...");
+ 
+-    // 5A: Client sends altered amount (recorded = 49900, payload = 39900)
++    // 5A: Client sends altered amount (recorded = 79900, payload = 39900)
+     const verifyTamperedAmount = await verifyHandler({
+       httpMethod: "POST",
+       headers: { authorization: "Bearer valid-token-pro" },
+diff --git a/scripts/test-onboarding-persistence.ts b/scripts/test-onboarding-persistence.ts
+index 0e358db1..9ebc943a 100644
+--- a/scripts/test-onboarding-persistence.ts
++++ b/scripts/test-onboarding-persistence.ts
+@@ -14,7 +14,7 @@
+  *    - Repeat login: visiting /onboarding redirects to /jobs (Dashboard retired) (seen exactly once).
+  *    - Guest: visiting /onboarding redirects to /login?returnTo=/onboarding.
+  * 3. Settings > Billing & Plans Real Catalog & Subscription:
+- *    - Uses real catalog from src/config/plans.ts (Monthly: ₹1,499 / month).
++ *    - Uses real catalog from src/config/plans.ts (Monthly: ₹1,799 / month).
+  *    - No fake renewal date when user has no real subscription record.
+  *    - Hardcoded obsolete "Rs 199 / month" and "12/14/2026" removed.
+  * 4. Negative Control Mode:
+@@ -400,7 +400,7 @@ async function runOnboardingSuite() {
+   // 4a. Real plan catalog verification
+   const monthlyPlan = PLANS.find((p) => p.id === "monthly");
+   assert.ok(monthlyPlan, "Catalog must define monthly plan.");
+-  assert.strictEqual(monthlyPlan.price, 499, "Default Pro monthly plan price must be ₹499.");
++  assert.strictEqual(monthlyPlan.price, 799, "Default Pro monthly plan price must be ₹799.");
+   assert.strictEqual(monthlyPlan.currency, "INR", "Default Pro monthly currency must be INR.");
+   assert.strictEqual(monthlyPlan.isDefault, true, "Monthly plan must be marked isDefault: true.");
+ 
+diff --git a/scripts/test-plan-picker.ts b/scripts/test-plan-picker.ts
+index a4eeccd0..c32552b2 100644
+--- a/scripts/test-plan-picker.ts
++++ b/scripts/test-plan-picker.ts
+@@ -74,10 +74,10 @@ async function runPlanPickerSuite() {
+     PLANS.map((p) => [p.id, p.price, PLAN_PRICING[p.id].duration_days]),
+     [
+       ["weekly", 399, 7],
+-      ["monthly", 499, 30],
++      ["monthly", 799, 30],
+       ["quarterly", 2199, 90],
+     ],
+-    "Plans must be Weekly ₹399/7d, Monthly ₹499/30d, Quarterly ₹2,199/90d"
++    "Plans must be Weekly ₹399/7d, Monthly ₹799/30d, Quarterly ₹2,199/90d"
+   );
+   assert.strictEqual(PLANS[1].isDefault, true, "Monthly plan must be default");
+ 
+@@ -122,7 +122,7 @@ async function runPlanPickerSuite() {
+   // Three plan cards with name, one-time price and duration
+   for (const [name, price, days] of [
+     ["Weekly", "₹399", 7],
+-    ["Monthly", "₹499", 30],
++    ["Monthly", "₹799", 30],
+     ["Quarterly", "₹2,199", 90],
+   ] as const) {
+     assert.ok(serverHtml.includes(name), `${name} plan title must be present`);
+diff --git a/scripts/test-plan-price-sync.ts b/scripts/test-plan-price-sync.ts
+index 885dfbc3..905dbe51 100644
+--- a/scripts/test-plan-price-sync.ts
++++ b/scripts/test-plan-price-sync.ts
+@@ -102,6 +102,7 @@ async function runPlanPriceSyncSuite() {
+   const priceUpdateMigrations = [
+     "20261103e_weekly_price_692.sql",
+     "20261117a_update_plan_prices_399_499_2199.sql",
++    "20261204b_update_monthly_price_799.sql",
+   ];
+   for (const migFile of priceUpdateMigrations) {
+     const migPath = path.join(migrationsDir, migFile);
+diff --git a/scripts/test-policy-pages.ts b/scripts/test-policy-pages.ts
+index ce1dfb28..e1625c07 100644
+--- a/scripts/test-policy-pages.ts
++++ b/scripts/test-policy-pages.ts
+@@ -108,7 +108,7 @@ async function main() {
+     "Current prices are shown on the",
+     "Pricing page",
+     "Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically",
+-    "Monthly plan is available as an auto-renewing subscription at flat ₹499 per month",
++    "Monthly plan is available as an auto-renewing subscription at flat ₹799 per month",
+     "12 monthly billing cycles",
+     "Add-on packs:",
+     "expire together with the subscription",
+@@ -132,13 +132,13 @@ async function main() {
+   // with the exact flat prices and durations, and no legacy, first-month or recurring billing copy.
+   const EXPECTED_PRICE_LINES = [
+     "Weekly: ₹399 for 7 days",
+-    "Monthly: ₹499 for 30 days",
++    "Monthly: ₹799 for 30 days",
+     "Quarterly: ₹2,199 for 90 days",
+   ];
+   assert.strictEqual(
+     PREPAID_PRICE_SUMMARY,
+     EXPECTED_PRICE_LINES.join(", "),
+-    "PREPAID_PRICE_SUMMARY must be exactly Weekly 399 / 7 days, Monthly 499 / 30 days, Quarterly 2199 / 90 days"
++    "PREPAID_PRICE_SUMMARY must be exactly Weekly 399 / 7 days, Monthly 799 / 30 days, Quarterly 2199 / 90 days"
+   );
+   for (const [route, html] of [["/terms-and-conditions", termsHtml], ["/refund-policy", refundHtml]] as const) {
+     assert.ok(html.includes(PREPAID_PRICE_SUMMARY), `${route} must render PREPAID_PRICE_SUMMARY`);
+@@ -148,14 +148,14 @@ async function main() {
+     console.log(`  [PASS-LOCAL] ${route} renders PREPAID_PRICE_SUMMARY: "${PREPAID_PRICE_SUMMARY}"`);
+ 
+     const text = html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+-    assert.ok(!text.includes("799"), `${route} must NOT contain 799 (old monthly price)`);
++    assert.ok(!text.includes("499"), `${route} must NOT contain 499 (old monthly price)`);
+     assert.ok(!/first[\s-]+month/i.test(text), `${route} must NOT contain "first month" pricing copy`);
+     assert.ok(/auto[\s-]?renew/i.test(text), `${route} must mention auto-renew`);
+-    assert.ok(text.includes("499"), `${route} must mention flat 499 price`);
++    assert.ok(text.includes("799"), `${route} must mention flat 799 price`);
+     assert.ok(/cancel/i.test(text), `${route} must explain how to cancel`);
+     assert.ok(/12\s+monthly\s+cycles|12-cycle/i.test(text), `${route} must mention 12 monthly cycles limit`);
+     assert.ok(!/reminder/i.test(text), `${route} must NOT promise email renewal reminders without a real sender`);
+-    console.log(`  [PASS-LOCAL] ${route} has no 799, no "first month", correctly mentions 499 auto-renew, 12 cycles, cancellation, and excludes false reminders`);
++    console.log(`  [PASS-LOCAL] ${route} has no 499, no "first month", correctly mentions 799 auto-renew, 12 cycles, cancellation, and excludes false reminders`);
+   }
+ 
+   // Plan prices are final and rendered from the central config (PREPAID_PRICE_SUMMARY in src/config/plans.ts).
+@@ -164,7 +164,7 @@ async function main() {
+     "/terms-and-conditions must show plan prices only via PREPAID_PRICE_SUMMARY from src/config/plans.ts"
+   );
+   // Old plan prices and add-on-only prices must never appear on Terms.
+-  for (const stalePrice of ["₹692", "₹1,499", "₹3,999", "₹799", "₹149", "₹699"]) {
++  for (const stalePrice of ["₹692", "₹1,499", "₹3,999", "₹499", "₹149", "₹699"]) {
+     assert.ok(!termsHtml.includes(stalePrice), `/terms-and-conditions must NOT contain stale or add-on price "${stalePrice}"`);
+   }
+   console.log('  [PASS-LOCAL] /terms-and-conditions shows plan prices from PREPAID_PRICE_SUMMARY and no stale INR amounts');
+diff --git a/scripts/test-pricing-plan-checkout.ts b/scripts/test-pricing-plan-checkout.ts
+index bc1ddb4f..fb454e50 100644
+--- a/scripts/test-pricing-plan-checkout.ts
++++ b/scripts/test-pricing-plan-checkout.ts
+@@ -14,7 +14,7 @@
+  *    - Keeps card height/spacing footprint identical between flag states (invisible badge row space).
+  *    - Redirects unauthenticated visitors to /login?returnTo=%2Fpricing.
+  * 3. Server-Authoritative Pricing Resolution:
+- *    - resolveOrderPricing resolves approved paise amounts for weekly (39900), monthly (49900), and quarterly (219900).
++ *    - resolveOrderPricing resolves approved paise amounts for weekly (39900), monthly (79900), and quarterly (219900).
+  * 4. Server-Side Ban Checks on Plan Orders (Next & Netlify routes):
+  *    - Fail-closed verification runs on plan orders (not only add-ons).
+  *    - Rejects blocked users (metadata or blocked_users table) with 403 USER_BLOCKED.
+@@ -174,7 +174,7 @@ async function main() {
+     assert.strictEqual(weekly.price, 399, "Weekly price must be ₹399");
+ 
+     const monthly = PLANS.find((p) => p.id === "monthly")!;
+-    assert.strictEqual(monthly.price, 499, "Monthly price must be ₹499");
++    assert.strictEqual(monthly.price, 799, "Monthly price must be ₹799");
+ 
+     const quarterly = PLANS.find((p) => p.id === "quarterly")!;
+     assert.strictEqual(quarterly.price, 2199, "Quarterly price must be ₹2,199");
+@@ -256,7 +256,7 @@ async function main() {
+ 
+     const monthlyOrder = resolveOrderPricing({ planCode: "monthly" });
+     assert.ok(monthlyOrder, "Monthly plan must resolve");
+-    assert.strictEqual(monthlyOrder.amount_paise, 49900, "Monthly order amount must be 49900 paise");
++    assert.strictEqual(monthlyOrder.amount_paise, 79900, "Monthly order amount must be 79900 paise");
+     assert.strictEqual(monthlyOrder.currency, "INR");
+     assert.strictEqual(monthlyOrder.code, "monthly");
+ 
+@@ -351,7 +351,7 @@ async function main() {
+     });
+ 
+     await check("Next route creates plan order with server-resolved amounts for unblocked user", async () => {
+-      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 49900], ["quarterly", 219900]] as const) {
++      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 79900], ["quarterly", 219900]] as const) {
+         const mock = createMockSupabaseAdmin();
+         const req = new Request("http://localhost:3000/api/billing/razorpay/order", {
+           method: "POST",
+@@ -419,7 +419,7 @@ async function main() {
+     });
+ 
+     await check("Netlify handler creates plan order with server-resolved amounts for unblocked user", async () => {
+-      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 49900], ["quarterly", 219900]] as const) {
++      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 79900], ["quarterly", 219900]] as const) {
+         const mock = createMockSupabaseAdmin();
+         const handler = createNetlifyOrderHandler({
+           checkRateLimit: allowOrderRateLimit,
+diff --git a/scripts/test-quota-consume-razorpay.ts b/scripts/test-quota-consume-razorpay.ts
+index a1aab29f..90645a61 100644
+--- a/scripts/test-quota-consume-razorpay.ts
++++ b/scripts/test-quota-consume-razorpay.ts
+@@ -138,14 +138,14 @@ async function runQuotaConsumeRazorpaySuite() {
+   // ---------------------------------------------------------------------------
+   console.log("\nTest 4: Verifying server-authoritative Razorpay price resolution...");
+ 
+-  // Plans: weekly (Rs 399), monthly (Rs 499), quarterly (Rs 2,199)
++  // Plans: weekly (Rs 399), monthly (Rs 799), quarterly (Rs 2,199)
+   const weeklyPricing = resolveOrderPricing({ planCode: "weekly" });
+   assert.strictEqual(weeklyPricing?.amount_paise, 39900);
+   assert.strictEqual(weeklyPricing?.type, "plan");
+   assert.strictEqual(weeklyPricing?.duration_days, 7);
+ 
+   const monthlyPricing = resolveOrderPricing({ planCode: "monthly" });
+-  assert.strictEqual(monthlyPricing?.amount_paise, 49900);
++  assert.strictEqual(monthlyPricing?.amount_paise, 79900);
+   assert.strictEqual(monthlyPricing?.type, "plan");
+   assert.strictEqual(monthlyPricing?.duration_days, 30);
+ 
+diff --git a/scripts/test-razorpay-billing.ts b/scripts/test-razorpay-billing.ts
+index a3291a98..4cb76199 100644
+--- a/scripts/test-razorpay-billing.ts
++++ b/scripts/test-razorpay-billing.ts
+@@ -77,10 +77,10 @@ async function runSuite() {
+     assert(!content.includes("Hidden CI compatibility text"), "Hidden CI compatibility block must be removed");
+   });
+ 
+-  // 2. Plan and pricing data consistency (Weekly ₹399, Monthly ₹499, Quarterly ₹2,199)
++  // 2. Plan and pricing data consistency (Weekly ₹399, Monthly ₹799, Quarterly ₹2,199)
+   check("Plan definitions in quota.ts and config/plans.ts match approved prices", () => {
+     assert.strictEqual(PLAN_DEFINITIONS.weekly.price_paise, 39900, "Weekly plan must be 39900 paise (₹399)");
+-    assert.strictEqual(PLAN_DEFINITIONS.monthly.price_paise, 49900, "Monthly plan must be 49900 paise (₹499)");
++    assert.strictEqual(PLAN_DEFINITIONS.monthly.price_paise, 79900, "Monthly plan must be 79900 paise (₹799)");
+     assert.strictEqual(PLAN_DEFINITIONS.quarterly.price_paise, 219900, "Quarterly plan must be 219900 paise (₹2,199)");
+ 
+     const weekly = PLANS.find((p) => p.id === "weekly");
+@@ -88,7 +88,7 @@ async function runSuite() {
+     const quarterly = PLANS.find((p) => p.id === "quarterly");
+ 
+     assert.strictEqual(weekly?.price, 399, "Config weekly price must be 399");
+-    assert.strictEqual(monthly?.price, 499, "Config monthly price must be 499");
++    assert.strictEqual(monthly?.price, 799, "Config monthly price must be 799");
+     assert.strictEqual(quarterly?.price, 2199, "Config quarterly price must be 2,199");
+   });
+ 
+diff --git a/src/app/api/billing/razorpay/subscription/route.ts b/src/app/api/billing/razorpay/subscription/route.ts
+index 075130f8..3a6a99ad 100644
+--- a/src/app/api/billing/razorpay/subscription/route.ts
++++ b/src/app/api/billing/razorpay/subscription/route.ts
+@@ -256,7 +256,7 @@ export async function POST(req: Request) {
+       );
+     }
+ 
+-    // 5. Parse and validate plan code: weekly Rs 399, monthly Rs 499, quarterly Rs 2,199
++    // 5. Parse and validate plan code: weekly Rs 399, monthly Rs 799, quarterly Rs 2,199
+     const rawPlan = bodyJson?.planCode || bodyJson?.planId || "monthly";
+     const planCode = normalizePlanCode(rawPlan);
+     const autoRenewPlan = getAutoRenewPlan(planCode);
+diff --git a/src/app/refund-policy/page.tsx b/src/app/refund-policy/page.tsx
+index 4751da6e..4b7e0ec1 100644
+--- a/src/app/refund-policy/page.tsx
++++ b/src/app/refund-policy/page.tsx
+@@ -33,7 +33,7 @@ export default function RefundPolicyPage() {
+           1. Plans, Pricing, and Auto-Renewal
+         </h2>
+         <p className="mb-2">
+-          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires. The Monthly plan is available as an auto-renewing subscription at flat ₹499 per month for up to 12 monthly cycles unless cancelled earlier. For the Monthly auto-renew subscription, your account is charged automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date from Settings &gt; Billing.
++          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires. The Monthly plan is available as an auto-renewing subscription at flat ₹799 per month for up to 12 monthly cycles unless cancelled earlier. For the Monthly auto-renew subscription, your account is charged automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date from Settings &gt; Billing.
+         </p>
+ 
+         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>
+diff --git a/src/app/settings/page.tsx b/src/app/settings/page.tsx
+index 8079c40b..252d876a 100644
+--- a/src/app/settings/page.tsx
++++ b/src/app/settings/page.tsx
+@@ -634,7 +634,7 @@ function SettingsPageInner() {
+                       <>
+                         <div>
+                           <span className="text-slate-600 block">
+-                            Auto-renews on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (₹499/month)
++                            Auto-renews on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (₹799/month)
+                           </span>
+                           <span className="text-slate-400 text-[11px]">
+                             Renews monthly for up to 12 cycles unless cancelled. Cancel anytime before your renewal date.
+diff --git a/src/app/terms-and-conditions/page.tsx b/src/app/terms-and-conditions/page.tsx
+index b95e02ea..ee1c9e23 100644
+--- a/src/app/terms-and-conditions/page.tsx
++++ b/src/app/terms-and-conditions/page.tsx
+@@ -95,7 +95,7 @@ export default function TermsPage() {
+             <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
+           </li>
+           <li>
+-            <strong>Plans and renewal:</strong> Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}. The Monthly plan is available as an auto-renewing subscription at flat ₹499 per month for up to 12 monthly billing cycles unless cancelled earlier. For the Monthly auto-renew subscription, your payment method is billed automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date in Settings &gt; Billing.
++            <strong>Plans and renewal:</strong> Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}. The Monthly plan is available as an auto-renewing subscription at flat ₹799 per month for up to 12 monthly billing cycles unless cancelled earlier. For the Monthly auto-renew subscription, your payment method is billed automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date in Settings &gt; Billing.
+           </li>
+           <li>
+             <strong>Payment gateway:</strong> Payments will open soon. When active, all transactions are processed in Indian Rupees (INR) through Razorpay, supporting UPI, NetBanking, and cards. We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
+@@ -118,7 +118,7 @@ export default function TermsPage() {
+             Prepaid plans (Weekly, Quarterly) do not renew automatically. Your plan expires at the end of its paid period and your account returns to the free tier unless you choose to buy again.
+           </li>
+           <li>
+-            <strong>How to cancel auto-renewal:</strong> If you are subscribed to the auto-renewing Monthly plan (₹499/month), you may cancel auto-renewal at any time before your next billing date directly from your account in Settings &gt; Billing or by contacting{" "}
++            <strong>How to cancel auto-renewal:</strong> If you are subscribed to the auto-renewing Monthly plan (₹799/month), you may cancel auto-renewal at any time before your next billing date directly from your account in Settings &gt; Billing or by contacting{" "}
+             <a href="mailto:support@careermonke.com" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
+               support@careermonke.com
+             </a>
+diff --git a/src/config/plans.ts b/src/config/plans.ts
+index 2ab93460..234b4575 100644
+--- a/src/config/plans.ts
++++ b/src/config/plans.ts
+@@ -7,7 +7,7 @@
+  *
+  * APPROVED PRICES & QUOTAS:
+  * - Weekly: ₹399, access 7 days: 15 sets/week.
+- * - Monthly: ₹499 for everyone, access 30 days: 60 sets/month. Badge: "Recommended". Default selected.
++ * - Monthly: ₹799 for everyone, access 30 days: 60 sets/month. Badge: "Recommended". Default selected.
+  * - Quarterly: ₹2,199, access 90 days: 60 sets each month, resetting monthly. Badge: "Best value".
+  * - Separate usage pools per feature: Weekly = 15 resume tailorings + 15 cover letters per 7 days; Monthly (30 days) & Quarterly (90 days) = 60 resume tailorings + 60 cover letters per 30 days.
+  * - Add-ons: ₹149 / ₹399 / ₹699 for 10 / 30 / 60 extra generations (checkout catalog only; not shown on /pricing).
+@@ -43,8 +43,8 @@ export const PLAN_PRICING: Record<"weekly" | "monthly" | "quarterly", PlanPricin
+     code: "monthly",
+     name: "Monthly",
+     duration_days: 30,
+-    price_paise: 49900,
+-    price_inr: 499,
++    price_paise: 79900,
++    price_inr: 799,
+   },
+   quarterly: {
+     code: "quarterly",
+@@ -69,7 +69,7 @@ export function getPlanPriceINR(
+ 
+ /**
+  * Flat prepaid price summary built from PLAN_PRICING, used by Pricing, Terms and Refund copy.
+- * e.g. "Weekly: ₹399 for 7 days, Monthly: ₹499 for 30 days, Quarterly: ₹2,199 for 90 days"
++ * e.g. "Weekly: ₹399 for 7 days, Monthly: ₹799 for 30 days, Quarterly: ₹2,199 for 90 days"
+  */
+ export const PREPAID_PRICE_SUMMARY: string = (["weekly", "monthly", "quarterly"] as const)
+   .map((code) => {
+diff --git a/src/lib/__tests__/autorenewPlans.test.ts b/src/lib/__tests__/autorenewPlans.test.ts
+index 7defd176..3f6ec0ca 100644
+--- a/src/lib/__tests__/autorenewPlans.test.ts
++++ b/src/lib/__tests__/autorenewPlans.test.ts
+@@ -8,7 +8,7 @@ const planFetch = (plan: any) => (async () => new Response(JSON.stringify(plan),
+ describe("auto-renew plan mapping", () => {
+   it("maps each prepaid plan to its Razorpay period, interval, ~1 year cap and price", () => {
+     expect(AUTORENEW_PLANS.weekly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", period: "weekly", interval: 1, totalCount: 52, amountPaise: 39900 });
+-    expect(AUTORENEW_PLANS.monthly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY", period: "monthly", interval: 1, totalCount: 12, amountPaise: 49900 });
++    expect(AUTORENEW_PLANS.monthly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY", period: "monthly", interval: 1, totalCount: 12, amountPaise: 79900 });
+     expect(AUTORENEW_PLANS.quarterly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", period: "monthly", interval: 3, totalCount: 4, amountPaise: 219900 });
+   });
+ 
+@@ -51,7 +51,7 @@ describe("validateRazorpayPlan against the expected plan", () => {
+     expect(res).toMatchObject({ valid: false, code: "INVALID_PLAN_PERIOD" });
+   });
+ 
+-  it("defaults to the Rs 499 monthly plan when no expected plan is given", async () => {
++  it("defaults to the Rs 799 monthly plan when no expected plan is given", async () => {
+     const res = await validateRazorpayPlan("plan_m", "k", "s", {
+       fetchFn: planFetch({ period: "monthly", interval: 1, item: inr(39900) }),
+     });
+diff --git a/src/lib/__tests__/billingModeAndMapping.test.ts b/src/lib/__tests__/billingModeAndMapping.test.ts
+index a402c3e7..f81ad3eb 100644
+--- a/src/lib/__tests__/billingModeAndMapping.test.ts
++++ b/src/lib/__tests__/billingModeAndMapping.test.ts
+@@ -182,9 +182,9 @@ describe("Billing Mode, Plan Mapping & Entitlements", () => {
+           duration_days: 7,
+         });
+ 
+-        // Flat monthly purchase: Rs 499 (49900 paise) for everyone
++        // Flat monthly purchase: Rs 799 (79900 paise) for everyone
+         const monthly = resolveOrderPricing({ planId: "monthly" });
+-        expect(monthly?.amount_paise).toBe(49900);
++        expect(monthly?.amount_paise).toBe(79900);
+         expect(monthly?.duration_days).toBe(30);
+ 
+         const quarterly = resolveOrderPricing({ planCode: "quarterly" });
+diff --git a/src/lib/__tests__/prepaidPaymentFlow.test.ts b/src/lib/__tests__/prepaidPaymentFlow.test.ts
+index 0dc7f328..2c398d6b 100644
+--- a/src/lib/__tests__/prepaidPaymentFlow.test.ts
++++ b/src/lib/__tests__/prepaidPaymentFlow.test.ts
+@@ -92,11 +92,11 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       expect(getPlanPricePaise("weekly")).toBe(39900);
+       expect(getPlanPriceINR("weekly")).toBe(399);
+ 
+-      // Monthly: Rs 499 for everyone, 30 days
+-      expect(PLAN_PRICING.monthly.price_paise).toBe(49900);
++      // Monthly: Rs 799 for everyone, 30 days
++      expect(PLAN_PRICING.monthly.price_paise).toBe(79900);
+       expect(PLAN_PRICING.monthly.duration_days).toBe(30);
+-      expect(getPlanPricePaise("monthly")).toBe(49900);
+-      expect(getPlanPriceINR("monthly")).toBe(499);
++      expect(getPlanPricePaise("monthly")).toBe(79900);
++      expect(getPlanPriceINR("monthly")).toBe(799);
+ 
+       // Quarterly: Rs 2,199, 90 days
+       expect(PLAN_PRICING.quarterly.price_paise).toBe(219900);
+@@ -109,7 +109,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       expect(PLAN_DEFINITIONS.weekly.price_paise).toBe(39900);
+       expect(PLAN_DEFINITIONS.weekly.duration_days).toBe(7);
+ 
+-      expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(49900);
++      expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(79900);
+       expect(PLAN_DEFINITIONS.monthly.duration_days).toBe(30);
+ 
+       expect(PLAN_DEFINITIONS.quarterly.price_paise).toBe(219900);
+@@ -122,7 +122,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       expect(weekly?.duration_days).toBe(7);
+ 
+       const monthly = resolveOrderPricing({ planCode: "monthly" });
+-      expect(monthly?.amount_paise).toBe(49900);
++      expect(monthly?.amount_paise).toBe(79900);
+       expect(monthly?.duration_days).toBe(30);
+ 
+       const quarterly = resolveOrderPricing({ planCode: "quarterly" });
+@@ -132,7 +132,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+   });
+ 
+   describe("Order Route Server-Side Amount Enforcement (Tampered Amount Immunity)", () => {
+-    it("ignores client-supplied tampered amount (e.g. 100 paise) and bills Rs 499 for monthly", async () => {
++    it("ignores client-supplied tampered amount (e.g. 100 paise) and bills Rs 799 for monthly", async () => {
+       let createdOrderAmount = 0;
+       const fakeOrderReq = new Request("http://localhost:3000/api/billing/razorpay/order", {
+         method: "POST",
+@@ -171,10 +171,10 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+ 
+       const res = await handleOrderPost(fakeOrderReq);
+       expect(res.status).toBe(200);
+-      // Authoritative Rs 499 (49900 paise) must be sent to Razorpay, NOT the client's 100
+-      expect(createdOrderAmount).toBe(49900);
++      // Authoritative Rs 799 (79900 paise) must be sent to Razorpay, NOT the client's 100
++      expect(createdOrderAmount).toBe(79900);
+       const resJson = await res.json();
+-      expect(resJson.amount).toBe(49900);
++      expect(resJson.amount).toBe(79900);
+     });
+   });
+ 
+@@ -197,7 +197,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+           order_id: orderId,
+           payment_id: paymentId,
+           razorpay_signature: signature,
+-          amount: 39900, // payload claims 39900 but recorded order is 49900
++          amount: 39900, // payload claims 39900 but recorded order is 79900
+         }),
+       });
+ 
+@@ -219,7 +219,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+                     mode: "test",
+                     provider_order_id: orderId,
+                     plan_code: "monthly",
+-                    amount_paise: 49900,
++                    amount_paise: 79900,
+                     currency: "INR",
+                     status: "created",
+                   },
+@@ -273,7 +273,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+                     mode: "test",
+                     provider_order_id: orderId,
+                     plan_code: "monthly",
+-                    amount_paise: 49900,
++                    amount_paise: 79900,
+                     currency: "INR",
+                     status: "created",
+                   },
+@@ -291,7 +291,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+           id: paymentId,
+           order_id: orderId,
+           status: "captured",
+-          amount: 20000, // Provider charged 20000 instead of recorded 49900
++          amount: 20000, // Provider charged 20000 instead of recorded 79900
+           currency: "INR",
+         }),
+       };
+@@ -510,11 +510,13 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       // 2. 20261114a_payment_plan_stack_guard.sql
+       // 3. 20261115a_autorenew.sql
+       // 4. 20261117a_update_plan_prices_399_499_2199.sql
++      // 5. 20261204b_update_monthly_price_799.sql
+       const migrations = [
+         "20261104b_payment_order_mode_isolation.sql",
+         "20261114a_payment_plan_stack_guard.sql",
+         "20261115a_autorenew.sql",
+         "20261117a_update_plan_prices_399_499_2199.sql",
++        "20261204b_update_monthly_price_799.sql",
+       ];
+ 
+       for (const m of migrations) {
+@@ -554,7 +556,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       await pg.query(`INSERT INTO auth.users (id, email) VALUES ($1, $2)`, [uMonthly, "monthly@example.com"]);
+       await pg.query(
+         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
+-         VALUES ($1, 'razorpay', 'ord_monthly_real', 'monthly', 49900, 'created', 'live')`,
++         VALUES ($1, 'razorpay', 'ord_monthly_real', 'monthly', 79900, 'created', 'live')`,
+         [uMonthly]
+       );
+       const resM = await pg.query<{ result: any }>(
+@@ -602,14 +604,14 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       const existingFutureEnd = new Date(Date.now() + 10 * 86400000);
+       await pg.query(
+         `INSERT INTO public.subscriptions (user_id, plan_id, provider, currency, amount, status, current_period_start, current_period_end)
+-         VALUES ($1, 'monthly', 'razorpay', 'INR', 49900, 'active', NOW(), $2)`,
++         VALUES ($1, 'monthly', 'razorpay', 'INR', 79900, 'active', NOW(), $2)`,
+         [uExtend, existingFutureEnd.toISOString()]
+       );
+ 
+       // User buys 30-day monthly plan -> period end should be existingFutureEnd + 30 days
+       await pg.query(
+         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
+-         VALUES ($1, 'razorpay', 'ord_extend_active', 'monthly', 49900, 'created', 'live')`,
++         VALUES ($1, 'razorpay', 'ord_extend_active', 'monthly', 79900, 'created', 'live')`,
+         [uExtend]
+       );
+ 
+@@ -634,14 +636,14 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       const pastEnd = new Date(Date.now() - 10 * 86400000);
+       await pg.query(
+         `INSERT INTO public.subscriptions (user_id, plan_id, provider, currency, amount, status, current_period_start, current_period_end)
+-         VALUES ($1, 'monthly', 'razorpay', 'INR', 49900, 'canceled', $2, $2)`,
++         VALUES ($1, 'monthly', 'razorpay', 'INR', 79900, 'canceled', $2, $2)`,
+         [uExpired, pastEnd.toISOString()]
+       );
+ 
+       // User buys 30-day monthly plan -> period end should be NOW + 30 days, NOT pastEnd + 30 days
+       await pg.query(
+         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
+-         VALUES ($1, 'razorpay', 'ord_restart_expired', 'monthly', 49900, 'created', 'live')`,
++         VALUES ($1, 'razorpay', 'ord_restart_expired', 'monthly', 79900, 'created', 'live')`,
+         [uExpired]
+       );
+ 
+@@ -664,7 +666,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       await pg.query(`INSERT INTO auth.users (id, email) VALUES ($1, $2)`, [uIdem, "idem@example.com"]);
+       await pg.query(
+         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
+-         VALUES ($1, 'razorpay', 'ord_idem_real', 'monthly', 49900, 'created', 'live')`,
++         VALUES ($1, 'razorpay', 'ord_idem_real', 'monthly', 79900, 'created', 'live')`,
+         [uIdem]
+       );
+ 
+@@ -713,7 +715,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+       // Order 2: Monthly (30 days)
+       await pg.query(
+         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
+-         VALUES ($1, 'razorpay', 'ord_stack_2', 'monthly', 49900, 'created', 'live')`,
++         VALUES ($1, 'razorpay', 'ord_stack_2', 'monthly', 79900, 'created', 'live')`,
+         [uStack]
+       );
+ 
+diff --git a/src/lib/__tests__/razorpaySubscriptionRoute.test.ts b/src/lib/__tests__/razorpaySubscriptionRoute.test.ts
+index c167d6a3..c65134de 100644
+--- a/src/lib/__tests__/razorpaySubscriptionRoute.test.ts
++++ b/src/lib/__tests__/razorpaySubscriptionRoute.test.ts
+@@ -23,7 +23,7 @@ const validPlanResponse = {
+   period: "monthly",
+   item: {
+     id: "item_monthly_499",
+-    amount: 49900,
++    amount: 79900,
+     currency: "INR",
+   },
+ };
+@@ -139,7 +139,7 @@ function createMockSupabase(
+   return mockClient;
+ }
+ 
+-describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
++describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
+   const originalEnv = { ...process.env };
+   let fetchSpy: ReturnType<typeof vi.fn>;
+ 
+@@ -376,7 +376,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
+       expect(json.code).toBe("PLAN_FETCH_FAILED");
+     });
+ 
+-    it("returns 502 INVALID_PLAN_AMOUNT when plan amount is not 49900", async () => {
++    it("returns 502 INVALID_PLAN_AMOUNT when plan amount is not 79900", async () => {
+       fetchSpy.mockImplementation(async (url: any) => {
+         if (String(url).includes("/plans/")) {
+           return new Response(
+@@ -412,7 +412,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
+   });
+ 
+   describe("Subscription creation with durable consent (Next.js & Netlify)", () => {
+-    it("successfully creates flat Rs 499 Razorpay subscription and stores consent durably", async () => {
++    it("successfully creates flat Rs 799 Razorpay subscription and stores consent durably", async () => {
+       let rzpPayload: any = null;
+       fetchSpy.mockImplementation(async (url: any, init: any) => {
+         const urlStr = String(url);
+@@ -457,13 +457,13 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
+       const orders = mockDb._getOrders();
+       expect(orders.length).toBe(1);
+       expect(orders[0].provider_order_id).toBe("sub_rzp_monthly_499");
+-      expect(orders[0].amount_paise).toBe(49900);
++      expect(orders[0].amount_paise).toBe(79900);
+       expect(orders[0].plan_code).toBe("monthly");
+       expect(orders[0].metadata?.consent?.agreed).toBe(true);
+       expect(orders[0].metadata?.consent?.version).toBe("2026-11-autorenew-v1");
+     });
+ 
+-    it("creates flat Rs 499 subscription identically on Netlify function handler", async () => {
++    it("creates flat Rs 799 subscription identically on Netlify function handler", async () => {
+       fetchSpy.mockImplementation(async (url: any, init: any) => {
+         const urlStr = String(url);
+         if (urlStr.includes("/plans/")) {
+@@ -591,7 +591,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
+ 
+       it("refuses a Razorpay plan whose amount does not match this plan's price", async () => {
+         fetchSpy.mockImplementation(async () =>
+-          new Response(JSON.stringify({ ...planResponse, item: { amount: 49900, currency: "INR" } }), { status: 200 })
++          new Response(JSON.stringify({ ...planResponse, item: { amount: 79900, currency: "INR" } }), { status: 200 })
+         );
+         const req = new Request("http://localhost:3000/api/billing/razorpay/subscription", {
+           method: "POST",
+@@ -630,7 +630,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
+   describe("One pending mandate per user across plans (Next.js & Netlify)", () => {
+     const plans: Record<string, any> = {
+       plan_w: { period: "weekly", interval: 1, item: { amount: 39900, currency: "INR" } },
+-      plan_m: { period: "monthly", interval: 1, item: { amount: 49900, currency: "INR" } },
++      plan_m: { period: "monthly", interval: 1, item: { amount: 79900, currency: "INR" } },
+       plan_q: { period: "monthly", interval: 3, item: { amount: 219900, currency: "INR" } },
+     };
+     let created: any[] = [];
+diff --git a/src/lib/billing/validatePlan.ts b/src/lib/billing/validatePlan.ts
+index 79c2f322..43fadcd8 100644
+--- a/src/lib/billing/validatePlan.ts
++++ b/src/lib/billing/validatePlan.ts
+@@ -3,7 +3,7 @@
+  *
+  * Pre-flight validation of Razorpay Auto-Renew Subscription Plan.
+  * Before creating a subscription, fetches the plan from Razorpay API and asserts it matches
+- * the expected auto-renew spec (amount, INR, period, interval). Defaults to the ₹499 monthly plan.
++ * the expected auto-renew spec (amount, INR, period, interval). Defaults to the ₹799 monthly plan.
+  *
+  * Refuses subscription creation if any attribute fails to match.
+  */
+diff --git a/supabase/migrations/20261204b_update_monthly_price_799.sql b/supabase/migrations/20261204b_update_monthly_price_799.sql
+new file mode 100644
+index 00000000..44a85599
+--- /dev/null
++++ b/supabase/migrations/20261204b_update_monthly_price_799.sql
+@@ -0,0 +1,39 @@
++-- Migration: 20261204b_update_monthly_price_799.sql
++-- Description: Monthly plan regular price becomes Rs 799 (79900 paise), owner decision 4 Dec 2026.
++--   weekly (399) and quarterly (2,199) are unchanged.
++-- Status:      NOT APPLIED - owner applies in the Supabase SQL editor, together with the code release and the
++--              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch).
++-- Effect:      New orders and renewals priced from public.plans use 79900. Existing paid orders keep their
++--              recorded amount_paise; existing auto-renew mandates stay on their own Razorpay plan amount.
++
++BEGIN;
++
++SET LOCAL statement_timeout = '10s';
++SET LOCAL lock_timeout = '5s';
++
++DO $$
++DECLARE
++  v_count integer;
++BEGIN
++  SELECT count(*) INTO v_count FROM public.plans WHERE code = 'monthly';
++  IF v_count <> 1 THEN
++    RAISE EXCEPTION 'Preflight failed: public.plans must contain exactly one monthly row (found %)', v_count;
++  END IF;
++END $$;
++
++UPDATE public.plans SET price_paise = 79900 WHERE code = 'monthly';
++
++COMMIT;
++
++-- Post-apply verification query:
++-- SELECT code, price_paise, duration_days FROM public.plans WHERE code IN ('weekly', 'monthly', 'quarterly') ORDER BY duration_days;
++
++-- ============================================================================
++-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
++-- NOTE: rollback restores 49900
++--   BEGIN;
++--   SET LOCAL statement_timeout = '10s';
++--   SET LOCAL lock_timeout = '5s';
++--   UPDATE public.plans SET price_paise = 49900 WHERE code = 'monthly';
++--   COMMIT;
++-- ============================================================================
+diff --git a/supabase/schema.generated.sql b/supabase/schema.generated.sql
+index 87953320..db3e557a 100644
+--- a/supabase/schema.generated.sql
++++ b/supabase/schema.generated.sql
+@@ -1,7 +1,7 @@
+ -- ==============================================================================
+ -- CareerMonke Schema Representation (Generated from Migrations)
+--- Freshness Header: Generated on 2026-12-03
+--- Migrations Count: 105
++-- Freshness Header: Generated on 2026-12-04
++-- Migrations Count: 106
+ -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
+ -- ==============================================================================
+ 
+@@ -15206,3 +15206,47 @@ end $$;
+ -- CREATE POLICY "company_boards_public_read" ON public.company_boards FOR SELECT USING (enabled = true);
+ -- ============================================================================
+ 
++
++-- ------------------------------------------------------------------------------
++-- Migration: 20261204b_update_monthly_price_799.sql
++-- ------------------------------------------------------------------------------
++-- Migration: 20261204b_update_monthly_price_799.sql
++-- Description: Monthly plan regular price becomes Rs 799 (79900 paise), owner decision 4 Dec 2026.
++--   weekly (399) and quarterly (2,199) are unchanged.
++-- Status:      NOT APPLIED - owner applies in the Supabase SQL editor, together with the code release and the
++--              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch).
++-- Effect:      New orders and renewals priced from public.plans use 79900. Existing paid orders keep their
++--              recorded amount_paise; existing auto-renew mandates stay on their own Razorpay plan amount.
++
++BEGIN;
++
++SET LOCAL statement_timeout = '10s';
++SET LOCAL lock_timeout = '5s';
++
++DO $$
++DECLARE
++  v_count integer;
++BEGIN
++  SELECT count(*) INTO v_count FROM public.plans WHERE code = 'monthly';
++  IF v_count <> 1 THEN
++    RAISE EXCEPTION 'Preflight failed: public.plans must contain exactly one monthly row (found %)', v_count;
++  END IF;
++END $$;
++
++UPDATE public.plans SET price_paise = 79900 WHERE code = 'monthly';
++
++COMMIT;
++
++-- Post-apply verification query:
++-- SELECT code, price_paise, duration_days FROM public.plans WHERE code IN ('weekly', 'monthly', 'quarterly') ORDER BY duration_days;
++
++-- ============================================================================
++-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
++-- NOTE: rollback restores 49900
++--   BEGIN;
++--   SET LOCAL statement_timeout = '10s';
++--   SET LOCAL lock_timeout = '5s';
++--   UPDATE public.plans SET price_paise = 49900 WHERE code = 'monthly';
++--   COMMIT;
++-- ============================================================================
++
+-- 
+2.34.1
+
+
+From 002a2e7a1c43add3a2d15c4ce11846aa0aa99584 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:35:33 +0530
+Subject: [PATCH 2/5] feat(billing): server-issued first-payment pricing offer
+ state (GET/POST /api/billing/offer) + pricing_offers migration (NOT APPLIED);
+ first payment pinned at Rs 499, response exposes amounts only (no percent
+ label)
+
+---
+ docs/cache-posture.md                         |   3 +-
+ docs/data-classification.md                   |   1 +
+ docs/openapi.yaml                             |  26 ++++
+ docs/schema-drift-baseline.md                 |   4 +-
+ scripts/test-cache-posture.ts                 |  13 +-
+ src/app/api/billing/offer/route.ts            |  85 ++++++++++
+ src/lib/__tests__/pricingOffer.test.ts        | 112 +++++++++++++
+ src/lib/billing/offerRoute.ts                 |  17 ++
+ src/lib/billing/offers.ts                     | 147 ++++++++++++++++++
+ .../migrations/20261204a_pricing_offers.sql   |  75 +++++++++
+ supabase/schema.generated.sql                 |  82 +++++++++-
+ 11 files changed, 560 insertions(+), 5 deletions(-)
+ create mode 100644 src/app/api/billing/offer/route.ts
+ create mode 100644 src/lib/__tests__/pricingOffer.test.ts
+ create mode 100644 src/lib/billing/offerRoute.ts
+ create mode 100644 src/lib/billing/offers.ts
+ create mode 100644 supabase/migrations/20261204a_pricing_offers.sql
+
+diff --git a/docs/cache-posture.md b/docs/cache-posture.md
+index 22a29f91..542b6ac4 100644
+--- a/docs/cache-posture.md
++++ b/docs/cache-posture.md
+@@ -58,6 +58,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
+ | `src/app/api/ai/stream/route.ts` | POST | User Auth (`Bearer`) / Quota | `"no-cache, no-transform"` (200 SSE) / `none set` (errors) | Target: `private/no-store` (Current: `no-cache, no-transform`) | ⚠️ **Directive Distinction**: Sends `no-cache, no-transform` for SSE framing (prevents proxy buffering/transform), which is **not** `private/no-store`. Should add `private, no-store` on SSE and `no-store` on JSON errors. |
+ | `src/app/api/auth/security-event/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Security telemetry ingest returning `204`. |
+ | `src/app/api/billing/razorpay/order/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation lacks explicit `no-store`. |
++| `src/app/api/billing/offer/route.ts` | GET, POST | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user pricing offer state sends `no-store` on every response. |
+ | `src/app/api/billing/razorpay/receipt/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Read-only payment receipt for the caller's own paid order sends `no-store` on success and on every error response. |
+ | `src/app/api/billing/razorpay/subscription/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation lacks explicit `no-store`. |
+ | `src/app/api/billing/razorpay/verify/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification mutation (`Bearer`-authed) lacks explicit `no-store`. |
+@@ -118,7 +119,7 @@ Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, bil
+ - **Compliant (`no-store` already set)**:
+   - `src/app/api/health/route.ts`, `src/app/api/health/ready/route.ts`, `netlify/functions/health.ts` (`"no-store, no-cache, must-revalidate"`)
+   - `src/app/api/me/quota/route.ts`, `src/app/api/onboarding/route.ts`, `src/app/api/onboarding/linkedin/route.ts`, `src/app/api/onboarding/resume/route.ts`, `src/app/api/account/status/route.ts` (`"private, no-cache, no-store, must-revalidate"`)
+-  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
++  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `src/app/api/billing/offer/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
+   - `src/app/api/jobs/capabilities/route.ts` (`"no-store"`)
+   - `src/app/api/stats/route.ts` (**authenticated / any `Authorization` header branch**: `"no-store"` + `Vary: Authorization`)
+ - **Non-`no-store` / Missing `no-store` Remediation Targets**:
+diff --git a/docs/data-classification.md b/docs/data-classification.md
+index b30de77b..3ad9b74e 100644
+--- a/docs/data-classification.md
++++ b/docs/data-classification.md
+@@ -43,6 +43,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
+ | `inbound_replies` | sender address, subject, truncated body excerpt of replies to product mail | Personal correspondence; service-role only, no user-facing policies (20261106j, NOT APPLIED). |
+ | `ai_generations` | user id, feature type, prompt/completion tokens, model, latency, metadata | AI feature usage accounting and audit log; owner-only RLS and service-role access (20261116b, NOT APPLIED). |
+ | `user_events` | user id, event type (feed impression, login, job click, filter change, search), path, session id, job ids shown, filter and search choices | Behavioral; written only for signed-in users after cookie consent; service-role only (20261202a, NOT APPLIED). Optional 180-day retention in the migration. |
++| `pricing_offers` | user id, offer percent, plan code, issued and expiry time | Per-user first-payment discount state; service-role only, no user-facing policies (20261204a, NOT APPLIED). |
+ | `consent_logs` | user id (nullable), session id, consent type, granted boolean, IP address, user agent | Statutory DPDP and GDPR consent audit trail; owner-only read, service-role all (20261116b, NOT APPLIED). |
+ | `user_age_attestations` | user id, age confirmation boolean, IP address, user agent, timestamp | Statutory minor data protection compliance under DPDP; owner-only read, service-role all (20261116b, NOT APPLIED). |
+ 
+diff --git a/docs/openapi.yaml b/docs/openapi.yaml
+index 5f8877a3..b0310a13 100644
+--- a/docs/openapi.yaml
++++ b/docs/openapi.yaml
+@@ -202,6 +202,32 @@ paths:
+       description: Payments are disabled pre-launch (owner decision).
+       responses:
+         "200": { description: Order created }
++  /api/billing/offer:
++    get:
++      tags: [billing]
++      summary: The caller's pricing offer state (never issues)
++      description: >-
++        Returns { offer } or { offer: null }. Amounts are server-computed from the catalog price
++        (regularPaise, discountedPaise). Every response sends Cache-Control: no-store.
++      security: [{ bearerAuth: [] }]
++      responses:
++        "200": { description: Offer state }
++        "401": { description: Missing or invalid session }
++        "429": { description: Rate limited }
++        "503": { description: Billing off or offers not available yet }
++    post:
++      tags: [billing]
++      summary: Issue the caller's one pricing offer (idempotent)
++      description: >-
++        The server fixes the percent and the 10 minute expiry; the body is ignored. A second call
++        returns the existing offer and never reissues. Status is active, expired or used (the
++        user already has a paid order: the offer is for the first payment only).
++      security: [{ bearerAuth: [] }]
++      responses:
++        "200": { description: Offer state }
++        "401": { description: Missing or invalid session }
++        "429": { description: Rate limited }
++        "503": { description: Billing off or offers not available yet }
+   /api/billing/razorpay/receipt:
+     get:
+       tags: [billing]
+diff --git a/docs/schema-drift-baseline.md b/docs/schema-drift-baseline.md
+index 990889da..1b604609 100644
+--- a/docs/schema-drift-baseline.md
++++ b/docs/schema-drift-baseline.md
+@@ -66,6 +66,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
+ | `payment_orders` | `20261103_plans_addons_usage.sql` |
+ | `plan_usage_events` | `20261103_plans_addons_usage.sql` |
+ | `plans` | `20261103_plans_addons_usage.sql` |
++| `pricing_offers` | `20261204a_pricing_offers.sql` |
+ | `push_subscriptions` | `20261106i_push_subscriptions.sql` |
+ | `rate_limits` | `20261020_rate_limits.sql` |
+ | `raw_source_snapshots` | `20261130a_raw_source_snapshots.sql` |
+@@ -89,7 +90,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
+ 
+ <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
+ ```guard
+-baseline-count: 68
++baseline-count: 69
+ table: addon_packs | 20261103_plans_addons_usage.sql
+ table: admin_audit_log | 20261020_admin_audit_log.sql
+ table: ai_concurrency_leases | 20261104a_global_ai_budget.sql
+@@ -139,6 +140,7 @@ table: page_views | 20261011_admin_page_views_and_blocked_users.sql
+ table: payment_orders | 20261103_plans_addons_usage.sql
+ table: plan_usage_events | 20261103_plans_addons_usage.sql
+ table: plans | 20261103_plans_addons_usage.sql
++table: pricing_offers | 20261204a_pricing_offers.sql
+ table: push_subscriptions | 20261106i_push_subscriptions.sql
+ table: rate_limits | 20261020_rate_limits.sql
+ table: raw_source_snapshots | 20261130a_raw_source_snapshots.sql
+diff --git a/scripts/test-cache-posture.ts b/scripts/test-cache-posture.ts
+index c028a950..2a7ed9cc 100644
+--- a/scripts/test-cache-posture.ts
++++ b/scripts/test-cache-posture.ts
+@@ -218,6 +218,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
+     directiveProvidesNoStore: false,
+     needsRemediation: true,
+   },
++  "src/app/api/billing/offer/route.ts": {
++    filePath: "src/app/api/billing/offer/route.ts",
++    authRequirement: "User Auth (Bearer)",
++    classification: "private/no-store",
++    hasCacheControl: true,
++    directiveProvidesNoStore: true,
++    expectedHeaderSnippet: '"Cache-Control": "no-store"',
++    needsRemediation: false,
++  },
+   "src/app/api/billing/razorpay/receipt/route.ts": {
+     filePath: "src/app/api/billing/razorpay/receipt/route.ts",
+     authRequirement: "User Auth (Bearer)",
+@@ -692,8 +701,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
+ );
+ const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
+ 
+-check("catalog contains 57 total files (54 endpoints + 3 helpers)", entries.length === 57 && routableEndpoints.length === 54);
+-check("catalog records exact header presence counts (21 with Cache-Control, 33 none set)", sendingCacheControl.length === 21 && sendingNoneSet.length === 33);
++check("catalog contains 58 total files (55 endpoints + 3 helpers)", entries.length === 58 && routableEndpoints.length === 55);
++check("catalog records exact header presence counts (22 with Cache-Control, 33 none set)", sendingCacheControl.length === 22 && sendingNoneSet.length === 33);
+ check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
+ 
+ // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
+diff --git a/src/app/api/billing/offer/route.ts b/src/app/api/billing/offer/route.ts
+new file mode 100644
+index 00000000..088a2186
+--- /dev/null
++++ b/src/app/api/billing/offer/route.ts
+@@ -0,0 +1,85 @@
++import { NextResponse } from "next/server";
++import { createClient } from "@supabase/supabase-js";
++import { getIssuedOrExistingOffer, readOffer } from "@/lib/billing/offerRoute";
++import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
++import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
++import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
++import { createLogger } from "@/lib/observability/logger";
++
++// Pricing-page offer state. GET reads the caller's offer; POST issues it once (idempotent, one per user ever).
++// The user id comes only from the verified Bearer session; the body and query are never read. The server fixes
++// the percent and expiry. Display state only: the amount charged is decided by /api/billing/razorpay/order.
++const baseLog = createLogger({ context: { route: "/api/billing/offer" } });
++
++export const runtime = "edge";
++
++const HEADERS = { "Cache-Control": "no-store" };
++const fail = (status: number, code: string, error: string, extra?: Record<string, string>) =>
++  NextResponse.json({ error, code }, { status, headers: { ...HEADERS, ...extra } });
++
++async function getCloudflareEnv(deps?: any): Promise<Record<string, any> | undefined> {
++  if (deps?.cfEnv) return deps.cfEnv;
++  if (deps?.env) return deps.env;
++  try {
++    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
++    const ctx = mod?.getRequestContext?.();
++    if (ctx?.env) return ctx.env as Record<string, any>;
++  } catch {}
++  return undefined;
++}
++
++async function handle(req: Request, issue: boolean) {
++  const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
++  const deps = (req as any).__testDeps || {};
++  const cfEnv = await getCloudflareEnv(deps);
++  try {
++    if (getRuntimeEnv("NEXT_PUBLIC_BILLING_ENABLED", cfEnv) !== "true") {
++      return fail(503, "BILLING_DISABLED", "Billing is currently unavailable");
++    }
++    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
++    if (!authHeader || !authHeader.startsWith("Bearer ")) {
++      return fail(401, "UNAUTHORIZED", "Missing or invalid authorization header");
++    }
++    const token = authHeader.replace("Bearer ", "").trim();
++
++    let supabaseAdmin: any;
++    if (deps.getSupabaseAdmin) {
++      supabaseAdmin = deps.getSupabaseAdmin();
++    } else {
++      const url = getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", cfEnv) || getRuntimeEnv("SUPABASE_URL", cfEnv);
++      const key = getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
++      if (!url || !key) return fail(500, "CONFIG", "Supabase service configuration missing");
++      supabaseAdmin = createClient(url, key, { auth: { persistSession: false } });
++    }
++
++    const { data: { user } = { user: null }, error: userError } = await supabaseAdmin.auth.getUser(token);
++    if (userError || !user) return fail(401, "UNAUTHORIZED", "Invalid user session token");
++
++    const limiter = deps.checkRateLimit || checkSharedRateLimitStrict;
++    const rl = await limiter(`billing_offer:user:${user.id}`, 30, 60, { env: cfEnv });
++    if (!rl.allowed) {
++      if (rl.source === "unavailable") {
++        return fail(503, "RATE_LIMIT_UNAVAILABLE", "Temporarily unavailable. Please try again shortly.", { "Retry-After": "30" });
++      }
++      return fail(429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(Math.max(1, Math.ceil(rl.retryAfter || 0))) });
++    }
++
++    const result = issue ? await getIssuedOrExistingOffer(supabaseAdmin, user.id) : await readOffer(supabaseAdmin, user.id);
++    if (!result.ok) {
++      log.error("offer lookup failed");
++      return fail(503, "OFFER_UNAVAILABLE", "Offers are temporarily unavailable");
++    }
++    return NextResponse.json({ offer: result.offer }, { status: 200, headers: HEADERS });
++  } catch (err: any) {
++    reportRequestErrorToSentry(req, err);
++    return fail(500, "INTERNAL", "Internal server error");
++  }
++}
++
++export async function GET(req: Request) {
++  return handle(req, false);
++}
++
++export async function POST(req: Request) {
++  return handle(req, true);
++}
+diff --git a/src/lib/__tests__/pricingOffer.test.ts b/src/lib/__tests__/pricingOffer.test.ts
+new file mode 100644
+index 00000000..c664a960
+--- /dev/null
++++ b/src/lib/__tests__/pricingOffer.test.ts
+@@ -0,0 +1,112 @@
++import { describe, it, expect } from "vitest";
++import { discountedPaise, validateOfferForOrder, toOfferView, offerStatus, OFFER_FIRST_PAYMENT_PAISE } from "@/lib/billing/offers";
++import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
++import { GET, POST } from "@/app/api/billing/offer/route";
++
++const ID = "11111111-1111-4111-8111-111111111111";
++const row = (o: Record<string, unknown> = {}) => ({
++  id: ID, plan_code: "monthly", percent: 40, issued_at: "2026-12-04T00:00:00Z", expires_at: "2026-12-04T00:10:00Z",
++  server_now: "2026-12-04T00:01:00Z", expired: false, consumed: false, ...o,
++});
++const admin = (r: any, err: any = null) => ({ rpc: async () => ({ data: r ? [r] : [], error: err }) });
++const REG = PLAN_DEFINITIONS.monthly.price_paise; // catalog price, whatever it is
++const OFF = discountedPaise(REG, 40); // = OFFER_FIRST_PAYMENT_PAISE while the owner-pinned amount is set
++const monthly = { type: "plan", code: "monthly", amount_paise: REG };
++
++describe("discountedPaise", () => {
++  it("whole-rupee rounding (no pinned amount): 499 at 40% is 299, 799 at 40% is 479", () => {
++    expect(discountedPaise(49900, 40, null)).toBe(29900);
++    expect(discountedPaise(79900, 40, null)).toBe(47900);
++    expect(discountedPaise(49900, 10, null)).toBe(44900);
++  });
++  it("the owner-pinned first payment is the default (499 against the 799 catalog)", () => {
++    expect(OFFER_FIRST_PAYMENT_PAISE).toBe(49900);
++    expect(discountedPaise(79900, 40)).toBe(49900);
++    expect(OFF).toBe(49900);
++  });
++  it("a pinned first-payment amount wins, and must be below the regular price", () => {
++    expect(discountedPaise(79900, 40, 47900)).toBe(47900);
++    expect(discountedPaise(79900, 40, 49900)).toBe(49900);
++    expect(() => discountedPaise(79900, 40, 79900)).toThrow();
++    expect(() => discountedPaise(79900, 40, 50)).toThrow();
++  });
++  it("rejects percents outside the allowlist and bad prices", () => {
++    expect(() => discountedPaise(79900, 99, null)).toThrow();
++    expect(() => discountedPaise(79900, 0, null)).toThrow();
++    expect(() => discountedPaise(0, 40, null)).toThrow();
++    expect(() => discountedPaise(79.5, 40, null)).toThrow();
++    expect(() => discountedPaise(49900, 40)).toThrow(); // pinned amount not below a 499 regular price
++  });
++});
++
++describe("validateOfferForOrder", () => {
++  it("accepts an active offer for the monthly plan and prices it server side", async () => {
++    const r = await validateOfferForOrder(admin(row()), "u1", ID, monthly);
++    expect(r).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: REG, amountPaise: OFF });
++  });
++  it("refuses expired, used, wrong id, missing offer, wrong plan, addon, bad id, and rpc errors", async () => {
++    expect(await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_EXPIRED" });
++    expect(await validateOfferForOrder(admin(row({ consumed: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_USED" });
++    expect(await validateOfferForOrder(admin(row({ id: "22222222-2222-4222-8222-222222222222" })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(null), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(row()), "u1", ID, { ...monthly, code: "weekly", amount_paise: 39900 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
++    expect(await validateOfferForOrder(admin(row()), "u1", ID, { type: "addon", code: "x", amount_paise: 5000 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
++    expect(await validateOfferForOrder(admin(row()), "u1", "not-an-id", monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(row()), "u1", undefined, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(null, { message: "x" }), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_UNAVAILABLE", status: 503 });
++  });
++  it("a stored percent outside the allowlist never prices an order", async () => {
++    expect(await validateOfferForOrder(admin(row({ percent: 95 })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++  });
++});
++
++describe("offer view", () => {
++  it("status precedence: used beats expired; server amounts included", () => {
++    expect(offerStatus({ expired: true, consumed: true })).toBe("used");
++    expect(offerStatus({ expired: true, consumed: false })).toBe("expired");
++    const v = toOfferView(row() as any);
++    expect(v).toMatchObject({ status: "active", regularPaise: REG, discountedPaise: OFF, plan: "monthly" });
++    expect("percent" in v).toBe(false); // amounts only: the stored percent is never a display label
++  });
++});
++
++function call(handler: typeof GET, opts: { auth?: string; user?: any; offer?: any; rpcErr?: any; allowed?: boolean; billing?: string; calls?: string[] }) {
++  const req: any = new Request("https://x.test/api/billing/offer", { method: "POST", headers: opts.auth ? { Authorization: opts.auth } : {} });
++  req.__testDeps = {
++    env: { NEXT_PUBLIC_BILLING_ENABLED: opts.billing ?? "true" },
++    getSupabaseAdmin: () => ({
++      auth: { getUser: async () => (opts.user ? { data: { user: opts.user }, error: null } : { data: { user: null }, error: { message: "bad" } }) },
++      rpc: async (name: string, args: any) => { opts.calls?.push(`${name}:${JSON.stringify(args)}`); return { data: opts.offer ? [opts.offer] : [], error: opts.rpcErr ?? null }; },
++    }),
++    checkRateLimit: async () => ({ allowed: opts.allowed ?? true, retryAfter: 5 }),
++  };
++  return handler(req);
++}
++
++describe("/api/billing/offer", () => {
++  it("401 without a token, 401 on a bad session, 503 when billing is off", async () => {
++    expect((await call(GET, {})).status).toBe(401);
++    expect((await call(GET, { auth: "Bearer t" })).status).toBe(401);
++    expect((await call(GET, { auth: "Bearer t", user: { id: "u1" }, billing: "false" })).status).toBe(503);
++  });
++  it("POST issues with the server percent and the verified user only", async () => {
++    const calls: string[] = [];
++    const res = await call(POST, { auth: "Bearer t", user: { id: "u1" }, offer: row(), calls });
++    expect(res.status).toBe(200);
++    expect(res.headers.get("Cache-Control")).toBe("no-store");
++    const offer = (await res.json()).offer;
++    expect(offer).toMatchObject({ id: ID, status: "active", regularPaise: REG, discountedPaise: OFF });
++    expect("percent" in offer).toBe(false);
++    expect(calls).toEqual([`issue_pricing_offer:${JSON.stringify({ p_user_id: "u1", p_percent: 40, p_minutes: 10 })}`]);
++  });
++  it("GET never issues; no offer yet returns null", async () => {
++    const calls: string[] = [];
++    const res = await call(GET, { auth: "Bearer t", user: { id: "u1" }, offer: null, calls });
++    expect((await res.json()).offer).toBeNull();
++    expect(calls.every((c) => c.startsWith("get_pricing_offer"))).toBe(true);
++  });
++  it("rpc failure is 503 (table not applied yet), rate limit is 429", async () => {
++    expect((await call(POST, { auth: "Bearer t", user: { id: "u1" }, rpcErr: { message: "no fn" } })).status).toBe(503);
++    expect((await call(POST, { auth: "Bearer t", user: { id: "u1" }, allowed: false })).status).toBe(429);
++  });
++});
+diff --git a/src/lib/billing/offerRoute.ts b/src/lib/billing/offerRoute.ts
+new file mode 100644
+index 00000000..dce44c30
+--- /dev/null
++++ b/src/lib/billing/offerRoute.ts
+@@ -0,0 +1,17 @@
++import { getOffer, issueOffer, toOfferView, type OfferView } from "@/lib/billing/offers";
++
++export type OfferResult = { ok: true; offer: OfferView | null } | { ok: false };
++
++/** Read the caller's offer, or null when none was issued. */
++export async function readOffer(supabaseAdmin: any, userId: string): Promise<OfferResult> {
++  const r = await getOffer(supabaseAdmin, userId);
++  if (!r.ok) return { ok: false };
++  return { ok: true, offer: r.row ? toOfferView(r.row) : null };
++}
++
++/** Issue the caller's single offer (idempotent) and return its current state. */
++export async function getIssuedOrExistingOffer(supabaseAdmin: any, userId: string): Promise<OfferResult> {
++  const r = await issueOffer(supabaseAdmin, userId);
++  if (!r.ok) return { ok: false };
++  return { ok: true, offer: r.row ? toOfferView(r.row) : null };
++}
+diff --git a/src/lib/billing/offers.ts b/src/lib/billing/offers.ts
+new file mode 100644
+index 00000000..7a0d0e86
+--- /dev/null
++++ b/src/lib/billing/offers.ts
+@@ -0,0 +1,147 @@
++// Server-issued pricing-page offer: a percentage off the FIRST payment only (the Monthly one-time order).
++// The server owns the percent and the expiry; the client only displays them. Later payments and renewals are
++// always the regular catalog price. DB access goes through service-role rpc functions (migration 20261204a).
++
++import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
++
++/** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
++export const OFFER_PERCENT = 40;
++/**
++ * Exact first-payment amount in paise, pinned by the owner (4 Dec 2026): Rs 499 against the Rs 799 regular
++ * Monthly price. null = derive from OFFER_PERCENT with whole-rupee rounding instead.
++ * It must stay below the regular price; the Razorpay-side offer (subscription path) must be set to the same amount.
++ */
++export const OFFER_FIRST_PAYMENT_PAISE: number | null = 49900;
++export const OFFER_MINUTES = 10;
++export const OFFER_PLAN_CODE = "monthly" as const;
++export const ALLOWED_OFFER_PERCENTS = [10, 15, 20, 30, 40, 50] as const;
++
++export type OfferStatus = "active" | "expired" | "used";
++
++export interface OfferRow {
++  id: string;
++  plan_code: string;
++  percent: number;
++  issued_at: string;
++  expires_at: string;
++  server_now: string;
++  expired: boolean;
++  consumed: boolean;
++}
++
++export interface OfferView {
++  id: string;
++  status: OfferStatus;
++  plan: typeof OFFER_PLAN_CODE;
++  issuedAt: string;
++  expiresAt: string;
++  serverNow: string;
++  regularPaise: number;
++  discountedPaise: number;
++}
++
++/** Whole-rupee discount (same rounding as the pricing page: round(799 * 0.6) = 479). Integer paise out. */
++export function discountedPaise(
++  regularPaise: number,
++  percent: number,
++  firstPaymentPaise: number | null = OFFER_FIRST_PAYMENT_PAISE,
++): number {
++  if (!Number.isInteger(regularPaise) || regularPaise <= 0) throw new Error("invalid regular price");
++  if (!(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(percent)) throw new Error("invalid offer percent");
++  if (firstPaymentPaise !== null) {
++    if (!Number.isInteger(firstPaymentPaise) || firstPaymentPaise < 100 || firstPaymentPaise >= regularPaise) {
++      throw new Error("invalid first payment amount");
++    }
++    return firstPaymentPaise;
++  }
++  const rupees = Math.round((regularPaise / 100) * (100 - percent) / 100);
++  return Math.max(100, rupees * 100);
++}
++
++export function offerStatus(row: Pick<OfferRow, "expired" | "consumed">): OfferStatus {
++  if (row.consumed) return "used";
++  if (row.expired) return "expired";
++  return "active";
++}
++
++function normalizeRow(data: unknown): OfferRow | null {
++  const r = Array.isArray(data) ? data[0] : data;
++  if (!r || typeof r !== "object") return null;
++  const o = r as Record<string, unknown>;
++  if (typeof o.id !== "string" || typeof o.percent !== "number") return null;
++  return {
++    id: o.id,
++    plan_code: String(o.plan_code ?? ""),
++    percent: o.percent,
++    issued_at: String(o.issued_at ?? ""),
++    expires_at: String(o.expires_at ?? ""),
++    server_now: String(o.server_now ?? ""),
++    expired: o.expired === true,
++    consumed: o.consumed === true,
++  };
++}
++
++export function toOfferView(row: OfferRow): OfferView {
++  const regular = PLAN_DEFINITIONS[OFFER_PLAN_CODE].price_paise;
++  return {
++    id: row.id,
++    status: offerStatus(row),
++    plan: OFFER_PLAN_CODE,
++    issuedAt: row.issued_at,
++    expiresAt: row.expires_at,
++    serverNow: row.server_now,
++    regularPaise: regular,
++    discountedPaise: discountedPaise(regular, row.percent),
++  };
++}
++
++export type OfferLookup = { ok: true; row: OfferRow | null } | { ok: false };
++
++export async function getOffer(supabaseAdmin: any, userId: string): Promise<OfferLookup> {
++  const { data, error } = await supabaseAdmin.rpc("get_pricing_offer", { p_user_id: userId });
++  if (error) return { ok: false };
++  return { ok: true, row: normalizeRow(data) };
++}
++
++export async function issueOffer(supabaseAdmin: any, userId: string): Promise<OfferLookup> {
++  const { data, error } = await supabaseAdmin.rpc("issue_pricing_offer", {
++    p_user_id: userId,
++    p_percent: OFFER_PERCENT,
++    p_minutes: OFFER_MINUTES,
++  });
++  if (error) return { ok: false };
++  return { ok: true, row: normalizeRow(data) };
++}
++
++export type OfferCheck =
++  | { ok: true; offerId: string; percent: number; regularPaise: number; amountPaise: number }
++  | { ok: false; code: "OFFER_UNAVAILABLE" | "OFFER_INVALID" | "OFFER_EXPIRED" | "OFFER_USED" | "OFFER_PLAN_MISMATCH"; status: number };
++
++/**
++ * Validate an offer for an order. Fail closed: any doubt refuses the order instead of charging the full price
++ * for an offer the user was shown.
++ */
++export async function validateOfferForOrder(
++  supabaseAdmin: any,
++  userId: string,
++  offerId: unknown,
++  pricing: { type: string; code: string; amount_paise: number },
++): Promise<OfferCheck> {
++  if (typeof offerId !== "string" || !/^[0-9a-f-]{36}$/i.test(offerId)) return { ok: false, code: "OFFER_INVALID", status: 409 };
++  if (pricing.type !== "plan" || pricing.code !== OFFER_PLAN_CODE) return { ok: false, code: "OFFER_PLAN_MISMATCH", status: 409 };
++  const lookup = await getOffer(supabaseAdmin, userId);
++  if (!lookup.ok) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
++  const row = lookup.row;
++  if (!row || row.id.toLowerCase() !== offerId.toLowerCase() || row.plan_code !== OFFER_PLAN_CODE) {
++    return { ok: false, code: "OFFER_INVALID", status: 409 };
++  }
++  if (row.consumed) return { ok: false, code: "OFFER_USED", status: 409 };
++  if (row.expired) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
++  let amountPaise: number;
++  try {
++    amountPaise = discountedPaise(pricing.amount_paise, row.percent);
++  } catch {
++    return { ok: false, code: "OFFER_INVALID", status: 409 };
++  }
++  return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
++}
+diff --git a/supabase/migrations/20261204a_pricing_offers.sql b/supabase/migrations/20261204a_pricing_offers.sql
+new file mode 100644
+index 00000000..50700ffb
+--- /dev/null
++++ b/supabase/migrations/20261204a_pricing_offers.sql
+@@ -0,0 +1,75 @@
++-- ============================================================================
++-- Migration: 20261204a_pricing_offers.sql
++-- Purpose:   Server-issued, single-per-user pricing-page offer (percent off the first Monthly one-time order).
++--            The server picks the percent and the expiry; the client only displays them. Validated again by
++--            POST /api/billing/razorpay/order before the amount is computed.
++-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
++--            node scripts/record-migration.cjs 20261204a_pricing_offers
++-- Notes:     Additive: one new table and two functions. Service role only (RLS on, no policies, no grants to
++--            anon/authenticated). One offer per user ever (unique user_id). Until applied, the offer route returns
++--            503 and the order route refuses any request that names an offer (it never charges the full price
++--            for an offer the user was shown).
++-- Rollback:  DROP FUNCTION IF EXISTS public.issue_pricing_offer(uuid, integer, integer);
++--            DROP FUNCTION IF EXISTS public.get_pricing_offer(uuid);
++--            DROP TABLE IF EXISTS public.pricing_offers;
++-- ============================================================================
++
++create table if not exists public.pricing_offers (
++  id          uuid primary key default gen_random_uuid(),
++  user_id     uuid not null unique references auth.users (id) on delete cascade,
++  plan_code   text not null default 'monthly' check (plan_code = 'monthly'),
++  percent     integer not null check (percent in (10, 15, 20, 30, 40, 50)),
++  issued_at   timestamptz not null default now(),
++  expires_at  timestamptz not null,
++  constraint pricing_offers_expiry_after_issue check (expires_at > issued_at)
++);
++
++alter table public.pricing_offers enable row level security;
++revoke all on public.pricing_offers from anon, authenticated;
++grant select, insert on public.pricing_offers to service_role;
++
++-- Current state of a user's offer. expired/consumed are computed with the database clock.
++-- consumed = the user has ANY paid order (the offer is for the first payment only; later payments and renewals
++-- are at the regular catalog price).
++create or replace function public.get_pricing_offer(p_user_id uuid)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language sql
++stable
++security invoker
++set search_path = public
++as $$
++  select o.id, o.plan_code, o.percent, o.issued_at, o.expires_at, now(),
++         o.expires_at <= now(),
++         exists (select 1 from public.payment_orders po where po.user_id = o.user_id and po.status = 'paid')
++  from public.pricing_offers o
++  where o.user_id = p_user_id;
++$$;
++
++-- Issue the user's one offer. Idempotent: a second call returns the existing row and never reissues.
++create or replace function public.issue_pricing_offer(p_user_id uuid, p_percent integer, p_minutes integer)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language plpgsql
++security invoker
++set search_path = public
++as $$
++begin
++  if p_minutes is null or p_minutes < 1 or p_minutes > 1440 then
++    raise exception 'invalid offer duration';
++  end if;
++  insert into public.pricing_offers (user_id, percent, expires_at)
++  values (p_user_id, p_percent, now() + make_interval(mins => p_minutes))
++  on conflict (user_id) do nothing;
++  return query select * from public.get_pricing_offer(p_user_id);
++end;
++$$;
++
++revoke all on function public.get_pricing_offer(uuid) from public, anon, authenticated;
++revoke all on function public.issue_pricing_offer(uuid, integer, integer) from public, anon, authenticated;
++grant execute on function public.get_pricing_offer(uuid) to service_role;
++grant execute on function public.issue_pricing_offer(uuid, integer, integer) to service_role;
+diff --git a/supabase/schema.generated.sql b/supabase/schema.generated.sql
+index db3e557a..99ea8a07 100644
+--- a/supabase/schema.generated.sql
++++ b/supabase/schema.generated.sql
+@@ -1,7 +1,7 @@
+ -- ==============================================================================
+ -- CareerMonke Schema Representation (Generated from Migrations)
+ -- Freshness Header: Generated on 2026-12-04
+--- Migrations Count: 106
++-- Migrations Count: 107
+ -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
+ -- ==============================================================================
+ 
+@@ -15207,6 +15207,86 @@ end $$;
+ -- ============================================================================
+ 
+ 
++-- ------------------------------------------------------------------------------
++-- Migration: 20261204a_pricing_offers.sql
++-- ------------------------------------------------------------------------------
++-- ============================================================================
++-- Migration: 20261204a_pricing_offers.sql
++-- Purpose:   Server-issued, single-per-user pricing-page offer (percent off the first Monthly one-time order).
++--            The server picks the percent and the expiry; the client only displays them. Validated again by
++--            POST /api/billing/razorpay/order before the amount is computed.
++-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
++--            node scripts/record-migration.cjs 20261204a_pricing_offers
++-- Notes:     Additive: one new table and two functions. Service role only (RLS on, no policies, no grants to
++--            anon/authenticated). One offer per user ever (unique user_id). Until applied, the offer route returns
++--            503 and the order route refuses any request that names an offer (it never charges the full price
++--            for an offer the user was shown).
++-- Rollback:  DROP FUNCTION IF EXISTS public.issue_pricing_offer(uuid, integer, integer);
++--            DROP FUNCTION IF EXISTS public.get_pricing_offer(uuid);
++--            DROP TABLE IF EXISTS public.pricing_offers;
++-- ============================================================================
++
++create table if not exists public.pricing_offers (
++  id          uuid primary key default gen_random_uuid(),
++  user_id     uuid not null unique references auth.users (id) on delete cascade,
++  plan_code   text not null default 'monthly' check (plan_code = 'monthly'),
++  percent     integer not null check (percent in (10, 15, 20, 30, 40, 50)),
++  issued_at   timestamptz not null default now(),
++  expires_at  timestamptz not null,
++  constraint pricing_offers_expiry_after_issue check (expires_at > issued_at)
++);
++
++alter table public.pricing_offers enable row level security;
++revoke all on public.pricing_offers from anon, authenticated;
++grant select, insert on public.pricing_offers to service_role;
++
++-- Current state of a user's offer. expired/consumed are computed with the database clock.
++-- consumed = the user has ANY paid order (the offer is for the first payment only; later payments and renewals
++-- are at the regular catalog price).
++create or replace function public.get_pricing_offer(p_user_id uuid)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language sql
++stable
++security invoker
++set search_path = public
++as $$
++  select o.id, o.plan_code, o.percent, o.issued_at, o.expires_at, now(),
++         o.expires_at <= now(),
++         exists (select 1 from public.payment_orders po where po.user_id = o.user_id and po.status = 'paid')
++  from public.pricing_offers o
++  where o.user_id = p_user_id;
++$$;
++
++-- Issue the user's one offer. Idempotent: a second call returns the existing row and never reissues.
++create or replace function public.issue_pricing_offer(p_user_id uuid, p_percent integer, p_minutes integer)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language plpgsql
++security invoker
++set search_path = public
++as $$
++begin
++  if p_minutes is null or p_minutes < 1 or p_minutes > 1440 then
++    raise exception 'invalid offer duration';
++  end if;
++  insert into public.pricing_offers (user_id, percent, expires_at)
++  values (p_user_id, p_percent, now() + make_interval(mins => p_minutes))
++  on conflict (user_id) do nothing;
++  return query select * from public.get_pricing_offer(p_user_id);
++end;
++$$;
++
++revoke all on function public.get_pricing_offer(uuid) from public, anon, authenticated;
++revoke all on function public.issue_pricing_offer(uuid, integer, integer) from public, anon, authenticated;
++grant execute on function public.get_pricing_offer(uuid) to service_role;
++grant execute on function public.issue_pricing_offer(uuid, integer, integer) to service_role;
++
++
+ -- ------------------------------------------------------------------------------
+ -- Migration: 20261204b_update_monthly_price_799.sql
+ -- ------------------------------------------------------------------------------
+-- 
+2.34.1
+
+
+From df605e130a184dd5252021a1db3111710f2b274b Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:21:16 +0530
+Subject: [PATCH 3/5] feat(billing): order route (Next + Netlify mirror) prices
+ a validated first-payment offer server side; fails closed
+
+---
+ netlify/functions/billing-razorpay-order.ts |  18 +-
+ src/app/api/billing/razorpay/order/route.ts |  19 +-
+ src/lib/__tests__/billingOrderOffer.test.ts | 197 ++++++++++++++++++++
+ 3 files changed, 232 insertions(+), 2 deletions(-)
+ create mode 100644 src/lib/__tests__/billingOrderOffer.test.ts
+
+diff --git a/netlify/functions/billing-razorpay-order.ts b/netlify/functions/billing-razorpay-order.ts
+index 7dd4eb18..c6432b2f 100644
+--- a/netlify/functions/billing-razorpay-order.ts
++++ b/netlify/functions/billing-razorpay-order.ts
+@@ -5,6 +5,7 @@ import {
+ } from "../../src/lib/billing/quota";
+ import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
+ import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
++import { validateOfferForOrder } from "../../src/lib/billing/offers";
+ import { verifyUserNotBanned } from "../../src/lib/admin/auth";
+ import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
+ import { safeLog } from "./_logger";
+@@ -405,7 +406,21 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+         };
+       }
+ 
+-      const amountInPaise = pricing.amount_paise;
++      // First-payment offer: same server-side validation as the Next route; any failure refuses the order.
++      let amountInPaise = pricing.amount_paise;
++      let appliedOffer: { offerId: string; percent: number } | null = null;
++      if (body.offerId !== undefined && body.offerId !== null && body.offerId !== "") {
++        const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing);
++        if (!offerCheck.ok) {
++          return {
++            statusCode: offerCheck.status,
++            headers,
++            body: JSON.stringify({ error: "This offer cannot be applied to this order", code: offerCheck.code }),
++          };
++        }
++        amountInPaise = offerCheck.amountPaise;
++        appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
++      }
+       const currency = pricing.currency;
+       const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now()}`;
+ 
+@@ -425,6 +440,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+             email: user.email || "",
+             type: pricing.type,
+             code: pricing.code,
++            ...(appliedOffer ? { offer_id: appliedOffer.offerId, offer_percent: String(appliedOffer.percent) } : {}),
+           },
+         }),
+       });
+diff --git a/src/app/api/billing/razorpay/order/route.ts b/src/app/api/billing/razorpay/order/route.ts
+index 96d05bda..f2b6af5d 100644
+--- a/src/app/api/billing/razorpay/order/route.ts
++++ b/src/app/api/billing/razorpay/order/route.ts
+@@ -9,6 +9,7 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
+ import { verifyUserNotBanned } from "@/lib/admin/auth";
+ import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+ import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
++import { validateOfferForOrder } from "@/lib/billing/offers";
+ 
+ import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+ 
+@@ -371,7 +372,22 @@ export async function POST(req: Request) {
+       );
+     }
+ 
+-    const amountInPaise = pricing.amount_paise;
++    // First-payment offer: only when the request names one. The server re-validates it (owner, plan, expiry,
++    // first payment only) and prices it itself; the client never sends an amount. Any failure refuses the order
++    // so a user is never charged full price for an offer they were shown.
++    let amountInPaise = pricing.amount_paise;
++    let appliedOffer: { offerId: string; percent: number } | null = null;
++    if (body.offerId !== undefined && body.offerId !== null && body.offerId !== "") {
++      const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing);
++      if (!offerCheck.ok) {
++        return NextResponse.json(
++          { error: "This offer cannot be applied to this order", code: offerCheck.code },
++          { status: offerCheck.status }
++        );
++      }
++      amountInPaise = offerCheck.amountPaise;
++      appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
++    }
+     const currency = pricing.currency;
+     const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now()}`;
+ 
+@@ -393,6 +409,7 @@ export async function POST(req: Request) {
+           email: user.email || "",
+           type: pricing.type,
+           code: pricing.code,
++          ...(appliedOffer ? { offer_id: appliedOffer.offerId, offer_percent: String(appliedOffer.percent) } : {}),
+         },
+       }),
+     });
+diff --git a/src/lib/__tests__/billingOrderOffer.test.ts b/src/lib/__tests__/billingOrderOffer.test.ts
+new file mode 100644
+index 00000000..62ae7128
+--- /dev/null
++++ b/src/lib/__tests__/billingOrderOffer.test.ts
+@@ -0,0 +1,197 @@
++/**
++ * First-payment offer on the Next order route
++ * (src/app/api/billing/razorpay/order/route.ts).
++ *
++ * Contract under test:
++ * - checkSharedRateLimitStrict with key `billing_order:user:<user.id>`,
++ *   10 requests per 60 seconds, and { env: cfEnv } from the Cloudflare context.
++ * - The check runs after auth and all validation, BEFORE any Razorpay order
++ *   creation or payment_orders insert.
++ * - Quota denied: 429, code RATE_LIMITED, canonical error+code body, numeric Retry-After header.
++ * - Strict store unavailable: 503, code RATE_LIMIT_UNAVAILABLE, Retry-After 30
++ *   (fail closed, never memory fallback).
++ * - Both deny paths make ZERO provider-create calls and ZERO payment_orders inserts.
++ * - Allowed requests proceed unchanged (no dedupe / idempotency semantics).
++ */
++import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
++
++const state = vi.hoisted(() => ({
++  env: {} as Record<string, any>,
++  rateLimit: null as any,
++  pricing: null as any,
++  offerRow: null as any,
++  offerErr: null as any,
++  admin: null as any,
++  fetchFn: null as any,
++  banCheck: null as any,
++}));
++
++vi.mock("@/lib/ai/serviceHandler", () => ({
++  getRuntimeEnv: (name: string, env?: Record<string, any>) => (env && env[name]) ?? state.env[name],
++}));
++vi.mock("@cloudflare/next-on-pages", () => ({
++  getRequestContext: vi.fn(() => undefined),
++}));
++vi.mock("@/lib/api/sharedRateLimit", () => ({
++  checkSharedRateLimitStrict: (...args: unknown[]) => state.rateLimit(...args),
++}));
++vi.mock("@/lib/billing/quota", () => ({
++  resolveOrderPricing: vi.fn(() => state.pricing),
++  normalizePlanCode: (value: any) => value,
++  PLAN_DEFINITIONS: { monthly: { price_paise: 79900 } },
++}));
++vi.mock("@/lib/billing/mode", () => ({
++  getRazorpayKeyMode: (keyId: string) => (keyId.startsWith("rzp_live_") ? "live" : "test"),
++}));
++vi.mock("@/lib/billing/serverEntitlement", () => ({
++  getServerEntitlement: vi.fn(async () => ({ isPro: false })),
++}));
++vi.mock("@/lib/admin/auth", () => ({
++  verifyUserNotBanned: (...args: unknown[]) => state.banCheck(...args),
++}));
++vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({
++  reportRequestErrorToSentry: vi.fn(),
++}));
++vi.mock("@/lib/observability/logger", () => ({
++  createLogger: () => {
++    const log: any = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
++    log.child = () => log;
++    return log;
++  },
++}));
++vi.mock("@supabase/supabase-js", () => ({
++  createClient: vi.fn(() => {
++    throw new Error("tests must inject deps.getSupabaseAdmin");
++  }),
++}));
++
++import { POST } from "@/app/api/billing/razorpay/order/route";
++
++const USER_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
++const CF_ENV = {
++  NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
++  SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
++};
++
++function makeAdmin() {
++  const calls = { paymentOrdersInsert: 0, inserted: [] as any[] };
++  const admin = {
++    calls,
++    rpc: vi.fn(async () => ({ data: state.offerRow ? [state.offerRow] : [], error: state.offerErr })),
++    auth: {
++      getUser: vi.fn(async () => ({
++        data: { user: { id: USER_ID, email: "user@example.com", user_metadata: {} } },
++        error: null,
++      })),
++    },
++    from: vi.fn((table: string) => ({
++      insert: (_row: any) => {
++        if (table === "payment_orders") { calls.paymentOrdersInsert += 1; calls.inserted.push(_row); }
++        return {
++          select: () => ({ single: async () => ({ data: { id: "row-1" }, error: null }) }),
++        };
++      },
++      select: () => ({
++        eq: () => ({
++          order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
++        }),
++      }),
++    })),
++  };
++  return admin;
++}
++
++function makeRequest(payload: Record<string, any>) {
++  const req = new Request("https://app.test/api/billing/razorpay/order", {
++    method: "POST",
++    headers: { authorization: "Bearer good", "content-type": "application/json" },
++    body: JSON.stringify(payload),
++  });
++  (req as any).__testDeps = { cfEnv: CF_ENV, getSupabaseAdmin: () => state.admin, fetchFn: state.fetchFn };
++  return req;
++}
++
++const OFFER_ID = "11111111-1111-4111-8111-111111111111";
++const offerRow = (o: Record<string, unknown> = {}) => ({
++  id: OFFER_ID, plan_code: "monthly", percent: 40, issued_at: "2026-12-04T00:00:00Z",
++  expires_at: "2026-12-04T00:10:00Z", server_now: "2026-12-04T00:01:00Z", expired: false, consumed: false, ...o,
++});
++const rzpBody = () => JSON.parse(state.fetchFn.mock.calls[0][1].body);
++
++beforeEach(() => {
++  state.env = {
++    NEXT_PUBLIC_BILLING_ENABLED: "true", RAZORPAY_MODE: "test",
++    NEXT_PUBLIC_RAZORPAY_KEY_ID: "rzp_test_123", RAZORPAY_KEY_SECRET: "test-secret",
++  };
++  state.pricing = { type: "plan", code: "monthly", amount_paise: 79900, currency: "INR" };
++  state.offerRow = offerRow();
++  state.offerErr = null;
++  state.admin = makeAdmin();
++  state.rateLimit = vi.fn(async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" }));
++  state.banCheck = vi.fn(async () => ({ isBlocked: false }));
++  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 47900, currency: "INR" }) }));
++});
++afterEach(() => vi.clearAllMocks());
++
++describe("POST /api/billing/razorpay/order first-payment offer", () => {
++  it("no offerId: regular catalog price, no offer lookup", async () => {
++    const res = await POST(makeRequest({ planId: "monthly" }));
++    expect(res.status).toBe(200);
++    expect(rzpBody().amount).toBe(79900);
++    expect(rzpBody().notes.offer_id).toBeUndefined();
++    expect(state.admin.rpc).not.toHaveBeenCalled();
++  });
++
++  it("valid offer: Razorpay order and payment_orders row carry the server-computed discounted amount; client amount ignored", async () => {
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID, amount: 1, amount_paise: 1 }));
++    expect(res.status).toBe(200);
++    expect(rzpBody().amount).toBe(47900);
++    expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "monthly" });
++    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 47900, plan_code: "monthly" });
++    expect(state.admin.rpc).toHaveBeenCalledWith("get_pricing_offer", { p_user_id: USER_ID });
++  });
++
++  it.each([
++    ["expired", { expired: true }, 409, "OFFER_EXPIRED"],
++    ["already used (first payment only)", { consumed: true }, 409, "OFFER_USED"],
++    ["someone else's / wrong id", { id: "22222222-2222-4222-8222-222222222222" }, 409, "OFFER_INVALID"],
++    ["unexpected percent", { percent: 95 }, 409, "OFFER_INVALID"],
++  ])("%s: refused, zero provider calls, zero inserts", async (_n, patch, status, code) => {
++    state.offerRow = offerRow(patch as any);
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(res.status).toBe(status);
++    expect((await res.json()).code).toBe(code);
++    expect(state.fetchFn).not.toHaveBeenCalled();
++    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
++  });
++
++  it("no offer row, bad id format, lookup error: refused, never a silent full-price order", async () => {
++    state.offerRow = null;
++    expect((await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }))).status).toBe(409);
++    state.offerRow = offerRow();
++    expect((await POST(makeRequest({ planId: "monthly", offerId: "nope" }))).status).toBe(409);
++    state.offerErr = { message: "function does not exist" };
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(res.status).toBe(503);
++    expect((await res.json()).code).toBe("OFFER_UNAVAILABLE");
++    expect(state.fetchFn).not.toHaveBeenCalled();
++    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
++  });
++
++  it("offer on a non-monthly plan or an add-on is refused", async () => {
++    state.pricing = { type: "plan", code: "weekly", amount_paise: 39900, currency: "INR" };
++    expect((await (await POST(makeRequest({ planId: "weekly", offerId: OFFER_ID }))).json()).code).toBe("OFFER_PLAN_MISMATCH");
++    state.pricing = { type: "addon", code: "pack", amount_paise: 9900, currency: "INR" };
++    expect((await (await POST(makeRequest({ addonCode: "pack", offerId: OFFER_ID }))).json()).code).not.toBeUndefined();
++    expect(state.fetchFn).not.toHaveBeenCalled();
++  });
++});
++
++describe("Netlify order mirror", () => {
++  it("applies the same server-side offer validation before pricing the order", async () => {
++    const fs = await import("node:fs");
++    const src = fs.readFileSync("netlify/functions/billing-razorpay-order.ts", "utf8");
++    expect(src).toContain("validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing)");
++    expect(src.indexOf("validateOfferForOrder(supabaseAdmin")).toBeLessThan(src.indexOf("amount: amountInPaise"));
++  });
++});
+-- 
+2.34.1
+
+
+From b735f940dcddfef995efcb0d8831e3f37afa09b7 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:37:36 +0530
+Subject: [PATCH 4/5] feat(billing): order route prices a validated
+ first-payment offer server side; one non-failed order per offer (offer_id +
+ partial unique index, migration 20261204c NOT APPLIED); verify refuses offer
+ orders past expiry+15min grace
+
+---
+ netlify/functions/billing-razorpay-order.ts   | 25 ++++++-
+ netlify/functions/billing-razorpay-verify.ts  | 14 ++++
+ src/app/api/billing/razorpay/order/route.ts   | 20 +++++-
+ src/app/api/billing/razorpay/verify/route.ts  | 21 ++++++
+ src/lib/__tests__/billingOrderOffer.test.ts   | 68 +++++++++++++++++--
+ src/lib/__tests__/offerVerifyGate.test.ts     | 35 ++++++++++
+ src/lib/billing/offers.ts                     | 36 ++++++++++
+ .../20261204c_payment_orders_offer_link.sql   | 45 ++++++++++++
+ supabase/schema.generated.sql                 | 52 +++++++++++++-
+ 9 files changed, 309 insertions(+), 7 deletions(-)
+ create mode 100644 src/lib/__tests__/offerVerifyGate.test.ts
+ create mode 100644 supabase/migrations/20261204c_payment_orders_offer_link.sql
+
+diff --git a/netlify/functions/billing-razorpay-order.ts b/netlify/functions/billing-razorpay-order.ts
+index c6432b2f..ae106bb2 100644
+--- a/netlify/functions/billing-razorpay-order.ts
++++ b/netlify/functions/billing-razorpay-order.ts
+@@ -5,7 +5,7 @@ import {
+ } from "../../src/lib/billing/quota";
+ import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
+ import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
+-import { validateOfferForOrder } from "../../src/lib/billing/offers";
++import { validateOfferForOrder, findOpenOfferOrder } from "../../src/lib/billing/offers";
+ import { verifyUserNotBanned } from "../../src/lib/admin/auth";
+ import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
+ import { safeLog } from "./_logger";
+@@ -418,6 +418,21 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+             body: JSON.stringify({ error: "This offer cannot be applied to this order", code: offerCheck.code }),
+           };
+         }
++        const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId);
++        if (!open.ok) {
++          return {
++            statusCode: 503,
++            headers,
++            body: JSON.stringify({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }),
++          };
++        }
++        if (open.exists) {
++          return {
++            statusCode: 409,
++            headers,
++            body: JSON.stringify({ error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" }),
++          };
++        }
+         amountInPaise = offerCheck.amountPaise;
+         appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
+       }
+@@ -469,6 +484,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+         currency,
+         status: "created",
+         mode: resolvedMode,
++        ...(appliedOffer ? { offer_id: appliedOffer.offerId } : {}),
+       });
+ 
+       let orderRow: any = null;
+@@ -483,6 +499,13 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+         insertErr = res?.error;
+       }
+ 
++      if (insertErr && appliedOffer && (insertErr as any).code === "23505") {
++        return {
++          statusCode: 409,
++          headers,
++          body: JSON.stringify({ error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" }),
++        };
++      }
+       if (insertErr) {
+         safeLog.error("[Netlify /billing-razorpay-order] payment_orders insert failed:", insertErr);
+         return {
+diff --git a/netlify/functions/billing-razorpay-verify.ts b/netlify/functions/billing-razorpay-verify.ts
+index 3e7f3cc8..fad47477 100644
+--- a/netlify/functions/billing-razorpay-verify.ts
++++ b/netlify/functions/billing-razorpay-verify.ts
+@@ -1,6 +1,7 @@
+ import { createClient } from "@supabase/supabase-js";
+ import crypto from "crypto";
+ import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
++import { checkOfferOrderStillPayable } from "../../src/lib/billing/offers";
+ import { recordFailedEvent } from "../../src/lib/events/failedEvents";
+ import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
+ import { safeLog } from "./_logger";
+@@ -324,6 +325,19 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
+         };
+       }
+ 
++      // Offer orders: refuse once the offer expired beyond the grace window (orderRow is select("*"), offer_id is
++      // present only when migration 20261204c is applied).
++      if (typeof orderRow.offer_id === "string" && orderRow.offer_id) {
++        const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, orderRow.offer_id);
++        if (!payable.ok) {
++          return {
++            statusCode: payable.status,
++            headers,
++            body: JSON.stringify({ error: "This offer order can no longer be completed", code: payable.code }),
++          };
++        }
++      }
++
+       // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)
+       // Fetch payment from Razorpay and require captured status with matching amount and currency
+       const fetchCaller = deps.fetchFn;
+diff --git a/src/app/api/billing/razorpay/order/route.ts b/src/app/api/billing/razorpay/order/route.ts
+index f2b6af5d..07433f2c 100644
+--- a/src/app/api/billing/razorpay/order/route.ts
++++ b/src/app/api/billing/razorpay/order/route.ts
+@@ -9,7 +9,7 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
+ import { verifyUserNotBanned } from "@/lib/admin/auth";
+ import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+ import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
+-import { validateOfferForOrder } from "@/lib/billing/offers";
++import { validateOfferForOrder, findOpenOfferOrder } from "@/lib/billing/offers";
+ 
+ import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+ 
+@@ -385,6 +385,16 @@ export async function POST(req: Request) {
+           { status: offerCheck.status }
+         );
+       }
++      const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId);
++      if (!open.ok) {
++        return NextResponse.json({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }, { status: 503 });
++      }
++      if (open.exists) {
++        return NextResponse.json(
++          { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
++          { status: 409 }
++        );
++      }
+       amountInPaise = offerCheck.amountPaise;
+       appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
+     }
+@@ -435,6 +445,7 @@ export async function POST(req: Request) {
+       currency,
+       status: "created",
+       mode: resolvedMode,
++      ...(appliedOffer ? { offer_id: appliedOffer.offerId } : {}),
+     });
+ 
+     let orderRow: any = null;
+@@ -449,6 +460,13 @@ export async function POST(req: Request) {
+       insertErr = res?.error;
+     }
+ 
++    if (insertErr && appliedOffer && (insertErr as any).code === "23505") {
++      // Lost the race to a parallel offer order: the partial unique index allows one non-failed order per offer.
++      return NextResponse.json(
++        { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
++        { status: 409 }
++      );
++    }
+     if (insertErr) {
+       log.error("Critical: payment_orders insert failed; failing closed", {
+         error: insertErr?.message || String(insertErr),
+diff --git a/src/app/api/billing/razorpay/verify/route.ts b/src/app/api/billing/razorpay/verify/route.ts
+index 93d3f46a..457840fe 100644
+--- a/src/app/api/billing/razorpay/verify/route.ts
++++ b/src/app/api/billing/razorpay/verify/route.ts
+@@ -4,6 +4,7 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
+ import { recordFailedEvent } from "@/lib/events/failedEvents";
+ import { rpcWithRetry } from "@/lib/db/rpcRetry";
+ import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
++import { checkOfferOrderStillPayable } from "@/lib/billing/offers";
+ 
+ import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+ 
+@@ -282,6 +283,26 @@ export async function POST(req: Request) {
+       });
+     }
+ 
++    // Offer orders: refuse once the offer expired beyond the grace window. The offer_id link is read separately so a
++    // database without the column (migration 20261204c not applied) cannot have offer orders and verify is unchanged.
++    {
++      const { data: offerLink, error: offerLinkErr } = await supabaseAdmin
++        .from("payment_orders")
++        .select("offer_id")
++        .eq("id", orderRow.id)
++        .maybeSingle();
++      const linkedOfferId = !offerLinkErr && typeof offerLink?.offer_id === "string" ? offerLink.offer_id : null;
++      if (linkedOfferId) {
++        const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, linkedOfferId);
++        if (!payable.ok) {
++          return NextResponse.json(
++            { error: "This offer order can no longer be completed", code: payable.code },
++            { status: payable.status }
++          );
++        }
++      }
++    }
++
+     // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)
+     // Fetch payment from Razorpay and require captured status with matching amount and currency
+     const fetchCaller = deps.fetchFn;
+diff --git a/src/lib/__tests__/billingOrderOffer.test.ts b/src/lib/__tests__/billingOrderOffer.test.ts
+index 62ae7128..cebdee50 100644
+--- a/src/lib/__tests__/billingOrderOffer.test.ts
++++ b/src/lib/__tests__/billingOrderOffer.test.ts
+@@ -24,6 +24,9 @@ const state = vi.hoisted(() => ({
+   admin: null as any,
+   fetchFn: null as any,
+   banCheck: null as any,
++  openOrders: [] as any[],
++  openErr: null as any,
++  insertErr: null as any,
+ }));
+ 
+ vi.mock("@/lib/ai/serviceHandler", () => ({
+@@ -88,12 +91,13 @@ function makeAdmin() {
+       insert: (_row: any) => {
+         if (table === "payment_orders") { calls.paymentOrdersInsert += 1; calls.inserted.push(_row); }
+         return {
+-          select: () => ({ single: async () => ({ data: { id: "row-1" }, error: null }) }),
++          select: () => ({ single: async () => ({ data: state.insertErr ? null : { id: "row-1" }, error: state.insertErr }) }),
+         };
+       },
+       select: () => ({
+         eq: () => ({
+           order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
++          in: () => ({ limit: async () => ({ data: state.openErr ? null : state.openOrders, error: state.openErr }) }),
+         }),
+       }),
+     })),
+@@ -126,10 +130,13 @@ beforeEach(() => {
+   state.pricing = { type: "plan", code: "monthly", amount_paise: 79900, currency: "INR" };
+   state.offerRow = offerRow();
+   state.offerErr = null;
++  state.openOrders = [];
++  state.openErr = null;
++  state.insertErr = null;
+   state.admin = makeAdmin();
+   state.rateLimit = vi.fn(async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" }));
+   state.banCheck = vi.fn(async () => ({ isBlocked: false }));
+-  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 47900, currency: "INR" }) }));
++  state.fetchFn = vi.fn(async () => ({ ok: true, json: async () => ({ id: "order_123", amount: 49900, currency: "INR" }) }));
+ });
+ afterEach(() => vi.clearAllMocks());
+ 
+@@ -145,9 +152,9 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
+   it("valid offer: Razorpay order and payment_orders row carry the server-computed discounted amount; client amount ignored", async () => {
+     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID, amount: 1, amount_paise: 1 }));
+     expect(res.status).toBe(200);
+-    expect(rzpBody().amount).toBe(47900);
++    expect(rzpBody().amount).toBe(49900);
+     expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "monthly" });
+-    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 47900, plan_code: "monthly" });
++    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 49900, plan_code: "monthly" });
+     expect(state.admin.rpc).toHaveBeenCalledWith("get_pricing_offer", { p_user_id: USER_ID });
+   });
+ 
+@@ -178,6 +185,48 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
+     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+   });
+ 
++  it("an offer order is stored with offer_id; a plain order is not", async () => {
++    await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(state.admin.calls.inserted[0].offer_id).toBe(OFFER_ID);
++    state.admin = makeAdmin();
++    await POST(makeRequest({ planId: "monthly" }));
++    expect(state.admin.calls.inserted[0].offer_id).toBeUndefined();
++  });
++
++  it("double-use race: a created/paid order already linked to the offer refuses a second one before Razorpay", async () => {
++    state.openOrders = [{ id: "row-0" }];
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(res.status).toBe(409);
++    expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
++    expect(state.fetchFn).not.toHaveBeenCalled();
++    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
++  });
++
++  it("open-order lookup error (offer_id column not applied): 503, nothing created", async () => {
++    state.openErr = { message: "column offer_id does not exist" };
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(res.status).toBe(503);
++    expect((await res.json()).code).toBe("OFFER_UNAVAILABLE");
++    expect(state.fetchFn).not.toHaveBeenCalled();
++  });
++
++  it("two tabs passing the precheck together: unique violation on insert is a 409 OFFER_ORDER_PENDING", async () => {
++    state.insertErr = { code: "23505", message: "duplicate key value violates unique constraint" };
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(res.status).toBe(409);
++    expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
++  });
++
++  it("a non-unique insert error stays a 500 fail-closed", async () => {
++    state.insertErr = { code: "XX000", message: "boom" };
++    expect((await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }))).status).toBe(500);
++  });
++
++  it("no offerId: the open-order check is not made", async () => {
++    state.openOrders = [{ id: "row-0" }];
++    expect((await POST(makeRequest({ planId: "monthly" }))).status).toBe(200);
++  });
++
+   it("offer on a non-monthly plan or an add-on is refused", async () => {
+     state.pricing = { type: "plan", code: "weekly", amount_paise: 39900, currency: "INR" };
+     expect((await (await POST(makeRequest({ planId: "weekly", offerId: OFFER_ID }))).json()).code).toBe("OFFER_PLAN_MISMATCH");
+@@ -193,5 +242,16 @@ describe("Netlify order mirror", () => {
+     const src = fs.readFileSync("netlify/functions/billing-razorpay-order.ts", "utf8");
+     expect(src).toContain("validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing)");
+     expect(src.indexOf("validateOfferForOrder(supabaseAdmin")).toBeLessThan(src.indexOf("amount: amountInPaise"));
++    expect(src).toContain("findOpenOfferOrder(supabaseAdmin, offerCheck.offerId)");
++    expect(src).toContain("offer_id: appliedOffer.offerId");
++    expect(src).toContain('"23505"');
++  });
++  it("Netlify and Next verify both gate offer orders on checkOfferOrderStillPayable before the provider fetch", async () => {
++    const fs = await import("node:fs");
++    for (const f of ["netlify/functions/billing-razorpay-verify.ts", "src/app/api/billing/razorpay/verify/route.ts"]) {
++      const src = fs.readFileSync(f, "utf8");
++      expect(src).toContain("checkOfferOrderStillPayable(supabaseAdmin, user.id,");
++      expect(src.indexOf("checkOfferOrderStillPayable(supabaseAdmin")).toBeLessThan(src.indexOf("api.razorpay.com/v1/payments"));
++    }
+   });
+ });
+diff --git a/src/lib/__tests__/offerVerifyGate.test.ts b/src/lib/__tests__/offerVerifyGate.test.ts
+new file mode 100644
+index 00000000..b1f502ef
+--- /dev/null
++++ b/src/lib/__tests__/offerVerifyGate.test.ts
+@@ -0,0 +1,35 @@
++import { describe, it, expect } from "vitest";
++import { checkOfferOrderStillPayable, findOpenOfferOrder, OFFER_VERIFY_GRACE_MINUTES } from "@/lib/billing/offers";
++
++const ID = "11111111-1111-4111-8111-111111111111";
++const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id = ID) => ({
++  rpc: async () => ({
++    data: [{ id, plan_code: "monthly", percent: 40, issued_at: "2026-12-04T00:00:00Z", expires_at: expIso, server_now: nowIso, expired: true, consumed: false }],
++    error: err,
++  }),
++});
++
++describe("checkOfferOrderStillPayable", () => {
++  it("grace is 15 minutes", () => expect(OFFER_VERIFY_GRACE_MINUTES).toBe(15));
++  it("before expiry and inside the grace: payable", async () => {
++    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:09:59Z"), "u1", ID)).toEqual({ ok: true });
++    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:00Z"), "u1", ID)).toEqual({ ok: true });
++  });
++  it("past expiry + grace: OFFER_EXPIRED 409", async () => {
++    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:01Z"), "u1", ID)).toEqual({ ok: false, code: "OFFER_EXPIRED", status: 409 });
++  });
++  it("lookup error, different offer, bad dates: fail closed 503", async () => {
++    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, { message: "x" }), "u1", ID)).toMatchObject({ ok: false, status: 503 });
++    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, null, "22222222-2222-4222-8222-222222222222"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
++    expect(await checkOfferOrderStillPayable(mk("garbage"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
++  });
++});
++
++describe("findOpenOfferOrder", () => {
++  const db = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ eq: () => ({ in: () => ({ limit: async () => ({ data, error }) }) }) }) }) });
++  it("reports exists / none / error", async () => {
++    expect(await findOpenOfferOrder(db([{ id: "a" }]), ID)).toEqual({ ok: true, exists: true });
++    expect(await findOpenOfferOrder(db([]), ID)).toEqual({ ok: true, exists: false });
++    expect(await findOpenOfferOrder(db(null, { message: "x" }), ID)).toEqual({ ok: false });
++  });
++});
+diff --git a/src/lib/billing/offers.ts b/src/lib/billing/offers.ts
+index 7a0d0e86..b6022efc 100644
+--- a/src/lib/billing/offers.ts
++++ b/src/lib/billing/offers.ts
+@@ -145,3 +145,39 @@ export async function validateOfferForOrder(
+   }
+   return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
+ }
++
++/** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */
++export const OFFER_VERIFY_GRACE_MINUTES = 15;
++
++export type OpenOfferOrder = { ok: true; exists: boolean } | { ok: false };
++
++/**
++ * Is there already a created or paid order linked to this offer? One non-failed order per offer; the partial unique
++ * index (migration 20261204c) is the hard guarantee, this check gives a clean error before a Razorpay order is made.
++ * A read error (for example the offer_id column is not applied yet) is reported so the caller fails closed.
++ */
++export async function findOpenOfferOrder(supabaseAdmin: any, offerId: string): Promise<OpenOfferOrder> {
++  const { data, error } = await supabaseAdmin
++    .from("payment_orders")
++    .select("id")
++    .eq("offer_id", offerId)
++    .in("status", ["created", "paid"])
++    .limit(1);
++  if (error) return { ok: false };
++  return { ok: true, exists: Array.isArray(data) ? data.length > 0 : Boolean(data) };
++}
++
++export type OfferVerifyCheck = { ok: true } | { ok: false; code: "OFFER_EXPIRED" | "OFFER_UNAVAILABLE"; status: number };
++
++/** Verify gate for an order that carries an offer: refuse once server time is past expires_at plus the grace. */
++export async function checkOfferOrderStillPayable(supabaseAdmin: any, userId: string, offerId: string): Promise<OfferVerifyCheck> {
++  const lookup = await getOffer(supabaseAdmin, userId);
++  if (!lookup.ok || !lookup.row || lookup.row.id.toLowerCase() !== offerId.toLowerCase()) {
++    return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
++  }
++  const exp = Date.parse(lookup.row.expires_at);
++  const now = Date.parse(lookup.row.server_now);
++  if (!Number.isFinite(exp) || !Number.isFinite(now)) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
++  if (now > exp + OFFER_VERIFY_GRACE_MINUTES * 60_000) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
++  return { ok: true };
++}
+diff --git a/supabase/migrations/20261204c_payment_orders_offer_link.sql b/supabase/migrations/20261204c_payment_orders_offer_link.sql
+new file mode 100644
+index 00000000..eba88b19
+--- /dev/null
++++ b/supabase/migrations/20261204c_payment_orders_offer_link.sql
+@@ -0,0 +1,45 @@
++-- Migration: 20261204c_payment_orders_offer_link.sql
++-- Description: links a payment order to the first-payment pricing offer it used, and allows only ONE non-failed
++--   order per offer. Closes the double-use race (two tabs, two offer orders from one offer).
++-- Status:      NOT APPLIED - owner applies in the Supabase SQL editor AFTER 20261204a (pricing_offers) and
++--              BEFORE the code release that sends offerId.
++-- Effect:      payment_orders.offer_id (nullable). Partial unique index over (offer_id) for status created/paid.
++--              A failed or expired order frees the offer so the user can retry inside the offer window.
++-- Safety:      guarded and idempotent; existing rows get NULL and are unaffected.
++
++BEGIN;
++
++SET LOCAL statement_timeout = '10s';
++SET LOCAL lock_timeout = '5s';
++
++DO $$
++BEGIN
++  IF to_regclass('public.pricing_offers') IS NULL THEN
++    RAISE EXCEPTION 'Preflight failed: apply 20261204a_pricing_offers.sql first (public.pricing_offers missing)';
++  END IF;
++  IF to_regclass('public.payment_orders') IS NULL THEN
++    RAISE EXCEPTION 'Preflight failed: public.payment_orders missing';
++  END IF;
++END $$;
++
++ALTER TABLE public.payment_orders
++  ADD COLUMN IF NOT EXISTS offer_id uuid REFERENCES public.pricing_offers(id) ON DELETE SET NULL;
++
++CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_one_open_order_per_offer
++  ON public.payment_orders (offer_id)
++  WHERE offer_id IS NOT NULL AND status IN ('created', 'paid');
++
++COMMIT;
++
++-- Post-apply verification:
++-- SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='payment_orders' AND column_name='offer_id';
++-- SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname='payment_orders_one_open_order_per_offer';
++
++-- ============================================================================
++-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
++-- NOTE: rollback drops the index and the column; offer links on existing orders are lost, orders themselves stay.
++--   BEGIN;
++--   DROP INDEX IF EXISTS public.payment_orders_one_open_order_per_offer;
++--   ALTER TABLE public.payment_orders DROP COLUMN IF EXISTS offer_id;
++--   COMMIT;
++-- ============================================================================
+diff --git a/supabase/schema.generated.sql b/supabase/schema.generated.sql
+index 99ea8a07..c9d36cb4 100644
+--- a/supabase/schema.generated.sql
++++ b/supabase/schema.generated.sql
+@@ -1,7 +1,7 @@
+ -- ==============================================================================
+ -- CareerMonke Schema Representation (Generated from Migrations)
+ -- Freshness Header: Generated on 2026-12-04
+--- Migrations Count: 107
++-- Migrations Count: 108
+ -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
+ -- ==============================================================================
+ 
+@@ -15330,3 +15330,53 @@ COMMIT;
+ --   COMMIT;
+ -- ============================================================================
+ 
++
++-- ------------------------------------------------------------------------------
++-- Migration: 20261204c_payment_orders_offer_link.sql
++-- ------------------------------------------------------------------------------
++-- Migration: 20261204c_payment_orders_offer_link.sql
++-- Description: links a payment order to the first-payment pricing offer it used, and allows only ONE non-failed
++--   order per offer. Closes the double-use race (two tabs, two offer orders from one offer).
++-- Status:      NOT APPLIED - owner applies in the Supabase SQL editor AFTER 20261204a (pricing_offers) and
++--              BEFORE the code release that sends offerId.
++-- Effect:      payment_orders.offer_id (nullable). Partial unique index over (offer_id) for status created/paid.
++--              A failed or expired order frees the offer so the user can retry inside the offer window.
++-- Safety:      guarded and idempotent; existing rows get NULL and are unaffected.
++
++BEGIN;
++
++SET LOCAL statement_timeout = '10s';
++SET LOCAL lock_timeout = '5s';
++
++DO $$
++BEGIN
++  IF to_regclass('public.pricing_offers') IS NULL THEN
++    RAISE EXCEPTION 'Preflight failed: apply 20261204a_pricing_offers.sql first (public.pricing_offers missing)';
++  END IF;
++  IF to_regclass('public.payment_orders') IS NULL THEN
++    RAISE EXCEPTION 'Preflight failed: public.payment_orders missing';
++  END IF;
++END $$;
++
++ALTER TABLE public.payment_orders
++  ADD COLUMN IF NOT EXISTS offer_id uuid REFERENCES public.pricing_offers(id) ON DELETE SET NULL;
++
++CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_one_open_order_per_offer
++  ON public.payment_orders (offer_id)
++  WHERE offer_id IS NOT NULL AND status IN ('created', 'paid');
++
++COMMIT;
++
++-- Post-apply verification:
++-- SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='payment_orders' AND column_name='offer_id';
++-- SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname='payment_orders_one_open_order_per_offer';
++
++-- ============================================================================
++-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
++-- NOTE: rollback drops the index and the column; offer links on existing orders are lost, orders themselves stay.
++--   BEGIN;
++--   DROP INDEX IF EXISTS public.payment_orders_one_open_order_per_offer;
++--   ALTER TABLE public.payment_orders DROP COLUMN IF EXISTS offer_id;
++--   COMMIT;
++-- ============================================================================
++
+-- 
+2.34.1
+
+
+From 4212222e962a35a35dcd6b555a50fa1928c3536a Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:41:42 +0530
+Subject: [PATCH 5/5] feat(billing): reuse unpaid offer order instead of 409;
+ verify offer lookup tolerant; plan eligibility (GET
+ /api/billing/plan-eligibility, no same/lower plan on order + subscription
+ routes)
+
+---
+ docs/cache-posture.md                         |  3 +-
+ docs/openapi.yaml                             | 15 ++++
+ netlify/functions/billing-razorpay-order.ts   | 40 ++++++++-
+ .../billing-razorpay-subscription.ts          | 20 ++++-
+ scripts/test-cache-posture.ts                 | 13 ++-
+ src/app/api/billing/plan-eligibility/route.ts | 80 +++++++++++++++++
+ src/app/api/billing/razorpay/order/route.ts   | 36 +++++++-
+ .../billing/razorpay/subscription/route.ts    | 19 +++-
+ src/app/api/billing/razorpay/verify/route.ts  | 17 ++--
+ src/lib/__tests__/billingOrderOffer.test.ts   | 80 ++++++++++++++++-
+ src/lib/__tests__/offerVerifyGate.test.ts     | 21 ++++-
+ src/lib/__tests__/planEligibility.test.ts     | 88 +++++++++++++++++++
+ src/lib/__tests__/prepaidPaymentFlow.test.ts  | 30 ++++---
+ src/lib/billing/offers.ts                     | 28 ++++--
+ src/lib/billing/planEligibility.ts            | 58 ++++++++++++
+ 15 files changed, 509 insertions(+), 39 deletions(-)
+ create mode 100644 src/app/api/billing/plan-eligibility/route.ts
+ create mode 100644 src/lib/__tests__/planEligibility.test.ts
+ create mode 100644 src/lib/billing/planEligibility.ts
+
+diff --git a/docs/cache-posture.md b/docs/cache-posture.md
+index 542b6ac4..6c1aa508 100644
+--- a/docs/cache-posture.md
++++ b/docs/cache-posture.md
+@@ -59,6 +59,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
+ | `src/app/api/auth/security-event/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Security telemetry ingest returning `204`. |
+ | `src/app/api/billing/razorpay/order/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation lacks explicit `no-store`. |
+ | `src/app/api/billing/offer/route.ts` | GET, POST | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user pricing offer state sends `no-store` on every response. |
++| `src/app/api/billing/plan-eligibility/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user owned-plan state sends `no-store` on every response. |
+ | `src/app/api/billing/razorpay/receipt/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Read-only payment receipt for the caller's own paid order sends `no-store` on success and on every error response. |
+ | `src/app/api/billing/razorpay/subscription/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation lacks explicit `no-store`. |
+ | `src/app/api/billing/razorpay/verify/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification mutation (`Bearer`-authed) lacks explicit `no-store`. |
+@@ -119,7 +120,7 @@ Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, bil
+ - **Compliant (`no-store` already set)**:
+   - `src/app/api/health/route.ts`, `src/app/api/health/ready/route.ts`, `netlify/functions/health.ts` (`"no-store, no-cache, must-revalidate"`)
+   - `src/app/api/me/quota/route.ts`, `src/app/api/onboarding/route.ts`, `src/app/api/onboarding/linkedin/route.ts`, `src/app/api/onboarding/resume/route.ts`, `src/app/api/account/status/route.ts` (`"private, no-cache, no-store, must-revalidate"`)
+-  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `src/app/api/billing/offer/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
++  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `src/app/api/billing/offer/route.ts`, `src/app/api/billing/plan-eligibility/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
+   - `src/app/api/jobs/capabilities/route.ts` (`"no-store"`)
+   - `src/app/api/stats/route.ts` (**authenticated / any `Authorization` header branch**: `"no-store"` + `Vary: Authorization`)
+ - **Non-`no-store` / Missing `no-store` Remediation Targets**:
+diff --git a/docs/openapi.yaml b/docs/openapi.yaml
+index b0310a13..6899db5f 100644
+--- a/docs/openapi.yaml
++++ b/docs/openapi.yaml
+@@ -202,6 +202,21 @@ paths:
+       description: Payments are disabled pre-launch (owner decision).
+       responses:
+         "200": { description: Order created }
++  /api/billing/plan-eligibility:
++    get:
++      tags: [billing]
++      summary: The caller's current paid plan and which plans they may buy
++      description: >-
++        Returns { currentPlan, plans }. currentPlan is null for a free user, else
++        { code, expiresAt }. plans maps weekly, monthly and quarterly to { purchasable, reason, upgrade } where reason is
++        null, PLAN_ALREADY_OWNED or PLAN_DOWNGRADE. The order route enforces the same rule (409). Every response sends
++        Cache-Control: no-store.
++      security: [{ bearerAuth: [] }]
++      responses:
++        "200": { description: Eligibility }
++        "401": { description: Missing or invalid session }
++        "429": { description: Rate limited }
++        "503": { description: Billing off or plan lookup unavailable }
+   /api/billing/offer:
+     get:
+       tags: [billing]
+diff --git a/netlify/functions/billing-razorpay-order.ts b/netlify/functions/billing-razorpay-order.ts
+index ae106bb2..382283e2 100644
+--- a/netlify/functions/billing-razorpay-order.ts
++++ b/netlify/functions/billing-razorpay-order.ts
+@@ -5,7 +5,9 @@ import {
+ } from "../../src/lib/billing/quota";
+ import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
+ import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
+-import { validateOfferForOrder, findOpenOfferOrder } from "../../src/lib/billing/offers";
++import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "../../src/lib/billing/offers";
++import { getOwnedPlan, planRefusal } from "../../src/lib/billing/planEligibility";
++import type { PlanCode } from "../../src/lib/billing/quota";
+ import { verifyUserNotBanned } from "../../src/lib/admin/auth";
+ import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
+ import { safeLog } from "./_logger";
+@@ -303,6 +305,29 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+         };
+       }
+ 
++      // A plan purchase must be an upgrade: same plan or a lower one is refused while a plan is active (fail closed).
++      if (pricing.type === "plan") {
++        const owned = await getOwnedPlan(supabaseAdmin, user.id);
++        if (!owned.ok) {
++          return {
++            statusCode: 503,
++            headers,
++            body: JSON.stringify({ error: "Could not verify your current plan. Please try again shortly.", code: "PLAN_CHECK_UNAVAILABLE" }),
++          };
++        }
++        const refusal = planRefusal(owned.plan, pricing.code as PlanCode);
++        if (refusal) {
++          return {
++            statusCode: 409,
++            headers,
++            body: JSON.stringify({
++              error: refusal === "PLAN_ALREADY_OWNED" ? "You already have this plan" : "You already have a higher plan",
++              code: refusal,
++            }),
++          };
++        }
++      }
++
+       // Add-ons require active Pro subscription (aligned with fulfillment SQL)
+       if (pricing.type === "addon") {
+         // Pre-charge eligibility check: status active/trialing AND current_period_end not null and in future
+@@ -427,6 +452,19 @@ export function createHandler(deps: BillingOrderDeps = {}) {
+           };
+         }
+         if (open.exists) {
++          const reuse = reusableOfferOrder(open.order, offerCheck.amountPaise, resolvedMode);
++          if (reuse) {
++            return {
++              statusCode: 200,
++              headers,
++              body: JSON.stringify({
++                orderId: reuse.provider_order_id,
++                amount: reuse.amount_paise,
++                currency: reuse.currency || pricing.currency,
++                keyId,
++              }),
++            };
++          }
+           return {
+             statusCode: 409,
+             headers,
+diff --git a/netlify/functions/billing-razorpay-subscription.ts b/netlify/functions/billing-razorpay-subscription.ts
+index b2fc9d98..a17f869c 100644
+--- a/netlify/functions/billing-razorpay-subscription.ts
++++ b/netlify/functions/billing-razorpay-subscription.ts
+@@ -1,6 +1,7 @@
+ import { createClient } from "@supabase/supabase-js";
+ import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
+-import { normalizePlanCode } from "../../src/lib/billing/quota";
++import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "../../src/lib/billing/quota";
++import { planRefusal } from "../../src/lib/billing/planEligibility";
+ import { getAutoRenewPlan } from "../../src/lib/billing/autorenewPlans";
+ import {
+   KeyMode,
+@@ -564,7 +565,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
+       return await singleFlight(flightKey, async () => {
+         const { data: existingSub } = await supabaseAdmin
+           .from("subscriptions")
+-          .select("id, status, current_period_end, subscription_id, metadata")
++          .select("id, status, current_period_end, subscription_id, metadata, plan_id")
+           .eq("user_id", user.id)
+           .order("created_at", { ascending: false })
+           .limit(1)
+@@ -595,6 +596,21 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
+           };
+         }
+ 
++        // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed)
++        if (isActiveAndValid && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
++          const refusal = planRefusal(
++            { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
++            planCode as PlanCode
++          );
++          if (refusal) {
++            return {
++              statusCode: 409,
++              headers,
++              body: JSON.stringify({ error: "This plan is not available for your current plan.", code: refusal }),
++            };
++          }
++        }
++
+         const gateway = { keyId, keySecret, fetchFn: fetchCaller };
+ 
+         const reuseResponse = async (order: PendingMandateOrder) => {
+diff --git a/scripts/test-cache-posture.ts b/scripts/test-cache-posture.ts
+index 2a7ed9cc..585e4751 100644
+--- a/scripts/test-cache-posture.ts
++++ b/scripts/test-cache-posture.ts
+@@ -227,6 +227,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
+     expectedHeaderSnippet: '"Cache-Control": "no-store"',
+     needsRemediation: false,
+   },
++  "src/app/api/billing/plan-eligibility/route.ts": {
++    filePath: "src/app/api/billing/plan-eligibility/route.ts",
++    authRequirement: "User Auth (Bearer)",
++    classification: "private/no-store",
++    hasCacheControl: true,
++    directiveProvidesNoStore: true,
++    expectedHeaderSnippet: '"Cache-Control": "no-store"',
++    needsRemediation: false,
++  },
+   "src/app/api/billing/razorpay/receipt/route.ts": {
+     filePath: "src/app/api/billing/razorpay/receipt/route.ts",
+     authRequirement: "User Auth (Bearer)",
+@@ -701,8 +710,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
+ );
+ const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
+ 
+-check("catalog contains 58 total files (55 endpoints + 3 helpers)", entries.length === 58 && routableEndpoints.length === 55);
+-check("catalog records exact header presence counts (22 with Cache-Control, 33 none set)", sendingCacheControl.length === 22 && sendingNoneSet.length === 33);
++check("catalog contains 59 total files (56 endpoints + 3 helpers)", entries.length === 59 && routableEndpoints.length === 56);
++check("catalog records exact header presence counts (23 with Cache-Control, 33 none set)", sendingCacheControl.length === 23 && sendingNoneSet.length === 33);
+ check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
+ 
+ // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
+diff --git a/src/app/api/billing/plan-eligibility/route.ts b/src/app/api/billing/plan-eligibility/route.ts
+new file mode 100644
+index 00000000..1b4653e6
+--- /dev/null
++++ b/src/app/api/billing/plan-eligibility/route.ts
+@@ -0,0 +1,80 @@
++import { NextResponse } from "next/server";
++import { createClient } from "@supabase/supabase-js";
++import { eligibilityMap, getOwnedPlan } from "@/lib/billing/planEligibility";
++import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
++import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
++import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
++import { createLogger } from "@/lib/observability/logger";
++
++// The signed-in user's current active plan and which plans they may buy now (same rule the order route enforces):
++// weekly owned -> monthly and quarterly are upgrades; monthly owned -> only quarterly; quarterly owned -> none.
++// User id comes only from the verified Bearer session. Read only; the server still re-checks at purchase.
++const baseLog = createLogger({ context: { route: "/api/billing/plan-eligibility" } });
++
++export const runtime = "edge";
++
++const HEADERS = { "Cache-Control": "no-store" };
++const fail = (status: number, code: string, error: string, extra?: Record<string, string>) =>
++  NextResponse.json({ error, code }, { status, headers: { ...HEADERS, ...extra } });
++
++async function getCloudflareEnv(deps?: any): Promise<Record<string, any> | undefined> {
++  if (deps?.cfEnv) return deps.cfEnv;
++  if (deps?.env) return deps.env;
++  try {
++    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
++    const ctx = mod?.getRequestContext?.();
++    if (ctx?.env) return ctx.env as Record<string, any>;
++  } catch {}
++  return undefined;
++}
++
++export async function GET(req: Request) {
++  const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
++  const deps = (req as any).__testDeps || {};
++  const cfEnv = await getCloudflareEnv(deps);
++  try {
++    if (getRuntimeEnv("NEXT_PUBLIC_BILLING_ENABLED", cfEnv) !== "true") {
++      return fail(503, "BILLING_DISABLED", "Billing is currently unavailable");
++    }
++    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
++    if (!authHeader || !authHeader.startsWith("Bearer ")) {
++      return fail(401, "UNAUTHORIZED", "Missing or invalid authorization header");
++    }
++    const token = authHeader.replace("Bearer ", "").trim();
++
++    let supabaseAdmin: any;
++    if (deps.getSupabaseAdmin) {
++      supabaseAdmin = deps.getSupabaseAdmin();
++    } else {
++      const url = getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", cfEnv) || getRuntimeEnv("SUPABASE_URL", cfEnv);
++      const key = getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
++      if (!url || !key) return fail(500, "CONFIG", "Supabase service configuration missing");
++      supabaseAdmin = createClient(url, key, { auth: { persistSession: false } });
++    }
++
++    const { data: { user } = { user: null }, error: userError } = await supabaseAdmin.auth.getUser(token);
++    if (userError || !user) return fail(401, "UNAUTHORIZED", "Invalid user session token");
++
++    const limiter = deps.checkRateLimit || checkSharedRateLimitStrict;
++    const rl = await limiter(`billing_plan_eligibility:user:${user.id}`, 30, 60, { env: cfEnv });
++    if (!rl.allowed) {
++      if (rl.source === "unavailable") {
++        return fail(503, "RATE_LIMIT_UNAVAILABLE", "Temporarily unavailable. Please try again shortly.", { "Retry-After": "30" });
++      }
++      return fail(429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(Math.max(1, Math.ceil(rl.retryAfter || 0))) });
++    }
++
++    const owned = await getOwnedPlan(supabaseAdmin, user.id);
++    if (!owned.ok) {
++      log.error("plan lookup failed");
++      return fail(503, "PLAN_CHECK_UNAVAILABLE", "Could not verify your current plan");
++    }
++    return NextResponse.json(
++      { currentPlan: owned.plan, plans: eligibilityMap(owned.plan) },
++      { status: 200, headers: HEADERS }
++    );
++  } catch (err: any) {
++    reportRequestErrorToSentry(req, err);
++    return fail(500, "INTERNAL", "Internal server error");
++  }
++}
+diff --git a/src/app/api/billing/razorpay/order/route.ts b/src/app/api/billing/razorpay/order/route.ts
+index 07433f2c..e5b12d20 100644
+--- a/src/app/api/billing/razorpay/order/route.ts
++++ b/src/app/api/billing/razorpay/order/route.ts
+@@ -9,7 +9,9 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
+ import { verifyUserNotBanned } from "@/lib/admin/auth";
+ import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+ import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
+-import { validateOfferForOrder, findOpenOfferOrder } from "@/lib/billing/offers";
++import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
++import { getOwnedPlan, planRefusal } from "@/lib/billing/planEligibility";
++import type { PlanCode } from "@/lib/billing/quota";
+ 
+ import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+ 
+@@ -327,6 +329,28 @@ export async function POST(req: Request) {
+       );
+     }
+ 
++    // A plan purchase must be an upgrade: refuse the same plan or a lower one while a plan is active.
++    // Fails closed when ownership cannot be read. Add-ons are not plans and skip this.
++    if (pricing.type === "plan") {
++      const owned = await getOwnedPlan(supabaseAdmin, user.id);
++      if (!owned.ok) {
++        return NextResponse.json(
++          { error: "Could not verify your current plan. Please try again shortly.", code: "PLAN_CHECK_UNAVAILABLE" },
++          { status: 503 }
++        );
++      }
++      const refusal = planRefusal(owned.plan, pricing.code as PlanCode);
++      if (refusal) {
++        return NextResponse.json(
++          {
++            error: refusal === "PLAN_ALREADY_OWNED" ? "You already have this plan" : "You already have a higher plan",
++            code: refusal,
++          },
++          { status: 409 }
++        );
++      }
++    }
++
+     // Add-ons require active Pro subscription (aligned with fulfillment SQL)
+     if (pricing.type === "addon") {
+       // Pre-charge eligibility check: status active/trialing AND current_period_end not null and in future
+@@ -390,6 +414,16 @@ export async function POST(req: Request) {
+         return NextResponse.json({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }, { status: 503 });
+       }
+       if (open.exists) {
++        const reuse = reusableOfferOrder(open.order, offerCheck.amountPaise, resolvedMode);
++        if (reuse) {
++          // Same unpaid checkout again (second tab, or an abandoned one): no new Razorpay order, no new row.
++          return NextResponse.json({
++            orderId: reuse.provider_order_id,
++            amount: reuse.amount_paise,
++            currency: reuse.currency || pricing.currency,
++            keyId,
++          });
++        }
+         return NextResponse.json(
+           { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
+           { status: 409 }
+diff --git a/src/app/api/billing/razorpay/subscription/route.ts b/src/app/api/billing/razorpay/subscription/route.ts
+index 3a6a99ad..723f9096 100644
+--- a/src/app/api/billing/razorpay/subscription/route.ts
++++ b/src/app/api/billing/razorpay/subscription/route.ts
+@@ -1,7 +1,8 @@
+ import { NextResponse } from "next/server";
+ import { createClient } from "@supabase/supabase-js";
+ import { getRazorpayKeyMode } from "@/lib/billing/mode";
+-import { normalizePlanCode } from "@/lib/billing/quota";
++import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "@/lib/billing/quota";
++import { planRefusal } from "@/lib/billing/planEligibility";
+ import { getAutoRenewPlan } from "@/lib/billing/autorenewPlans";
+ import {
+   KeyMode,
+@@ -359,7 +360,7 @@ export async function POST(req: Request) {
+       // Check for an active non-expired subscription
+       const { data: existingSub } = await supabaseAdmin
+         .from("subscriptions")
+-        .select("id, status, current_period_end, subscription_id, metadata")
++        .select("id, status, current_period_end, subscription_id, metadata, plan_id")
+         .eq("user_id", user.id)
+         .order("created_at", { ascending: false })
+         .limit(1)
+@@ -389,6 +390,20 @@ export async function POST(req: Request) {
+         );
+       }
+ 
++      // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed)
++      if (isActiveAndValid && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
++        const refusal = planRefusal(
++          { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
++          planCode as PlanCode
++        );
++        if (refusal) {
++          return NextResponse.json(
++            { error: "This plan is not available for your current plan.", code: refusal },
++            { status: 409 }
++          );
++        }
++      }
++
+       const fetchCaller = deps.fetchFn || fetch;
+       const gateway = { keyId, keySecret, fetchFn: fetchCaller };
+ 
+diff --git a/src/app/api/billing/razorpay/verify/route.ts b/src/app/api/billing/razorpay/verify/route.ts
+index 457840fe..a03d59f3 100644
+--- a/src/app/api/billing/razorpay/verify/route.ts
++++ b/src/app/api/billing/razorpay/verify/route.ts
+@@ -286,12 +286,17 @@ export async function POST(req: Request) {
+     // Offer orders: refuse once the offer expired beyond the grace window. The offer_id link is read separately so a
+     // database without the column (migration 20261204c not applied) cannot have offer orders and verify is unchanged.
+     {
+-      const { data: offerLink, error: offerLinkErr } = await supabaseAdmin
+-        .from("payment_orders")
+-        .select("offer_id")
+-        .eq("id", orderRow.id)
+-        .maybeSingle();
+-      const linkedOfferId = !offerLinkErr && typeof offerLink?.offer_id === "string" ? offerLink.offer_id : null;
++      let linkedOfferId: string | null = null;
++      try {
++        const { data: offerLink, error: offerLinkErr } = await supabaseAdmin
++          .from("payment_orders")
++          .select("offer_id")
++          .eq("id", orderRow.id)
++          .maybeSingle();
++        linkedOfferId = !offerLinkErr && typeof offerLink?.offer_id === "string" ? offerLink.offer_id : null;
++      } catch {
++        linkedOfferId = null;
++      }
+       if (linkedOfferId) {
+         const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, linkedOfferId);
+         if (!payable.ok) {
+diff --git a/src/lib/__tests__/billingOrderOffer.test.ts b/src/lib/__tests__/billingOrderOffer.test.ts
+index cebdee50..b92bfbe6 100644
+--- a/src/lib/__tests__/billingOrderOffer.test.ts
++++ b/src/lib/__tests__/billingOrderOffer.test.ts
+@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
+   openOrders: [] as any[],
+   openErr: null as any,
+   insertErr: null as any,
++  subRow: null as any,
++  subErr: null as any,
+ }));
+ 
+ vi.mock("@/lib/ai/serviceHandler", () => ({
+@@ -42,6 +44,7 @@ vi.mock("@/lib/billing/quota", () => ({
+   resolveOrderPricing: vi.fn(() => state.pricing),
+   normalizePlanCode: (value: any) => value,
+   PLAN_DEFINITIONS: { monthly: { price_paise: 79900 } },
++  mapPlanIdToCode: (v: any) => v,
+ }));
+ vi.mock("@/lib/billing/mode", () => ({
+   getRazorpayKeyMode: (keyId: string) => (keyId.startsWith("rzp_live_") ? "live" : "test"),
+@@ -96,7 +99,7 @@ function makeAdmin() {
+       },
+       select: () => ({
+         eq: () => ({
+-          order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
++          order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: state.subRow, error: state.subErr }) }) }),
+           in: () => ({ limit: async () => ({ data: state.openErr ? null : state.openOrders, error: state.openErr }) }),
+         }),
+       }),
+@@ -133,6 +136,8 @@ beforeEach(() => {
+   state.openOrders = [];
+   state.openErr = null;
+   state.insertErr = null;
++  state.subRow = null;
++  state.subErr = null;
+   state.admin = makeAdmin();
+   state.rateLimit = vi.fn(async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" }));
+   state.banCheck = vi.fn(async () => ({ isBlocked: false }));
+@@ -193,8 +198,22 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
+     expect(state.admin.calls.inserted[0].offer_id).toBeUndefined();
+   });
+ 
+-  it("double-use race: a created/paid order already linked to the offer refuses a second one before Razorpay", async () => {
+-    state.openOrders = [{ id: "row-0" }];
++  it("second tab / abandoned checkout: the existing unpaid offer order is REUSED (same Razorpay order, no new order, no new row)", async () => {
++    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "created" }];
++    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
++    expect(res.status).toBe(200);
++    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 49900, currency: "INR" });
++    expect(state.fetchFn).not.toHaveBeenCalled();
++    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
++  });
++
++  it.each([
++    ["already paid", { provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "paid" }],
++    ["different amount", { provider_order_id: "order_old", amount_paise: 79900, currency: "INR", mode: "test", status: "created" }],
++    ["different mode", { provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "live", status: "created" }],
++    ["no provider order id", { provider_order_id: null, amount_paise: 49900, currency: "INR", mode: "test", status: "created" }],
++  ])("not reusable (%s): 409 OFFER_ORDER_PENDING, nothing created", async (_n, row) => {
++    state.openOrders = [row];
+     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
+     expect(res.status).toBe(409);
+     expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
+@@ -223,7 +242,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
+   });
+ 
+   it("no offerId: the open-order check is not made", async () => {
+-    state.openOrders = [{ id: "row-0" }];
++    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 49900, currency: "INR", mode: "test", status: "paid" }];
+     expect((await POST(makeRequest({ planId: "monthly" }))).status).toBe(200);
+   });
+ 
+@@ -236,6 +255,58 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
+   });
+ });
+ 
++describe("plan eligibility on the order route (no downgrade, no same-plan purchase)", () => {
++  const owned = (plan_id: string) => ({ plan_id, status: "active", current_period_end: new Date(Date.now() + 86400000).toISOString() });
++  const buy = async (plan: string) => {
++    state.pricing = { type: "plan", code: plan, amount_paise: 1000, currency: "INR" };
++    state.fetchFn.mockClear();
++    return POST(makeRequest({ planId: plan }));
++  };
++  it("free user: all plans allowed", async () => {
++    for (const p of ["weekly", "monthly", "quarterly"]) expect((await buy(p)).status).toBe(200);
++  });
++  it.each([
++    ["weekly", { weekly: 409, monthly: 200, quarterly: 200 }],
++    ["monthly", { weekly: 409, monthly: 409, quarterly: 200 }],
++    ["quarterly", { weekly: 409, monthly: 409, quarterly: 409 }],
++  ])("%s owned", async (own, expected) => {
++    state.subRow = owned(own);
++    for (const [plan, status] of Object.entries(expected as Record<string, number>)) {
++      const res = await buy(plan);
++      expect(res.status, `${own} -> ${plan}`).toBe(status);
++      if (status === 409) {
++        expect((await res.json()).code).toBe(plan === own ? "PLAN_ALREADY_OWNED" : "PLAN_DOWNGRADE");
++        expect(state.fetchFn).not.toHaveBeenCalled();
++      }
++    }
++  });
++  it("an expired or cancelled subscription owns nothing", async () => {
++    state.subRow = { plan_id: "quarterly", status: "active", current_period_end: new Date(Date.now() - 1000).toISOString() };
++    expect((await buy("weekly")).status).toBe(200);
++    state.subRow = { plan_id: "quarterly", status: "canceled", current_period_end: new Date(Date.now() + 86400000).toISOString() };
++    expect((await buy("weekly")).status).toBe(200);
++  });
++  it("ownership lookup error: 503 PLAN_CHECK_UNAVAILABLE, nothing sold", async () => {
++    state.subErr = { message: "db down" };
++    const res = await buy("monthly");
++    expect(res.status).toBe(503);
++    expect((await res.json()).code).toBe("PLAN_CHECK_UNAVAILABLE");
++    expect(state.fetchFn).not.toHaveBeenCalled();
++  });
++  it("add-on packs are not affected by an owned plan", async () => {
++    state.subRow = owned("quarterly");
++    state.pricing = { type: "addon", code: "pack", amount_paise: 9900, currency: "INR" };
++    expect((await POST(makeRequest({ addonCode: "pack" }))).status).not.toBe(409);
++  });
++  it("Netlify mirror carries the same guard", async () => {
++    const fs = await import("node:fs");
++    const src = fs.readFileSync("netlify/functions/billing-razorpay-order.ts", "utf8");
++    expect(src).toContain("getOwnedPlan(");
++    expect(src).toContain("PLAN_CHECK_UNAVAILABLE");
++    expect(src.indexOf("getOwnedPlan(")).toBeLessThan(src.indexOf("amount: amountInPaise"));
++  });
++});
++
+ describe("Netlify order mirror", () => {
+   it("applies the same server-side offer validation before pricing the order", async () => {
+     const fs = await import("node:fs");
+@@ -243,6 +314,7 @@ describe("Netlify order mirror", () => {
+     expect(src).toContain("validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing)");
+     expect(src.indexOf("validateOfferForOrder(supabaseAdmin")).toBeLessThan(src.indexOf("amount: amountInPaise"));
+     expect(src).toContain("findOpenOfferOrder(supabaseAdmin, offerCheck.offerId)");
++    expect(src).toContain("reusableOfferOrder(open.order");
+     expect(src).toContain("offer_id: appliedOffer.offerId");
+     expect(src).toContain('"23505"');
+   });
+diff --git a/src/lib/__tests__/offerVerifyGate.test.ts b/src/lib/__tests__/offerVerifyGate.test.ts
+index b1f502ef..1edb3a99 100644
+--- a/src/lib/__tests__/offerVerifyGate.test.ts
++++ b/src/lib/__tests__/offerVerifyGate.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, it, expect } from "vitest";
+-import { checkOfferOrderStillPayable, findOpenOfferOrder, OFFER_VERIFY_GRACE_MINUTES } from "@/lib/billing/offers";
++import { checkOfferOrderStillPayable, findOpenOfferOrder, reusableOfferOrder, OFFER_VERIFY_GRACE_MINUTES } from "@/lib/billing/offers";
+ 
+ const ID = "11111111-1111-4111-8111-111111111111";
+ const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id = ID) => ({
+@@ -27,9 +27,22 @@ describe("checkOfferOrderStillPayable", () => {
+ 
+ describe("findOpenOfferOrder", () => {
+   const db = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ eq: () => ({ in: () => ({ limit: async () => ({ data, error }) }) }) }) }) });
+-  it("reports exists / none / error", async () => {
+-    expect(await findOpenOfferOrder(db([{ id: "a" }]), ID)).toEqual({ ok: true, exists: true });
+-    expect(await findOpenOfferOrder(db([]), ID)).toEqual({ ok: true, exists: false });
++  it("reports exists (with the row) / none / error", async () => {
++    const row = { provider_order_id: "o1", amount_paise: 49900, currency: "INR", mode: "test", status: "created" };
++    expect(await findOpenOfferOrder(db([row]), ID)).toEqual({ ok: true, exists: true, order: row });
++    expect(await findOpenOfferOrder(db([]), ID)).toEqual({ ok: true, exists: false, order: null });
+     expect(await findOpenOfferOrder(db(null, { message: "x" }), ID)).toEqual({ ok: false });
+   });
+ });
++
++describe("reusableOfferOrder", () => {
++  const o = { provider_order_id: "o1", amount_paise: 49900, currency: "INR", mode: "test", status: "created" };
++  it("only an unpaid, same-amount, same-mode order with a provider id", () => {
++    expect(reusableOfferOrder(o, 49900, "test")).toBe(o);
++    expect(reusableOfferOrder({ ...o, status: "paid" }, 49900, "test")).toBeNull();
++    expect(reusableOfferOrder(o, 47900, "test")).toBeNull();
++    expect(reusableOfferOrder(o, 49900, "live")).toBeNull();
++    expect(reusableOfferOrder({ ...o, provider_order_id: null }, 49900, "test")).toBeNull();
++    expect(reusableOfferOrder(null, 49900, "test")).toBeNull();
++  });
++});
+diff --git a/src/lib/__tests__/planEligibility.test.ts b/src/lib/__tests__/planEligibility.test.ts
+new file mode 100644
+index 00000000..25560a23
+--- /dev/null
++++ b/src/lib/__tests__/planEligibility.test.ts
+@@ -0,0 +1,88 @@
++import { describe, it, expect } from "vitest";
++import { getOwnedPlan, planRefusal, eligibilityMap } from "@/lib/billing/planEligibility";
++import { GET } from "@/app/api/billing/plan-eligibility/route";
++
++const FUTURE = new Date(Date.now() + 5 * 864e5).toISOString();
++const PAST = new Date(Date.now() - 864e5).toISOString();
++const sub = (o: Record<string, unknown>) => ({ plan_id: "monthly", status: "active", current_period_end: FUTURE, ...o });
++const admin = (row: any, error: any = null) => ({
++  from: () => { const b: any = { select: () => b, eq: () => b, order: () => b, limit: () => b, maybeSingle: async () => ({ data: row, error }) }; return b; },
++});
++
++describe("purchase matrix", () => {
++  const cases: Array<[string | null, Record<string, boolean>]> = [
++    [null, { weekly: true, monthly: true, quarterly: true }],
++    ["weekly", { weekly: false, monthly: true, quarterly: true }],
++    ["monthly", { weekly: false, monthly: false, quarterly: true }],
++    ["quarterly", { weekly: false, monthly: false, quarterly: false }],
++  ];
++  it.each(cases)("owned %s", (owned, expected) => {
++    const m = eligibilityMap(owned ? { code: owned as any, expiresAt: FUTURE } : null);
++    expect(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.purchasable]))).toEqual(expected);
++  });
++  it("reasons: same plan vs lower plan", () => {
++    expect(planRefusal({ code: "monthly", expiresAt: FUTURE }, "monthly")).toBe("PLAN_ALREADY_OWNED");
++    expect(planRefusal({ code: "quarterly", expiresAt: FUTURE }, "weekly")).toBe("PLAN_DOWNGRADE");
++    expect(planRefusal({ code: "weekly", expiresAt: FUTURE }, "quarterly")).toBeNull();
++  });
++});
++
++describe("getOwnedPlan", () => {
++  it("active and trialing with a future end are owned; legacy ids map like quota", async () => {
++    expect(await getOwnedPlan(admin(sub({})), "u")).toMatchObject({ ok: true, plan: { code: "monthly" } });
++    expect(await getOwnedPlan(admin(sub({ plan_id: "quarterly", status: "trialing" })), "u")).toMatchObject({ plan: { code: "quarterly" } });
++    expect(await getOwnedPlan(admin(sub({ plan_id: "domestic_monthly_199" })), "u")).toMatchObject({ plan: { code: "monthly" } });
++  });
++  it("expired, cancelled, past-due, no end, or no row means nothing owned", async () => {
++    for (const row of [sub({ current_period_end: PAST }), sub({ status: "cancelled" }), sub({ status: "in_grace_period" }), sub({ current_period_end: null }), null]) {
++      expect(await getOwnedPlan(admin(row), "u")).toEqual({ ok: true, plan: null });
++    }
++  });
++  it("a read error fails closed", async () => {
++    expect(await getOwnedPlan(admin(null, { message: "x" }), "u")).toEqual({ ok: false });
++    expect(await getOwnedPlan({ from: () => { throw new Error("boom"); } }, "u")).toEqual({ ok: false });
++  });
++});
++
++function call(row: any, opts: { user?: any; err?: any } = {}) {
++  const req: any = new Request("https://x.test/api/billing/plan-eligibility", { headers: { Authorization: "Bearer t" } });
++  req.__testDeps = {
++    env: { NEXT_PUBLIC_BILLING_ENABLED: "true" },
++    getSupabaseAdmin: () => ({ ...admin(row, opts.err ?? null), auth: { getUser: async () => (opts.user === null ? { data: { user: null }, error: { message: "bad" } } : { data: { user: { id: "u1" } }, error: null }) } }),
++    checkRateLimit: async () => ({ allowed: true, retryAfter: 0 }),
++  };
++  return GET(req);
++}
++
++describe("GET /api/billing/plan-eligibility", () => {
++  it("monthly owner: only quarterly purchasable, plan and expiry returned, no-store", async () => {
++    const res = await call(sub({}));
++    expect(res.status).toBe(200);
++    expect(res.headers.get("Cache-Control")).toBe("no-store");
++    const j = await res.json();
++    expect(j.currentPlan).toMatchObject({ code: "monthly", expiresAt: FUTURE });
++    expect(j.plans.weekly).toEqual({ purchasable: false, reason: "PLAN_DOWNGRADE", upgrade: false });
++    expect(j.plans.monthly).toEqual({ purchasable: false, reason: "PLAN_ALREADY_OWNED", upgrade: false });
++    expect(j.plans.quarterly).toEqual({ purchasable: true, reason: null, upgrade: true });
++  });
++  it("free user: all purchasable, currentPlan null; bad session 401; lookup error 503", async () => {
++    const j = await (await call(null)).json();
++    expect(j.currentPlan).toBeNull();
++    expect(Object.values(j.plans).every((p: any) => p.purchasable && !p.upgrade)).toBe(true);
++    expect((await call(null, { user: null })).status).toBe(401);
++    expect((await call(null, { err: { message: "x" } })).status).toBe(503);
++  });
++});
++
++describe("subscription route guard (Next + Netlify)", () => {
++  it("both refuse same/lower plans via planRefusal, only for a live subscription with a plan_id, before reuse/creation", async () => {
++    const fs = await import("node:fs");
++    for (const f of ["src/app/api/billing/razorpay/subscription/route.ts", "netlify/functions/billing-razorpay-subscription.ts"]) {
++      const src = fs.readFileSync(f, "utf8");
++      expect(src).toContain("planRefusal(");
++      expect(src).toContain("isActiveAndValid && typeof existingSub?.plan_id");
++      expect(src).toContain("plan_id")
++      expect(src.indexOf("planRefusal(")).toBeLessThan(src.indexOf("reuseResponse = async"));
++    }
++  });
++});
+diff --git a/src/lib/__tests__/prepaidPaymentFlow.test.ts b/src/lib/__tests__/prepaidPaymentFlow.test.ts
+index 2c398d6b..70123976 100644
+--- a/src/lib/__tests__/prepaidPaymentFlow.test.ts
++++ b/src/lib/__tests__/prepaidPaymentFlow.test.ts
+@@ -47,16 +47,26 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
+           update: vi.fn(() => builder),
+           then: (resolve: any) => Promise.resolve({ data: null, error: null }).then(resolve),
+           catch: (reject: any) => Promise.resolve({ data: null, error: null }).catch(reject),
+-          limit: vi.fn(async () => {
+-            if (table === "payment_orders") {
+-              if (overrides?.orderError) return { data: null, error: overrides.orderError };
+-              return { data: overrides?.paidOrders || [], error: null };
+-            }
+-            if (table === "subscriptions") {
+-              if (overrides?.subError) return { data: null, error: overrides.subError };
+-              return { data: overrides?.subscriptions || [], error: null };
+-            }
+-            return { data: [], error: null };
++          order: vi.fn(() => builder),
++          limit: vi.fn(() => {
++            const compute = () => {
++              if (table === "payment_orders") {
++                if (overrides?.orderError) return { data: null, error: overrides.orderError };
++                return { data: overrides?.paidOrders || [], error: null };
++              }
++              if (table === "subscriptions") {
++                if (overrides?.subError) return { data: null, error: overrides.subError };
++                return { data: overrides?.subscriptions || [], error: null };
++              }
++              return { data: [], error: null };
++            };
++            // Awaitable (list) and .maybeSingle() (first row), like the real query builder
++            const result: any = Promise.resolve(compute());
++            result.maybeSingle = async () => {
++              const r = compute();
++              return { data: Array.isArray(r.data) ? (r.data[0] ?? null) : r.data, error: r.error };
++            };
++            return result;
+           }),
+           single: vi.fn(async () => ({ data: { id: "po_1" }, error: null })),
+           maybeSingle: vi.fn(async () => ({ data: null, error: null })),
+diff --git a/src/lib/billing/offers.ts b/src/lib/billing/offers.ts
+index b6022efc..07b5208d 100644
+--- a/src/lib/billing/offers.ts
++++ b/src/lib/billing/offers.ts
+@@ -149,22 +149,38 @@ export async function validateOfferForOrder(
+ /** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */
+ export const OFFER_VERIFY_GRACE_MINUTES = 15;
+ 
+-export type OpenOfferOrder = { ok: true; exists: boolean } | { ok: false };
++export interface OpenOfferOrderRow {
++  provider_order_id: string | null;
++  amount_paise: number | null;
++  currency: string | null;
++  mode: string | null;
++  status: string;
++}
++export type OpenOfferOrder = { ok: true; exists: boolean; order: OpenOfferOrderRow | null } | { ok: false };
+ 
+ /**
+- * Is there already a created or paid order linked to this offer? One non-failed order per offer; the partial unique
+- * index (migration 20261204c) is the hard guarantee, this check gives a clean error before a Razorpay order is made.
+- * A read error (for example the offer_id column is not applied yet) is reported so the caller fails closed.
++ * The created or paid order already linked to this offer, if any. One non-failed order per offer; the partial unique
++ * index (migration 20261204c) is the hard guarantee. The routes REUSE an unpaid created order (same Razorpay order,
++ * same amount) instead of refusing, so an abandoned checkout never locks the offer and a checkout the user is still
++ * paying is never invalidated. A read error (for example the offer_id column is not applied yet) fails closed.
+  */
+ export async function findOpenOfferOrder(supabaseAdmin: any, offerId: string): Promise<OpenOfferOrder> {
+   const { data, error } = await supabaseAdmin
+     .from("payment_orders")
+-    .select("id")
++    .select("provider_order_id, amount_paise, currency, mode, status")
+     .eq("offer_id", offerId)
+     .in("status", ["created", "paid"])
+     .limit(1);
+   if (error) return { ok: false };
+-  return { ok: true, exists: Array.isArray(data) ? data.length > 0 : Boolean(data) };
++  const row = Array.isArray(data) ? data[0] : data;
++  return { ok: true, exists: Boolean(row), order: row ? (row as OpenOfferOrderRow) : null };
++}
++
++/** Reusable = still unpaid, same mode, same server-computed amount, has a provider order id. */
++export function reusableOfferOrder(order: OpenOfferOrderRow | null, amountPaise: number, mode: string): OpenOfferOrderRow | null {
++  if (!order || order.status !== "created" || !order.provider_order_id) return null;
++  if (order.amount_paise !== amountPaise || order.mode !== mode) return null;
++  return order;
+ }
+ 
+ export type OfferVerifyCheck = { ok: true } | { ok: false; code: "OFFER_EXPIRED" | "OFFER_UNAVAILABLE"; status: number };
+diff --git a/src/lib/billing/planEligibility.ts b/src/lib/billing/planEligibility.ts
+new file mode 100644
+index 00000000..f553cf4b
+--- /dev/null
++++ b/src/lib/billing/planEligibility.ts
+@@ -0,0 +1,58 @@
++// Which plans a signed-in user may buy right now. One rule, shared by the pricing page (via
++// GET /api/billing/plan-eligibility) and enforced server side on the order and subscription routes:
++//   weekly owned    -> monthly and quarterly are upgrades; weekly is not purchasable
++//   monthly owned   -> only quarterly
++//   quarterly owned -> nothing
++// "Owned" = the latest subscription is active or trialing and its period end is in the future.
++// Add-on credit packs are not plans and are not affected. Fail closed: if ownership cannot be read, nothing is sold.
++
++import { mapPlanIdToCode, type PlanCode } from "@/lib/billing/quota";
++
++export const PLAN_RANK: Record<PlanCode, number> = { weekly: 1, monthly: 2, quarterly: 3 };
++export const PLAN_CODES: PlanCode[] = ["weekly", "monthly", "quarterly"];
++
++export type PlanRefusalCode = "PLAN_ALREADY_OWNED" | "PLAN_DOWNGRADE";
++
++export interface OwnedPlan {
++  code: PlanCode;
++  expiresAt: string;
++}
++
++export type OwnedPlanLookup = { ok: true; plan: OwnedPlan | null } | { ok: false };
++
++export async function getOwnedPlan(supabaseAdmin: any, userId: string, now: Date = new Date()): Promise<OwnedPlanLookup> {
++  try {
++    const { data, error } = await supabaseAdmin
++      .from("subscriptions")
++      .select("plan_id, status, current_period_end")
++      .eq("user_id", userId)
++      .order("created_at", { ascending: false })
++      .limit(1)
++      .maybeSingle();
++    if (error) return { ok: false };
++    if (!data) return { ok: true, plan: null };
++    const end = data.current_period_end ? new Date(data.current_period_end) : null;
++    const live = (data.status === "active" || data.status === "trialing") && end && !Number.isNaN(end.getTime()) && end.getTime() > now.getTime();
++    if (!live) return { ok: true, plan: null };
++    return { ok: true, plan: { code: mapPlanIdToCode(data.plan_id), expiresAt: end!.toISOString() } };
++  } catch {
++    return { ok: false };
++  }
++}
++
++/** null = allowed. */
++export function planRefusal(owned: OwnedPlan | null, requested: PlanCode): PlanRefusalCode | null {
++  if (!owned) return null;
++  if (PLAN_RANK[requested] === PLAN_RANK[owned.code]) return "PLAN_ALREADY_OWNED";
++  if (PLAN_RANK[requested] < PLAN_RANK[owned.code]) return "PLAN_DOWNGRADE";
++  return null;
++}
++
++export function eligibilityMap(owned: OwnedPlan | null): Record<PlanCode, { purchasable: boolean; reason: PlanRefusalCode | null; upgrade: boolean }> {
++  const out = {} as Record<PlanCode, { purchasable: boolean; reason: PlanRefusalCode | null; upgrade: boolean }>;
++  for (const c of PLAN_CODES) {
++    const reason = planRefusal(owned, c);
++    out[c] = { purchasable: reason === null, reason, upgrade: owned !== null && reason === null };
++  }
++  return out;
++}
+-- 
+2.34.1
+
