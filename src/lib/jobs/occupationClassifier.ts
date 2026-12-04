@@ -1,0 +1,121 @@
+/**
+ * Rows 24 and 15: classify a job by what the job IS (its title), never by what the employer sells.
+ * Deterministic. Codes are CANONICAL_CATEGORIES slugs only (src/lib/taxonomy.ts); no external dataset.
+ *
+ * - normalizedTitle: normalizeTitle() from titleOccupation.ts (#919), unchanged.
+ * - Role qualifiers are removed before matching: "head of / vp of / director of / lead of" prefixes and
+ *   intern/internship/trainee/apprentice tokens. They say level, not occupation.
+ * - "assistant to X" / "executive assistant" is administrative support, which has no taxonomy slug: null.
+ * - Phrases are matched as whole words. Generic engineering nouns (engineer, developer, software) decide only when
+ *   no specific role phrase is present. Otherwise the phrase with the most words wins; equal word counts that map
+ *   to different slugs are ambiguous: null, both kept as evidence. Nothing is picked by list order.
+ * - employerIndustry is passed through as given and is never an input to the occupation.
+ * shortcut: a hand-kept phrase table; widen it only with fixtures showing the title shape.
+ */
+import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
+import { normalizeTitle } from "@/lib/jobs/titleOccupation";
+
+export const OCCUPATION_CLASSIFIER_VERSION = "occupation-v1";
+export const OCCUPATION_FLAG = "OCCUPATION_CLASSIFIER_ENABLED";
+
+// [phrase, slug]. Multi-word role nouns first so they beat their parts ("sales engineer" over "engineer").
+const PHRASES: ReadonlyArray<readonly [string, string]> = [
+  ["customer success engineer", "customer-support"], ["customer success manager", "customer-support"], ["customer success", "customer-support"],
+  ["customer support", "customer-support"], ["support engineer", "customer-support"], ["technical support", "customer-support"],
+  ["sales engineer", "sales"], ["solutions engineer", "sales"], ["presales", "sales"], ["pre sales", "sales"],
+  ["account executive", "sales"], ["account manager", "sales"], ["business development", "sales"], ["sales", "sales"], ["partnerships", "sales"],
+  ["machine learning", "ai-ml"], ["ml engineer", "ai-ml"], ["ai engineer", "ai-ml"], ["applied scientist", "ai-ml"], ["research scientist", "ai-ml"], ["nlp", "ai-ml"],
+  ["data scientist", "data-analytics"], ["data engineer", "data-analytics"], ["data analyst", "data-analytics"], ["analytics engineer", "data-analytics"],
+  ["business intelligence", "data-analytics"], ["analytics", "data-analytics"],
+  ["site reliability", "devops"], ["platform engineer", "devops"], ["devops", "devops"], ["sre", "devops"], ["cloud", "devops"], ["infrastructure", "devops"],
+  ["security engineer", "cyber-security"], ["security analyst", "cyber-security"], ["appsec", "cyber-security"], ["infosec", "cyber-security"],
+  ["ios", "mobile-dev"], ["android", "mobile-dev"], ["mobile", "mobile-dev"], ["flutter", "mobile-dev"],
+  ["quality assurance", "qa-testing"], ["test engineer", "qa-testing"], ["sdet", "qa-testing"], ["qa", "qa-testing"],
+  ["product manager", "product"], ["product owner", "product"], ["product management", "product"],
+  ["product designer", "design"], ["ux", "design"], ["ui", "design"], ["designer", "design"],
+  ["product marketing", "marketing"], ["growth", "marketing"], ["seo", "marketing"], ["marketing", "marketing"],
+  ["accountant", "finance"], ["accounting", "finance"], ["controller", "finance"], ["payroll", "finance"], ["finance", "finance"], ["financial analyst", "finance"],
+  ["recruiter", "hr"], ["talent acquisition", "hr"], ["people operations", "hr"], ["human resources", "hr"], ["hr", "hr"],
+  ["operations", "operations"], ["bizops", "operations"],
+  ["counsel", "legal"], ["lawyer", "legal"], ["paralegal", "legal"], ["legal", "legal"], ["compliance", "legal"],
+  ["nurse", "healthcare"], ["physician", "healthcare"], ["clinical", "healthcare"], ["pharmacist", "healthcare"],
+  ["technical writer", "writing"], ["copywriter", "writing"], ["content writer", "writing"], ["editor", "writing"],
+  ["software", "software"], ["developer", "software"], ["engineer", "software"], ["engineering", "software"], ["programmer", "software"],
+  ["frontend", "software"], ["front end", "software"], ["backend", "software"], ["back end", "software"], ["full stack", "software"], ["fullstack", "software"],
+];
+
+const QUALIFIER_PREFIX = /^(?:head|vp|vice president|director|lead|chief) of /;
+const LEVEL_TOKENS = new Set(["intern", "internship", "trainee", "apprentice"]);
+const ASSISTANT_TO = /^(?:executive |personal |administrative )?assistant to\b|^executive assistant\b|^ea to\b/;
+
+export interface OccupationResult {
+  version: string;
+  rawTitle: string | null;
+  normalizedTitle: string | null;
+  occupationCode: string | null;
+  /** The phrases that decided it (or competed), as matched in the normalized title. */
+  evidence: { phrase: string; slug: string }[];
+  reason: string | null;
+  /** As given by the caller (e.g. the company's category). Never read when choosing occupationCode. */
+  employerIndustry: string | null;
+}
+
+export function classifyOccupation(input: { title?: string | null; employerIndustry?: string | null }): OccupationResult {
+  const rawTitle = typeof input?.title === "string" ? input.title : null;
+  const employerIndustry = typeof input?.employerIndustry === "string" && input.employerIndustry.trim() ? input.employerIndustry : null;
+  const { normalized } = normalizeTitle(rawTitle ?? "");
+  const out = (occupationCode: string | null, evidence: OccupationResult["evidence"], reason: string | null): OccupationResult =>
+    ({ version: OCCUPATION_CLASSIFIER_VERSION, rawTitle, normalizedTitle: normalized, occupationCode, evidence, reason, employerIndustry });
+  if (!normalized) return out(null, [], "no title");
+  if (ASSISTANT_TO.test(normalized)) return out(null, [], "assistant role: administrative support has no taxonomy slug; the principal's area is not the occupation");
+
+  const words = ` ${normalized.replace(QUALIFIER_PREFIX, "").replace(/[-/&,]+/g, " ").split(/\s+/).filter((w) => !LEVEL_TOKENS.has(w)).join(" ")} `;
+  const all = PHRASES.filter(([p]) => words.includes(` ${p} `));
+  // Generic engineering nouns ("engineer", "developer") only decide when no specific role phrase is present.
+  const specific = all.filter(([, s]) => s !== "software");
+  const hits = specific.length ? specific : all;
+  if (!hits.length) return out(null, [], "no occupation phrase from the taxonomy table in the title");
+  const size = (p: string) => p.split(" ").length;
+  const most = Math.max(...hits.map(([p]) => size(p)));
+  const top = hits.filter(([p]) => size(p) === most);
+  const evidence = top.map(([phrase, slug]) => ({ phrase, slug }));
+  const slugs = Array.from(new Set(top.map(([, s]) => s)));
+  if (slugs.length > 1) return out(null, evidence, `ambiguous: ${slugs.join(" vs ")}`);
+  return out(slugs[0], evidence, null);
+}
+
+/** Every code this module can emit; a test proves each is a CANONICAL_CATEGORIES slug. */
+export const OCCUPATION_CODES = Array.from(new Set(PHRASES.map(([, s]) => s)));
+export const isTaxonomySlug = (s: string) => CANONICAL_CATEGORIES.some((c) => c.slug === s);
+
+const on = (flagValue: string | undefined | null) => flagValue === "true";
+
+/**
+ * Ingestion output behind the flag. OFF: {} (the row is unchanged). ON: four columns from the title only.
+ * Written only when the owner applied 20261204b and the ingest probe found the columns.
+ */
+export function occupationIngestColumns(job: { title?: string | null }, flagValue: string | undefined | null): Record<string, unknown> {
+  if (!on(flagValue)) return {};
+  const r = classifyOccupation({ title: job?.title ?? null });
+  return { normalized_title: r.normalizedTitle, occupation_code: r.occupationCode, occupation_reason: r.reason, occupation_evidence: r.evidence };
+}
+
+export interface OccupationWire { code: string | null; reason: string | null; normalizedTitle: string | null; evidence: { phrase: string; slug: string }[] }
+
+/**
+ * Search API behind the flag. OFF: `{ jobs }` with the same array (response byte-identical).
+ * ON: each job gains `occupation` (from its title only) and the response gains `occupationFacets`: counts on this
+ * page per code, with unclassified jobs under "unclassified" (never folded into a code).
+ */
+export function occupationSearchFields<J extends { title?: string | null }>(jobs: J[], flagValue: string | undefined | null):
+  { jobs: J[] } | { jobs: Array<J & { occupation: OccupationWire }>; occupationFacets: Record<string, number> } {
+  if (!on(flagValue)) return { jobs };
+  const occupationFacets: Record<string, number> = {};
+  const out = jobs.map((j) => {
+    const r = classifyOccupation({ title: j?.title ?? null });
+    const key = r.occupationCode ?? "unclassified";
+    occupationFacets[key] = (occupationFacets[key] ?? 0) + 1;
+    return { ...j, occupation: { code: r.occupationCode, reason: r.reason, normalizedTitle: r.normalizedTitle, evidence: r.evidence } };
+  });
+  return { jobs: out, occupationFacets };
+}
