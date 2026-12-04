@@ -1,0 +1,909 @@
+From b00d19d784b77a636b35728bd41ab2cbf7f8a631 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 19:45:45 +0530
+Subject: [PATCH] feat(cache): rows 73 + signed-in shared search cache behind
+ SHARED_RESPONSE_CACHE_ENABLED / SIGNED_IN_SHARED_CACHE_ENABLED (OFF), rebased
+ onto main a23e277e
+
+---
+ docs/design/signed-in-shared-cache.md         |  49 ++++
+ docs/verify/row73.check.mjs                   |  24 ++
+ docs/verify/row73.md                          |  44 ++++
+ .../sharedResponseCacheRoute.test.ts          |  83 +++++++
+ .../signedInSharedCacheRoute.test.ts          | 225 ++++++++++++++++++
+ src/app/api/jobs/search/route.ts              |  23 +-
+ .../__tests__/sharedResponseCache.test.ts     | 153 ++++++++++++
+ src/lib/cache/sharedResponseCache.ts          | 162 +++++++++++++
+ src/lib/flags/flags.ts                        |   4 +
+ .../__tests__/occupationClassifier.test.ts    |   2 +-
+ 10 files changed, 765 insertions(+), 4 deletions(-)
+ create mode 100644 docs/design/signed-in-shared-cache.md
+ create mode 100644 docs/verify/row73.check.mjs
+ create mode 100644 docs/verify/row73.md
+ create mode 100644 src/app/api/jobs/search/__tests__/sharedResponseCacheRoute.test.ts
+ create mode 100644 src/app/api/jobs/search/__tests__/signedInSharedCacheRoute.test.ts
+ create mode 100644 src/lib/cache/__tests__/sharedResponseCache.test.ts
+ create mode 100644 src/lib/cache/sharedResponseCache.ts
+
+diff --git a/docs/design/signed-in-shared-cache.md b/docs/design/signed-in-shared-cache.md
+new file mode 100644
+index 00000000..d2e5eced
+--- /dev/null
++++ b/docs/design/signed-in-shared-cache.md
+@@ -0,0 +1,49 @@
++# Design: signed-in shared cache for /api/jobs/search (Task 10, owner decision for #1152)
++
++Owner decisions (4 Dec): keep `RANKING_POOL_VERSION` as the search data version, unchanged. Signed-in shared cache:
++YES, behind its own flag, OFF.
++
++## What is cached
++Only the **user-independent ranked rows** of one search page, plus the paging facts that come from the same
++query: `rows`, `hasNextPage`, `nextCursor`, `approximateTotalCount` and `totalCountScope`.
++- `rows` are the jobs-table rows exactly as the DB query and the (user-independent) multi-word relevance sort
++  returned them, before the per-company cap.
++- Signed-in Free uses one entry per query, and signed-in Pro uses another (tier `free` / `pro`). Pro means
++  `isPro && hasServiceKey`, the same rule as the Pro column set.
++- The key reuses row 73's `buildResponseKey`, with schema version `search-rows-v1` (guest bodies use
++  `search-response-v1`). Its parts are tier, country scope, data version (`RANKING_POOL_VERSION`), schema version and
++  the full normalised query string (cursor, sort, filters, currency, exclusions).
++- The stored value repeats tier, data version and schema version. A mismatch is a miss. The hard max age is 120 s,
++  the same as row 73.
++
++## What is recomputed after the read (never cached)
++Everything after the rows run unchanged on every request, hit or miss:
++- `matchScore` and `scoreRevision`, from **this** user's display answers;
++- salary display currency (`?currency` or the user's preference);
++- the per-company cap;
++- company group ids (non-Pro);
++- the masking of gated fields.
++
++**Saved flags** are not part of the search response; the client merges them, so there is nothing to recompute.
++
++## When the cache is bypassed
++Each of these takes today's normal path:
++- the flag is not exactly `"true"`, or `RANKING_POOL_VERSION` is unset;
++- the request is a guest (row 73's guest cache handles guests; the two never share);
++- `?id=` single-job requests;
++- **eligibility filtering is active**: the user's own country list changes which rows are members, so the rows are
++  not user-independent;
++- any cache error.
++
++## Leak risks and the test that covers each
++| Risk | Guard | Test |
++|---|---|---|
++| A Pro entry served to Free or guest (unmasked columns) | tier in the key AND in the value; Pro only with the service key | tier isolation: Free, Pro and guest each miss the others' entries |
++| User A's matchScore shown to user B | score is computed after the read; the store refuses any entry containing a per-user field | hit body for user B equals user B's flag-OFF body byte for byte; stored entries contain no `PER_USER_FIELDS` |
++| User A's country eligibility deciding user B's rows | bypass whenever eligibility filtering is active | eligibility-on request never reads or writes |
++| Stale data after an ingest wave | data version in key and value; 120 s max age | invalidation and max-age tests (row 73 helpers) |
++| Cache outage breaks search | every get/set error is a miss; store errors are swallowed | failure test: same body as OFF |
++| Flag OFF changes something | no cache call at all when OFF | OFF (unset, `""`, `TRUE`, `1`): zero cache calls, same body |
++
++## Rollback
++Unset `SIGNED_IN_SHARED_CACHE_ENABLED`. Entries expire within 120 s and are never read once the flag is off.
+diff --git a/docs/verify/row73.check.mjs b/docs/verify/row73.check.mjs
+new file mode 100644
+index 00000000..d4a7bc86
+--- /dev/null
++++ b/docs/verify/row73.check.mjs
+@@ -0,0 +1,24 @@
++// Row 73 read-only live check. Plain GETs to our own production site only, no login, max 3 requests.
++// Usage: node docs/verify/row73.check.mjs [expect-on]
++const SITE = "https://careermonke.com";
++const expectOn = process.argv[2] === "expect-on";
++const URL_ = `${SITE}/api/jobs/search?page=1&pageSize=5&row73=${expectOn ? "on" : "off"}`;
++let fail = 0;
++const check = (n, ok, d) => { console.log(`${ok ? "PASS" : "FAIL"} ${n}${d ? ` (${d})` : ""}`); if (!ok) fail++; };
++const a = await fetch(URL_);
++const ab = await a.text();
++const aj = (() => { try { return JSON.parse(ab); } catch { return null; } })();
++check("guest search 200", a.status === 200, `status ${a.status}`);
++check("guest body has no per-user data (isPro false, every matchScore null)", aj?.isPro === false && (aj?.jobs ?? []).every((j) => j.matchScore === null || j.matchScore === undefined));
++const b = await fetch(URL_);
++const bb = await b.text();
++if (!expectOn) {
++  check("flag OFF: no x-cm-shared-cache header", !a.headers.get("x-cm-shared-cache") && !b.headers.get("x-cm-shared-cache"));
++} else {
++  check("flag ON: repeat guest request is a shared hit", b.headers.get("x-cm-shared-cache") === "hit");
++  check("flag ON: hit body equals the miss body", bb === ab);
++  // A request carrying Authorization must never be served from the shared cache (a junk token is enough: no login).
++  const c = await fetch(URL_, { headers: { authorization: "Bearer not-a-real-token" } });
++  check("flag ON: request with Authorization bypasses the shared cache", !c.headers.get("x-cm-shared-cache"), `status ${c.status}`);
++}
++process.exit(fail ? 1 : 0);
+diff --git a/docs/verify/row73.md b/docs/verify/row73.md
+new file mode 100644
+index 00000000..4db0c9b2
+--- /dev/null
++++ b/docs/verify/row73.md
+@@ -0,0 +1,44 @@
++# Verify: row 73 (shared response cache)
++
++Flag: `SHARED_RESPONSE_CACHE_ENABLED` (server, strict `"true"`, default OFF). Also needs `RANKING_POOL_VERSION`
++(data version) and `UPSTASH_REDIS_REST_URL`/`_TOKEN`; without either, nothing is cached even with the flag ON.
++
++## Behaviour
++- Route: `GET /api/jobs/search`, guest requests only (no `Authorization` header), not `?id=`.
++- Key: `cc:v1:resp:{route}:t-{tier}:c-{country}:dv-{RANKING_POOL_VERSION}:sv-search-response-v1:q-{normalised query}`.
++- Free and Pro (any `Authorization` header) never read or write it: their bodies carry the user's own matchScore,
++  currency and eligibility. A body with `isPro: true` or a non-null `matchScore` is refused at write time too.
++- Invalidation: a new `RANKING_POOL_VERSION` (or schema version) misses every old entry; hard max age 120 s on read.
++- A hit returns the same bytes with `x-cm-shared-cache: hit`. Rate limit still runs before the lookup.
++- Any cache error: normal path, same status and body.
++
++## Steps (owner)
++1. Now (flag OFF): `node docs/verify/row73.check.mjs` (2 GETs). Expect 3 PASS.
++2. Needs deploy + flag: set `SHARED_RESPONSE_CACHE_ENABLED=true` and `RANKING_POOL_VERSION=<current wave>` (Upstash
++   already configured?), redeploy, then `node docs/verify/row73.check.mjs expect-on` (3 GETs). Expect 5 PASS.
++   - Tier check: the request with `Authorization` gets no `x-cm-shared-cache` header, so it cannot see a guest entry.
++     Free and Pro bodies are never stored, so no tier can see another tier's body.
++3. Rollback: unset the flag. Entries expire within 120 s; changing `RANKING_POOL_VERSION` also orphans them at once.
++
++No database change, so no SQL.
++
++## Task 10: signed-in shared cache (separate flag, OFF)
++Design: `docs/design/signed-in-shared-cache.md`. Flag: `SIGNED_IN_SHARED_CACHE_ENABLED` (strict `"true"`, default OFF).
++`RANKING_POOL_VERSION` is unchanged and stays the data version.
++- Cached: only the user-independent ranked rows of one page plus paging facts (`hasNextPage`, `nextCursor`,
++  `approximateTotalCount`, `totalCountScope`), keyed by tier (`free` / `pro`), country, data version,
++  schema `search-rows-v1` and the full query. The store refuses any entry containing a per-user field.
++- Recomputed on every request: matchScore/scoreRevision, currency, per-company cap, company group ids, masking.
++- Bypassed: flag OFF, no `RANKING_POOL_VERSION`, guests (row 73 guest cache), `?id=`, eligibility filter active,
++  any cache error.
++- Tests: `src/app/api/jobs/search/__tests__/signedInSharedCacheRoute.test.ts` (10): tier isolation, per-user fields
++  excluded, hit body equals the user's own OFF body, OFF (unset, "", TRUE, 1) zero cache calls, cache failure = OFF body,
++  eligibility bypass. Mutation (key tier forced to `free`) fails the tier-isolation test; reverted.
++
++### Steps (owner)
++1. Now: nothing visible without a deploy (signed-in requests need a login, which the check script must not do). Needs deploy.
++2. After deploy: set `SIGNED_IN_SHARED_CACHE_ENABLED=true` (with `RANKING_POOL_VERSION` and Upstash already set).
++   Expected: two signed-in Free users running the same search see the same job ids and each sees their own matchScore.
++3. Rollback: unset `SIGNED_IN_SHARED_CACHE_ENABLED`. Entries are never read once OFF and expire within 120 s.
++
++No database change, so no SQL.
+diff --git a/src/app/api/jobs/search/__tests__/sharedResponseCacheRoute.test.ts b/src/app/api/jobs/search/__tests__/sharedResponseCacheRoute.test.ts
+new file mode 100644
+index 00000000..79e83c2c
+--- /dev/null
++++ b/src/app/api/jobs/search/__tests__/sharedResponseCacheRoute.test.ts
+@@ -0,0 +1,83 @@
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++
++// Row 73 at route level: the real /api/jobs/search handler with a fake DB and an in-memory Redis.
++const s = vi.hoisted(() => ({ froms: 0, store: new Map<string, string>(), gets: 0, sets: 0, fail: false }));
++const ROWS = [
++  { id: "a1", title: "Frontend Engineer", location: "Remote", category: "software", remote: true, remote_scope: "worldwide", country_code: "US",
++    job_type: "full-time", verified: true, posted_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z" },
++];
++
++vi.mock("@supabase/supabase-js", () => {
++  function from(_t: string) {
++    s.froms++;
++    const b: any = new Proxy({}, {
++      get(_x, prop) {
++        if (prop === "then") return (res: any, rej: any) => Promise.resolve({ data: ROWS, count: ROWS.length, error: null }).then(res, rej);
++        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
++        return () => b;
++      },
++    });
++    return b;
++  }
++  const client = { auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) }, from,
++    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }) };
++  return { createClient: () => client };
++});
++vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
++vi.mock("@/lib/cache/redis", async (orig) => ({
++  ...(await orig<typeof import("@/lib/cache/redis")>()),
++  getRedis: () => ({
++    async get(k: string) { s.gets++; if (s.fail) throw new Error("down"); return s.store.get(k) ?? null; },
++    async set(k: string, v: string) { s.sets++; if (s.fail) throw new Error("down"); s.store.set(k, v); return true; },
++    async del() { return true; }, async incr() { return 1; }, isEnabled: () => true,
++  }),
++}));
++
++let search: (r: Request) => Promise<Response>;
++beforeAll(async () => {
++  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
++    COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789", __CAREERMONKE_LEGACY_RATE_LIMIT: "true" });
++  search = (await import("@/app/api/jobs/search/route")).GET;
++}, 60000);
++beforeEach(() => { Object.assign(s, { froms: 0, gets: 0, sets: 0, fail: false }); s.store.clear(); });
++afterEach(() => { delete process.env.SHARED_RESPONSE_CACHE_ENABLED; delete process.env.RANKING_POOL_VERSION; });
++const on = () => Object.assign(process.env, { SHARED_RESPONSE_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" });
++const URL_ = "https://x.test/api/jobs/search?category=software&page=1";
++const get = async (headers: Record<string, string> = {}) => { const r = await search(new Request(URL_, { headers })); return { r, body: await r.text() }; };
++
++describe("row 73 route: shared response cache on /api/jobs/search", () => {
++  it("OFF: never touches the cache; every request hits the DB", async () => {
++    const a = await get(); const b = await get();
++    expect(a.r.status).toBe(200);
++    expect(b.body).toBe(a.body);
++    expect(s.gets + s.sets).toBe(0);
++    expect(s.froms).toBeGreaterThan(0);
++  });
++  it("OFF and ON produce byte-identical guest bodies; the ON hit skips the DB and serves the same bytes", async () => {
++    const off = await get();
++    on();
++    const miss = await get();
++    const fromsAfterMiss = s.froms;
++    const hit = await get();
++    expect(miss.body).toBe(off.body);
++    expect(hit.body).toBe(off.body);
++    expect(hit.r.headers.get("x-cm-shared-cache")).toBe("hit");
++    expect(s.froms).toBe(fromsAfterMiss);
++    expect(JSON.parse(hit.body)).toMatchObject({ isPro: false });
++  });
++  it("a request with Authorization never reads or writes the shared cache (Free/Pro never see a shared entry)", async () => {
++    on();
++    await get(); // guest fills the entry
++    const gets = s.gets, sets = s.sets;
++    const signed = await get({ authorization: "Bearer some-token" });
++    expect(signed.r.headers.get("x-cm-shared-cache")).toBeNull();
++    expect([s.gets, s.sets]).toEqual([gets, sets]);
++  });
++  it("cache failure: the normal path, same body, no error", async () => {
++    const off = await get();
++    on(); s.fail = true;
++    const r = await get();
++    expect(r.r.status).toBe(200);
++    expect(r.body).toBe(off.body);
++  });
++});
+diff --git a/src/app/api/jobs/search/__tests__/signedInSharedCacheRoute.test.ts b/src/app/api/jobs/search/__tests__/signedInSharedCacheRoute.test.ts
+new file mode 100644
+index 00000000..11745758
+--- /dev/null
++++ b/src/app/api/jobs/search/__tests__/signedInSharedCacheRoute.test.ts
+@@ -0,0 +1,225 @@
++/**
++ * Task 10 (owner decision for #1152): signed-in shared cache of user-independent ranked rows, at route level.
++ * Real GET /api/jobs/search, in-memory Supabase fake (tables, auth by token), in-memory Redis. No DB, no network.
++ */
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
++
++const db = vi.hoisted(() => ({
++  tables: {} as Record<string, any[]>,
++  users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
++  jobReads: 0,
++  redis: new Map<string, string>(),
++  gets: 0,
++  sets: 0,
++  fail: false,
++}));
++
++vi.mock("@supabase/supabase-js", () => {
++  function from(table: string) {
++    if (table === "jobs" || table === "jobs_public") db.jobReads++;
++    const preds: Array<(r: any) => boolean> = [];
++    let limit: number | null = null;
++    let write = false;
++    const orders: Array<{ col: string; asc: boolean }> = [];
++    const run = () => {
++      if (write) return { data: [], error: null, count: 0 };
++      let rows = (db.tables[table] || []).filter((r) => preds.every((p) => p(r)));
++      for (const o of [...orders].reverse()) rows = [...rows].sort((a, b) => (a[o.col] === b[o.col] ? 0 : (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1)));
++      const count = rows.length;
++      if (limit != null) rows = rows.slice(0, limit);
++      return { data: rows.map((r) => structuredClone(r)), error: null, count };
++    };
++    const b: any = new Proxy({}, {
++      get(_t, p) {
++        if (p === "then") return (res: any, rej: any) => Promise.resolve().then(run).then(res, rej);
++        if (p === "maybeSingle" || p === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
++        if (p === "select") return () => b;
++        if (p === "insert" || p === "update" || p === "upsert" || p === "delete") return () => { write = true; return b; };
++        if (p === "eq") return (c: string, v: unknown) => { preds.push((r) => r[c] === v); return b; };
++        if (p === "in") return (c: string, vs: unknown[]) => { preds.push((r) => vs.includes(r[c])); return b; };
++        if (p === "or") return (e: string) => { preds.push((r) => matchesPostgrestOr(e, r)); return b; };
++        if (p === "order") return (col: string, o?: { ascending?: boolean }) => { orders.push({ col, asc: o?.ascending !== false }); return b; };
++        if (p === "limit") return (n: number) => { limit = n; return b; };
++        return () => b;
++      },
++    });
++    return b;
++  }
++  const client = {
++    from,
++    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
++    auth: {
++      getUser: async (token?: string) => {
++        const user = db.users[token || ""];
++        return user ? { data: { user }, error: null } : { data: { user: null }, error: { message: "invalid" } };
++      },
++      getSession: async () => ({ data: { session: null }, error: null }),
++    },
++  };
++  return { createClient: () => client };
++});
++vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
++vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlocked: false }) }));
++vi.mock("@/lib/cache/redis", async (orig) => ({
++  ...(await orig<typeof import("@/lib/cache/redis")>()),
++  getRedis: () => ({
++    async get(k: string) { db.gets++; if (db.fail) throw new Error("down"); return db.redis.get(k) ?? null; },
++    async set(k: string, v: string) { db.sets++; if (db.fail) throw new Error("down"); db.redis.set(k, v); return true; },
++    async del() { return true; }, async incr() { return 1; }, isEnabled: () => true,
++  }),
++}));
++
++import { GET as searchGET } from "@/app/api/jobs/search/route";
++import { isRowsEntrySafe, PER_USER_FIELDS, SIGNED_IN_CACHE_FLAG } from "@/lib/cache/sharedResponseCache";
++import { getFlagDefinition } from "@/lib/flags/flags";
++
++const NOW = Date.now();
++const iso = (h: number) => new Date(NOW - h * 3600e3).toISOString();
++const job = (n: number, title: string, skills: string[]) => ({
++  id: `0000000${n}-0000-4000-8000-00000000000${n}`, title, company: `Co ${n}`, company_id: `co-${n}`, location: "Remote", remote: true,
++  is_remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", job_type: "full-time", category: "engineering",
++  country: "United States", country_code: "US", verified: true, source_type: "greenhouse", source: "greenhouse", status: "active",
++  is_active: true, role_category: "backend", top_keywords: [], posted_at: iso(n), created_at: iso(n), first_seen_at: iso(n),
++  salary_min: 100000, salary_max: 150000, currency: "USD", salary_period: "yearly", salary_text: "$100k-$150k",
++  description: `${title} working with ${skills.join(", ")}.`, skills, apply_url: `https://apply.example/${n}`, companies: null, logo_url: null,
++});
++const prefs = (user_id: string, roles: string[], skills: string[], extra: Record<string, unknown> = {}) => ({
++  user_id, roles, skills, experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"], ...extra,
++});
++const TOKENS = { free1: "tok-free-1", free2: "tok-free-2", pro: "tok-pro" };
++
++beforeEach(() => {
++  Object.assign(process.env, {
++    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-fake", SUPABASE_URL: "https://fake.supabase.co",
++    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake", COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890",
++    NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
++  });
++  delete process.env[SIGNED_IN_CACHE_FLAG];
++  delete process.env.RANKING_POOL_VERSION;
++  delete process.env.SHARED_RESPONSE_CACHE_ENABLED;
++  db.users = {
++    [TOKENS.free1]: { id: "free-1", email: "f1@example.com", user_metadata: {} },
++    [TOKENS.free2]: { id: "free-2", email: "f2@example.com", user_metadata: {} },
++    [TOKENS.pro]: { id: "pro-1", email: "p@example.com", user_metadata: {} },
++  };
++  db.tables = {
++    jobs: [job(1, "Backend Engineer", ["go", "postgres"]), job(2, "Product Designer", ["figma"]), job(3, "Data Engineer", ["python", "spark"])],
++    jobs_public: [],
++    subscriptions: [{ user_id: "pro-1", status: "active", plan_id: "monthly", current_period_end: new Date(NOW + 10 * 864e5).toISOString(), grace_period_end: null, created_at: iso(24) }],
++    user_preferences: [
++      prefs("free-1", ["Backend Engineer"], ["go", "postgres"]),
++      prefs("free-2", ["Product Designer"], ["figma"], { salary_currency: "EUR" }),
++      prefs("pro-1", ["Data Engineer"], ["python"]),
++    ],
++    job_descriptions: [],
++  };
++  Object.assign(db, { jobReads: 0, gets: 0, sets: 0, fail: false });
++  db.redis.clear();
++});
++afterEach(() => vi.resetModules());
++
++const URL_ = "http://localhost/api/jobs/search?sortBy=newest&pageSize=10";
++const call = async (token?: string, url = URL_) => {
++  const res = await searchGET(new Request(url, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
++  return { status: res.status, text: await res.text() };
++};
++const on = () => Object.assign(process.env, { [SIGNED_IN_CACHE_FLAG]: "true", RANKING_POOL_VERSION: "wave-1" });
++const rowsKeys = () => Array.from(db.redis.keys()).filter((k) => k.includes("sv-search-rows-v1"));
++
++describe("Task 10: flag", () => {
++  it("registered OFF by default, strict, server-only", () => {
++    expect(getFlagDefinition(SIGNED_IN_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
++  });
++  it("OFF (unset, '', 'TRUE', '1') with a data version: zero cache calls and the same bytes for Free and Pro", async () => {
++    process.env.RANKING_POOL_VERSION = "wave-1";
++    const base = { free: await call(TOKENS.free1), pro: await call(TOKENS.pro) };
++    for (const v of [undefined, "", "TRUE", "1"]) {
++      if (v === undefined) delete process.env[SIGNED_IN_CACHE_FLAG]; else process.env[SIGNED_IN_CACHE_FLAG] = v;
++      expect((await call(TOKENS.free1)).text).toBe(base.free.text);
++      expect((await call(TOKENS.pro)).text).toBe(base.pro.text);
++    }
++    expect([db.gets, db.sets]).toEqual([0, 0]);
++  });
++});
++
++describe("Task 10: per-user fields are recomputed after the read", () => {
++  it("Free user 2 hits user 1's entry, skips the jobs read, and gets exactly their own flag-OFF body", async () => {
++    const off2 = await call(TOKENS.free2);
++    on();
++    await call(TOKENS.free1); // miss: fills the free entry
++    expect(rowsKeys()).toHaveLength(1);
++    const reads = db.jobReads;
++    const hit2 = await call(TOKENS.free2);
++    expect(db.jobReads).toBe(reads); // rows came from the cache
++    expect(hit2.text).toBe(off2.text); // matchScore, currency etc. are user 2's own
++    const s1 = JSON.parse((await call(TOKENS.free1)).text).jobs.map((j: any) => j.matchScore);
++    const s2 = JSON.parse(hit2.text).jobs.map((j: any) => j.matchScore);
++    expect(s1).not.toEqual(s2); // the two users really do score differently
++  });
++
++  it("stored entries contain no per-user field anywhere", async () => {
++    on();
++    await call(TOKENS.free1);
++    await call(TOKENS.pro);
++    for (const k of rowsKeys()) {
++      const body = JSON.parse(JSON.parse(db.redis.get(k)!).body);
++      expect(isRowsEntrySafe(body)).toBe(true);
++      for (const f of PER_USER_FIELDS) expect(JSON.stringify(body)).not.toContain(`"${f}"`);
++    }
++  });
++
++  it("the store refuses an entry carrying a per-user field (mutation guard)", () => {
++    expect(isRowsEntrySafe({ rows: [{ id: "x", matchScore: 80 }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched" })).toBe(false);
++    expect(isRowsEntrySafe({ rows: [{ id: "x", nested: { salary_display: "€1" } }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched" })).toBe(false);
++    expect(isRowsEntrySafe({ rows: [{ id: "x" }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched" })).toBe(true);
++  });
++});
++
++describe("Task 10: tier isolation (guest, free, pro never share)", () => {
++  it("Free and Pro get separate entries; each body equals its own flag-OFF body", async () => {
++    const offFree = await call(TOKENS.free1);
++    const offPro = await call(TOKENS.pro);
++    on();
++    await call(TOKENS.free1);
++    const reads = db.jobReads;
++    const pro = await call(TOKENS.pro); // must miss: different tier
++    expect(db.jobReads).toBeGreaterThan(reads);
++    expect(pro.text).toBe(offPro.text);
++    expect((await call(TOKENS.free1)).text).toBe(offFree.text);
++    expect(rowsKeys().map((k) => k.match(/t-(\w+)/)![1]).sort()).toEqual(["free", "pro"]);
++  });
++
++  it("a guest never reads or writes the signed-in cache", async () => {
++    on();
++    await call(TOKENS.free1);
++    const [g, s] = [db.gets, db.sets];
++    await call();
++    expect([db.gets, db.sets]).toEqual([g, s]);
++  });
++});
++
++describe("Task 10: bypass and failure", () => {
++  it("eligibility filtering active (user country list) bypasses the cache", async () => {
++    db.tables.user_preferences[0] = prefs("free-1", ["Backend Engineer"], ["go"], { locations: ["India"], eligibility_filter: true });
++    on();
++    const before = [db.gets, db.sets];
++    await call(TOKENS.free1, `${URL_}&eligibility=on`);
++    expect([db.gets, db.sets]).toEqual(before);
++  });
++
++  it("cache get/set failure: normal path, same body as OFF", async () => {
++    const off = await call(TOKENS.free1);
++    on();
++    db.fail = true;
++    const r = await call(TOKENS.free1);
++    expect(r.status).toBe(200);
++    expect(r.text).toBe(off.text);
++  });
++
++  it("no RANKING_POOL_VERSION: no cache call", async () => {
++    process.env[SIGNED_IN_CACHE_FLAG] = "true";
++    await call(TOKENS.free1);
++    expect([db.gets, db.sets]).toEqual([0, 0]);
++  });
++});
+diff --git a/src/app/api/jobs/search/route.ts b/src/app/api/jobs/search/route.ts
+index 949f73ec..669356fc 100644
+--- a/src/app/api/jobs/search/route.ts
++++ b/src/app/api/jobs/search/route.ts
+@@ -29,6 +29,7 @@ import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs
+ 
+ import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+ import { withRouteSpan } from "@/lib/monitoring/tracing";
++import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponseCache";
+ 
+ import { createLogger } from "@/lib/observability/logger";
+ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+@@ -125,6 +126,10 @@ async function getHandler(req: Request) {
+       }
+     } catch {}
+ 
++    // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
++    const sharedCache = await sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));
++    if (sharedCache.hit) return sharedCache.hit;
++
+     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
+     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+ 
+@@ -629,7 +634,17 @@ async function getHandler(req: Request) {
+     let approximateTotalCount = 0;
+     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
+ 
+-    if (isEligibilityFilterActive && !isMultiWord) {
++    // Task 10: signed-in shared cache of the user-independent ranked rows (SIGNED_IN_SHARED_CACHE_ENABLED, OFF).
++    // Every per-user field (matchScore, currency, masking) is computed below from these rows, hit or miss.
++    const rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
++      tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
++      eligibilityActive: isEligibilityFilterActive,
++    });
++    if (rowsCache.hit) {
++      rows = rowsCache.hit.rows as any[];
++      ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
++      totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
++    } else if (isEligibilityFilterActive && !isMultiWord) {
+       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
+       let accumulatedEligible: any[] = [];
+       let totalFilteredOut = 0;
+@@ -843,6 +858,8 @@ async function getHandler(req: Request) {
+       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+     }
+ 
++    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });
++
+     // Cap jobs per company server-side (max 3 per company in visible top-30)
+     // Ensures mass postings are capped even for free users using opaque company_id
+     rows = capJobsPerCompany(rows, 3, 30);
+@@ -970,7 +987,7 @@ async function getHandler(req: Request) {
+       };
+     });
+ 
+-    return NextResponse.json({
++    return sharedCache.store(NextResponse.json({
+       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+       totalCount: approximateTotalCount,
+       totalCountScope,
+@@ -981,7 +998,7 @@ async function getHandler(req: Request) {
+       pageSize,
+       isPro: Boolean(isPro && hasServiceKey),
+       appliedEligibility,
+-    });
++    }));
+   } catch (err: any) {
+     try {
+       const parsed = JSON.parse(err?.message);
+diff --git a/src/lib/cache/__tests__/sharedResponseCache.test.ts b/src/lib/cache/__tests__/sharedResponseCache.test.ts
+new file mode 100644
+index 00000000..76a82556
+--- /dev/null
++++ b/src/lib/cache/__tests__/sharedResponseCache.test.ts
+@@ -0,0 +1,153 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, it } from "vitest";
++import { getFlagDefinition } from "@/lib/flags/flags";
++import type { RedisAdapter } from "@/lib/cache/redis";
++import {
++  buildResponseKey, countryScope, isSharedSafeBody, MAX_AGE_SECONDS, normaliseQuery, readValue, SEARCH_RESPONSE_SCHEMA_VERSION,
++  SHARED_RESPONSE_CACHE_FLAG, sharedSearchCache, type Tier,
++} from "../sharedResponseCache";
++
++const q = (s: string) => new URLSearchParams(s);
++const base = { route: "/api/jobs/search", tier: "guest" as Tier, countryScope: "all", dataVersion: "wave-1", schemaVersion: SEARCH_RESPONSE_SCHEMA_VERSION };
++const key = (o: Partial<typeof base> & { query?: URLSearchParams } = {}) => buildResponseKey({ ...base, query: q("q=engineer"), ...o });
++const GUEST_BODY = JSON.stringify({ jobs: [{ id: "a", matchScore: null }], isPro: false });
++
++function mem(fail?: "get" | "set"): RedisAdapter & { data: Map<string, string>; gets: number; sets: number } {
++  const data = new Map<string, string>();
++  const r = {
++    data, gets: 0, sets: 0,
++    async get(k: string) { r.gets++; if (fail === "get") throw new Error("down"); return data.get(k) ?? null; },
++    async set(k: string, v: string) { r.sets++; if (fail === "set") throw new Error("down"); data.set(k, v); return true; },
++    async del() { return true; }, async incr() { return 1; }, isEnabled: () => true,
++  };
++  return r;
++}
++const ON = { [SHARED_RESPONSE_CACHE_FLAG]: "true", RANKING_POOL_VERSION: "wave-1" } as Record<string, string>;
++const envOf = (e: Record<string, string>) => (n: string) => e[n];
++const req = (path: string, headers: Record<string, string> = {}) => new Request(`https://x.test${path}`, { headers });
++
++describe("row 73: key = route + normalised query + tier + country + data version + schema version", () => {
++  it("each part changes the key", () => {
++    const k = key();
++    expect(new Set([k, key({ route: "/api/stats" }), key({ tier: "free" }), key({ tier: "pro" }), key({ countryScope: "US" }),
++      key({ dataVersion: "wave-2" }), key({ schemaVersion: "search-response-v2" }), key({ query: q("q=designer") })]).size).toBe(8);
++  });
++  it("query normalisation: order and empty values do not matter; real differences always do", () => {
++    expect(normaliseQuery(q("a=1&b=2"))).toBe(normaliseQuery(q("b=2&a=1&c=")));
++    expect(normaliseQuery(q("a=1&a=2"))).toBe(normaliseQuery(q("a=2&a=1")));
++    expect(normaliseQuery(q("q=a b"))).not.toBe(normaliseQuery(q("q=a+b&x=1")));
++  });
++  it("no collisions: crafted values cannot spell another key", () => {
++    expect(key({ query: q("q=x:t-pro") })).not.toBe(key({ tier: "pro", query: q("q=x") }));
++    expect(key({ query: q("a=1&b=2") })).not.toBe(key({ query: q("a=1%26b%3D2") }));
++    expect(() => key({ dataVersion: "w:1" })).toThrow();
++    expect(() => key({ tier: "admin" as Tier })).toThrow();
++  });
++  it("country scope from the query, upper-cased; none = all", () => {
++    expect(countryScope(q("country_code=us"))).toBe("US");
++    expect(countryScope(q(""))).toBe("all");
++  });
++});
++
++describe("row 73: tier isolation, invalidation and hard max age on read", () => {
++  const want = { tier: "guest" as Tier, dataVersion: "wave-1", schemaVersion: SEARCH_RESPONSE_SCHEMA_VERSION };
++  const stored = (o: Record<string, unknown> = {}) => JSON.stringify({ ...want, storedAt: 1_000, body: GUEST_BODY, ...o });
++  it("a Pro or Free value is never served to a guest read (even under a colliding key)", () => {
++    expect(readValue(stored({ tier: "pro" }), want, 1_001)).toBeNull();
++    expect(readValue(stored({ tier: "free" }), want, 1_001)).toBeNull();
++    expect(readValue(stored(), want, 1_001)).toBe(GUEST_BODY);
++  });
++  it("data version or schema change invalidates", () => {
++    expect(readValue(stored({ dataVersion: "wave-0" }), want, 1_001)).toBeNull();
++    expect(readValue(stored({ schemaVersion: "search-response-v0" }), want, 1_001)).toBeNull();
++  });
++  it("hard max age, and a value from the future, are misses", () => {
++    expect(readValue(stored(), want, 1_000 + MAX_AGE_SECONDS * 1000 - 1)).toBe(GUEST_BODY);
++    expect(readValue(stored(), want, 1_000 + MAX_AGE_SECONDS * 1000)).toBeNull();
++    expect(readValue(stored(), want, 999)).toBeNull();
++    expect(readValue("not json", want, 1_001)).toBeNull();
++  });
++  it("per-user data guard: Pro bodies and any per-user score are never shared-safe", () => {
++    expect(isSharedSafeBody(GUEST_BODY)).toBe(true);
++    expect(isSharedSafeBody(JSON.stringify({ jobs: [{ matchScore: 71 }], isPro: false }))).toBe(false);
++    expect(isSharedSafeBody(JSON.stringify({ jobs: [], isPro: true }))).toBe(false);
++    expect(isSharedSafeBody(JSON.stringify({ jobs: [] }))).toBe(false);
++  });
++});
++
++describe("row 73: sharedSearchCache behaviour", () => {
++  it("OFF (every non-'true' value): no store call, store() returns the same Response object", async () => {
++    for (const v of [undefined, "", "TRUE", "1", "false"]) {
++      const r = mem();
++      const c = await sharedSearchCache(req("/api/jobs/search?q=a"), envOf({ ...ON, [SHARED_RESPONSE_CACHE_FLAG]: v as string }), { redis: r });
++      const res = new Response(GUEST_BODY);
++      expect(c.hit).toBeNull();
++      expect(c.store(res)).toBe(res);
++      expect(r.gets + r.sets).toBe(0);
++    }
++  });
++  it("ON without a data version, signed-in, or single-job: bypass, store untouched", async () => {
++    for (const [r0, e] of [[req("/api/jobs/search?q=a"), { [SHARED_RESPONSE_CACHE_FLAG]: "true" }], [req("/api/jobs/search?q=a", { authorization: "Bearer t" }), ON], [req("/api/jobs/search?id=j1"), ON]] as const) {
++      const r = mem();
++      const c = await sharedSearchCache(r0, envOf(e as Record<string, string>), { redis: r });
++      const res = new Response(GUEST_BODY);
++      expect(c.store(res)).toBe(res);
++      expect(r.gets + r.sets).toBe(0);
++    }
++  });
++  it("miss then hit: same body bytes, hit marked, 200", async () => {
++    const r = mem();
++    let t = 5_000;
++    const opts = { redis: r, now: () => t };
++    const miss = await sharedSearchCache(req("/api/jobs/search?q=a"), envOf(ON), opts);
++    expect(miss.hit).toBeNull();
++    const orig = new Response(GUEST_BODY, { status: 200 });
++    expect(await miss.store(orig)).toBe(orig);
++    t += 1_000;
++    const hit = await sharedSearchCache(req("/api/jobs/search?q=a"), envOf(ON), opts);
++    expect(hit.hit!.status).toBe(200);
++    expect(await hit.hit!.text()).toBe(GUEST_BODY);
++    expect(hit.hit!.headers.get("x-cm-shared-cache")).toBe("hit");
++  });
++  it("a new data version misses the old entry", async () => {
++    const r = mem();
++    await (await sharedSearchCache(req("/api/jobs/search?q=a"), envOf(ON), { redis: r })).store(new Response(GUEST_BODY));
++    expect((await sharedSearchCache(req("/api/jobs/search?q=a"), envOf({ ...ON, RANKING_POOL_VERSION: "wave-2" }), { redis: r })).hit).toBeNull();
++  });
++  it("non-200 and per-user bodies are not stored", async () => {
++    const r = mem();
++    await (await sharedSearchCache(req("/api/jobs/search?q=a"), envOf(ON), { redis: r })).store(new Response(GUEST_BODY, { status: 500 }));
++    await (await sharedSearchCache(req("/api/jobs/search?q=b"), envOf(ON), { redis: r })).store(new Response(JSON.stringify({ jobs: [{ matchScore: 80 }], isPro: false })));
++    expect(r.sets).toBe(0);
++  });
++  it("cache failure falls back: get or set throwing never throws and never changes the response", async () => {
++    const g = await sharedSearchCache(req("/api/jobs/search?q=a"), envOf(ON), { redis: mem("get") });
++    const res = new Response(GUEST_BODY);
++    expect(g.hit).toBeNull();
++    expect(g.store(res)).toBe(res);
++    const s = await sharedSearchCache(req("/api/jobs/search?q=a"), envOf(ON), { redis: mem("set") });
++    const res2 = new Response(GUEST_BODY);
++    expect(await s.store(res2)).toBe(res2);
++    expect(await res2.text()).toBe(GUEST_BODY); // body still readable: only a clone was consumed
++  });
++  it("mutation: a store that serves any tier would be caught", () => {
++    const anyTier = (raw: string) => JSON.parse(raw).body; // the fabricated shortcut
++    const pro = JSON.stringify({ tier: "pro", dataVersion: "wave-1", schemaVersion: SEARCH_RESPONSE_SCHEMA_VERSION, storedAt: 1, body: "{}" });
++    expect(anyTier(pro)).not.toBeNull();
++    expect(readValue(pro, { tier: "guest", dataVersion: "wave-1", schemaVersion: SEARCH_RESPONSE_SCHEMA_VERSION }, 2)).toBeNull();
++  });
++});
++
++describe("row 73: wiring", () => {
++  it("flag registered server-side, default OFF", () => {
++    expect(getFlagDefinition(SHARED_RESPONSE_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
++  });
++  it("search route: lookup after the rate limit, store only on the final list response", () => {
++    const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
++    const lookup = src.indexOf("const sharedCache = await sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));");
++    expect(lookup).toBeGreaterThan(src.indexOf("if (!ipLimit.allowed)"));
++    expect(lookup).toBeLessThan(src.indexOf('const authHeader = req.headers.get("authorization")'));
++    expect(src.match(/sharedCache\.store\(/g)).toHaveLength(1);
++    expect(src).toContain("return sharedCache.store(NextResponse.json({\n      ...occupationSearchFields(formattedJobs,");
++  });
++});
+diff --git a/src/lib/cache/sharedResponseCache.ts b/src/lib/cache/sharedResponseCache.ts
+new file mode 100644
+index 00000000..bbaa668d
+--- /dev/null
++++ b/src/lib/cache/sharedResponseCache.ts
+@@ -0,0 +1,162 @@
++/**
++ * Row 73: shared (non-personalised) response cache for GET /api/jobs/search, behind SHARED_RESPONSE_CACHE_ENABLED
++ * (server, strict "true", default OFF). Also needs RANKING_POOL_VERSION (the ingestion wave = data version); absent
++ * means no cache. Without Upstash credentials getRedis() is the no-op adapter, so ON alone caches nothing.
++ *
++ * Key: cc:v1:resp:{route}:t-{tier}:c-{country scope}:dv-{data version}:sv-{schema version}:q-{normalised query}
++ * Safety:
++ *  - Only requests with NO Authorization header are looked up or stored (tier "guest"). Signed-in Free/Pro bodies carry
++ *    per-user data (matchScore from the user's answers, preferred currency, eligibility preference), so they bypass.
++ *  - The stored value repeats tier, data version and schema version; a read with any mismatch is a miss.
++ *  - A body with isPro: true or any non-null matchScore is never stored.
++ *  - Hard max age MAX_AGE_SECONDS checked on read (store TTL is the same, but is not trusted).
++ *  - Any cache error = the normal path. The cache never adds an error and never changes a status.
++ */
++import { filterSignature, KEY_PREFIX } from "@/lib/checklist/sharedCacheContract";
++import { getRedis, type RedisAdapter } from "@/lib/cache/redis";
++
++export const SHARED_RESPONSE_CACHE_FLAG = "SHARED_RESPONSE_CACHE_ENABLED";
++export const SEARCH_RESPONSE_SCHEMA_VERSION = "search-response-v1";
++export const MAX_AGE_SECONDS = 120;
++
++export type Tier = "guest" | "free" | "pro";
++export interface ResponseKeyInput { route: string; query: URLSearchParams; tier: Tier; countryScope: string; dataVersion: string; schemaVersion: string }
++interface StoredValue { schemaVersion: string; dataVersion: string; tier: Tier; storedAt: number; body: string }
++
++const UNSAFE = /[:*?[\]\s]/;
++const part = (name: string, v: string) => {
++  if (!v || UNSAFE.test(v)) throw new Error(`shared response cache: bad ${name}`);
++  return v;
++};
++
++/** Sorted keys, multi-values as sets, empty values dropped (contract filterSignature: exact JSON, collision-free). */
++export function normaliseQuery(q: URLSearchParams): string {
++  const f: Record<string, string | string[]> = {};
++  for (const k of Array.from(new Set(Array.from(q.keys())))) { const all = q.getAll(k); f[k] = all.length > 1 ? all : all[0]; }
++  return filterSignature(f);
++}
++
++export function countryScope(q: URLSearchParams): string {
++  const c = (q.get("country_code") || q.get("country") || "").trim().toUpperCase();
++  return /^[A-Z]{2}$/.test(c) ? c : c ? encodeURIComponent(c) : "all";
++}
++
++export function buildResponseKey(i: ResponseKeyInput): string {
++  if (!["guest", "free", "pro"].includes(i.tier)) throw new Error("shared response cache: bad tier");
++  return [KEY_PREFIX, "resp", encodeURIComponent(i.route), `t-${i.tier}`, `c-${part("country", i.countryScope)}`,
++    `dv-${part("dataVersion", i.dataVersion)}`, `sv-${part("schemaVersion", i.schemaVersion)}`, `q-${normaliseQuery(i.query)}`].join(":");
++}
++
++/** Null unless the stored value is for exactly this tier, data version and schema, and younger than the hard max age. */
++export function readValue(raw: string | null, want: { tier: Tier; dataVersion: string; schemaVersion: string }, now: number): string | null {
++  if (!raw) return null;
++  let v: StoredValue;
++  try { v = JSON.parse(raw); } catch { return null; }
++  if (!v || typeof v.body !== "string" || v.tier !== want.tier || v.dataVersion !== want.dataVersion || v.schemaVersion !== want.schemaVersion) return null;
++  const age = now - v.storedAt;
++  return Number.isFinite(age) && age >= 0 && age < MAX_AGE_SECONDS * 1000 ? v.body : null;
++}
++
++/** Guest bodies only: no Pro unlock and no per-user score anywhere. */
++export function isSharedSafeBody(body: string): boolean {
++  try {
++    const b = JSON.parse(body);
++    return b?.isPro === false && Array.isArray(b.jobs) && b.jobs.every((j: { matchScore?: unknown }) => j?.matchScore === null || j?.matchScore === undefined);
++  } catch { return false; }
++}
++
++export interface SharedSearchCache { hit: Response | null; store: (res: Response) => Response | Promise<Response> }
++const PASS: SharedSearchCache = { hit: null, store: (res) => res };
++
++/**
++ * OFF, signed-in, single-job (?id=), no data version or any error: { hit: null, store: identity }, the normal path.
++ * `store` returns the same Response object it was given in every case.
++ */
++export async function sharedSearchCache(req: Request, env: (name: string) => string | undefined, opts: { redis?: RedisAdapter; now?: () => number; route?: string } = {}): Promise<SharedSearchCache> {
++  if (env(SHARED_RESPONSE_CACHE_FLAG) !== "true") return PASS;
++  try {
++    const dataVersion = env("RANKING_POOL_VERSION");
++    if (!dataVersion || req.headers.get("authorization")) return PASS;
++    const query = new URL(req.url).searchParams;
++    if (query.has("id")) return PASS;
++    const now = opts.now ?? Date.now;
++    const want = { tier: "guest" as Tier, dataVersion, schemaVersion: SEARCH_RESPONSE_SCHEMA_VERSION };
++    const key = buildResponseKey({ route: opts.route ?? "/api/jobs/search", query, countryScope: countryScope(query), ...want });
++    const redis = opts.redis ?? getRedis({ url: env("UPSTASH_REDIS_REST_URL"), token: env("UPSTASH_REDIS_REST_TOKEN") });
++    const body = readValue(await redis.get(key), want, now());
++    if (body !== null) return { hit: new Response(body, { status: 200, headers: { "content-type": "application/json", "x-cm-shared-cache": "hit" } }), store: (r) => r };
++    return {
++      hit: null,
++      store: async (res) => {
++        try {
++          if (res.status !== 200) return res;
++          const text = await res.clone().text();
++          if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: text }), { exSeconds: MAX_AGE_SECONDS });
++        } catch { /* a failed write never touches the response */ }
++        return res;
++      },
++    };
++  } catch {
++    return PASS;
++  }
++}
++
++// ---- Task 10 (owner decision for #1152, 4 Dec): signed-in shared cache of user-independent ranked rows ----
++// Design: docs/design/signed-in-shared-cache.md. Separate flag, OFF. Per-user fields are computed after the read.
++export const SIGNED_IN_CACHE_FLAG = "SIGNED_IN_SHARED_CACHE_ENABLED";
++export const SEARCH_ROWS_SCHEMA_VERSION = "search-rows-v1";
++/** Computed per user after the read. An entry that contains any of these keys anywhere is never stored. */
++export const PER_USER_FIELDS = ["matchScore", "scoreRevision", "salary_display", "salary_original", "displayAnswers", "appliedEligibility", "isSaved", "saved", "userId", "user_id"] as const;
++
++export interface RowsEntry { rows: unknown[]; hasNextPage: boolean; nextCursor: string | null; approximateTotalCount: number; totalCountScope: string }
++export interface SignedInRowsCache { hit: RowsEntry | null; store: (e: RowsEntry) => Promise<void> }
++const ROWS_PASS: SignedInRowsCache = { hit: null, store: async () => {} };
++
++function hasPerUserKey(v: unknown): boolean {
++  if (Array.isArray(v)) return v.some(hasPerUserKey);
++  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => (PER_USER_FIELDS as readonly string[]).includes(k) || hasPerUserKey(x));
++  return false;
++}
++export const isRowsEntrySafe = (e: RowsEntry) => Array.isArray(e?.rows) && !hasPerUserKey(e);
++
++/**
++ * Signed-in Free/Pro only (tier null = guest: bypass). OFF, no data version, ?id=, eligibility filtering active or any
++ * error: the normal path. A hit returns the cached rows; the caller recomputes every per-user field from them.
++ */
++export async function signedInRowsCache(
++  req: Request,
++  env: (name: string) => string | undefined,
++  ctx: { tier: "free" | "pro" | null; eligibilityActive: boolean },
++  opts: { redis?: RedisAdapter; now?: () => number } = {},
++): Promise<SignedInRowsCache> {
++  if (env(SIGNED_IN_CACHE_FLAG) !== "true") return ROWS_PASS;
++  try {
++    const dataVersion = env("RANKING_POOL_VERSION");
++    if (!dataVersion || (ctx.tier !== "free" && ctx.tier !== "pro") || ctx.eligibilityActive) return ROWS_PASS;
++    const query = new URL(req.url).searchParams;
++    if (query.has("id")) return ROWS_PASS;
++    const now = opts.now ?? Date.now;
++    const want = { tier: ctx.tier as Tier, dataVersion, schemaVersion: SEARCH_ROWS_SCHEMA_VERSION };
++    const key = buildResponseKey({ route: "/api/jobs/search", query, countryScope: countryScope(query), ...want });
++    const redis = opts.redis ?? getRedis({ url: env("UPSTASH_REDIS_REST_URL"), token: env("UPSTASH_REDIS_REST_TOKEN") });
++    let hit: RowsEntry | null = null;
++    try {
++      const body = readValue(await redis.get(key), want, now());
++      const parsed = body === null ? null : (JSON.parse(body) as RowsEntry);
++      hit = parsed && isRowsEntrySafe(parsed) ? parsed : null;
++    } catch {
++      hit = null;
++    }
++    if (hit) return { hit, store: async () => {} };
++    return {
++      hit: null,
++      store: async (e) => {
++        try {
++          if (isRowsEntrySafe(e)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: JSON.stringify(e) }), { exSeconds: MAX_AGE_SECONDS });
++        } catch { /* a failed write never touches the response */ }
++      },
++    };
++  } catch {
++    return ROWS_PASS;
++  }
++}
+diff --git a/src/lib/flags/flags.ts b/src/lib/flags/flags.ts
+index 70c08ebe..f4e957f3 100644
+--- a/src/lib/flags/flags.ts
++++ b/src/lib/flags/flags.ts
+@@ -58,6 +58,10 @@ export const FLAGS: readonly FlagDefinition[] = [
+     description: "Row 39: /api/stats adds newToday counted from jobs.first_seen_at (IST day), or an honest not_available state. jobsToday is unchanged. No UI reads it." },
+   { envVar: "OCCUPATION_CLASSIFIER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
++  { envVar: "SHARED_RESPONSE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
++    description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
++  { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
++    description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
+   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
+     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
+   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+diff --git a/src/lib/jobs/__tests__/occupationClassifier.test.ts b/src/lib/jobs/__tests__/occupationClassifier.test.ts
+index b25ced03..339c260b 100644
+--- a/src/lib/jobs/__tests__/occupationClassifier.test.ts
++++ b/src/lib/jobs/__tests__/occupationClassifier.test.ts
+@@ -136,7 +136,7 @@ describe("rows 24/15 wiring: flag ON", () => {
+ 
+ describe("rows 24/15 wiring: call sites", () => {
+   it("search spreads occupationSearchFields where `jobs:` was (jobs stays the first key)", () => {
+-    expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("return NextResponse.json({\n      ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),\n      totalCount: approximateTotalCount,");
++    expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("return sharedCache.store(NextResponse.json({\n      ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),\n      totalCount: approximateTotalCount,");
+   });
+   it("ingest probes the columns only with the flag on and writes only when they exist", () => {
+     const src = readFileSync("scripts/ingest.ts", "utf8");
+-- 
+2.34.1
+
