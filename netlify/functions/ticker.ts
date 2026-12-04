@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
-import { twinRateLimitByIp } from "./_twinRateLimit";
+import { twinRateLimitByIp } from "../../src/lib/security/netlifyTwinRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 
 function getSupabaseAdmin() {

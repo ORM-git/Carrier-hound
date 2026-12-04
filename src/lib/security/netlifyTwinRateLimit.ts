@@ -7,10 +7,11 @@
  * Next versions do not fail closed), and the same 429 body and headers. The function's own CORS headers stay on the
  * 429 so a browser can read it, as on every other response of that function (their Vary: Origin is merged, not lost).
  */
-import { isFlagEnabled } from "../../src/lib/flags/flags";
-import { checkRateLimit, getNetlifyClientIp } from "../../src/lib/ai/serviceHandler";
-import { ACCOUNT_DELETE_RATE_LIMIT, STATS_RATE_LIMIT, TICKER_RATE_LIMIT } from "../../src/lib/api/sharedRateLimit";
-import { checkSharedRateLimit } from "./_sharedRateLimit";
+// Lives in src/lib (not netlify/functions) so the route catalogs do not treat it as a routable function.
+import { isFlagEnabled } from "../flags/flags";
+import { checkRateLimit, getNetlifyClientIp } from "../ai/serviceHandler";
+import { ACCOUNT_DELETE_RATE_LIMIT, STATS_RATE_LIMIT, TICKER_RATE_LIMIT } from "../api/sharedRateLimit";
+import { checkSharedRateLimit } from "../../../netlify/functions/_sharedRateLimit";
 
 export const NETLIFY_TWIN_RATE_LIMIT_FLAG = "NETLIFY_TWIN_RATE_LIMIT_ENABLED";
 export type Twin = "ticker" | "stats" | "account_delete";

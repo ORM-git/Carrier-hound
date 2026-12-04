@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
-import { twinRateLimit } from "./_twinRateLimit";
+import { twinRateLimit } from "../../src/lib/security/netlifyTwinRateLimit";
 
 export interface AccountDeleteDeps {
   getSupabaseAdmin?: () => any;

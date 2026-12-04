@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { countRetainedJobsToday } from "../../src/lib/api/retainedJobsToday";
-import { twinRateLimitByIp } from "./_twinRateLimit";
+import { twinRateLimitByIp } from "../../src/lib/security/netlifyTwinRateLimit";
 
 function getSupabaseAdmin() {
   const supabaseUrl =

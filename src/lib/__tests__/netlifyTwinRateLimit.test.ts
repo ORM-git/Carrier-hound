@@ -14,7 +14,7 @@ vi.mock("@supabase/supabase-js", () => {
   return { createClient: () => chain() };
 });
 
-const TWIN = "../../../netlify/functions/_twinRateLimit";
+const TWIN = "../security/netlifyTwinRateLimit";
 const IP = "198.51.100.7";
 const ev = (ip = IP, extra: Record<string, unknown> = {}) => ({ httpMethod: "GET", headers: { "x-forwarded-for": ip }, ...extra });
 const USER = { id: "user-1" };

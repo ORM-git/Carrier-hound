@@ -1,6 +1,6 @@
 # Netlify twin rate limits (#1098 P3): ticker, stats, account-delete
 
-Flag: `NETLIFY_TWIN_RATE_LIMIT_ENABLED` (server, strict `"true"`, default OFF). Code: `netlify/functions/_twinRateLimit.ts` plus one call in each of `ticker.ts`, `stats.ts` and `account-delete.ts`.
+Flag: `NETLIFY_TWIN_RATE_LIMIT_ENABLED` (server, strict `"true"`, default OFF). Code: `src/lib/security/netlifyTwinRateLimit.ts` plus one call in each of `ticker.ts`, `stats.ts` and `account-delete.ts`.
 
 | Netlify function | Next version copied | Key | Limit | Over the limit |
 |---|---|---|---|---|
