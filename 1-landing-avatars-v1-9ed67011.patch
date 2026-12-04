@@ -1,0 +1,54 @@
+diff --git a/scripts/test-landing-parity.ts b/scripts/test-landing-parity.ts
+index 3701da81..e3fcb577 100644
+--- a/scripts/test-landing-parity.ts
++++ b/scripts/test-landing-parity.ts
+@@ -107,7 +107,7 @@ async function runParityTests() {
+   assert.ok(css.includes(".cmv2 .sb.on{"), "sticky bar shown state CSS");
+   assert.ok(css.includes(".cmv2 .jobs{cursor:pointer}"), "deck click cursor");
+   assert.ok(css.includes("--ph:88px"), "founder photo restored to previous 88px sizing");
+-  assert.ok(!css.includes(".cmv2 .t-av{width:44px"), "owner 12-04 (evening): testimonial avatars back to old initials ring, no 44px photo override");
++  assert.ok(css.includes(".cmv2 .t-av{width:44px;height:44px;--ring:0px"), "owner 4 Dec 6:35: testimonial photo avatars restored at 44px (initials only as fallback)");
+   console.log("  -> [PASS-LOCAL] Sticky bar, deck click and photo sizing verified.");
+ 
+   console.log("\nALL LANDING PARITY (v2) TESTS PASSED [PASS-LOCAL]");
+diff --git a/scripts/test-landing-testimonials-runner.ts b/scripts/test-landing-testimonials-runner.ts
+index 6fb09bdd..8f96a04c 100644
+--- a/scripts/test-landing-testimonials-runner.ts
++++ b/scripts/test-landing-testimonials-runner.ts
+@@ -32,8 +32,9 @@ async function runTests() {
+   assert.ok(page.includes('id="reviews"'), "reviews section id='reviews' must exist");
+   assert.strictEqual((page.match(/className="t-av ring"/g) || []).length, 3, "3 ringed avatars");
+   for (const init of ["<span>PV</span>", "<span>RS</span>", "<span>MT</span>"]) {
+-    assert.ok(page.includes(`aria-hidden="true">${init}`), `reviewer initials ${init}`);
++    assert.ok(page.includes(`aria-hidden="true">${init}`), `reviewer initials ${init} stay as the image fallback`);
+   }
++  for (const img of ["female-1", "male-1", "male-5"]) assert.ok(page.includes(`<img src="/images/avatars/${img}.webp" alt="" width={160} height={160} onError=`), `avatar photo ${img} restored with fallback`);
+   assert.ok(page.includes('<img src="/owner.jpg"'), "founder photo /owner.jpg");
+   console.log("  -> [PASS-LOCAL] Reviews section verified.");
+ 
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index 0691e0a9..f5ee5f89 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -182,9 +182,9 @@ export default function HomePage() {
+ <h2 className="h2">From early‑access users</h2>
+ <div className="tl" id="tl" tabIndex={0} role="region" aria-label="Reviews from early-access users">
+ <div className="tset">
+-<figure className="tcard feat"><span className="tq" aria-hidden="true">“</span><blockquote>The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>PV</span></span><span><span className="t-name">Pooja Verma</span><span className="t-city">Pune</span></span></figcaption></figure>
+-<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>RS</span></span><span><span className="t-name">Rohan S.</span><span className="t-city">Bengaluru</span></span></figcaption></figure>
+-<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>MT</span></span><span><span className="t-name">Marcus T.</span><span className="t-city">Chicago, IL</span></span></figcaption></figure>
++<figure className="tcard feat"><span className="tq" aria-hidden="true">“</span><blockquote>The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>PV</span><img src="/images/avatars/female-1.webp" alt="" width={160} height={160} onError={(e) => { e.currentTarget.style.display = "none"; }} /></span><span><span className="t-name">Pooja Verma</span><span className="t-city">Pune</span></span></figcaption></figure>
++<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>RS</span><img src="/images/avatars/male-1.webp" alt="" width={160} height={160} onError={(e) => { e.currentTarget.style.display = "none"; }} /></span><span><span className="t-name">Rohan S.</span><span className="t-city">Bengaluru</span></span></figcaption></figure>
++<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>MT</span><img src="/images/avatars/male-5.webp" alt="" width={160} height={160} onError={(e) => { e.currentTarget.style.display = "none"; }} /></span><span><span className="t-name">Marcus T.</span><span className="t-city">Chicago, IL</span></span></figcaption></figure>
+ </div>
+ </div>
+ </div>
+diff --git a/src/styles/careermonke-landing-v2.css b/src/styles/careermonke-landing-v2.css
+index 530f34fe..9323fa57 100644
+--- a/src/styles/careermonke-landing-v2.css
++++ b/src/styles/careermonke-landing-v2.css
+@@ -90,3 +90,4 @@
+ @media(max-width:899px){.cmv2 .hunt .slot:has(.cm-gl){padding:10px 4px}}
+ @media(min-width:900px){.cmv2 .gp-ic svg{width:38px;height:38px}.cmv2 .gp b{font-size:12.5px}}
+ @media(prefers-reduced-motion:reduce){.cmv2 .gp-ic{animation:none}.cmv2 .cm-globe canvas,.cmv2 .gp{transition:none}}
++.cmv2 .t-av{width:44px;height:44px;--ring:0px;position:relative;box-shadow:none}.cmv2 .t-av>img{position:absolute;inset:0;z-index:1}
