@@ -170,7 +170,7 @@ describe("a changed input updates feed card, detail header and Match Insights to
     const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
     const panel = readFileSync("src/components/jobs/JobAiToolsPanel.tsx", "utf8");
     expect(page).toContain("return displayMatchScore(job, computeFitDiagnostics(candidate, toFitInput(job)));");
-    expect(page).toContain("setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob))");
+    expect(page).toContain("setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED))");
     expect(page).toContain("fullJob.scoreRevision === job.scoreRevision");
     expect(page).toContain("job={detailJob ?? selectedJob}");
     expect(page).not.toMatch(/job\.matchScore = (matchScore|score);/);

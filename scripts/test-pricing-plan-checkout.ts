@@ -14,7 +14,7 @@
  *    - Keeps card height/spacing footprint identical between flag states (invisible badge row space).
  *    - Redirects unauthenticated visitors to /login?returnTo=%2Fpricing.
  * 3. Server-Authoritative Pricing Resolution:
- *    - resolveOrderPricing resolves approved paise amounts for weekly (39900), monthly (49900), and quarterly (219900).
+ *    - resolveOrderPricing resolves approved paise amounts for weekly (39900), monthly (79900), and quarterly (219900).
  * 4. Server-Side Ban Checks on Plan Orders (Next & Netlify routes):
  *    - Fail-closed verification runs on plan orders (not only add-ons).
  *    - Rejects blocked users (metadata or blocked_users table) with 403 USER_BLOCKED.
@@ -174,7 +174,7 @@ async function main() {
     assert.strictEqual(weekly.price, 399, "Weekly price must be ₹399");
 
     const monthly = PLANS.find((p) => p.id === "monthly")!;
-    assert.strictEqual(monthly.price, 499, "Monthly price must be ₹499");
+    assert.strictEqual(monthly.price, 799, "Monthly price must be ₹799");
 
     const quarterly = PLANS.find((p) => p.id === "quarterly")!;
     assert.strictEqual(quarterly.price, 2199, "Quarterly price must be ₹2,199");
@@ -256,7 +256,7 @@ async function main() {
 
     const monthlyOrder = resolveOrderPricing({ planCode: "monthly" });
     assert.ok(monthlyOrder, "Monthly plan must resolve");
-    assert.strictEqual(monthlyOrder.amount_paise, 49900, "Monthly order amount must be 49900 paise");
+    assert.strictEqual(monthlyOrder.amount_paise, 79900, "Monthly order amount must be 79900 paise");
     assert.strictEqual(monthlyOrder.currency, "INR");
     assert.strictEqual(monthlyOrder.code, "monthly");
 
@@ -351,7 +351,7 @@ async function main() {
     });
 
     await check("Next route creates plan order with server-resolved amounts for unblocked user", async () => {
-      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 49900], ["quarterly", 219900]] as const) {
+      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 79900], ["quarterly", 219900]] as const) {
         const mock = createMockSupabaseAdmin();
         const req = new Request("http://localhost:3000/api/billing/razorpay/order", {
           method: "POST",
@@ -419,7 +419,7 @@ async function main() {
     });
 
     await check("Netlify handler creates plan order with server-resolved amounts for unblocked user", async () => {
-      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 49900], ["quarterly", 219900]] as const) {
+      for (const [code, expectedPaise] of [["weekly", 39900], ["monthly", 79900], ["quarterly", 219900]] as const) {
         const mock = createMockSupabaseAdmin();
         const handler = createNetlifyOrderHandler({
           checkRateLimit: allowOrderRateLimit,

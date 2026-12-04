@@ -8,7 +8,7 @@ const planFetch = (plan: any) => (async () => new Response(JSON.stringify(plan),
 describe("auto-renew plan mapping", () => {
   it("maps each prepaid plan to its Razorpay period, interval, ~1 year cap and price", () => {
     expect(AUTORENEW_PLANS.weekly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", period: "weekly", interval: 1, totalCount: 52, amountPaise: 39900 });
-    expect(AUTORENEW_PLANS.monthly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY", period: "monthly", interval: 1, totalCount: 12, amountPaise: 49900 });
+    expect(AUTORENEW_PLANS.monthly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY", period: "monthly", interval: 1, totalCount: 12, amountPaise: 79900 });
     expect(AUTORENEW_PLANS.quarterly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", period: "monthly", interval: 3, totalCount: 4, amountPaise: 219900 });
   });
 
@@ -51,7 +51,7 @@ describe("validateRazorpayPlan against the expected plan", () => {
     expect(res).toMatchObject({ valid: false, code: "INVALID_PLAN_PERIOD" });
   });
 
-  it("defaults to the Rs 499 monthly plan when no expected plan is given", async () => {
+  it("defaults to the Rs 799 monthly plan when no expected plan is given", async () => {
     const res = await validateRazorpayPlan("plan_m", "k", "s", {
       fetchFn: planFetch({ period: "monthly", interval: 1, item: inr(39900) }),
     });

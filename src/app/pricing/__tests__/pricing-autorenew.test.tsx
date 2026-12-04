@@ -49,6 +49,8 @@ vi.mock("react-toastify", () => ({
 }));
 
 import PricingPage from "../page";
+import { PLAN_PRICING } from "@/config/plans";
+const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", () => {
   let root: Root | null = null;
@@ -314,7 +316,7 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
 
     const textContent = container?.textContent || "";
     expect(textContent).toContain(
-      "Plans are prepaid for a fixed duration and do not auto-renew. (Weekly: ₹399 for 7 days, Monthly: ₹499 for 30 days, Quarterly: ₹2,199 for 90 days). Access ends automatically when the plan period expires."
+      `Plans are prepaid for a fixed duration and do not auto-renew. (Weekly: ${inr(PLAN_PRICING.weekly.price_inr)} for 7 days, Monthly: ${inr(PLAN_PRICING.monthly.price_inr)} for 30 days, Quarterly: ${inr(PLAN_PRICING.quarterly.price_inr)} for 90 days). Access ends automatically when the plan period expires.`
     );
     expect(textContent).toContain("7 days access");
     expect(textContent).toContain("30 days access");
@@ -328,10 +330,10 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     await mountPage();
 
     const textContent = container?.textContent || "";
-    expect(textContent).toContain("Flat ₹499/mo monthly auto-renew, cancel anytime.");
-    expect(textContent).toContain("₹399");
-    expect(textContent).toContain("₹499");
-    expect(textContent).toContain("₹2,199");
+    expect(textContent).toContain(`Flat ${inr(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.`);
+    expect(textContent).toContain(inr(PLAN_PRICING.weekly.price_inr));
+    expect(textContent).toContain(inr(PLAN_PRICING.monthly.price_inr));
+    expect(textContent).toContain(inr(PLAN_PRICING.quarterly.price_inr));
     expect(textContent).toContain("7 days access");
     expect(textContent).toContain("Auto-renews monthly");
     expect(textContent).toContain("90 days access");

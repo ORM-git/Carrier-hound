@@ -25,17 +25,22 @@ export function istMidnightOf(now: Date): Date {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_OFFSET_MS);
 }
 
-let inflight: { key: string; promise: Promise<RetainedCountResult> } | null = null;
+// One in-flight count per column (row 39 adds first_seen_at beside the legacy created_at count).
+const inflight = new Map<string, { key: string; promise: Promise<RetainedCountResult> }>();
 
 export function __resetRetainedCountForTests() {
-  inflight = null;
+  inflight.clear();
 }
 
-export function countRetainedJobsToday(supabase: any, now: Date = new Date()): Promise<RetainedCountResult> {
+/** created_at: today's legacy jobsToday. first_seen_at: row 39 "new today" (DB default now(), never written by ingestion). */
+export type TodayCountColumn = "created_at" | "first_seen_at";
+
+export function countRetainedJobsToday(supabase: any, now: Date = new Date(), column: TodayCountColumn = "created_at"): Promise<RetainedCountResult> {
   const midnight = istMidnightOf(now);
   const key = midnight.toISOString();
   // Coalesce only within the same IST day, so a count started before midnight is never shared after it.
-  if (inflight && inflight.key === key) return inflight.promise;
+  const current = inflight.get(column);
+  if (current && current.key === key) return current.promise;
 
   const asOf = now.toISOString();
   const run = async (): Promise<RetainedCountResult> => {
@@ -45,8 +50,8 @@ export function countRetainedJobsToday(supabase: any, now: Date = new Date()): P
       let query = supabase
         .from("jobs")
         .select("id", { count: "exact", head: true })
-        .gte("created_at", midnight.toISOString())
-        .lt("created_at", asOf);
+        .gte(column, midnight.toISOString())
+        .lt(column, asOf);
       if (typeof query.abortSignal === "function") query = query.abortSignal(controller.signal);
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
@@ -67,8 +72,8 @@ export function countRetainedJobsToday(supabase: any, now: Date = new Date()): P
   };
 
   const promise = run().finally(() => {
-    if (inflight && inflight.promise === promise) inflight = null;
+    if (inflight.get(column)?.promise === promise) inflight.delete(column);
   });
-  inflight = { key, promise };
+  inflight.set(column, { key, promise });
   return promise;
 }

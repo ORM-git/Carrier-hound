@@ -65,6 +65,16 @@ export default function PaywallModal({
     }
   }, [initialUser, open]);
 
+  // Escape closes the modal, same as the close button. No visual change.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onOpenChange(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onOpenChange]);
+
   if (!open) return null;
 
   const loginNextUrl =
