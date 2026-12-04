@@ -36,6 +36,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Enables new mobile-first onboarding flow for new users." },
   { envVar: "NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Rows 12/43: a feed card replaced by a newer detail score revision records the stale revision (scoreRevisionStaleFrom). No screen change." },
+  { envVar: "NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    description: "#1144 decision: the dashboard WhyMatchPanel shows the server matchScore (as the card and detail do), else the fit score. Same layout and labels." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
   { envVar: "ALLOW_LOCALHOST_CORS", rule: "strict_true", defaultEnabled: false, scope: "server",

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { clampMatchScore, displayMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
-import { getMatchThresholdLabel } from "@/components/dashboard/WhyMatchPanel";
+import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
 
 const src = (p: string) => readFileSync(p, "utf8");
 // The label rule as written in JobDetailView and JobAiToolsPanel (asserted below to be the literal source in both).
@@ -132,21 +132,45 @@ describe("rows 12/43: revision check (stale is detected, never silent)", () => {
   });
 });
 
-describe("rows 12/43: PINNED disagreements (owner questions, not fixed here)", () => {
-  it("Q1: the dashboard WhyMatchPanel says 'Strong match' where detail/AI panel say 'Great match' (same >70 threshold)", () => {
+describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server score behind a flag, recommended fallback kept)", () => {
+  it("labels: one descending ladder, cut-offs unchanged (panel 'Strong match' and detail 'Great match' both above 70)", () => {
     expect(getMatchThresholdLabel(71)).toBe("Strong match");
     expect(detailLabel(71)).toBe("Great match");
     expect(getMatchThresholdLabel(50)).toBe("Good match");
     expect(getMatchThresholdLabel(49)).toBe("Fair match");
   });
 
-  it("Q2: WhyMatchPanel's number is the browser fit score only; it ignores the server matchScore the card/detail show", () => {
-    const panel = src("src/components/dashboard/WhyMatchPanel.tsx");
-    expect(panel).toContain("const overallScore = diagnostics\n    ? Math.max(10, Math.min(99, Math.round(diagnostics.score)))");
-    expect(panel).not.toContain("displayMatchScore");
+  // Today's panel expression, kept verbatim as the OFF reference.
+  const legacyPanel = (d: { score: number } | null) => (d ? Math.max(10, Math.min(99, Math.round(d.score))) : null);
+  const grid: Array<[number | null | undefined, { score: number } | null]> = [
+    [88, { score: 41 }], [64, { score: 30 }], [70.5, null], [3, { score: 120 }], [Number.NaN, { score: 77.2 }],
+    [undefined, { score: 41 }], [null, null], [undefined, null], [140, { score: 69.5 }], [49.5, { score: 9 }],
+  ];
+
+  it("panel flag OFF: byte-identical to today's number (server score ignored) for every case", () => {
+    for (const [matchScore, fit] of grid) expect(panelOverallScore({ matchScore }, fit, false)).toBe(legacyPanel(fit));
+    for (const [matchScore, fit] of grid) expect(panelOverallScore({ matchScore }, fit)).toBe(legacyPanel(fit)); // module default = OFF
   });
 
-  it("Q3: /api/jobs/recommended falls back to raw onboarding answers when displayAnswers is null; search and Pro detail do not", () => {
+  it("panel flag ON: card, detail and panel show the same number and the panel label follows it", () => {
+    for (const [matchScore, fit] of grid) {
+      const job = { matchScore };
+      const n = panelOverallScore(job, fit, true);
+      expect(n).toBe(card(job, fit));
+      expect(n).toBe(detail(job, fit));
+      if (n !== null) expect(getMatchThresholdLabel(n).replace("Strong", "Great")).toBe(detailLabel(n));
+    }
+    expect(panelOverallScore({ matchScore: 88 }, { score: 41 }, true)).toBe(88);
+  });
+
+  it("panel reads the build-time flag literally, is registered OFF, and renders through panelOverallScore", () => {
+    const panel = src("src/components/dashboard/WhyMatchPanel.tsx");
+    expect(panel).toContain('const PANEL_SERVER_SCORE_ENABLED = process.env.NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED === "true";');
+    expect(panel).toContain("const overallScore = panelOverallScore(job, diagnostics);");
+    expect(getFlagDefinition("NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED")).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "public-build" });
+  });
+
+  it("KEPT (owner): /api/jobs/recommended falls back to raw onboarding answers when displayAnswers is null; search and Pro detail do not", () => {
     expect(src("src/app/api/jobs/recommended/route.ts")).toContain("sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)");
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
   });
