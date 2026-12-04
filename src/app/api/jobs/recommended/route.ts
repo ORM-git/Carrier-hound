@@ -1,5 +1,7 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
+import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -60,7 +62,7 @@ function sanitizeSearchQuery(input: string): string {
  * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
-export async function GET(req: Request) {
+async function getHandler(req: Request) {
   const timing = recommendationTiming(req.headers.get("cf-ray"));
   let responseStatus = 500;
   const respond = (body: any, init?: ResponseInit) => {
@@ -757,4 +759,12 @@ export async function GET(req: Request) {
   } finally {
     timing.finish(responseStatus);
   }
+} 
+
+// Rows 45/74: the same route-level timing wrapper the search route has
+// (span + time-budget warning). The handler body is unchanged.
+export async function GET(req: Request) {
+  return withRouteSpan("/api/jobs/recommended", req, () =>
+    measureRouteBudget("/api/jobs/recommended", () => getHandler(req))
+  );
 }
