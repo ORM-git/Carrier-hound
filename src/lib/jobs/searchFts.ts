@@ -14,7 +14,9 @@
  */
 export const SEARCH_FTS_CONFIG = "english";
 
-const LEGACY_FIELDS = ["title", "company", "location", "category", "description"] as const;
+// description and category have no trigram index; an OR branch on them forces a sequential scan.
+// description is still searched through search_vector.
+const LEGACY_FIELDS = ["title", "company", "location"] as const;
 
 function ilikeGroup(word: string): string {
   return `or(${LEGACY_FIELDS.map((f) => `${f}.ilike.%${word}%`).join(",")})`;
