@@ -82,7 +82,7 @@ describe("row 84 wire: mutation tests against fabricated defaults", () => {
     ["easyApply defaults to true", (s) => s.easyApply.value === true],
     ["benefits defaults to []", (s) => Array.isArray(s.benefits.value) && s.benefits.value.length === 0],
     ["recruiter defaults to company", (s) => s.recruiter.value === "Acme"],
-    ["whyJoin defaults to ''", (s) => s.whyJoin.value === ""],
+    ["whyJoin defaults to ''", (s) => (s.whyJoin.value as unknown) === ""],
     ["reason dropped", (s) => s.benefits.reason === null],
   ];
   for (const [name, fabricated] of mutants) {
