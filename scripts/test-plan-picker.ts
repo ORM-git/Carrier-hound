@@ -141,7 +141,8 @@ async function runPlanPickerSuite() {
     assert.strictEqual(serverHtml.split(bullet).length - 1, 3, `Bullet '${bullet}' must appear once per card`);
   }
 
-  // Removed rows must stay removed
+  // Removed rows must stay removed. ("/week" is NOT in this list: the owner's pricing design shows
+  // "₹399 /week · billed weekly" on the weekly card, so the string is allowed.)
   for (const removed of [
     "Free Plan",
     "All features included in Premium",
@@ -150,7 +151,6 @@ async function runPlanPickerSuite() {
     "cover letter",
     "ATS apply",
     "match score",
-    "/week",
     "sets/",
   ]) {
     assert.strictEqual(serverHtml.includes(removed), false, `/pricing must not contain '${removed}'`);
