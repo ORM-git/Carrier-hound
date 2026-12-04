@@ -59,7 +59,7 @@ No PR depends on another PR's code. The order above only keeps the number of reb
 | Flag | PR | Waiting on |
 |---|---|---|
 | `SUPPLEMENTAL_JOB_FIELDS_ENABLED` | #1143 | the open stored-column question on #1143 |
-| `NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED` | #1144 | the open WhyMatchPanel and recommended-fallback question on #1144 |
+| `NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED`, `NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED` | #1144 | answered 4 Dec: panel uses the server score (flag), labels kept |
 | `OCCUPATION_CLASSIFIER_ENABLED` | #1146 | the open category questions on #1146; 20261204f applied first |
 | `NEW_TODAY_FIRST_SEEN_ENABLED` | #1148 | the open first_seen re-count question on #1148 |
 | `RAW_SOURCE_SNAPSHOTS_ENABLED` | #1149 | 20261130a applied first (raw-body policy is decided: byte for byte, URLs redacted) |
@@ -85,3 +85,5 @@ For each: run the preflight first, then the statement, then the verification SEL
 - `docs/proposed/row75_score_distribution.READONLY.sql` (#1151)
 - `docs/proposed/row13_country_live_counts.READONLY.sql` (#1153)
 - the SELECT-only checks in `docs/verify/row25.md` (after 20261130a and one run)
+
+**Known difference (kept by owner, 4 Dec):** `/api/jobs/recommended` falls back to raw onboarding answers when `displayAnswers` is null, so a recommended card can show a score where search and Pro detail show none for the same job.
