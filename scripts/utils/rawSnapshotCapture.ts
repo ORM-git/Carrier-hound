@@ -58,9 +58,9 @@ export function createRawCapture(max = 25): RawCapture {
 }
 
 /** Same adapter (prototype-inherited), but fetchJobs runs inside the capture scope. */
-export function withRawCapture<A extends { fetchJobs(source: any): Promise<any> }>(adapter: A, capture: RawCapture): A {
+export function withRawCapture<A extends { fetchJobs(source: any, ctx?: any): Promise<any> }>(adapter: A, capture: RawCapture): A {
   const wrapped = Object.create(adapter) as A;
-  wrapped.fetchJobs = (source: any) => capture.run(() => adapter.fetchJobs(source));
+  wrapped.fetchJobs = (source: any, ctx?: any) => capture.run(() => adapter.fetchJobs(source, ctx));
   return wrapped;
 }
 

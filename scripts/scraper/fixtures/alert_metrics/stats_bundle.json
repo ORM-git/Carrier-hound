@@ -1,0 +1,728 @@
+{
+  "approvalEvidence": false,
+  "cadenceRecommendation": false,
+  "capabilityRegistry": {
+    "providers": {
+      "ashby": {
+        "conditionalGet": "unknown",
+        "conditionalHeaders": "never send conditional headers",
+        "declared": true,
+        "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"
+      },
+      "greenhouse": {
+        "conditionalGet": "unknown",
+        "conditionalHeaders": "never send conditional headers",
+        "declared": true,
+        "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"
+      },
+      "lever": {
+        "conditionalGet": "unknown",
+        "conditionalHeaders": "never send conditional headers",
+        "declared": true,
+        "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"
+      },
+      "recruitee": {
+        "conditionalGet": "unknown",
+        "conditionalHeaders": "never send conditional headers",
+        "declared": true,
+        "sourceNote": "no supplied note; unsampled provider (#970)"
+      },
+      "smartrecruiters": {
+        "conditionalGet": "unknown",
+        "conditionalHeaders": "never send conditional headers",
+        "declared": true,
+        "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"
+      },
+      "workable": {
+        "conditionalGet": "unknown",
+        "conditionalHeaders": "never send conditional headers",
+        "declared": true,
+        "sourceNote": "no supplied note; unsampled provider (#970)"
+      }
+    },
+    "registryVersion": "provider-capabilities-v1"
+  },
+  "capabilityRegistryFile": "provider_capabilities.json",
+  "contractVersion": "fetch-stats-offline-v1",
+  "dataQualityWarnings": [],
+  "evidenceBasis": "fixture-derived; not production evidence",
+  "expiryInput": false,
+  "livePersistence": false,
+  "mode": "dry_run",
+  "note": "SYNTHETIC #973-shaped bundle (per-source shape copied from #973's own output).",
+  "now": "2026-12-01T06:00:00Z",
+  "producerContract": "python-fetch-evidence-offline-v1",
+  "productionEvidence": false,
+  "runs": [
+    "r01",
+    "r02",
+    "r03",
+    "r04",
+    "r05",
+    "r06"
+  ],
+  "schedulingInput": false,
+  "sources": {
+    "ashby:a1": {
+      "board": "a1",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 0,
+      "completenessReasons": {
+        "single_response_source": 6
+      },
+      "currentCompleteStreak": 0,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 6,
+      "lastCompleteFetch": null,
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [],
+        "count": 0,
+        "latest": null,
+        "max": null,
+        "min": null
+      },
+      "source": "ashby"
+    },
+    "greenhouse:g01": {
+      "board": "g01",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 3600.0,
+        "fetchRef": "pyfe:grg0100000000000",
+        "finishedAt": "2026-12-01T05:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g02": {
+      "board": "g02",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 7200.0,
+        "fetchRef": "pyfe:grg0200000000000",
+        "finishedAt": "2026-12-01T04:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g03": {
+      "board": "g03",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 10800.0,
+        "fetchRef": "pyfe:grg0300000000000",
+        "finishedAt": "2026-12-01T03:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g04": {
+      "board": "g04",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 14400.0,
+        "fetchRef": "pyfe:grg0400000000000",
+        "finishedAt": "2026-12-01T02:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g05": {
+      "board": "g05",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 18000.0,
+        "fetchRef": "pyfe:grg0500000000000",
+        "finishedAt": "2026-12-01T01:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g06": {
+      "board": "g06",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 21600.0,
+        "fetchRef": "pyfe:grg0600000000000",
+        "finishedAt": "2026-12-01T00:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g07": {
+      "board": "g07",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 28800.0,
+        "fetchRef": "pyfe:grg0700000000000",
+        "finishedAt": "2026-11-30T22:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g08": {
+      "board": "g08",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 36000.0,
+        "fetchRef": "pyfe:grg0800000000000",
+        "finishedAt": "2026-11-30T20:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g09": {
+      "board": "g09",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 108000.0,
+        "fetchRef": "pyfe:grg0900000000000",
+        "finishedAt": "2026-11-30T00:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g10": {
+      "board": "g10",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 288000.0,
+        "fetchRef": "pyfe:grg1000000000000",
+        "finishedAt": "2026-11-27T22:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "greenhouse"
+    },
+    "greenhouse:g11": {
+      "board": "g11",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 0,
+      "completenessReasons": {
+        "total_mismatch": 6
+      },
+      "currentCompleteStreak": 0,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 6,
+      "lastCompleteFetch": null,
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [],
+        "count": 0,
+        "latest": null,
+        "max": null,
+        "min": null
+      },
+      "source": "greenhouse"
+    },
+    "smartrecruiters:s1": {
+      "board": "s1",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 1800.0,
+        "fetchRef": "pyfe:sms1000000000000",
+        "finishedAt": "2026-12-01T05:30:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "smartrecruiters"
+    },
+    "smartrecruiters:s2": {
+      "board": "s2",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 6,
+      "completenessReasons": {
+        "all_pages_ok_total_matches": 6
+      },
+      "currentCompleteStreak": 6,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 0,
+      "lastCompleteFetch": {
+        "ageSeconds": 7200.0,
+        "fetchRef": "pyfe:sms2000000000000",
+        "finishedAt": "2026-12-01T04:00:00Z"
+      },
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [
+          {
+            "delta": 1,
+            "from": "pyfe:c565c7246d0e4780",
+            "to": "pyfe:d5d2d7339fd2e631"
+          },
+          {
+            "delta": -1,
+            "from": "pyfe:87b76dad6bfcdaf2",
+            "to": "pyfe:41658996e0d6972e"
+          }
+        ],
+        "count": 4,
+        "latest": 2,
+        "max": 3,
+        "min": 2
+      },
+      "source": "smartrecruiters"
+    },
+    "workable:w1": {
+      "board": "w1",
+      "bytes": {
+        "available": false,
+        "reason": "the #970 fetch-evidence payload carries no byte counts"
+      },
+      "completeCount": 0,
+      "completenessReasons": {
+        "total_unknown": 6
+      },
+      "currentCompleteStreak": 0,
+      "durationSeconds": {
+        "count": 5,
+        "latest": 60.0,
+        "max": 60.0,
+        "mean": 60.0,
+        "min": 60.0
+      },
+      "evidenceBasis": "fixture-derived; not production evidence",
+      "fetchCount": 6,
+      "incompleteCount": 6,
+      "lastCompleteFetch": null,
+      "seenCount": {
+        "basis": "provider-proven complete fetches only",
+        "consecutiveCompleteDeltas": [],
+        "count": 0,
+        "latest": null,
+        "max": null,
+        "min": null
+      },
+      "source": "workable"
+    }
+  },
+  "status": "OFFLINE_ONLY"
+}

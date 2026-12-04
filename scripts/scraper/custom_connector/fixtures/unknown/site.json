@@ -1,0 +1,9 @@
+{
+  "note": "SYNTHETIC fixture authored for the connector tests; not a real company site.",
+  "robots": {
+    "status": 404
+  },
+  "pages": {
+    "https://unknown.example/jobs": "pages/index.html"
+  }
+}

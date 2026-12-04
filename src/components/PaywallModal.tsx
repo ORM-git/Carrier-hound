@@ -29,8 +29,8 @@ interface PaywallModalProps {
 export default function PaywallModal({
   open,
   onOpenChange,
-  title = "Unlock Career Monke Pro Access",
-  subtitle = "Direct access to unlisted company career endpoints, verified compensation bands, and official application links.",
+  title = "Unlock Career Monke Pro",
+  subtitle = "Jobs straight from company career pages that you won't find on job boards, with verified salary ranges and official apply links.",
   user: initialUser,
   redirectUrl,
 }: PaywallModalProps) {
@@ -148,6 +148,9 @@ export default function PaywallModal({
                   <div className="text-xs font-bold text-brand-900 mb-0.5">{PLAN_PRICING.monthly.name}</div>
                   <div className="text-sm font-black text-ink">{formatPriceINR(PLAN_PRICING.monthly.price_inr)}</div>
                   <p className="text-[10px] text-brand-600 font-semibold mt-0.5">{PLAN_PRICING.monthly.duration_days} days</p>
+                  {PLAN_PRICING.monthly.intro_price_inr !== undefined && (
+                    <p className="text-[10px] text-ink-muted mt-0.5">First {PLAN_PRICING.monthly.duration_days} days {formatPriceINR(PLAN_PRICING.monthly.intro_price_inr)}</p>
+                  )}
                 </div>
 
                 {/* Quarterly Plan */}
@@ -170,26 +173,20 @@ export default function PaywallModal({
             <div className="bg-surface-subtle p-4 rounded-tk-xl border border-line">
               <div className="text-xs font-bold text-ink uppercase tracking-wider mb-2 flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-brand-600" />
-                Included in Your Membership:
+                Pro includes:
               </div>
               <ul className="space-y-1.5 text-xs text-ink-muted">
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-ink">Direct Application Links:</strong> Apply directly on official company career portals.
-                  </span>
+                  <span>Full job descriptions from the employer.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-ink">Unmasked Compensation:</strong> View verified salary bands and equity packages from real listings.
-                  </span>
+                  <span>Verified salary details where listed.</span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="text-ink">Full Job Descriptions:</strong> Comprehensive responsibilities and qualifications directly from employers.
-                  </span>
+                  <span>Apply links to the company's own site.</span>
                 </li>
               </ul>
             </div>

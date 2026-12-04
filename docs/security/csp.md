@@ -4,11 +4,11 @@
 
 ```text
 default-src 'self';
-script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com;
+script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.razorpay.com https://accounts.google.com https://apis.google.com https://us-assets.i.posthog.com;
 style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
 font-src 'self' data: https://fonts.gstatic.com;
 img-src 'self' data: blob: https://images.unsplash.com https://randomuser.me https://avatar.iran.liara.run https://i.pravatar.cc https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co;
-connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com;
+connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com;
 frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com;
 worker-src 'self' blob: https://cdnjs.cloudflare.com;
 object-src 'none';
@@ -30,6 +30,16 @@ frame-ancestors 'none';
    - `object-src 'none'` — Blocks legacy plugin execution (`<object>`, `<embed>`, `<applet>`).
 3. **Added `Content-Security-Policy-Report-Only` Header**:
    - Configured alongside the enforced policy in `public/_headers` and `netlify.toml` so future candidate directive tightenings can be staged in `Content-Security-Policy-Report-Only` first without breaking page rendering.
+
+## 2a. PostHog analytics hosts (2 Dec)
+
+PostHog (merged in #1045, session replay in #1050) needs exactly these hosts, no wildcards:
+
+- `script-src`: `https://us-assets.i.posthog.com` — the session-replay recorder (`recorder.js`) is lazy-loaded by the bundled posthog-js slim build from the PostHog CDN, SRI-pinned by the library itself. The posthog-js library code ships in our own bundle (`'self'`).
+- `connect-src`: `https://us.i.posthog.com` (API host: decide config, event capture, replay uploads) and `https://us-assets.i.posthog.com` (recorder fetch and remote config assets).
+- `worker-src` needs no change: the existing `blob:` entry covers the recorder's snapshot worker.
+
+Both PostHog calls fire only after cookie consent (and after window load + idle), so a browser that never consents makes no PostHog connections at all.
 
 ---
 

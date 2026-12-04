@@ -1,0 +1,21 @@
+{
+  "provider": "recruitee",
+  "board": {
+    "token": "acme",
+    "boardUrl": "https://acme.recruitee.com/api/offers/",
+    "sourceRow": "company_seeds.json#recruitee:acme"
+  },
+  "pages": [
+    {
+      "index": 0,
+      "httpStatus": 200,
+      "body": {
+        "offers": [
+          {
+            "id": 7
+          }
+        ]
+      }
+    }
+  ]
+}

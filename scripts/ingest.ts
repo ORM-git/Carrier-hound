@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import type { FetchContext } from './adapters/types';
 
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
@@ -705,7 +706,8 @@ async function main() {
       const capture = snapshotsOn ? createRawCapture() : null;
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
-      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source), getSourceTimeoutMs(source), source.name);
+      const fetchCtx: FetchContext = {};
+      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
       if (capture) {
         const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
         const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
@@ -768,7 +770,10 @@ async function main() {
         await recordSourceEvidence(supabase, {
           source: source.type, board: source.target, startedAt: sourceStartedAt,
           finishedAt: new Date().toISOString(),
-          outcome: { ok: true, fetched: rawJobs.length, mapped: validJobs.length },
+          // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
+          outcome: { ok: true, fetched: rawJobs.length, mapped: rawJobs.length },
+          report: fetchCtx.report,
+          capped: Boolean(MAX_PER_SOURCE),
         });
       }
 

@@ -1,0 +1,12 @@
+{
+  "registryVersion": "provider-capabilities-v1",
+  "note": "Conditional-GET support may only come from a supplied note. No provider has one yet, so every entry is unknown, which means never send conditional headers. Nothing was probed.",
+  "providers": {
+    "ashby": {"conditionalGet": "unknown", "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"},
+    "greenhouse": {"conditionalGet": "unknown", "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"},
+    "lever": {"conditionalGet": "unknown", "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"},
+    "recruitee": {"conditionalGet": "unknown", "sourceNote": "no supplied note; unsampled provider (#970)"},
+    "smartrecruiters": {"conditionalGet": "unknown", "sourceNote": "no supplied note; docs/proposed/row81_conditional_get_reconcile.md lists provider ETag/Last-Modified support as unverified"},
+    "workable": {"conditionalGet": "unknown", "sourceNote": "no supplied note; unsampled provider (#970)"}
+  }
+}

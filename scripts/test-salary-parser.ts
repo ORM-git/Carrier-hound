@@ -1,4 +1,4 @@
-import { parseSalary, formatSalary } from '../src/lib/salary/parser';
+import { parseSalary, formatSalary, formatSalaryUnlessUnknown, detectStatedPayPeriod } from '../src/lib/salary/parser';
 
 const testCases = [
   // 1. Mangled cases that should be REJECTED (return null)
@@ -179,5 +179,33 @@ for (const ft of formatTests) {
   }
 }
 
-console.log(`\nResults: ${passed} passed, ${failed} failed out of ${testCases.length + formatTests.length} tests.`);
+const periodTests: Array<{ desc: string; actual: unknown; expected: unknown }> = [
+  { desc: 'stated period: per month', actual: detectStatedPayPeriod('EUR 2,455 - 3,069 per month'), expected: 'monthly' },
+  { desc: 'stated period: pro Monat', actual: detectStatedPayPeriod('2.455 - 3.069 EUR pro Monat'), expected: 'monthly' },
+  { desc: 'stated period: mensile', actual: detectStatedPayPeriod('2.455 - 3.069 EUR lordi mensile'), expected: 'monthly' },
+  { desc: 'stated period: par an', actual: detectStatedPayPeriod('45 000 - 55 000 EUR par an'), expected: 'yearly' },
+  { desc: 'stated period: Jahresgehalt', actual: detectStatedPayPeriod('Jahresgehalt 45.000 - 55.000 EUR'), expected: 'yearly' },
+  { desc: 'stated period: hourly', actual: detectStatedPayPeriod('EUR 18 - 24 per hour'), expected: 'hourly' },
+  { desc: 'no period stated -> null', actual: detectStatedPayPeriod('EUR 2,455 - 3,069'), expected: null },
+  { desc: 'experience years is not a period', actual: detectStatedPayPeriod('5 years of experience, EUR 2,455 - 3,069'), expected: null },
+  { desc: 'conflicting periods -> null', actual: detectStatedPayPeriod('monthly gross, about 36k per year'), expected: null },
+  { desc: 'unknown period prints no /yr', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined), expected: '€2,455 - €3,069' },
+  { desc: 'known monthly keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly'), expected: '€2,455 - €3,069 /mo' },
+  { desc: 'known yearly keeps /yr', actual: formatSalaryUnlessUnknown(65000, 85000, 'EUR', 'yearly'), expected: '€65,000 - €85,000 /yr' },
+  { desc: 'unknown period with displayCurrency still prints no suffix', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', undefined, { displayCurrency: 'EUR' }), expected: '€2,455 - €3,069' },
+  { desc: 'known monthly with displayCurrency keeps /mo', actual: formatSalaryUnlessUnknown(2455, 3069, 'EUR', 'monthly', { displayCurrency: 'EUR' }), expected: '€2,455 - €3,069 /mo' },
+  { desc: 'parseSalary: bare EUR monthly-sized range is not labelled yearly', actual: parseSalary('EUR 2,455 - 3,069', { isExplicitSalaryField: true }).salary_text, expected: null },
+  { desc: 'parseSalary: explicit monthly EUR range', actual: parseSalary('EUR 2,455 - 3,069 per month', { isExplicitSalaryField: true }).salary_period, expected: 'monthly' },
+];
+for (const pt of periodTests) {
+  if (JSON.stringify(pt.actual) === JSON.stringify(pt.expected)) {
+    console.log(`PASS: [${pt.desc}] -> ${JSON.stringify(pt.actual)}`);
+    passed++;
+  } else {
+    console.error(`FAIL: [${pt.desc}] -> Got ${JSON.stringify(pt.actual)}, expected ${JSON.stringify(pt.expected)}`);
+    failed++;
+  }
+}
+
+console.log(`\nResults: ${passed} passed, ${failed} failed out of ${testCases.length + formatTests.length + periodTests.length} tests.`);
 if (failed > 0) process.exit(1);

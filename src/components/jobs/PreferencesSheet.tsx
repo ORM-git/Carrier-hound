@@ -6,6 +6,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, ChevronDown, Plus, Search, Check, Lock } from "lucide-react";
 import type { UserPreferences } from "@/lib/auth/types";
+import { getUserPreferences } from "@/lib/auth/session";
 import { ONBOARDING_CATEGORIES, JOB_TYPE_OPTIONS, LOCATION_OPTIONS, WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { SUPPORTED_COUNTRIES, getCountryName } from "@/lib/countries";
 import {
@@ -327,6 +328,25 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       cancelled = true;
     };
   }, [isOpen, capabilities]);
+  // A persisted "storage not ready" can go stale (columns added after the last full read, a blocked
+  // tab restored without reload). Re-probe once per open instead of trusting the cached false forever:
+  // a successful read flips the controls back on and refreshes the page's committed preferences.
+  const [constraintsRecovered, setConstraintsRecovered] = useState(false);
+  useEffect(() => {
+    setConstraintsRecovered(false);
+    if (!isOpen || !ownerId || committed.feedConstraintsAvailable !== false) return;
+    let cancelled = false;
+    getUserPreferences(ownerId)
+      .then((fresh) => {
+        if (cancelled || fresh?.feedConstraintsAvailable !== true) return;
+        setConstraintsRecovered(true);
+        window.dispatchEvent(new Event("careermonke_preferences_updated"));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, ownerId, committed.feedConstraintsAvailable]);
   const excludedSkillsApplied = (capabilities ? capabilities.excludedSkillsFilter === true : fetchedCaps.excludedSkillsFilter);
   const preferredRankingReady = capabilities ? capabilities.preferredSkillsRanking === true : fetchedCaps.preferredSkillsRanking;
   // Global readiness is not an account entitlement: ordering applies only when the server is ready AND the account is Pro.
@@ -362,7 +382,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const pendingRef = useRef(false);
 
   // Editable: the constraint columns exist. Applied: also enabled by the owner (default off).
-  const constraintsAvailable = committed.feedConstraintsAvailable !== false;
+  const constraintsAvailable = constraintsRecovered || committed.feedConstraintsAvailable !== false;
   const constraintsApplied = constraintsAvailable && savedFeedConstraintsEnforced();
   const notAppliedTag = constraintsApplied ? "" : " (saved, not applied)";
   // Advanced columns (years, skills) exist. Never assumed: only an explicit true enables those controls.
@@ -460,7 +480,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     setPending(true);
     setSaveError(null);
     try {
-      await onSave(preferencesFromDraft(committed, draft));
+      await onSave(preferencesFromDraft(constraintsRecovered ? { ...committed, feedConstraintsAvailable: true } : committed, draft));
       pendingRef.current = false;
       setPending(false);
       onClose();

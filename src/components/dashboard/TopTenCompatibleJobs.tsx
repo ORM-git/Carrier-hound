@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   Sparkles,
@@ -25,7 +25,8 @@ import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scori
 const TailorResumeModal = dynamic(() => import("@/components/resume/TailorResumeModal"), { ssr: false });
 const CoverLetterModal = dynamic(() => import("@/components/resume/CoverLetterModal"), { ssr: false });
 import { addApplicationToTracker, getTrackedApplications, removeApplicationFromTracker } from "@/lib/tracker/storage";
-import CompanyLogo from "@/components/CompanyLogo";
+import CompanyLogo, { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
+import { hasEmployerLogoSource } from "@/lib/companies/logoDisplayPolicy";
 import { toast } from "react-toastify";
 import { useLiveStats } from "@/lib/api/stats";
 import WhyMatchPanel from "./WhyMatchPanel";
@@ -64,6 +65,52 @@ export default function TopTenCompatibleJobs({
     toast.info("Hidden from your Top 10 list.");
   };
 
+  // Row 44 rollout: the same settled logo hide policy as the jobs list applies to this feed. A ranked job whose
+  // employer logo has no source (no stored logo, no domain) is never shown; one whose logo then fails to load is
+  // hidden until the shared failed-image TTL passes, so a transient failure is not a page-lifetime trap.
+  const [logoHiddenUntil, setLogoHiddenUntil] = useState<ReadonlyMap<string, number>>(new Map());
+  // Expiry time per unresolved logo, drained by ONE sweep timer (kept in a ref and cleared on re-arm and unmount,
+  // the same pattern the jobs page uses for its unresolved-logo memory).
+  const logoExpiryRef = useRef<Map<string, number>>(new Map());
+  const logoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLogoSweep = useCallback((delayMs: number) => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = setTimeout(() => {
+      logoSweepTimerRef.current = null;
+      const now = Date.now();
+      const expired: string[] = [];
+      let nextAt = Infinity;
+      logoExpiryRef.current.forEach((at, id) => {
+        if (at <= now) expired.push(id);
+        else if (at < nextAt) nextAt = at;
+      });
+      expired.forEach((id) => logoExpiryRef.current.delete(id));
+      if (expired.length) {
+        setLogoHiddenUntil((prev) => {
+          const next = new Map(prev);
+          expired.forEach((id) => next.delete(id));
+          return next.size === prev.size ? prev : next;
+        });
+      }
+      if (nextAt !== Infinity) scheduleLogoSweep(Math.max(0, nextAt - now));
+    }, delayMs);
+  }, []);
+  const markLogoUnresolved = useCallback((jobId: string) => {
+    if (logoExpiryRef.current.has(jobId)) return;
+    const at = Date.now() + FAILED_LOGO_TTL_MS;
+    logoExpiryRef.current.set(jobId, at);
+    setLogoHiddenUntil((prev) => {
+      const next = new Map(prev);
+      next.set(jobId, at);
+      return next;
+    });
+    if (logoSweepTimerRef.current === null) scheduleLogoSweep(FAILED_LOGO_TTL_MS);
+  }, [scheduleLogoSweep]);
+  useEffect(() => () => {
+    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
+    logoSweepTimerRef.current = null;
+  }, []);
+
   // Modals state
   const [activeTailorJob, setActiveTailorJob] = useState<LiveJob | null>(null);
   const [activeCoverLetterJob, setActiveCoverLetterJob] = useState<LiveJob | null>(null);
@@ -71,8 +118,10 @@ export default function TopTenCompatibleJobs({
   const loadTopJobs = React.useCallback(async () => {
     setLoading(true);
     try {
-      // Fetch and rank across the full live dataset with Pro unlocking
-      const topJobs = await getTopRankedJobsForCandidate(candidate, 10, isPro);
+      // Fetch and rank across the full live dataset with Pro unlocking. Overscan (bounded) so jobs the row-44
+      // logo hide policy removes can be refilled from the next best ranked jobs, keeping a full honest list.
+      const ranked = await getTopRankedJobsForCandidate(candidate, 25, isPro);
+      const topJobs = isPro ? ranked.filter(({ job }) => hasEmployerLogoSource(job)).slice(0, 10) : ranked.slice(0, 10);
       setRankedJobs(topJobs);
     } catch (err) {
       console.warn("Could not compute Top 10 jobs:", err);
@@ -175,7 +224,7 @@ export default function TopTenCompatibleJobs({
       ) : (
         /* Top 10 Jobs List */
         <div className="space-y-3.5 sm:space-y-3">
-          {rankedJobs.filter(({ job }) => !hiddenJobIds.includes(job.id)).map(({ job, diagnostics }, idx) => {
+          {rankedJobs.filter(({ job }) => !hiddenJobIds.includes(job.id) && (logoHiddenUntil.get(job.id) || 0) <= Date.now()).map(({ job, diagnostics }, idx) => {
             const isSaved = savedJobIds.includes(job.id);
             const scoreColor = getScoreBadgeColor(diagnostics.score);
 
@@ -206,7 +255,7 @@ export default function TopTenCompatibleJobs({
                   {/* Main Role Info */}
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2.5">
-                      <CompanyLogo company={job.company} applyUrl={job.applyUrl} logoUrl={job.logoUrl} className="w-8 h-8 shrink-0" />
+                      <CompanyLogo company={job.company} applyUrl={job.applyUrl} logoUrl={job.logoUrl} companyLogoUrl={job.companyLogoUrl} domain={job.companyDomain} onUnresolved={isPro ? () => markLogoUnresolved(job.id) : undefined} className="w-8 h-8 shrink-0" />
                       <Link
                         href={`/job-detail?id=${encodeURIComponent(job.id)}`}
                         className="text-base sm:text-lg font-bold text-slate-900 hover:text-blue-600 transition-colors break-words line-clamp-1"

@@ -118,9 +118,9 @@
     "source": 1247710,
     "title": "picomatch vulnerable to ReDoS through single-branch repeated extglobs",
     "url": "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
-    "reason": "Build-time only, reviewed exception. No patched picomatch exists (advisory range <=4.0.7, latest npm release is 4.0.7), so an npm override cannot fix it. The production path is @sentry/nextjs, whose rollup bundling plugins match globs written in our build config during next build; no user-supplied pattern reaches picomatch at runtime. Remove once a patched picomatch or Sentry release ships.",
+    "reason": "Re-reviewed 3 Dec 2026. Still no fix: npm shows picomatch 4.0.7 as the latest release (last published 24 Aug 2026) and the advisory range is <=4.0.7, so neither an override nor a package bump removes it; a newer @sentry/nextjs still resolves to picomatch 4.x. Build-time only: the path is @sentry/nextjs > @rollup/plugin-commonjs > picomatch, which matches glob patterns written in our own build config during next build; no user-supplied pattern reaches picomatch at runtime and the issue is a ReDoS (slow match), not code execution or data exposure. Short extension of 7 days to re-check upstream; remove as soon as a patched picomatch ships.",
     "path": "@sentry/nextjs > @rollup/plugin-commonjs > picomatch@4.0.7; @sentry/nextjs > @rollup/plugin-commonjs > @rollup/pluginutils > picomatch@4.0.7",
-    "reviewed_on": "2026-11-18",
-    "expires_on": "2026-12-02"
+    "reviewed_on": "2026-12-03",
+    "expires_on": "2026-12-10"
   }
 ]

@@ -35,16 +35,18 @@ const CANDIDATE_ROWS = 50; // over-fetch before case-insensitive dedupe
 const SUGGEST_RATE_LIMIT = { maxRequests: 60, windowSeconds: 60 };
 const suggestRateLimitStore = new Map<string, { count: number; resetAt: number }>();
 
-function getSupabaseAdmin() {
+// Public, unauthenticated route that only reads the public jobs_public view
+// (anon has SELECT on it). Use the anon key, never the service-role key, so a
+// bug here cannot read or write anything else.
+function getSupabasePublicReader() {
   const supabaseUrl =
     process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   const missing = checkRequiredEnv(
     {
       NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
-      SUPABASE_SERVICE_ROLE_KEY: serviceKey,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: anonKey,
     },
     "API /jobs/suggest"
   );
@@ -52,7 +54,7 @@ function getSupabaseAdmin() {
     throw new Error(JSON.stringify(missing));
   }
 
-  return createClient(supabaseUrl!, serviceKey!, {
+  return createClient(supabaseUrl!, anonKey!, {
     auth: { persistSession: false },
   });
 }
@@ -98,7 +100,7 @@ async function getHandler(req: Request) {
   }
 
   try {
-    const supabase = getSupabaseAdmin();
+    const supabase = getSupabasePublicReader();
     const { data, error } = await supabase
       .from("jobs_public")
       .select("title").or(VISIBLE_SOURCE_FILTER)

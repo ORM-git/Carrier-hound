@@ -1,9 +1,9 @@
 "use client";
 
-import { applyDestinationLabel } from "@/lib/jobs/applyDestination";
+import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React, { useId } from "react";
 import Link from "next/link";
-import { ArrowRight, Briefcase, Clock, DollarSign, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
@@ -37,6 +37,10 @@ export interface JobCardContentProps {
   getTagColorClass: (text: string) => string;
   formatRelativeTime: (date?: string) => string;
   handleHideJob: (event: React.MouseEvent, id: string) => void;
+  /** True when this card is rendered inside the Hidden Jobs view; swaps Hide for Unhide. */
+  isHidden?: boolean;
+  /** Hidden Jobs view only: removes the id from the hidden list so the job returns to the feed. */
+  handleUnhideJob?: (event: React.MouseEvent, id: string) => void;
   handleToggleApplied: (job: LiveJob) => void;
   handleSaveJob: (job: LiveJob) => void;
   handleSelectJob: (job: LiveJob) => void;
@@ -58,9 +62,11 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   const mode = workModelLabel(job);
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
+  // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
+  const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
   const canSeeLocation = locationVisible ?? isPro;
   const canSeeSalary = salaryVisible ?? isPro;
   const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(locInfo.primary, mode, locInfo.extraCount);
@@ -210,25 +216,40 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 {/* Horizontal divider 2: thin 1px light gray line */}
                                 <div className="border-b border-[#E2E8F0]" />
 
-                                {/* Footer with action buttons (Hide, Save, Apply) */}
+                                {/* Footer with action buttons (Hide/Save/Apply; Unhide in the Hidden Jobs view) */}
                                 {footerActions || <div className="flex items-center justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleHideJob(e, job.id);
-                                    }}
-                                    aria-label="Hide position"
-                                    title="Hide position"
-                                    className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-                                  >
-                                    <EyeOff className="w-4 h-4" />
-                                  </button>
+                                  {isHidden && handleUnhideJob ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleUnhideJob(e, job.id);
+                                      }}
+                                      aria-label="Unhide position"
+                                      title="Unhide position"
+                                      className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+                                    >
+                                      <Eye className="w-4 h-4" />
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleHideJob(e, job.id);
+                                      }}
+                                      aria-label="Hide position"
+                                      title="Hide position"
+                                      className="w-8 h-8 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+                                    >
+                                      <EyeOff className="w-4 h-4" />
+                                    </button>
+                                  )}
 
                                       <JobCardMenu
                                         job={job}
                                         locked={!isPro}
-                                        onRemoveFromList={() => handleHideJob({ stopPropagation: () => {} } as any, job.id)}
+                                        onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                         onAlreadyApplied={() => handleToggleApplied(job)}
                                       />
                                   <button
@@ -302,7 +323,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     </div>
                                   </div>
 
-                                  {isPro && job.applyUrl && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
+                                  {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
                                   <div className="w-full pt-2 border-t border-white/10 mt-2">
                                     <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">
                                       <div className="flex items-center gap-1.5 text-slate-300">
@@ -400,7 +421,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 {mobilePreviewTitle || job.title}
                               </h2>
 
-                              {isPro && job.applyUrl && <p data-testid="mobile-apply-destination" className="text-[11px] text-[#64748B]" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</p>}
+                              {isPro && job.applyUrl && showDestinationLabel && <p data-testid="mobile-apply-destination" className="text-[11px] text-[#64748B]" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</p>}
 
                               {/* Title and metadata remain one uninterrupted group. */}
 
@@ -455,12 +476,12 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   {footerText || (arrivalAt ? formatRelativeTime(arrivalAt) : null)}
                                 </span>
 
-                                {/* Hide lives in the card menu (Remove From List); no standalone ban icon on mobile */}
+                                {/* Hide lives in the card menu (Remove From List, which unhides in the Hidden Jobs view); no standalone ban icon on mobile */}
                                 {footerActions || <div className="flex items-center gap-1.5">
                                   <JobCardMenu
                                     job={job}
                                     locked={!isPro}
-                                    onRemoveFromList={() => handleHideJob({ stopPropagation: () => {} } as any, job.id)}
+                                    onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                     onAlreadyApplied={() => handleToggleApplied(job)}
                                   />
                                   <button

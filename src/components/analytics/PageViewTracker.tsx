@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 import { captureAttribution } from "@/lib/analytics/utm";
+import { readTrackSession } from "@/lib/analytics/trackAuth";
 
 /**
  * Lightweight, non-blocking, fire-and-forget page view tracker.
@@ -42,22 +43,8 @@ export default function PageViewTracker() {
           captureAttribution(pathname);
         }
 
-        let userId: string | null = null;
-
-        if (typeof window !== "undefined") {
-          for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && key.startsWith("sb-") && key.includes("-auth-token")) {
-              try {
-                const parsed = JSON.parse(localStorage.getItem(key) || "{}");
-                if (parsed?.user?.id) {
-                  userId = parsed.user.id;
-                  break;
-                }
-              } catch (_) {}
-            }
-          }
-        }
+        const session = typeof window !== "undefined" ? readTrackSession(localStorage) : null;
+        const userId = session?.userId ?? null;
 
         const payload = {
           path: fullPath,
@@ -67,14 +54,17 @@ export default function PageViewTracker() {
 
         const bodyString = JSON.stringify(payload);
 
-        if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+        // Logged-in views send the session token (the server derives user_id from it); anonymous views keep the beacon.
+        if (!session?.accessToken && typeof navigator !== "undefined" && navigator.sendBeacon) {
           const blob = new Blob([bodyString], { type: "application/json" });
           if (navigator.sendBeacon("/api/track", blob)) return;
         }
 
         fetch("/api/track", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: session?.accessToken
+            ? { "Content-Type": "application/json", Authorization: `Bearer ${session.accessToken}` }
+            : { "Content-Type": "application/json" },
           body: bodyString,
           keepalive: true,
         }).catch(() => {});
