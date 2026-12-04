@@ -14,9 +14,10 @@ function expectCanonicalMobileMode(source: string) {
 }
 
 describe("mobile field parity (item 20)", () => {
-  it("mobile card keeps location, type, work model, seniority, early-applicant, salary + original and CM arrival age", () => {
+  // Owner, 4 Dec: location and salary are hidden on cards for every audience.
+  it("mobile card keeps type, work model, seniority, early-applicant and CM arrival age; location and salary hidden", () => {
     expectCanonicalMobileMode(card);
-    for (const s of ["locInfo.primary", "formattedJobType", "{jobLevel}", "Early applicant", "{canSeeSalary ? job.salary", "({job.salary_original})", "formatRelativeTime(arrivalAt)", "job.category"]) {
+    for (const s of ["formattedJobType", "{jobLevel}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.category"]) {
       expect(mobileCard).toContain(s);
     }
     // The footer age is CM arrival (first_seen_at), never the employer posting time.
@@ -37,8 +38,9 @@ describe("mobile field parity (item 20)", () => {
     expect(() => expectCanonicalMobileMode(rebound)).toThrow();
   });
 
-  it("detail keeps salary original, skills, description, Company section and shows the rail (similar jobs, notes) below lg", () => {
-    for (const s of ["job.salary_original", 'id="company-section"', "Similar jobs", "tracker-notes-panel", 'testId="mobile-match-score"']) expect(detail).toContain(s);
+  it("detail keeps skills, description, Company section and shows the rail (similar jobs, notes) below lg; salary hidden", () => {
+    for (const s of ['id="company-section"', "Similar jobs", "tracker-notes-panel", 'testId="mobile-match-score"']) expect(detail).toContain(s);
+    expect(detail).not.toContain("job.salary_original");
     expect(detail).not.toContain("hidden lg:block lg:col-span-5");
   });
 });

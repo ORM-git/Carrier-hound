@@ -97,11 +97,14 @@ function run() {
 
   // 1f. Bottom row: Save icon button and primary blue pill Apply
   const hasSaveButton = jobsCode.includes("handleSaveJob") && jobsCode.includes("Heart");
-  const hasApplyPill = jobsCode.includes("bg-[#2563EB]") && jobsCode.includes("rounded-full") && jobsCode.includes("min-h-[44px]");
+  // Owner, 4 Dec: Apply pill is lime #d8ff49 with dark text on card and detail.
+  const hasApplyPill = cardCode.includes("bg-[#d8ff49]") && cardCode.includes("rounded-full") && cardCode.includes("min-h-[44px]") &&
+    detailCode.includes("bg-[#d8ff49]") &&
+    !cardCode.includes("bg-gradient-to-r from-[#3B82F6] to-[#1D4ED8]");
   if (!hasSaveButton || !hasApplyPill) {
-    failures.push("ACTIONS FAIL: Bottom row must have Save icon button and primary blue pill Apply.");
+    failures.push("ACTIONS FAIL: Bottom row must have Save icon button and primary lime pill Apply (#d8ff49) on card and detail.");
   } else {
-    console.log("  [PASS] card actions: bottom row with Save icon button and primary blue pill Apply (min-h-[44px])");
+    console.log("  [PASS] card actions: bottom row with Save icon button and primary lime pill Apply (min-h-[44px])");
   }
 
   // 1g. Hover: ring turns #93C5FD over 0.2s, no movement

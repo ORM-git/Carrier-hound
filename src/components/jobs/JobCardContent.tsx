@@ -3,11 +3,11 @@
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React, { useId } from "react";
 import Link from "next/link";
-import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, Eye, EyeOff, Heart, Laptop, Lock, Sparkles, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
-import { workModelLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
+import { workModelLabel } from "@/lib/jobs/workModel";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -67,9 +67,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
-  const canSeeLocation = locationVisible ?? isPro;
   const canSeeSalary = salaryVisible ?? isPro;
-  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(locInfo.primary, mode, locInfo.extraCount);
   const arrivalAt = cmArrivalAt(job);
   return <>
                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
@@ -145,23 +143,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                                 {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text */}
                                 <div className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
-                                  {/* Row 1, Col 1: Location */}
-                                  {showLocation && <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate" title={canSeeLocation ? (locInfo.primary || "Location unlisted") : undefined}>
-                                      {canSeeLocation ? (locInfo.primary || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
-                                    </span>
-                                    {canSeeLocation && locInfo.extraCount > 0 && (
-                                      <span
-                                        className="text-[11px] font-bold text-blue-600 bg-blue-50 px-1 py-0.5 rounded shrink-0 cursor-help leading-none"
-                                        title={locInfo.all.join(", ")}
-                                        aria-label={`${locInfo.extraCount} additional locations`}
-                                      >
-                                        +{locInfo.extraCount}
-                                      </span>
-                                    )}
-                                  </div>}
-
                                   {/* Row 1, Col 2: Job type */}
                                   <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
                                     {formattedJobType ? (
@@ -170,22 +151,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         <span className="truncate">{formattedJobType}</span>
                                       </>
                                     ) : null}
-                                  </div>
-
-                                  {/* Row 1, Col 3: Salary (highlighted with stronger weight) */}
-                                  <div
-                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
-                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
-                                  >
-                                    <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
-                                      {job.salary ? (canSeeSalary ? job.salary : "••••••••") : "Salary unlisted"}
-                                    </span>
-                                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
-                                      <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
-                                        ({job.salary_original})
-                                      </span>
-                                    )}
                                   </div>
 
                                   {/* Row 2, Col 1: Work mode */}
@@ -272,7 +237,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         handleSelectJob(job);
                                       }}
                                       data-tour={index === 0 ? "tour-job-apply" : undefined}
-                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#3B82F6] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] active:to-[#1E3A8A] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
@@ -285,7 +250,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         handleLockedAction(e);
                                       }}
                                       data-tour={index === 0 ? "tour-job-apply" : undefined}
-                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
                                       <Lock className="w-3.5 h-3.5" />
                                       <span>Apply</span>
@@ -422,11 +387,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                               {/* Small wrapping metadata chips beneath title: roughly 24px high, 12px text (posted time not duplicated here) */}
                               <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                {showLocation && <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
-                                  <MapPin className="w-3 h-3 text-[#475569]" />
-                                  {canSeeLocation ? (locInfo.primary || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
-                                  {canSeeLocation && locInfo.extraCount > 0 && <span>(+{locInfo.extraCount})</span>}
-                                </span>}
                                 {formattedJobType && (
                                   <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
                                     <Briefcase className="w-3 h-3 text-[#475569]" />
@@ -447,19 +407,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 {isRecent && (
                                   <span data-mobile-early="true" className="h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center">
                                     Early applicant
-                                  </span>
-                                )}
-                                {job.salary && (
-                                  <span
-                                    className="min-h-6 h-auto max-w-full flex-wrap whitespace-normal break-words px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1"
-                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
-                                  >
-                                    <DollarSign className="w-3 h-3 text-[#475569]" />
-                                    {canSeeSalary ? job.salary : "••••••••"}
-                                    {/* Original-currency value visible on touch, not only in a hover title */}
-                                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
-                                      <span className="font-normal text-[#64748B]">({job.salary_original})</span>
-                                    )}
                                   </span>
                                 )}
                               </div>
@@ -503,7 +450,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         handleSelectJob(job);
                                       }}
                                       data-mobile-list-apply="true"
-                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition cursor-pointer"
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
                                     >
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
@@ -516,7 +463,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         handleLockedAction(e);
                                       }}
                                       data-mobile-list-apply="true"
-                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition cursor-pointer"
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
                                     >
                                       <Lock className="w-3.5 h-3.5" />
                                       <span>Apply</span>
