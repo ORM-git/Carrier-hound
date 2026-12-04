@@ -1,4 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
+import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
@@ -93,6 +94,8 @@ export interface LiveJob {
   scoreRevisionStaleFrom?: string | null;
   matchReasons?: string[];
   companyProfile?: CompanyProfile | null;
+  /** Row 29, Pro detail only, present only when WORK_AUTH_REQUIREMENTS_ENABLED is on server-side. No UI or filter reads it. */
+  workAuthorizationRequirements?: WorkAuthRequirements;
   /** Row 84, Pro detail only, present only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on server-side. No UI reads it. */
   supplemental?: SupplementalJobFieldsWire;
 }
@@ -1230,6 +1233,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 skills: job.skills || [],
                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
                 firstSeenAt: job.first_seen_at ?? null,
+                ...(job.workAuthorizationRequirements ? { workAuthorizationRequirements: job.workAuthorizationRequirements as WorkAuthRequirements } : {}),
                 ...(job.supplemental ? { supplemental: job.supplemental as SupplementalJobFieldsWire } : {}),
                 isExpired: isInactive,
                 status: isInactive ? "expired" : (job.status || "active"),

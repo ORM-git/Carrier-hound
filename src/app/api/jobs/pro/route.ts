@@ -1,4 +1,5 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
@@ -320,7 +321,7 @@ export async function GET(req: Request) {
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
     };
 
-    return NextResponse.json({ job: await withStoredSupplementalFields(formattedJob, supabaseAdmin as never), isPro: true });
+    return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
