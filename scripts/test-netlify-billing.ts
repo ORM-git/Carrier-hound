@@ -181,9 +181,13 @@ async function runSuite() {
   const freeUser = { id: "user_free_456", email: "free@example.com" };
   const graceUser = { id: "user_grace_789", email: "grace@example.com" };
   const nullEndUser = { id: "user_null_end_101", email: "nullend@example.com" };
+  // Plan purchases must be upgrades over the current plan (planEligibility). The pro user owns an
+  // active monthly plan, so plan orders go through this plan-less buyer; the pro user stays for add-ons.
+  const planBuyer = { id: "user_planbuy_202", email: "planbuy@example.com" };
 
   const validTokens: Record<string, any> = {
     "valid-token-pro": validUser,
+    "valid-token-planbuy": planBuyer,
     "valid-token-free": freeUser,
     "valid-token-grace": graceUser,
     "valid-token-null-end": nullEndUser,
@@ -392,7 +396,7 @@ async function runSuite() {
     // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 39900 paise)
     const weeklyOrderRes = await orderHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({ planCode: "weekly", amount: 100 }), // Client attempts to pay 100 paise
     });
     assert.strictEqual(weeklyOrderRes.statusCode, 200);
@@ -415,7 +419,7 @@ async function runSuite() {
     // 3B: Monthly plan order
     const monthlyOrderRes = await orderHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({ planCode: "monthly" }),
     });
     assert.strictEqual(monthlyOrderRes.statusCode, 200);
@@ -482,7 +486,7 @@ async function runSuite() {
     // 4A: Tampered signature on verify
     const verifyBadSig = await verifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({
         order_id: targetOrderId,
         payment_id: samplePaymentId,
@@ -498,7 +502,7 @@ async function runSuite() {
       id: "evt_test_1001",
       payload: {
         order: { entity: { id: targetOrderId } },
-        payment: { entity: { id: samplePaymentId, notes: { user_id: validUser.id } } },
+        payment: { entity: { id: samplePaymentId, notes: { user_id: planBuyer.id } } },
       },
     });
     const webhookBadSig = await webhookHandler({
@@ -519,7 +523,7 @@ async function runSuite() {
     // 5A: Client sends altered amount (recorded = 79900, payload = 39900)
     const verifyTamperedAmount = await verifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({
         order_id: targetOrderId,
         payment_id: samplePaymentId,
@@ -533,7 +537,7 @@ async function runSuite() {
     // 5B: Client sends mismatched planCode (recorded = monthly, payload = weekly)
     const verifyTamperedPlan = await verifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({
         order_id: targetOrderId,
         payment_id: samplePaymentId,
@@ -549,7 +553,7 @@ async function runSuite() {
     const fakeSig = computeSignature(`${fakeOrderId}|${samplePaymentId}`, TEST_SECRET);
     const verifyNonExistent = await verifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({
         order_id: fakeOrderId,
         payment_id: samplePaymentId,
@@ -595,7 +599,7 @@ async function runSuite() {
       providerPayments.set(samplePaymentId, providerPayment);
       const r = await verifyHandler({
         httpMethod: "POST",
-        headers: { authorization: "Bearer valid-token-pro" },
+        headers: { authorization: "Bearer valid-token-planbuy" },
         body: verifyBody6,
       });
       assert.strictEqual(r.statusCode, 400, `provider ${label} must be 400`);
@@ -607,7 +611,7 @@ async function runSuite() {
     // 6A: First valid verify call
     const verifySuccess = await verifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({
         order_id: targetOrderId,
         payment_id: samplePaymentId,
@@ -619,12 +623,12 @@ async function runSuite() {
     assert.strictEqual(verifyBody.success, true);
     assert.strictEqual(mockDb.rpcFulfilCalls.length, 1, "Must call fulfil_payment_order RPC");
     assert.strictEqual(mockDb.rpcFulfilCalls[0].orderId, targetOrderId);
-    assert.strictEqual(mockDb.rpcFulfilCalls[0].userId, validUser.id);
+    assert.strictEqual(mockDb.rpcFulfilCalls[0].userId, planBuyer.id);
 
     // 6B: Second verify call on same order -> Idempotent, returns alreadyPaid without re-fulfilling
     const verifyRepeat = await verifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({
         order_id: targetOrderId,
         payment_id: samplePaymentId,
@@ -652,7 +656,7 @@ async function runSuite() {
     // Create an order for testing RPC failure
     const failOrderRes = await orderHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({ planCode: "weekly" }),
     });
     assert.strictEqual(failOrderRes.statusCode, 200);
@@ -664,7 +668,7 @@ async function runSuite() {
       id: failEventId,
       payload: {
         order: { entity: { id: failOrderId } },
-        payment: { entity: { id: "pay_fail_777", notes: { user_id: validUser.id } } },
+        payment: { entity: { id: "pay_fail_777", notes: { user_id: planBuyer.id } } },
       },
     });
     const failWebhookSig = computeSignature(failWebhookPayload, TEST_WEBHOOK_SECRET);
@@ -717,7 +721,7 @@ async function runSuite() {
 
     const retryOrderRes = await orderHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer valid-token-pro" },
+      headers: { authorization: "Bearer valid-token-planbuy" },
       body: JSON.stringify({ planCode: "weekly" }),
     });
     assert.strictEqual(retryOrderRes.statusCode, 200);
@@ -729,7 +733,7 @@ async function runSuite() {
       id: retryEventId,
       payload: {
         order: { entity: { id: retryOrderId } },
-        payment: { entity: { id: "pay_retry_888", notes: { user_id: validUser.id } } },
+        payment: { entity: { id: "pay_retry_888", notes: { user_id: planBuyer.id } } },
       },
     });
     const retryWebhookSig = computeSignature(retryWebhookPayload, TEST_WEBHOOK_SECRET);
@@ -972,7 +976,7 @@ async function runSuite() {
       netlifyB2FetchCalls = 0;
       const res = await b2OrderHandler({
         httpMethod: "POST",
-        headers: { authorization: "Bearer valid-token-pro", ...lc.headers },
+        headers: { authorization: "Bearer valid-token-planbuy", ...lc.headers },
         body: JSON.stringify({ planCode: "weekly" }),
       });
       assert.strictEqual(

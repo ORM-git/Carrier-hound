@@ -2,7 +2,8 @@
 -- Description: Monthly plan regular price becomes Rs 799 (79900 paise), owner decision 4 Dec 2026.
 --   weekly (399) and quarterly (2,199) are unchanged.
 -- Status:      NOT APPLIED - owner applies in the Supabase SQL editor, together with the code release and the
---              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch).
+--              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch), then records
+--              with  node scripts/record-migration.cjs 20261204b_update_monthly_price_799
 -- Effect:      New orders and renewals priced from public.plans use 79900. Existing paid orders keep their
 --              recorded amount_paise; existing auto-renew mandates stay on their own Razorpay plan amount.
 

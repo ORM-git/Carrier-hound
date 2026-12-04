@@ -2,7 +2,8 @@
 -- Description: links a payment order to the first-payment pricing offer it used, and allows only ONE non-failed
 --   order per offer. Closes the double-use race (two tabs, two offer orders from one offer).
 -- Status:      NOT APPLIED - owner applies in the Supabase SQL editor AFTER 20261204a (pricing_offers) and
---              BEFORE the code release that sends offerId.
+--              BEFORE the code release that sends offerId, then records with
+--              node scripts/record-migration.cjs 20261204c_payment_orders_offer_link
 -- Effect:      payment_orders.offer_id (nullable). Partial unique index over (offer_id) for status created/paid.
 --              A failed or expired order frees the offer so the user can retry inside the offer window.
 -- Safety:      guarded and idempotent; existing rows get NULL and are unaffected.

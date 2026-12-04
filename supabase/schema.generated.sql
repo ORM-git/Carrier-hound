@@ -15294,7 +15294,8 @@ grant execute on function public.issue_pricing_offer(uuid, integer, integer) to 
 -- Description: Monthly plan regular price becomes Rs 799 (79900 paise), owner decision 4 Dec 2026.
 --   weekly (399) and quarterly (2,199) are unchanged.
 -- Status:      NOT APPLIED - owner applies in the Supabase SQL editor, together with the code release and the
---              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch).
+--              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch), then records
+--              with  node scripts/record-migration.cjs 20261204b_update_monthly_price_799
 -- Effect:      New orders and renewals priced from public.plans use 79900. Existing paid orders keep their
 --              recorded amount_paise; existing auto-renew mandates stay on their own Razorpay plan amount.
 
@@ -15338,7 +15339,8 @@ COMMIT;
 -- Description: links a payment order to the first-payment pricing offer it used, and allows only ONE non-failed
 --   order per offer. Closes the double-use race (two tabs, two offer orders from one offer).
 -- Status:      NOT APPLIED - owner applies in the Supabase SQL editor AFTER 20261204a (pricing_offers) and
---              BEFORE the code release that sends offerId.
+--              BEFORE the code release that sends offerId, then records with
+--              node scripts/record-migration.cjs 20261204c_payment_orders_offer_link
 -- Effect:      payment_orders.offer_id (nullable). Partial unique index over (offer_id) for status created/paid.
 --              A failed or expired order frees the offer so the user can retry inside the offer window.
 -- Safety:      guarded and idempotent; existing rows get NULL and are unaffected.
