@@ -37,7 +37,6 @@ async function runTests() {
   console.log("Test 1: hero copy is the owner HTML verbatim...");
   assert.ok(/\bcmv2\b/.test(page), 'page.tsx must scope the landing under a "cmv2" class');
   for (const marker of [
-    "386 new job records added today",
     "Skip LinkedIn competition",
     "Start",
     "jobma",
@@ -49,6 +48,8 @@ async function runTests() {
   ]) {
     assert.ok(page.includes(marker), `page.tsx must include hero marker: ${marker}`);
   }
+  assert.ok(!page.includes("386 new job records"), 'static "386 new job records" claim must be gone (owner call Dec 4)');
+  assert.ok(!page.includes('className="live"'), "hero live pill must be removed (owner call Dec 4)");
   console.log("  -> [PASS-LOCAL] Hero copy and structure verified.");
 
   console.log("\nTest 2: nav CTA wiring...");

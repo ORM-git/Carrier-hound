@@ -31,9 +31,10 @@ async function runTests() {
   console.log("Test 1: reviews section placement and avatars...");
   assert.ok(page.includes('id="reviews"'), "reviews section id='reviews' must exist");
   assert.strictEqual((page.match(/className="t-av ring"/g) || []).length, 3, "3 ringed avatars");
-  for (const initials of ["PV", "RS", "MT"]) {
-    assert.ok(page.includes(`<span>${initials}</span>`), `avatar initials ${initials}`);
+  for (const src of ["/images/avatars/female-1.webp", "/images/avatars/male-1.webp", "/images/avatars/male-5.webp"]) {
+    assert.ok(page.includes(`<img src="${src}"`), `reviewer photo ${src}`);
   }
+  assert.ok(page.includes('<img src="/owner.jpg"'), "founder photo /owner.jpg");
   console.log("  -> [PASS-LOCAL] Reviews section verified.");
 
   console.log("\nTest 2: old Testimonials component no longer rendered on landing...");
