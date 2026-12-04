@@ -1,0 +1,779 @@
+diff --git a/scripts/test-card-menu.ts b/scripts/test-card-menu.ts
+index edda0e49..add51ddc 100644
+--- a/scripts/test-card-menu.ts
++++ b/scripts/test-card-menu.ts
+@@ -112,16 +112,17 @@ function run() {
+   // -------------------------------------------------------------------------
+   // 4. META GRID (3x2): SVG ICONS, SALARY WEIGHT & NO INVENTED DEFAULTS
+   // -------------------------------------------------------------------------
++  // Owner, 4 Dec: location and salary cells are hidden on cards; remaining items keep their icons.
+   const hasMetaGridIcons = cardCode.includes("grid grid-cols-3 grid-rows-2") &&
+-    cardCode.includes("<MapPin className=\"w-4 h-4 text-[#475569]") &&
+     cardCode.includes("<Briefcase className=\"w-4 h-4 text-[#475569]") &&
+-    cardCode.includes("<DollarSign className=\"w-4 h-4 text-[#475569]") &&
+     cardCode.includes("<Laptop className=\"w-4 h-4 text-[#475569]") &&
+-    cardCode.includes("<TrendingUp className=\"w-4 h-4 text-[#475569]");
++    cardCode.includes("<TrendingUp className=\"w-4 h-4 text-[#475569]") &&
++    !cardCode.includes("Location locked") &&
++    !cardCode.includes("Salary unlisted");
+   if (!hasMetaGridIcons) {
+-    failures.push("META GRID ICONS FAIL: Meta grid must have small SVG icon before every item (MapPin, Briefcase, DollarSign, Laptop, TrendingUp).");
++    failures.push("META GRID ICONS FAIL: Meta grid must have small SVG icon before every item (Briefcase, Laptop, TrendingUp) and no location/salary cells.");
+   } else {
+-    console.log("  [PASS] Meta grid icons: Small SVG icon before every item (MapPin, Briefcase, DollarSign, Laptop, TrendingUp)");
++    console.log("  [PASS] Meta grid icons: Small SVG icon before every item (Briefcase, Laptop, TrendingUp); location/salary hidden");
+   }
+ 
+   const hasSalaryHighlight = cardCode.includes("font-semibold text-[#0F172A]");
+diff --git a/scripts/test-job-detail-redesign.ts b/scripts/test-job-detail-redesign.ts
+index 9a041672..802264d2 100644
+--- a/scripts/test-job-detail-redesign.ts
++++ b/scripts/test-job-detail-redesign.ts
+@@ -220,19 +220,20 @@ function run() {
+   }
+ 
+   // 8b. Mobile overview restyle details: 64px logo action row, posted/category pills, grey summary card with
+-  // company name, salary always listed ("Not disclosed" when empty, never masked on mobile)
++  // company name. Owner, 4 Dec: location and salary rows are hidden on the detail page too.
+   const mobileFacts = detailCode.slice(detailCode.indexOf('data-testid="mobile-job-facts"'), detailCode.indexOf('data-testid="overview-chips"'));
+   const hasMobileOverviewRestyle =
+     detailCode.includes("w-16 h-16 rounded-2xl") &&
+     detailCode.includes("{/* Mobile pills: posted time + category (real data only) */}") &&
+     detailCode.includes("max-md:bg-[#F1F5F9]") &&
+-    mobileFacts.includes("Not disclosed") &&
+-    !mobileFacts.includes("\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022");
++    !mobileFacts.includes("Not disclosed") &&
++    !mobileFacts.includes("Location locked") &&
++    !mobileFacts.includes("mobile-job-salary");
+ 
+   if (!hasMobileOverviewRestyle) {
+-    failures.push("MOBILE OVERVIEW FAIL: Mobile overview must have the 64px-logo action row, posted/category pills, the grey summary card, and an always-visible salary row (never masked).");
++    failures.push("MOBILE OVERVIEW FAIL: Mobile overview must have the 64px-logo action row, posted/category pills, the grey summary card, and no location/salary rows.");
+   } else {
+-    console.log("  [PASS] mobile overview: action row, pills, grey summary card, always-visible salary row");
++    console.log("  [PASS] mobile overview: action row, pills, grey summary card, location/salary hidden");
+   }
+ 
+   // 9. Sanitized Company Website URL
+diff --git a/scripts/test-jobs-list-detail.ts b/scripts/test-jobs-list-detail.ts
+index 6d0c6a90..c2c86721 100644
+--- a/scripts/test-jobs-list-detail.ts
++++ b/scripts/test-jobs-list-detail.ts
+@@ -97,11 +97,14 @@ function run() {
+ 
+   // 1f. Bottom row: Save icon button and primary blue pill Apply
+   const hasSaveButton = jobsCode.includes("handleSaveJob") && jobsCode.includes("Heart");
+-  const hasApplyPill = jobsCode.includes("bg-[#2563EB]") && jobsCode.includes("rounded-full") && jobsCode.includes("min-h-[44px]");
++  // Owner, 4 Dec: Apply pill is lime #d8ff49 with dark text on card and detail.
++  const hasApplyPill = cardCode.includes("bg-[#d8ff49]") && cardCode.includes("rounded-full") && cardCode.includes("min-h-[44px]") &&
++    detailCode.includes("bg-[#d8ff49]") &&
++    !cardCode.includes("bg-gradient-to-r from-[#3B82F6] to-[#1D4ED8]");
+   if (!hasSaveButton || !hasApplyPill) {
+-    failures.push("ACTIONS FAIL: Bottom row must have Save icon button and primary blue pill Apply.");
++    failures.push("ACTIONS FAIL: Bottom row must have Save icon button and primary lime pill Apply (#d8ff49) on card and detail.");
+   } else {
+-    console.log("  [PASS] card actions: bottom row with Save icon button and primary blue pill Apply (min-h-[44px])");
++    console.log("  [PASS] card actions: bottom row with Save icon button and primary lime pill Apply (min-h-[44px])");
+   }
+ 
+   // 1g. Hover: ring turns #93C5FD over 0.2s, no movement
+diff --git a/src/app/jobs/__tests__/similarJobsLogoPolicy.test.tsx b/src/app/jobs/__tests__/similarJobsLogoPolicy.test.tsx
+index 54a48246..9d939323 100644
+--- a/src/app/jobs/__tests__/similarJobsLogoPolicy.test.tsx
++++ b/src/app/jobs/__tests__/similarJobsLogoPolicy.test.tsx
+@@ -47,6 +47,14 @@ async function openFirst() {
+   expect(captured?.job?.id).toBe("fx-1");
+ }
+ 
++// Owner, 4 Dec: a known-Free tap goes to the starting page, so the Free case reaches the detail through the deep link instead.
++async function openFirstByLink() {
++  window.history.replaceState(null, "", "/jobs?jobId=fx-1");
++  render(<JobsPage />);
++  await flush();
++  await waitFor(() => expect(captured?.job?.id).toBe("fx-1"));
++}
++
+ const simIds = () => Array.from(document.querySelectorAll('[data-testid="sim-item"]')).map((el) => el.getAttribute("data-job-id"));
+ 
+ describe("row 44 rollout: Similar jobs rail hide policy", () => {
+@@ -64,9 +72,8 @@ describe("row 44 rollout: Similar jobs rail hide policy", () => {
+     h.isPro = false;
+     const masked = (i: number) => fixtureJob(i, { company: "Verified Employer", logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" });
+     h.transport = async () => page([masked(1), masked(2), masked(3)], false, 3);
+-    render(<JobsPage />);
+-    await flush();
+-    await openFirst();
++    h.byId = async (id: string) => (id === "fx-1" ? masked(1) : null);
++    await openFirstByLink();
+     expect(simIds()).toEqual(["fx-2", "fx-3"]);
+   });
+ 
+diff --git a/src/app/jobs/page.tsx b/src/app/jobs/page.tsx
+index 205f957d..3d8b45f7 100644
+--- a/src/app/jobs/page.tsx
++++ b/src/app/jobs/page.tsx
+@@ -1,5 +1,6 @@
+ "use client";
+ 
++import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
+ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
+ import dynamic from "next/dynamic";
+ import { useRouter } from "next/navigation";
+@@ -451,6 +452,7 @@ function JobsPageInner() {
+ 
+   const [isPro, setIsPro] = useState(false);
+   const [isProDefinitive, setIsProDefinitive] = useState(false);
++  const [accessContextReady, setAccessContextReady] = useState(false);
+   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
+   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
+   const [resumeState, setResumeState] = useState<ResumeState>("loading");
+@@ -874,6 +876,7 @@ function JobsPageInner() {
+         setUser(u);
+         setIsPro(Boolean(proRes?.isPro));
+         setIsProDefinitive(Boolean(proRes?.isDefinitive));
++        setAccessContextReady(true);
+         setCandidate(cp && cp.confirmedAt ? cp : null);
+         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+         setTrackedApplications(apps);
+@@ -1903,6 +1906,12 @@ function JobsPageInner() {
+   };
+ 
+   const handleSelectJob = async (job: LiveJob) => {
++    // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
++    // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
++    if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
++      router.push(NON_PRO_TAP_TARGET);
++      return;
++    }
+     const selectionToken = jobSelectionGateRef.current!.begin();
+     pendingJobIdRef.current = null;
+     // Only a LIST offset is worth restoring on Back. Opening another job (Similar jobs) from inside a detail page
+diff --git a/src/components/jobs/JobCardContent.tsx b/src/components/jobs/JobCardContent.tsx
+index ce16b766..52b9dead 100644
+--- a/src/components/jobs/JobCardContent.tsx
++++ b/src/components/jobs/JobCardContent.tsx
+@@ -3,11 +3,11 @@
+ import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+ import React, { useId } from "react";
+ import Link from "next/link";
+-import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
++import { ArrowRight, Briefcase, Clock, Eye, EyeOff, Heart, Laptop, Lock, Sparkles, TrendingUp } from "lucide-react";
+ import CompanyLogo from "@/components/CompanyLogo";
+ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
+ import type { LiveJob } from "@/lib/jobs/service";
+-import { workModelLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
++import { workModelLabel } from "@/lib/jobs/workModel";
+ 
+ export interface JobCardContentProps {
+   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
+@@ -67,9 +67,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
+   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
+   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
+-  const canSeeLocation = locationVisible ?? isPro;
+   const canSeeSalary = salaryVisible ?? isPro;
+-  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(locInfo.primary, mode, locInfo.extraCount);
+   const arrivalAt = cmArrivalAt(job);
+   return <>
+                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
+@@ -145,23 +143,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+ 
+                                 {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text */}
+                                 <div className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
+-                                  {/* Row 1, Col 1: Location */}
+-                                  {showLocation && <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+-                                    <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
+-                                    <span className="truncate" title={canSeeLocation ? (locInfo.primary || "Location unlisted") : undefined}>
+-                                      {canSeeLocation ? (locInfo.primary || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
+-                                    </span>
+-                                    {canSeeLocation && locInfo.extraCount > 0 && (
+-                                      <span
+-                                        className="text-[11px] font-bold text-blue-600 bg-blue-50 px-1 py-0.5 rounded shrink-0 cursor-help leading-none"
+-                                        title={locInfo.all.join(", ")}
+-                                        aria-label={`${locInfo.extraCount} additional locations`}
+-                                      >
+-                                        +{locInfo.extraCount}
+-                                      </span>
+-                                    )}
+-                                  </div>}
+-
+                                   {/* Row 1, Col 2: Job type */}
+                                   <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                     {formattedJobType ? (
+@@ -172,22 +153,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                     ) : null}
+                                   </div>
+ 
+-                                  {/* Row 1, Col 3: Salary (highlighted with stronger weight) */}
+-                                  <div
+-                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
+-                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+-                                  >
+-                                    <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
+-                                    <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
+-                                      {job.salary ? (canSeeSalary ? job.salary : "••••••••") : "Salary unlisted"}
+-                                    </span>
+-                                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
+-                                      <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
+-                                        ({job.salary_original})
+-                                      </span>
+-                                    )}
+-                                  </div>
+-
+                                   {/* Row 2, Col 1: Work mode */}
+                                   <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                     <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
+@@ -272,7 +237,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                         handleSelectJob(job);
+                                       }}
+                                       data-tour={index === 0 ? "tour-job-apply" : undefined}
+-                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#3B82F6] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] active:to-[#1E3A8A] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
++                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                                     >
+                                       <span>Apply</span>
+                                       <ArrowRight className="w-3.5 h-3.5" />
+@@ -285,7 +250,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                         handleLockedAction(e);
+                                       }}
+                                       data-tour={index === 0 ? "tour-job-apply" : undefined}
+-                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
++                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                                     >
+                                       <Lock className="w-3.5 h-3.5" />
+                                       <span>Apply</span>
+@@ -422,11 +387,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+ 
+                               {/* Small wrapping metadata chips beneath title: roughly 24px high, 12px text (posted time not duplicated here) */}
+                               <div className="flex flex-wrap items-center gap-1.5 pt-1">
+-                                {showLocation && <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
+-                                  <MapPin className="w-3 h-3 text-[#475569]" />
+-                                  {canSeeLocation ? (locInfo.primary || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
+-                                  {canSeeLocation && locInfo.extraCount > 0 && <span>(+{locInfo.extraCount})</span>}
+-                                </span>}
+                                 {formattedJobType && (
+                                   <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
+                                     <Briefcase className="w-3 h-3 text-[#475569]" />
+@@ -449,19 +409,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                     Early applicant
+                                   </span>
+                                 )}
+-                                {job.salary && (
+-                                  <span
+-                                    className="min-h-6 h-auto max-w-full flex-wrap whitespace-normal break-words px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1"
+-                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+-                                  >
+-                                    <DollarSign className="w-3 h-3 text-[#475569]" />
+-                                    {canSeeSalary ? job.salary : "••••••••"}
+-                                    {/* Original-currency value visible on touch, not only in a hover title */}
+-                                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
+-                                      <span className="font-normal text-[#64748B]">({job.salary_original})</span>
+-                                    )}
+-                                  </span>
+-                                )}
+                               </div>
+ 
+                               {/* Footer divider, posted time on left, existing actions on right with 44px targets */}
+@@ -503,7 +450,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                         handleSelectJob(job);
+                                       }}
+                                       data-mobile-list-apply="true"
+-                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition cursor-pointer"
++                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
+                                     >
+                                       <span>Apply</span>
+                                       <ArrowRight className="w-3.5 h-3.5" />
+@@ -516,7 +463,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
+                                         handleLockedAction(e);
+                                       }}
+                                       data-mobile-list-apply="true"
+-                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition cursor-pointer"
++                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
+                                     >
+                                       <Lock className="w-3.5 h-3.5" />
+                                       <span>Apply</span>
+diff --git a/src/components/jobs/JobDetailView.tsx b/src/components/jobs/JobDetailView.tsx
+index 7a367b8d..4d06fa53 100644
+--- a/src/components/jobs/JobDetailView.tsx
++++ b/src/components/jobs/JobDetailView.tsx
+@@ -22,7 +22,7 @@ import { sanitizeExternalUrl } from "@/lib/security/xss";
+ import { jobDescriptionText } from "@/lib/jobs/descriptionText";
+ import { getSiteUrl } from "@/lib/siteUrl";
+ import CompanyLogo from "@/components/CompanyLogo";
+-import { workModelDetailLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
++import { workModelDetailLabel } from "@/lib/jobs/workModel";
+ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
+ import { useCookieNoticeHeight } from "@/components/CookieNotice";
+ import type { CompanyFactKey } from "@/lib/company-profile/types";
+@@ -43,8 +43,6 @@ import {
+   AlertCircle,
+   Clock,
+   Briefcase,
+-  DollarSign,
+-  MapPin,
+   Share2,
+   Flag,
+   X,
+@@ -241,9 +239,7 @@ export default function JobDetailView({
+ }: JobDetailViewProps) {
+   const isUnlocked = isPro && !job.proUnlockError;
+   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
+-  const canSeeLocation = isUnlocked || Boolean(user);
+   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
+-  const canSeeSalary = isUnlocked || Boolean(user);
+   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
+   const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
+   const cookieNoticeHeight = useCookieNoticeHeight();
+@@ -374,7 +370,6 @@ export default function JobDetailView({
+   const languagesList = isUnlocked ? sections.languages : [];
+ 
+   const detailWorkModel = workModelDetailLabel(job);
+-  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel);
+   const jobLevel = inferJobLevel(job.title);
+   // "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" only counts when "experience" follows.
+   const expMatch = job.description?.match(/(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of\s*experience|\s*experience|\s*exp\b)?)/i);
+@@ -546,7 +541,7 @@ export default function JobDetailView({
+                 target="_blank"
+                 rel="noopener noreferrer"
+                 onClick={onApply}
+-                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
++                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+               >
+                 <span>Apply</span>
+                 <ExternalLink className="w-3.5 h-3.5" />
+@@ -555,7 +550,7 @@ export default function JobDetailView({
+               <button
+                 type="button"
+                 onClick={onApply}
+-                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
++                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+               >
+                 {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
+                 <span>Apply</span>
+@@ -766,7 +761,7 @@ export default function JobDetailView({
+               target="_blank"
+               rel="noopener noreferrer"
+               onClick={onApply}
+-              className="inline-flex items-center gap-1 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold transition shadow-none cursor-pointer shrink-0"
++              className="inline-flex items-center gap-1 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-sm font-bold transition shadow-none cursor-pointer shrink-0"
+             >
+               <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
+             </a>
+@@ -774,7 +769,7 @@ export default function JobDetailView({
+             <button
+               type="button"
+               onClick={onApply}
+-              className="inline-flex items-center gap-1.5 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold transition shadow-none cursor-pointer shrink-0"
++              className="inline-flex items-center gap-1.5 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-sm font-bold transition shadow-none cursor-pointer shrink-0"
+             >
+               {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
+               <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
+@@ -839,13 +834,8 @@ export default function JobDetailView({
+               </p>
+             )}
+ 
+-            {/* Mobile fact list: one icon row per fact (location, job type, work model, level, salary). Salary row is
+-                always listed ("Not disclosed" when empty); a salary value only shows when unlocked. Desktop chips/grid unchanged. */}
++            {/* Mobile fact list: one icon row per fact (job type, work model, level). Location and salary are hidden (owner, 4 Dec). Desktop chips/grid unchanged. */}
+             <ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden flex flex-col gap-2.5">
+-              {showLocation && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+-                <MapPin className="w-4 h-4 text-[#64748B] shrink-0" />
+-                <span className="truncate">{canSeeLocation ? (job.location?.trim() || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}</span>
+-              </li>}
+               {formatJobType(job.type) && (
+                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                   <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
+@@ -870,12 +860,6 @@ export default function JobDetailView({
+                   <span className="truncate">{expText}</span>
+                 </li>
+               )}
+-              <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+-                <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
+-                <span className="whitespace-normal break-words min-w-0">
+-                  {Boolean(job.salary && String(job.salary).trim()) ? (canSeeSalary ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
+-                </span>
+-              </li>
+             </ul>
+ 
+             <div data-testid="overview-chips" className="max-md:hidden lg:hidden flex flex-wrap items-center gap-2 pt-1 pb-1">
+@@ -905,15 +889,8 @@ export default function JobDetailView({
+ 
+             {/* Metadata in 2 columns x 3 rows with small icons (only the ones that exist!) */}
+             <div className="max-md:hidden grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-2 pt-1 text-[14px]">
+-              {/* Col 1: location, job type, work model */}
++              {/* Col 1: job type, work model */}
+               <div className="space-y-2">
+-                {showLocation && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+-                  <MapPin className="w-4 h-4 text-[#0F172A] shrink-0" />
+-                  <span className="min-w-0 break-words">
+-                    {canSeeLocation ? (job.location?.trim() || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
+-                  </span>
+-                </div>}
+-
+                 {formatJobType(job.type) && (
+                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                     <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
+@@ -927,7 +904,7 @@ export default function JobDetailView({
+                 </div>
+               </div>
+ 
+-              {/* Col 2: level, salary, experience */}
++              {/* Col 2: level, experience */}
+               <div className="space-y-2">
+                 {jobLevel && (
+                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+@@ -936,21 +913,6 @@ export default function JobDetailView({
+                   </div>
+                 )}
+ 
+-                {Boolean(job.salary && String(job.salary).trim()) && (
+-                  <div
+-                    className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
+-                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+-                  >
+-                    <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
+-                    <span className="min-w-0 break-words">
+-                      {canSeeSalary ? job.salary : "••••••••"}
+-                    </span>
+-                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
+-                      <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
+-                    )}
+-                  </div>
+-                )}
+-
+                 {expText && (
+                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                     <Calendar className="w-4 h-4 text-[#0F172A] shrink-0" />
+@@ -1225,13 +1187,6 @@ export default function JobDetailView({
+                     {displayCompany(isUnlocked, job.company)}
+                   </span>
+                 </div>
+-                {job.location && (
+-                  <div className="text-xs text-[#475569] flex items-center gap-1.5">
+-                    <MapPin className="w-3.5 h-3.5 text-[#64748B]" aria-hidden="true" />
+-                    {/* This is the job's location, not the company's headquarters (that is the sourced HQ fact below). */}
+-                    <span><span className="text-[#64748B]">Job location: </span>{canSeeLocation ? job.location : <span className="text-[#64748B]">Location locked</span>}</span>
+-                  </div>
+-                )}
+               </div>
+             </div>
+ 
+@@ -1262,7 +1217,7 @@ export default function JobDetailView({
+ 
+             <div className="hidden sm:block pt-3 border-t border-[#E2E8F0] space-y-2" data-testid="company-other-jobs">
+               <h3 className="text-sm font-bold text-[#0F172A]">Other open jobs at {isUnlocked ? job.company : "this employer"}</h3>
+-              {companyProfileLoading ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div><div className="text-[11px] text-[#475569] break-words">{companyJob.location}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
++              {companyProfileLoading ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
+             </div>
+ 
+             {/* Secondary report issue link */}
+diff --git a/src/components/jobs/__tests__/CompanyProfileSection.test.tsx b/src/components/jobs/__tests__/CompanyProfileSection.test.tsx
+index dce7dda2..ad38f8a9 100644
+--- a/src/components/jobs/__tests__/CompanyProfileSection.test.tsx
++++ b/src/components/jobs/__tests__/CompanyProfileSection.test.tsx
+@@ -54,15 +54,16 @@ describe("Company section", () => {
+   it("renders sourced facts, leadership, dated news, and company-scoped jobs", () => {
+     renderDetail();
+     expect(screen.getByText("Acme builds software for teams.")).toBeTruthy();
+-    expect(screen.getAllByText("Boston, US")).toHaveLength(2);
++    // Owner, 4 Dec: other-jobs rows no longer show their location text; the one remaining "Boston, US" is the sourced HQ fact.
++    expect(screen.getAllByText("Boston, US")).toHaveLength(1);
+     const website = screen.getByRole("link", { name: "acme.example" });
+     expect(website.getAttribute("href")).toBe("https://acme.example/a/very/long/company/path");
+     expect(website.className).toContain("break-words");
+     expect(website.className).not.toContain("break-all");
+     expect(screen.getByText(/Alex Example/)).toBeTruthy();
+     expect(screen.getByText("Acme announces a product")).toBeTruthy();
+-    // The job's own location is labelled as such inside the Company card; HQ only comes from the sourced fact.
+-    expect(document.getElementById("company-section")!.textContent).toContain("Job location: Remote US");
++    // Owner, 4 Dec: the job's own location is hidden inside the Company card too; HQ only comes from the sourced fact.
++    expect(document.getElementById("company-section")!.textContent).not.toContain("Job location:");
+     expect(screen.getByText("Headquarters")).toBeTruthy();
+     expect(screen.getByText("Design Engineer")).toBeTruthy();
+   });
+@@ -98,7 +99,8 @@ describe("Company section", () => {
+     job.companyProfile!.facts.headquarters!.conflict = { value: "Toronto, Canada", sourceUrl: "https://acme.example/locations", sourceKind: "official_site", retrievedAt: "2026-11-22T00:00:00Z" };
+     renderDetail(job);
+     expect(screen.getByText(/conflicting sources/)).toBeTruthy();
+-    expect(screen.getAllByText("Boston, US")).toHaveLength(2);
++    // Owner, 4 Dec: other-jobs rows no longer show their location text; the one remaining "Boston, US" is the sourced HQ fact.
++    expect(screen.getAllByText("Boston, US")).toHaveLength(1);
+     expect(screen.getByRole("link", { name: /Conflicting report/ })).toBeTruthy();
+     cleanup();
+     renderDetail({ ...baseJob(), companyProfile: { ...baseJob().companyProfile!, freshness: "stale" } });
+diff --git a/src/components/jobs/__tests__/locationSignedIn.test.tsx b/src/components/jobs/__tests__/locationSignedIn.test.tsx
+index 31b0aecd..e04b6ea8 100644
+--- a/src/components/jobs/__tests__/locationSignedIn.test.tsx
++++ b/src/components/jobs/__tests__/locationSignedIn.test.tsx
+@@ -15,20 +15,40 @@ const sheet = { id: 'u1', email: 'a@b.test' } as any;
+ function detail(job: LiveJob, isPro: boolean, user: any) { return render(<JobDetailView job={job} candidate={null} user={user} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}} />); }
+ function card(job: LiveJob, isPro: boolean, locationVisible?: boolean, extraCount = 0) { return render(<JobCardContent job={job} index={0} isPro={isPro} locationVisible={locationVisible} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{ primary: job.location, extraCount, all: [job.location, 'London'] }} jobLevel='' formattedJobType='Full-time' getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
+ const job = { ...base, location: 'Austin, TX' } as LiveJob;
+-it('card: signed-in Free sees location and +N, company stays masked', () => {
++// Owner, 4 Dec: the location text is hidden on cards and on the detail page for every audience.
++it('card: location never renders for guest, Free or Pro', () => {
+   card(job, false, true, 2);
++  expect(screen.queryByText('Austin, TX')).toBeNull();
+   expect(screen.queryByText('Location locked')).toBeNull();
+-  expect(screen.getAllByText('Austin, TX').length).toBeGreaterThan(0);
++  expect(screen.queryByText('Location unlisted')).toBeNull();
++  cleanup();
++  card(job, false, false);
++  expect(screen.queryByText('Austin, TX')).toBeNull();
++  expect(screen.queryByText('Location locked')).toBeNull();
++  cleanup();
++  card(job, true);
++  expect(screen.queryByText('Austin, TX')).toBeNull();
++  expect(screen.queryByText('Location locked')).toBeNull();
++});
++it('card: company stays masked for non-Pro while location is hidden', () => {
++  card(job, false, true, 2);
+   expect(screen.getAllByText('Verified Employer').length).toBeGreaterThan(0);
+   expect(screen.queryByText('Fixture')).toBeNull();
+ });
+-it('card: guest keeps the location lock', () => { card(job, false, false); expect(screen.getAllByText('Location locked').length).toBeGreaterThan(0); expect(screen.queryByText('Austin, TX')).toBeNull(); });
+-it('card: default follows isPro (landing preview and Pro unchanged)', () => { card(job, true); expect(screen.queryByText('Location locked')).toBeNull(); cleanup(); card(job, false); expect(screen.getAllByText('Location locked').length).toBeGreaterThan(0); });
+-it('card: signed-in Free dedups pure Remote exactly like Pro', () => { const r = { ...base, location: 'Remote' } as LiveJob; card(r, true); const pro = screen.getAllByText('Remote').length; cleanup(); card(r, false, true); expect(screen.queryByText('Location locked')).toBeNull(); expect(screen.getAllByText('Remote')).toHaveLength(pro); });
+-it('detail: signed-in Free sees location, employer stays masked', () => {
++it('detail: location never renders for guest, Free or Pro', () => {
+   detail(job, false, sheet);
++  expect(screen.queryByText('Austin, TX')).toBeNull();
+   expect(screen.queryByText('Location locked')).toBeNull();
+-  expect(screen.getAllByText('Austin, TX').length).toBeGreaterThan(0);
++  cleanup();
++  detail(job, false, null);
++  expect(screen.queryByText('Austin, TX')).toBeNull();
++  expect(screen.queryByText('Location locked')).toBeNull();
++  cleanup();
++  detail(job, true, sheet);
++  expect(screen.queryByText('Austin, TX')).toBeNull();
++  expect(screen.queryByText('Location locked')).toBeNull();
++});
++it('detail: employer stays masked for non-Pro while location is hidden', () => {
++  detail(job, false, sheet);
+   expect(screen.queryByText('Fixture')).toBeNull();
+ });
+-it('detail: guest keeps the location lock', () => { detail(job, false, null); expect(screen.getAllByText('Location locked').length).toBeGreaterThan(0); expect(screen.queryByText('Austin, TX')).toBeNull(); });
+diff --git a/src/components/jobs/__tests__/mobileDetailDensity.test.ts b/src/components/jobs/__tests__/mobileDetailDensity.test.ts
+index f702b034..ec263f2b 100644
+--- a/src/components/jobs/__tests__/mobileDetailDensity.test.ts
++++ b/src/components/jobs/__tests__/mobileDetailDensity.test.ts
+@@ -2,23 +2,22 @@ import { readFileSync } from "fs";
+ import { describe, expect, it } from "vitest";
+ 
+ // Mobile overview restyle: below md the header reads action row -> pills -> title -> meta line -> icon fact
+-// list (one row per fact) -> match score cards. Salary is always listed and visible to every viewer. md+ keeps
+-// the overview chips and metadata grid unchanged.
++// list (one row per fact) -> match score cards. Owner, 4 Dec: location and salary rows are hidden for every
++// viewer. md+ keeps the overview chips and metadata grid unchanged.
+ const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
+ const facts = detail.slice(detail.indexOf('data-testid="mobile-job-facts"'), detail.indexOf('data-testid="overview-chips"'));
+ 
+ describe("mobile detail density", () => {
+-  it("the fact list is mobile-only, one icon row per fact, with salary always shown", () => {
++  it("the fact list is mobile-only, one icon row per fact, with location and salary hidden", () => {
+     expect(detail).toContain('<ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden');
+-    for (const fact of ["job.location", "Location locked", "detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}", "job.salary", "Not disclosed"]) {
++    for (const fact of ["detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}"]) {
+       expect(facts).toContain(fact);
+     }
++    for (const gone of ["job.location", "Location locked", "job.salary", "Not disclosed"]) {
++      expect(facts).not.toContain(gone);
++    }
+     expect(detail).toContain("const detailWorkModel = workModelDetailLabel(job)");
+-    expect(detail).toContain("!canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel)");
+-    // salary row always listed, "Not disclosed" when empty
+-    // defensive: a salary value only renders for unlocked viewers (server already strips it for locked ones)
+-    expect(facts).toContain("canSeeSalary ? job.salary");
+-    expect(detail).toContain('data-testid="mobile-job-salary"');
++    expect(detail).not.toContain('data-testid="mobile-job-salary"');
+   });
+ 
+   it("the desktop presentations stay hidden below md and unchanged", () => {
+diff --git a/src/components/jobs/__tests__/mobileFieldParity.test.ts b/src/components/jobs/__tests__/mobileFieldParity.test.ts
+index 294dd540..1d47f02c 100644
+--- a/src/components/jobs/__tests__/mobileFieldParity.test.ts
++++ b/src/components/jobs/__tests__/mobileFieldParity.test.ts
+@@ -14,9 +14,10 @@ function expectCanonicalMobileMode(source: string) {
+ }
+ 
+ describe("mobile field parity (item 20)", () => {
+-  it("mobile card keeps location, type, work model, seniority, early-applicant, salary + original and CM arrival age", () => {
++  // Owner, 4 Dec: location and salary are hidden on cards for every audience.
++  it("mobile card keeps type, work model, seniority, early-applicant and CM arrival age; location and salary hidden", () => {
+     expectCanonicalMobileMode(card);
+-    for (const s of ["locInfo.primary", "formattedJobType", "{jobLevel}", "Early applicant", "{canSeeSalary ? job.salary", "({job.salary_original})", "formatRelativeTime(arrivalAt)", "job.category"]) {
++    for (const s of ["formattedJobType", "{jobLevel}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.category"]) {
+       expect(mobileCard).toContain(s);
+     }
+     // The footer age is CM arrival (first_seen_at), never the employer posting time.
+@@ -37,8 +38,9 @@ describe("mobile field parity (item 20)", () => {
+     expect(() => expectCanonicalMobileMode(rebound)).toThrow();
+   });
+ 
+-  it("detail keeps salary original, skills, description, Company section and shows the rail (similar jobs, notes) below lg", () => {
+-    for (const s of ["job.salary_original", 'id="company-section"', "Similar jobs", "tracker-notes-panel", 'testId="mobile-match-score"']) expect(detail).toContain(s);
++  it("detail keeps skills, description, Company section and shows the rail (similar jobs, notes) below lg; salary hidden", () => {
++    for (const s of ['id="company-section"', "Similar jobs", "tracker-notes-panel", 'testId="mobile-match-score"']) expect(detail).toContain(s);
++    expect(detail).not.toContain("job.salary_original");
+     expect(detail).not.toContain("hidden lg:block lg:col-span-5");
+   });
+ });
+diff --git a/src/components/jobs/__tests__/salarySignedIn.test.tsx b/src/components/jobs/__tests__/salarySignedIn.test.tsx
+index b5de13e8..ae29b59d 100644
+--- a/src/components/jobs/__tests__/salarySignedIn.test.tsx
++++ b/src/components/jobs/__tests__/salarySignedIn.test.tsx
+@@ -15,37 +15,27 @@ afterEach(cleanup);
+ const sheet = { id: 'u1', email: 'a@b.test' } as any;
+ function detail(job: LiveJob, isPro: boolean, user: any) { return render(<JobDetailView job={job} candidate={null} user={user} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}} />); }
+ function card(job: LiveJob, isPro: boolean, salaryVisible?: boolean) { return render(<JobCardContent job={job} index={0} isPro={isPro} salaryVisible={salaryVisible} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{ primary: job.location, extraCount: 0, all: [job.location] }} jobLevel='' formattedJobType='Full-time' getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
+-it('card: signed-in Free sees the salary, other masks intact', () => {
++// Owner, 4 Dec: the salary is hidden on cards and on the detail page for every audience.
++it('card: salary never renders for guest, Free or Pro', () => {
+   card(base, false, true);
+-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
+-  expect(screen.queryByText('••••••••')).toBeNull();
+-  expect(screen.getAllByText('Verified Employer').length).toBeGreaterThan(0);
+-});
+-it('card: guest keeps the salary mask', () => {
+-  card(base, false, false);
+-  expect(screen.getAllByText('••••••••').length).toBeGreaterThan(0);
+   expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
+-});
+-it('card: default follows isPro (landing preview and Pro unchanged)', () => {
+-  card(base, true);
+-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
++  expect(screen.queryByText('\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022')).toBeNull();
+   cleanup();
+-  card(base, false);
+-  expect(screen.getAllByText('••••••••').length).toBeGreaterThan(0);
++  card(base, true);
++  expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
+ });
+-it('card: missing salary keeps the empty state for every tier', () => {
++it('card: missing salary shows no empty state either', () => {
+   card(unsigned, false, true);
+-  expect(screen.getAllByText('Salary unlisted').length).toBeGreaterThan(0);
++  expect(screen.queryByText('Salary unlisted')).toBeNull();
+ });
+-it('detail: signed-in Free sees the salary; guest keeps the mask; missing stays Not disclosed', () => {
++it('detail: salary never renders for guest, Free or Pro, listed or not', () => {
+   detail(base, false, sheet);
+-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
+-  expect(screen.queryByText('••••••••')).toBeNull();
++  expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
++  expect(screen.queryByText('\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022')).toBeNull();
+   cleanup();
+-  detail(base, false, null);
+-  expect(screen.getAllByText('••••••••').length).toBeGreaterThan(0);
++  detail(base, true, sheet);
+   expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
+   cleanup();
+   detail(unsigned, false, sheet);
+-  expect(screen.getAllByText('Not disclosed').length).toBeGreaterThan(0);
++  expect(screen.queryByText('Not disclosed')).toBeNull();
+ });
+diff --git a/src/components/jobs/__tests__/workModelDedup.test.tsx b/src/components/jobs/__tests__/workModelDedup.test.tsx
+index d154cd34..fc99b7c3 100644
+--- a/src/components/jobs/__tests__/workModelDedup.test.tsx
++++ b/src/components/jobs/__tests__/workModelDedup.test.tsx
+@@ -14,9 +14,10 @@ afterEach(cleanup);
+ function detail(job:LiveJob,isPro=true){return render(<JobDetailView job={job} candidate={null} user={null} isPro={isPro} isSaved={false} onSave={()=>{}} onApply={()=>{}} onBack={()=>{}}/>);}
+ function card(job:LiveJob,isPro=true,extraCount=0){return render(<JobCardContent job={job} index={0} isPro={isPro} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{primary:job.location,extraCount,all:[job.location,'London']}} jobLevel='' formattedJobType='Full-time' getTagColorClass={()=>''} formatRelativeTime={()=>''} handleHideJob={()=>{}} handleToggleApplied={()=>{}} handleSaveJob={()=>{}} handleSelectJob={()=>{}} handleLockedAction={()=>{}}/>);}
+ it.each([['Remote','remote',true],['  rEmOtE  ','remote',true],['Hybrid','hybrid',false],['On-site','onsite',false]])('detail shows mode only once for %s',(location,remoteScope,remote)=>{detail({...base,location,remoteScope,remote});const facts=within(screen.getByTestId('mobile-job-facts'));expect(facts.getAllByText(/^(remote|hybrid|on-site)$/i)).toHaveLength(1);});
+-it.each(['Remote UK','Remote (US)','San Francisco'])('detail preserves geography %s',(location)=>{detail({...base,location});const facts=within(screen.getByTestId('mobile-job-facts'));expect(facts.getByText(location)).toBeTruthy();expect(facts.getByText('Remote')).toBeTruthy();});
+-it('detail preserves regional scope and locked location',()=>{const view=detail({...base,remoteScope:'US'});expect(within(screen.getByTestId('mobile-job-facts')).getByText('Remote (US)')).toBeTruthy();view.unmount();detail(base,false);expect(within(screen.getByTestId('mobile-job-facts')).getByText('Location locked')).toBeTruthy();});
+-it.each(['hybrid','onsite'])('missing %s location never invents Remote',(remoteScope)=>{detail({...base,location:'',remote:false,remoteScope});const facts=within(screen.getByTestId('mobile-job-facts'));expect(facts.getByText('Location unlisted')).toBeTruthy();expect(facts.queryByText('Remote')).toBeNull();});
+-it.each(['remote','hybrid','onsite'])('both card variants dedup %s and retain canonical mode',(remoteScope)=>{card({...base,location:remoteScope==='onsite'?'On-site':remoteScope,remote:remoteScope==='remote',remoteScope});expect(screen.getAllByText(/^(remote|hybrid|on-site)$/i)).toHaveLength(2);});
+-it('cards preserve real geography, additional locations and locks',()=>{let v=card({...base,location:'Remote UK'});expect(screen.getAllByText('Remote UK')).toHaveLength(2);v.unmount();v=card(base,true,1);expect(screen.getAllByText('Remote')).toHaveLength(4);v.unmount();card(base,false);expect(screen.getAllByText('Location locked')).toHaveLength(2);});
++// Owner, 4 Dec: the location text is hidden; geography no longer appears next to the work model.
++it.each(['Remote UK','Remote (US)','San Francisco'])('detail hides geography %s',(location)=>{detail({...base,location});const facts=within(screen.getByTestId('mobile-job-facts'));expect(facts.queryByText(location)).toBeNull();expect(facts.getByText('Remote')).toBeTruthy();});
++it('detail keeps regional scope in the work-model label and hides the location row',()=>{const view=detail({...base,remoteScope:'US'});expect(within(screen.getByTestId('mobile-job-facts')).getByText('Remote (US)')).toBeTruthy();view.unmount();detail(base,false);expect(within(screen.getByTestId('mobile-job-facts')).queryByText('Location locked')).toBeNull();});
++it.each(['hybrid','onsite'])('missing %s location never invents Remote',(remoteScope)=>{detail({...base,location:'',remote:false,remoteScope});const facts=within(screen.getByTestId('mobile-job-facts'));expect(facts.queryByText('Location unlisted')).toBeNull();expect(facts.queryByText('Remote')).toBeNull();});
++it.each(['remote','hybrid','onsite'])('both card variants show the canonical mode for %s',(remoteScope)=>{card({...base,location:remoteScope==='onsite'?'On-site':remoteScope,remote:remoteScope==='remote',remoteScope});expect(screen.getAllByText(/^(remote|hybrid|on-site)$/i)).toHaveLength(2);});
++it('cards hide geography, additional locations and locks',()=>{let v=card({...base,location:'Remote UK'});expect(screen.queryByText('Remote UK')).toBeNull();v.unmount();v=card(base,true,1);expect(screen.queryByText('Location locked')).toBeNull();v.unmount();card(base,false);expect(screen.queryByText('Location locked')).toBeNull();});
+ it('comparison is exact and never erases geographic or regional scope',()=>{expect(isDuplicateWorkModelLocation(' Remote ','remote')).toBe(true);for(const location of ['Remote UK','Remote (US)','Remote, London','',null])expect(isDuplicateWorkModelLocation(location,'Remote')).toBe(false);expect(isDuplicateWorkModelLocation('Remote','Remote',1)).toBe(false);expect(workModelDetailLabel({...base,remoteScope:'worldwide'})).toBe('Remote (worldwide)');});
+diff --git a/src/components/landing/__tests__/LandingJobsPreview.test.tsx b/src/components/landing/__tests__/LandingJobsPreview.test.tsx
+index a674ba79..39d0472f 100644
+--- a/src/components/landing/__tests__/LandingJobsPreview.test.tsx
++++ b/src/components/landing/__tests__/LandingJobsPreview.test.tsx
+@@ -26,7 +26,9 @@ describe("actual-card landing preview", () => {
+   it("renders screenshot-grounded full metadata through the shared Jobs renderer with explicitly illustrative owner-selected percentages", () => {
+     const { container } = render(<LandingJobsPreview />);
+     expect(container.querySelectorAll('[data-testid="landing-job-card"]')).toHaveLength(2);
+-    for (const text of ["PlanetScale", "Docker", "Video Production Lead", "Senior Principal Forward Deployed Engineer", "Remote US", "United States", "Staff / Lead"]) expect(container.textContent).toContain(text);
++    for (const text of ["PlanetScale", "Docker", "Video Production Lead", "Senior Principal Forward Deployed Engineer", "Remote", "Staff / Lead"]) expect(container.textContent).toContain(text);
++    // Owner, 4 Dec: location is hidden on cards, so the preview must not show it either.
++    for (const text of ["Remote US", "United States"]) expect(container.textContent).not.toContain(text);
+     expect(container.querySelectorAll('img[src="/landing-companies/planetscale.svg"]')).toHaveLength(1);
+     expect(container.querySelectorAll('img[src="/company-logos-static/microsoft.png"]')).toHaveLength(1);
+     const phoneCards = container.querySelectorAll('[data-testid="mobile-reference-card"]');
+diff --git a/src/lib/jobs/__tests__/tapEntitlement.test.ts b/src/lib/jobs/__tests__/tapEntitlement.test.ts
+new file mode 100644
+index 00000000..614c613d
+--- /dev/null
++++ b/src/lib/jobs/__tests__/tapEntitlement.test.ts
+@@ -0,0 +1,38 @@
++import fs from "node:fs";
++import { describe, expect, it } from "vitest";
++import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "../tapEntitlement";
++
++describe("shouldRedirectToPricing", () => {
++  it("guest after context load goes to pricing", () => {
++    expect(shouldRedirectToPricing({ contextReady: true, isPro: false, isProDefinitive: false, signedIn: false })).toBe(true);
++  });
++  it("known Free signed-in user goes to pricing", () => {
++    expect(shouldRedirectToPricing({ contextReady: true, isPro: false, isProDefinitive: true, signedIn: true })).toBe(true);
++  });
++  it("Pro keeps the detail", () => {
++    expect(shouldRedirectToPricing({ contextReady: true, isPro: true, isProDefinitive: true, signedIn: true })).toBe(false);
++  });
++  it("signed-in with unknown plan falls through to detail", () => {
++    expect(shouldRedirectToPricing({ contextReady: true, isPro: false, isProDefinitive: false, signedIn: true })).toBe(false);
++  });
++  it("tap before the initial context resolves never redirects (isPro still default false)", () => {
++    expect(shouldRedirectToPricing({ contextReady: false, isPro: false, isProDefinitive: false, signedIn: false })).toBe(false);
++    expect(shouldRedirectToPricing({ contextReady: false, isPro: false, isProDefinitive: true, signedIn: true })).toBe(false);
++  });
++  it("Pro tapping early (plan not yet applied) is not redirected", () => {
++    expect(shouldRedirectToPricing({ contextReady: false, isPro: false, isProDefinitive: false, signedIn: true })).toBe(false);
++  });
++
++  it("non-Pro tap target is the starting page, not pricing", () => {
++    expect(NON_PRO_TAP_TARGET).toBe("/");
++    const page = fs.readFileSync("src/app/jobs/page.tsx", "utf8");
++    expect(page).toContain("router.push(NON_PRO_TAP_TARGET)");
++    expect(page).not.toContain('router.push("/pricing")');
++  });
++
++  it("jobs page routes taps through the helper with the context-ready flag", () => {
++    const page = fs.readFileSync("src/app/jobs/page.tsx", "utf8");
++    expect(page).toContain("shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })");
++    expect(page).toContain("setAccessContextReady(true)");
++  });
++});
+diff --git a/src/lib/jobs/tapEntitlement.ts b/src/lib/jobs/tapEntitlement.ts
+new file mode 100644
+index 00000000..281697f7
+--- /dev/null
++++ b/src/lib/jobs/tapEntitlement.ts
+@@ -0,0 +1,20 @@
++// Job tap routing. Non-Pro visitors go to the starting page, but only once the plan is actually known:
++// isPro starts false until the entitlement fetch resolves, so an early tap by a paying user must
++// fall through to the normal detail path instead of being sent to /pricing.
++/** Where a non-Pro tap on a job goes (owner 4 Dec 17:29: the starting page, not /pricing). One constant. */
++export const NON_PRO_TAP_TARGET = "/";
++
++export interface TapEntitlementInput {
++  /** Initial account + entitlement load finished (auth user and plan both resolved). */
++  contextReady: boolean;
++  isPro: boolean;
++  /** Entitlement check returned a definitive answer (not a transient/unknown state). */
++  isProDefinitive: boolean;
++  signedIn: boolean;
++}
++
++export function shouldRedirectToPricing({ contextReady, isPro, isProDefinitive, signedIn }: TapEntitlementInput): boolean {
++  if (!contextReady) return false;
++  if (isPro) return false;
++  return isProDefinitive || !signedIn;
++}
