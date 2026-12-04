@@ -2,23 +2,22 @@ import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 
 // Mobile overview restyle: below md the header reads action row -> pills -> title -> meta line -> icon fact
-// list (one row per fact) -> match score cards. Salary is always listed and visible to every viewer. md+ keeps
-// the overview chips and metadata grid unchanged.
+// list (one row per fact) -> match score cards. Owner, 4 Dec: location and salary rows are hidden for every
+// viewer. md+ keeps the overview chips and metadata grid unchanged.
 const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
 const facts = detail.slice(detail.indexOf('data-testid="mobile-job-facts"'), detail.indexOf('data-testid="overview-chips"'));
 
 describe("mobile detail density", () => {
-  it("the fact list is mobile-only, one icon row per fact, with salary always shown", () => {
+  it("the fact list is mobile-only, one icon row per fact, with location and salary hidden", () => {
     expect(detail).toContain('<ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden');
-    for (const fact of ["job.location", "Location locked", "detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}", "job.salary", "Not disclosed"]) {
+    for (const fact of ["detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}"]) {
       expect(facts).toContain(fact);
     }
+    for (const gone of ["job.location", "Location locked", "job.salary", "Not disclosed"]) {
+      expect(facts).not.toContain(gone);
+    }
     expect(detail).toContain("const detailWorkModel = workModelDetailLabel(job)");
-    expect(detail).toContain("!canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel)");
-    // salary row always listed, "Not disclosed" when empty
-    // defensive: a salary value only renders for unlocked viewers (server already strips it for locked ones)
-    expect(facts).toContain("canSeeSalary ? job.salary");
-    expect(detail).toContain('data-testid="mobile-job-salary"');
+    expect(detail).not.toContain('data-testid="mobile-job-salary"');
   });
 
   it("the desktop presentations stay hidden below md and unchanged", () => {

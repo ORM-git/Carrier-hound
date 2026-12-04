@@ -4,6 +4,7 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { rpcWithRetry } from "@/lib/db/rpcRetry";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { checkOfferOrderStillPayable } from "@/lib/billing/offers";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 
@@ -280,6 +281,31 @@ export async function POST(req: Request) {
         isPro: serverMode === "live" && Boolean(orderRow.plan_code),
         orderId: orderRow.id,
       });
+    }
+
+    // Offer orders: refuse once the offer expired beyond the grace window. The offer_id link is read separately so a
+    // database without the column (migration 20261204c not applied) cannot have offer orders and verify is unchanged.
+    {
+      let linkedOfferId: string | null = null;
+      try {
+        const { data: offerLink, error: offerLinkErr } = await supabaseAdmin
+          .from("payment_orders")
+          .select("offer_id")
+          .eq("id", orderRow.id)
+          .maybeSingle();
+        linkedOfferId = !offerLinkErr && typeof offerLink?.offer_id === "string" ? offerLink.offer_id : null;
+      } catch {
+        linkedOfferId = null;
+      }
+      if (linkedOfferId) {
+        const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, linkedOfferId);
+        if (!payable.ok) {
+          return NextResponse.json(
+            { error: "This offer order can no longer be completed", code: payable.code },
+            { status: payable.status }
+          );
+        }
+      }
     }
 
     // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)

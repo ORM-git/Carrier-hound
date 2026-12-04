@@ -1,4 +1,5 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { NextResponse } from "next/server";
@@ -319,7 +320,7 @@ export async function GET(req: Request) {
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
     };
 
-    return NextResponse.json({ job: formattedJob, isPro: true });
+    return NextResponse.json({ job: await withStoredSupplementalFields(formattedJob, supabaseAdmin as never), isPro: true });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);

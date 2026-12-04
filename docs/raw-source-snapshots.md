@@ -88,8 +88,14 @@ compared. The default is `ts:<GITHUB_SHA[0:12]>` or `py:<GITHUB_SHA[0:12]>` (`ts
 
 **Python (`scripts/scraper/raw_snapshots.py`)**
 - Matching writer on the same RPC.
-- **Not wired** into `run_ingestion.py` in this slice, because that is the production write path with its own
-  guard semantics. Wiring it is the next slice.
+- **Wired** into `run_ingestion.py` (second slice, 4 Dec): `client_hooks()` returns `{}` unless the flag is on, the
+  run writes (not `--dry-run`) and write credentials resolved, so with the flag off the HTTP client is built exactly
+  as before. When on, an httpx response hook keeps final 2xx bodies only inside each source's `with_capture` scope
+  (at most 25 per source, separate per concurrent source). Bodies are written after the scope closes (so the RPC
+  response is never captured). Outcomes go to the run report as `raw_snapshots` counts; they never change the fetch
+  result, job writes or the exit code. Tests: `scripts/scraper/test_raw_snapshot_capture.py`.
+- Response bodies are stored byte-for-byte (by design: a redacted body is not evidence). Only the URL is redacted;
+  request headers and cookies have no column. See owner question in `docs/verify/row25.md`.
 
 ## Owner application steps
 

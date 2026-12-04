@@ -74,10 +74,10 @@ async function runPlanPickerSuite() {
     PLANS.map((p) => [p.id, p.price, PLAN_PRICING[p.id].duration_days]),
     [
       ["weekly", 399, 7],
-      ["monthly", 499, 30],
+      ["monthly", 799, 30],
       ["quarterly", 2199, 90],
     ],
-    "Plans must be Weekly ₹399/7d, Monthly ₹499/30d, Quarterly ₹2,199/90d"
+    "Plans must be Weekly ₹399/7d, Monthly ₹799/30d, Quarterly ₹2,199/90d"
   );
   assert.strictEqual(PLANS[1].isDefault, true, "Monthly plan must be default");
 
@@ -122,7 +122,7 @@ async function runPlanPickerSuite() {
   // Three plan cards with name, one-time price and duration
   for (const [name, price, days] of [
     ["Weekly", "₹399", 7],
-    ["Monthly", "₹499", 30],
+    ["Monthly", "₹799", 30],
     ["Quarterly", "₹2,199", 90],
   ] as const) {
     assert.ok(serverHtml.includes(name), `${name} plan title must be present`);
@@ -141,7 +141,8 @@ async function runPlanPickerSuite() {
     assert.strictEqual(serverHtml.split(bullet).length - 1, 3, `Bullet '${bullet}' must appear once per card`);
   }
 
-  // Removed rows must stay removed
+  // Removed rows must stay removed. ("/week" is NOT in this list: the owner's pricing design shows
+  // "₹399 /week · billed weekly" on the weekly card, so the string is allowed.)
   for (const removed of [
     "Free Plan",
     "All features included in Premium",
@@ -150,7 +151,6 @@ async function runPlanPickerSuite() {
     "cover letter",
     "ATS apply",
     "match score",
-    "/week",
     "sets/",
   ]) {
     assert.strictEqual(serverHtml.includes(removed), false, `/pricing must not contain '${removed}'`);
