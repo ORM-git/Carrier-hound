@@ -15,37 +15,27 @@ afterEach(cleanup);
 const sheet = { id: 'u1', email: 'a@b.test' } as any;
 function detail(job: LiveJob, isPro: boolean, user: any) { return render(<JobDetailView job={job} candidate={null} user={user} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}} />); }
 function card(job: LiveJob, isPro: boolean, salaryVisible?: boolean) { return render(<JobCardContent job={job} index={0} isPro={isPro} salaryVisible={salaryVisible} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{ primary: job.location, extraCount: 0, all: [job.location] }} jobLevel='' formattedJobType='Full-time' getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
-it('card: signed-in Free sees the salary, other masks intact', () => {
+// Owner, 4 Dec: the salary is hidden on cards and on the detail page for every audience.
+it('card: salary never renders for guest, Free or Pro', () => {
   card(base, false, true);
-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
-  expect(screen.queryByText('••••••••')).toBeNull();
-  expect(screen.getAllByText('Verified Employer').length).toBeGreaterThan(0);
-});
-it('card: guest keeps the salary mask', () => {
-  card(base, false, false);
-  expect(screen.getAllByText('••••••••').length).toBeGreaterThan(0);
+  expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
+  expect(screen.queryByText('\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022')).toBeNull();
+  cleanup();
+  card(base, true);
   expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
 });
-it('card: default follows isPro (landing preview and Pro unchanged)', () => {
-  card(base, true);
-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
-  cleanup();
-  card(base, false);
-  expect(screen.getAllByText('••••••••').length).toBeGreaterThan(0);
-});
-it('card: missing salary keeps the empty state for every tier', () => {
+it('card: missing salary shows no empty state either', () => {
   card(unsigned, false, true);
-  expect(screen.getAllByText('Salary unlisted').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Salary unlisted')).toBeNull();
 });
-it('detail: signed-in Free sees the salary; guest keeps the mask; missing stays Not disclosed', () => {
+it('detail: salary never renders for guest, Free or Pro, listed or not', () => {
   detail(base, false, sheet);
-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
-  expect(screen.queryByText('••••••••')).toBeNull();
+  expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
+  expect(screen.queryByText('\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022')).toBeNull();
   cleanup();
-  detail(base, false, null);
-  expect(screen.getAllByText('••••••••').length).toBeGreaterThan(0);
+  detail(base, true, sheet);
   expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
   cleanup();
   detail(unsigned, false, sheet);
-  expect(screen.getAllByText('Not disclosed').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Not disclosed')).toBeNull();
 });

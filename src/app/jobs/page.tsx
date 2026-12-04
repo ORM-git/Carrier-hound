@@ -1,5 +1,6 @@
 "use client";
 
+import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -451,6 +452,7 @@ function JobsPageInner() {
 
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  const [accessContextReady, setAccessContextReady] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
@@ -874,6 +876,7 @@ function JobsPageInner() {
         setUser(u);
         setIsPro(Boolean(proRes?.isPro));
         setIsProDefinitive(Boolean(proRes?.isDefinitive));
+        setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
         setTrackedApplications(apps);
@@ -1903,6 +1906,12 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
+    // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
+    // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
+    if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
+      router.push(NON_PRO_TAP_TARGET);
+      return;
+    }
     const selectionToken = jobSelectionGateRef.current!.begin();
     pendingJobIdRef.current = null;
     // Only a LIST offset is worth restoring on Back. Opening another job (Similar jobs) from inside a detail page

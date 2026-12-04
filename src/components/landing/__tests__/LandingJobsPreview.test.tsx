@@ -26,7 +26,9 @@ describe("actual-card landing preview", () => {
   it("renders screenshot-grounded full metadata through the shared Jobs renderer with explicitly illustrative owner-selected percentages", () => {
     const { container } = render(<LandingJobsPreview />);
     expect(container.querySelectorAll('[data-testid="landing-job-card"]')).toHaveLength(2);
-    for (const text of ["PlanetScale", "Docker", "Video Production Lead", "Senior Principal Forward Deployed Engineer", "Remote US", "United States", "Staff / Lead"]) expect(container.textContent).toContain(text);
+    for (const text of ["PlanetScale", "Docker", "Video Production Lead", "Senior Principal Forward Deployed Engineer", "Remote", "Staff / Lead"]) expect(container.textContent).toContain(text);
+    // Owner, 4 Dec: location is hidden on cards, so the preview must not show it either.
+    for (const text of ["Remote US", "United States"]) expect(container.textContent).not.toContain(text);
     expect(container.querySelectorAll('img[src="/landing-companies/planetscale.svg"]')).toHaveLength(1);
     expect(container.querySelectorAll('img[src="/company-logos-static/microsoft.png"]')).toHaveLength(1);
     const phoneCards = container.querySelectorAll('[data-testid="mobile-reference-card"]');
