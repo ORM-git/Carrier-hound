@@ -1,0 +1,88 @@
+import { describe, it, expect } from "vitest";
+import { getOwnedPlan, planRefusal, eligibilityMap } from "@/lib/billing/planEligibility";
+import { GET } from "@/app/api/billing/plan-eligibility/route";
+
+const FUTURE = new Date(Date.now() + 5 * 864e5).toISOString();
+const PAST = new Date(Date.now() - 864e5).toISOString();
+const sub = (o: Record<string, unknown>) => ({ plan_id: "monthly", status: "active", current_period_end: FUTURE, ...o });
+const admin = (row: any, error: any = null) => ({
+  from: () => { const b: any = { select: () => b, eq: () => b, order: () => b, limit: () => b, maybeSingle: async () => ({ data: row, error }) }; return b; },
+});
+
+describe("purchase matrix", () => {
+  const cases: Array<[string | null, Record<string, boolean>]> = [
+    [null, { weekly: true, monthly: true, quarterly: true }],
+    ["weekly", { weekly: false, monthly: true, quarterly: true }],
+    ["monthly", { weekly: false, monthly: false, quarterly: true }],
+    ["quarterly", { weekly: false, monthly: false, quarterly: false }],
+  ];
+  it.each(cases)("owned %s", (owned, expected) => {
+    const m = eligibilityMap(owned ? { code: owned as any, expiresAt: FUTURE } : null);
+    expect(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.purchasable]))).toEqual(expected);
+  });
+  it("reasons: same plan vs lower plan", () => {
+    expect(planRefusal({ code: "monthly", expiresAt: FUTURE }, "monthly")).toBe("PLAN_ALREADY_OWNED");
+    expect(planRefusal({ code: "quarterly", expiresAt: FUTURE }, "weekly")).toBe("PLAN_DOWNGRADE");
+    expect(planRefusal({ code: "weekly", expiresAt: FUTURE }, "quarterly")).toBeNull();
+  });
+});
+
+describe("getOwnedPlan", () => {
+  it("active and trialing with a future end are owned; legacy ids map like quota", async () => {
+    expect(await getOwnedPlan(admin(sub({})), "u")).toMatchObject({ ok: true, plan: { code: "monthly" } });
+    expect(await getOwnedPlan(admin(sub({ plan_id: "quarterly", status: "trialing" })), "u")).toMatchObject({ plan: { code: "quarterly" } });
+    expect(await getOwnedPlan(admin(sub({ plan_id: "domestic_monthly_199" })), "u")).toMatchObject({ plan: { code: "monthly" } });
+  });
+  it("expired, cancelled, past-due, no end, or no row means nothing owned", async () => {
+    for (const row of [sub({ current_period_end: PAST }), sub({ status: "cancelled" }), sub({ status: "in_grace_period" }), sub({ current_period_end: null }), null]) {
+      expect(await getOwnedPlan(admin(row), "u")).toEqual({ ok: true, plan: null });
+    }
+  });
+  it("a read error fails closed", async () => {
+    expect(await getOwnedPlan(admin(null, { message: "x" }), "u")).toEqual({ ok: false });
+    expect(await getOwnedPlan({ from: () => { throw new Error("boom"); } }, "u")).toEqual({ ok: false });
+  });
+});
+
+function call(row: any, opts: { user?: any; err?: any } = {}) {
+  const req: any = new Request("https://x.test/api/billing/plan-eligibility", { headers: { Authorization: "Bearer t" } });
+  req.__testDeps = {
+    env: { NEXT_PUBLIC_BILLING_ENABLED: "true" },
+    getSupabaseAdmin: () => ({ ...admin(row, opts.err ?? null), auth: { getUser: async () => (opts.user === null ? { data: { user: null }, error: { message: "bad" } } : { data: { user: { id: "u1" } }, error: null }) } }),
+    checkRateLimit: async () => ({ allowed: true, retryAfter: 0 }),
+  };
+  return GET(req);
+}
+
+describe("GET /api/billing/plan-eligibility", () => {
+  it("monthly owner: only quarterly purchasable, plan and expiry returned, no-store", async () => {
+    const res = await call(sub({}));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const j = await res.json();
+    expect(j.currentPlan).toMatchObject({ code: "monthly", expiresAt: FUTURE });
+    expect(j.plans.weekly).toEqual({ purchasable: false, reason: "PLAN_DOWNGRADE", upgrade: false });
+    expect(j.plans.monthly).toEqual({ purchasable: false, reason: "PLAN_ALREADY_OWNED", upgrade: false });
+    expect(j.plans.quarterly).toEqual({ purchasable: true, reason: null, upgrade: true });
+  });
+  it("free user: all purchasable, currentPlan null; bad session 401; lookup error 503", async () => {
+    const j = await (await call(null)).json();
+    expect(j.currentPlan).toBeNull();
+    expect(Object.values(j.plans).every((p: any) => p.purchasable && !p.upgrade)).toBe(true);
+    expect((await call(null, { user: null })).status).toBe(401);
+    expect((await call(null, { err: { message: "x" } })).status).toBe(503);
+  });
+});
+
+describe("subscription route guard (Next + Netlify)", () => {
+  it("both refuse same/lower plans via planRefusal, only for a live subscription with a plan_id, before reuse/creation", async () => {
+    const fs = await import("node:fs");
+    for (const f of ["src/app/api/billing/razorpay/subscription/route.ts", "netlify/functions/billing-razorpay-subscription.ts"]) {
+      const src = fs.readFileSync(f, "utf8");
+      expect(src).toContain("planRefusal(");
+      expect(src).toContain("isActiveAndValid && typeof existingSub?.plan_id");
+      expect(src).toContain("plan_id")
+      expect(src.indexOf("planRefusal(")).toBeLessThan(src.indexOf("reuseResponse = async"));
+    }
+  });
+});

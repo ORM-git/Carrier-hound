@@ -9,6 +9,9 @@ import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
+import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
+import { getOwnedPlan, planRefusal } from "@/lib/billing/planEligibility";
+import type { PlanCode } from "@/lib/billing/quota";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 
@@ -326,6 +329,28 @@ export async function POST(req: Request) {
       );
     }
 
+    // A plan purchase must be an upgrade: refuse the same plan or a lower one while a plan is active.
+    // Fails closed when ownership cannot be read. Add-ons are not plans and skip this.
+    if (pricing.type === "plan") {
+      const owned = await getOwnedPlan(supabaseAdmin, user.id);
+      if (!owned.ok) {
+        return NextResponse.json(
+          { error: "Could not verify your current plan. Please try again shortly.", code: "PLAN_CHECK_UNAVAILABLE" },
+          { status: 503 }
+        );
+      }
+      const refusal = planRefusal(owned.plan, pricing.code as PlanCode);
+      if (refusal) {
+        return NextResponse.json(
+          {
+            error: refusal === "PLAN_ALREADY_OWNED" ? "You already have this plan" : "You already have a higher plan",
+            code: refusal,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     // Add-ons require active Pro subscription (aligned with fulfillment SQL)
     if (pricing.type === "addon") {
       // Pre-charge eligibility check: status active/trialing AND current_period_end not null and in future
@@ -371,7 +396,42 @@ export async function POST(req: Request) {
       );
     }
 
-    const amountInPaise = pricing.amount_paise;
+    // First-payment offer: only when the request names one. The server re-validates it (owner, plan, expiry,
+    // first payment only) and prices it itself; the client never sends an amount. Any failure refuses the order
+    // so a user is never charged full price for an offer they were shown.
+    let amountInPaise = pricing.amount_paise;
+    let appliedOffer: { offerId: string; percent: number } | null = null;
+    if (body.offerId !== undefined && body.offerId !== null && body.offerId !== "") {
+      const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing);
+      if (!offerCheck.ok) {
+        return NextResponse.json(
+          { error: "This offer cannot be applied to this order", code: offerCheck.code },
+          { status: offerCheck.status }
+        );
+      }
+      const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId);
+      if (!open.ok) {
+        return NextResponse.json({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }, { status: 503 });
+      }
+      if (open.exists) {
+        const reuse = reusableOfferOrder(open.order, offerCheck.amountPaise, resolvedMode);
+        if (reuse) {
+          // Same unpaid checkout again (second tab, or an abandoned one): no new Razorpay order, no new row.
+          return NextResponse.json({
+            orderId: reuse.provider_order_id,
+            amount: reuse.amount_paise,
+            currency: reuse.currency || pricing.currency,
+            keyId,
+          });
+        }
+        return NextResponse.json(
+          { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
+          { status: 409 }
+        );
+      }
+      amountInPaise = offerCheck.amountPaise;
+      appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
+    }
     const currency = pricing.currency;
     const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now()}`;
 
@@ -393,6 +453,7 @@ export async function POST(req: Request) {
           email: user.email || "",
           type: pricing.type,
           code: pricing.code,
+          ...(appliedOffer ? { offer_id: appliedOffer.offerId, offer_percent: String(appliedOffer.percent) } : {}),
         },
       }),
     });
@@ -418,6 +479,7 @@ export async function POST(req: Request) {
       currency,
       status: "created",
       mode: resolvedMode,
+      ...(appliedOffer ? { offer_id: appliedOffer.offerId } : {}),
     });
 
     let orderRow: any = null;
@@ -432,6 +494,13 @@ export async function POST(req: Request) {
       insertErr = res?.error;
     }
 
+    if (insertErr && appliedOffer && (insertErr as any).code === "23505") {
+      // Lost the race to a parallel offer order: the partial unique index allows one non-failed order per offer.
+      return NextResponse.json(
+        { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
+        { status: 409 }
+      );
+    }
     if (insertErr) {
       log.error("Critical: payment_orders insert failed; failing closed", {
         error: insertErr?.message || String(insertErr),

@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
+import { checkOfferOrderStillPayable } from "../../src/lib/billing/offers";
 import { recordFailedEvent } from "../../src/lib/events/failedEvents";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
@@ -322,6 +323,19 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
             orderId: orderRow.id,
           }),
         };
+      }
+
+      // Offer orders: refuse once the offer expired beyond the grace window (orderRow is select("*"), offer_id is
+      // present only when migration 20261204c is applied).
+      if (typeof orderRow.offer_id === "string" && orderRow.offer_id) {
+        const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, orderRow.offer_id);
+        if (!payable.ok) {
+          return {
+            statusCode: payable.status,
+            headers,
+            body: JSON.stringify({ error: "This offer order can no longer be completed", code: payable.code }),
+          };
+        }
       }
 
       // Authoritative Server-Side Razorpay Verification (Launch Scope Requirement 4)

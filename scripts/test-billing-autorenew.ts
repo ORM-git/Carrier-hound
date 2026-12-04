@@ -1,11 +1,11 @@
 /**
  * scripts/test-billing-autorenew.ts
  *
- * Verification suite for Auto-Renew Subscriptions (Flat Rs 499 Monthly Plan):
+ * Verification suite for Auto-Renew Subscriptions (Flat Rs 799 Monthly Plan):
  * 1) Feature flag registration in src/lib/flags/flags.ts (strict_true, default off).
  * 2) netlify.toml redirect for /api/billing/razorpay/subscription.
  * 3) Policy & Pricing page copy:
- *    - Flat 499 auto-renew.
+ *    - Flat 799 auto-renew.
  *    - 12 monthly billing cycles limit.
  *    - How to cancel auto-renewal in Settings.
  *    - Excludes false promises of email renewal reminders.
@@ -15,7 +15,7 @@
  *    - Plan outside weekly/monthly/quarterly -> 400 UNSUPPORTED_PLAN.
  *    - Missing consent -> 400 CONSENT_REQUIRED.
  *    - Missing plan env var -> 503 PLAN_NOT_CONFIGURED.
- *    - Plan validation failure (amount != 49900) -> 502 INVALID_PLAN_AMOUNT.
+ *    - Plan validation failure (amount != 79900) -> 502 INVALID_PLAN_AMOUNT.
  *    - Success create -> 200 with subscriptionId, order stored with metadata.consent.
  *    - Fail-closed cancellation:
  *      * Non-2xx from Razorpay -> 502 RAZORPAY_CANCEL_FAILED (DB unchanged).
@@ -119,7 +119,7 @@ function createMockSupabase(initialSub?: any) {
 
 async function runAutorenewTests() {
   console.log("================================================================================");
-  console.log("   BILLING AUTO-RENEW VERIFICATION SUITE (FLAT RS 499 PLAN)                     ");
+  console.log("   BILLING AUTO-RENEW VERIFICATION SUITE (FLAT RS 799 PLAN)                     ");
   console.log("================================================================================\n");
 
   if (IS_NEGATIVE_CONTROL) {
@@ -151,26 +151,26 @@ async function runAutorenewTests() {
   console.log("  ✓ Redirect present.\n");
 
   // TEST 3: Policy pages copy
-  console.log("[TEST 3] Verifying flat 499 auto-renew, 12-cycle limit, cancellation and exclusion of false reminders on policy pages...");
+  console.log("[TEST 3] Verifying flat 799 auto-renew, 12-cycle limit, cancellation and exclusion of false reminders on policy pages...");
   const termsFile = fs.readFileSync(path.join(ROOT, "src/app/terms-and-conditions/page.tsx"), "utf8");
   const refundFile = fs.readFileSync(path.join(ROOT, "src/app/refund-policy/page.tsx"), "utf8");
   const pricingFile = fs.readFileSync(path.join(ROOT, "src/app/pricing/page.tsx"), "utf8");
 
-  assert.ok(termsFile.includes("499"), "Terms must mention 499 price");
+  assert.ok(termsFile.includes("799"), "Terms must mention 799 price");
   assert.ok(termsFile.includes("auto-renew"), "Terms must mention auto-renew");
   assert.ok(termsFile.includes("12 monthly billing cycles"), "Terms must mention 12 monthly cycles");
   assert.ok(!termsFile.includes("reminder"), "Terms must NOT promise false email renewal reminders");
   assert.ok(termsFile.includes("How to cancel auto-renewal"), "Terms must explain how to cancel");
 
-  assert.ok(refundFile.includes("499"), "Refund must mention 499 price");
+  assert.ok(refundFile.includes("799"), "Refund must mention 799 price");
   assert.ok(refundFile.includes("auto-renew"), "Refund must mention auto-renew");
   assert.ok(refundFile.includes("12 monthly cycles"), "Refund must mention 12 monthly cycles");
   assert.ok(!refundFile.includes("reminders"), "Refund must NOT promise false email renewal reminders");
   assert.ok(refundFile.includes("How to cancel auto-renewal"), "Refund must explain how to cancel");
 
   assert.ok(pricingFile.includes("autorenew-consent-checkbox"), "Pricing page must have auto-renew consent checkbox");
-  assert.ok(pricingFile.includes("I authorize Career Monke to charge ₹499/month until cancelled"), "Pricing page must have consent wording");
-  console.log("  ✓ Policy & pricing pages updated with flat 499 auto-renew terms (12 cycles, no false reminder promises).\n");
+  assert.ok(pricingFile.includes("I authorize Career Monke to charge ₹799/month until cancelled"), "Pricing page must have consent wording");
+  console.log("  ✓ Policy & pricing pages updated with flat 799 auto-renew terms (12 cycles, no false reminder promises).\n");
 
   // TEST 4: Next.js route testing
   console.log("[TEST 4] Verifying /api/billing/razorpay/subscription Next.js route semantics...");
@@ -289,7 +289,7 @@ async function runAutorenewTests() {
     assert.strictEqual((await resInvalidPlan.json()).code, "INVALID_PLAN_AMOUNT");
     console.log("  ✓ Mismatched plan validation rejects with 502 INVALID_PLAN_AMOUNT");
 
-    // 4g. Successful monthly subscription create (flat 499) with durable consent
+    // 4g. Successful monthly subscription create (flat 799) with durable consent
     let capturedRzpBody: any = null;
     const mockFetch = async (url: any, init: any) => {
       const urlStr = String(url);
@@ -300,7 +300,7 @@ async function runAutorenewTests() {
             entity: "plan",
             interval: 1,
             period: "monthly",
-            item: { amount: 49900, currency: "INR" },
+            item: { amount: 79900, currency: "INR" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -339,10 +339,10 @@ async function runAutorenewTests() {
     const orders = mockDb2._getOrders();
     assert.strictEqual(orders.length, 1);
     assert.strictEqual(orders[0].provider_order_id, "sub_test_monthly_499_id");
-    assert.strictEqual(orders[0].amount_paise, 49900);
+    assert.strictEqual(orders[0].amount_paise, 79900);
     assert.strictEqual(orders[0].metadata?.consent?.agreed, true);
     assert.strictEqual(orders[0].metadata?.consent?.version, "2026-11-autorenew-v1");
-    console.log("  ✓ Flat Rs 499 subscription created with validated plan and durably stored consent record");
+    console.log("  ✓ Flat Rs 799 subscription created with validated plan and durably stored consent record");
 
     // 4h. Cancel fail-closed on non-2xx from Razorpay
     const mockDbCancelFail = createMockSupabase({
@@ -433,7 +433,7 @@ async function runAutorenewTests() {
               entity: "plan",
               interval: 1,
               period: "monthly",
-              item: { amount: 49900, currency: "INR" },
+              item: { amount: 79900, currency: "INR" },
             }),
             { status: 200, headers: { "Content-Type": "application/json" } }
           );
@@ -458,7 +458,7 @@ async function runAutorenewTests() {
     const netlifyBody = JSON.parse(netlifyRes.body);
     assert.strictEqual(netlifyBody.subscriptionId, "sub_netlify_monthly_499");
     assert.strictEqual(netlifyBody.planCode, "monthly");
-    console.log("  ✓ Netlify function creates flat 499 subscription with consent identically.\n");
+    console.log("  ✓ Netlify function creates flat 799 subscription with consent identically.\n");
   } finally {
     process.env = { ...originalEnv };
   }

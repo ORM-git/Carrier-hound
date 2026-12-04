@@ -202,6 +202,47 @@ paths:
       description: Payments are disabled pre-launch (owner decision).
       responses:
         "200": { description: Order created }
+  /api/billing/plan-eligibility:
+    get:
+      tags: [billing]
+      summary: The caller's current paid plan and which plans they may buy
+      description: >-
+        Returns { currentPlan, plans }. currentPlan is null for a free user, else
+        { code, expiresAt }. plans maps weekly, monthly and quarterly to { purchasable, reason, upgrade } where reason is
+        null, PLAN_ALREADY_OWNED or PLAN_DOWNGRADE. The order route enforces the same rule (409). Every response sends
+        Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Eligibility }
+        "401": { description: Missing or invalid session }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or plan lookup unavailable }
+  /api/billing/offer:
+    get:
+      tags: [billing]
+      summary: The caller's pricing offer state (never issues)
+      description: >-
+        Returns { offer } or { offer: null }. Amounts are server-computed from the catalog price
+        (regularPaise, discountedPaise). Every response sends Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Offer state }
+        "401": { description: Missing or invalid session }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or offers not available yet }
+    post:
+      tags: [billing]
+      summary: Issue the caller's one pricing offer (idempotent)
+      description: >-
+        The server fixes the percent and the 10 minute expiry; the body is ignored. A second call
+        returns the existing offer and never reissues. Status is active, expired or used (the
+        user already has a paid order: the offer is for the first payment only).
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Offer state }
+        "401": { description: Missing or invalid session }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or offers not available yet }
   /api/billing/razorpay/receipt:
     get:
       tags: [billing]

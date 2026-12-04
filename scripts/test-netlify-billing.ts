@@ -422,8 +422,8 @@ async function runSuite() {
     const monthlyOrder = JSON.parse(monthlyOrderRes.body);
     assert.strictEqual(
       monthlyOrder.amount,
-      49900,
-      "Monthly plan MUST resolve to 49900 paise (Rs 499)"
+      79900,
+      "Monthly plan MUST resolve to 79900 paise (Rs 799)"
     );
 
     // 3C: Free user attempts to buy Add-on 10 -> MUST be rejected with 403 PRO_REQUIRED
@@ -516,7 +516,7 @@ async function runSuite() {
     // ---------------------------------------------------------------------------
     console.log("\nTest 5: Verifying tamper protection on payment verify...");
 
-    // 5A: Client sends altered amount (recorded = 49900, payload = 39900)
+    // 5A: Client sends altered amount (recorded = 79900, payload = 39900)
     const verifyTamperedAmount = await verifyHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-pro" },

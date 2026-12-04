@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
-import { normalizePlanCode } from "../../src/lib/billing/quota";
+import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "../../src/lib/billing/quota";
+import { planRefusal } from "../../src/lib/billing/planEligibility";
 import { getAutoRenewPlan } from "../../src/lib/billing/autorenewPlans";
 import {
   KeyMode,
@@ -457,7 +458,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
         };
       }
 
-      // Plan code validation: weekly Rs 399, monthly Rs 499, quarterly Rs 2,199
+      // Plan code validation: weekly Rs 399, monthly Rs 799, quarterly Rs 2,199
       const rawPlan = body?.planCode || body?.planId || "monthly";
       const planCode = normalizePlanCode(rawPlan);
       const autoRenewPlan = getAutoRenewPlan(planCode);
@@ -564,7 +565,7 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
       return await singleFlight(flightKey, async () => {
         const { data: existingSub } = await supabaseAdmin
           .from("subscriptions")
-          .select("id, status, current_period_end, subscription_id, metadata")
+          .select("id, status, current_period_end, subscription_id, metadata, plan_id")
           .eq("user_id", user.id)
           .order("created_at", { ascending: false })
           .limit(1)
@@ -593,6 +594,21 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
               code: "ACTIVE_SUBSCRIPTION_EXISTS",
             }),
           };
+        }
+
+        // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed)
+        if (isActiveAndValid && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
+          const refusal = planRefusal(
+            { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
+            planCode as PlanCode
+          );
+          if (refusal) {
+            return {
+              statusCode: 409,
+              headers,
+              body: JSON.stringify({ error: "This plan is not available for your current plan.", code: refusal }),
+            };
+          }
         }
 
         const gateway = { keyId, keySecret, fetchFn: fetchCaller };
