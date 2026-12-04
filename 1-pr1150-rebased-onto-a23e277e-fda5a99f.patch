@@ -1,0 +1,494 @@
+From 449d117357b0aa70b3239a02233f5b511f76eb7a Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 19:37:07 +0530
+Subject: [PATCH] feat(jobs): row 29 stated sponsorship/citizenship/clearance
+ extraction behind WORK_AUTH_REQUIREMENTS_ENABLED (OFF), rebased onto main
+ a23e277e (migration proposal renamed 20261204e)
+
+---
+ ...4e_job_work_authorization_requirements.sql |  27 ++++
+ docs/verify/row29.check.mjs                   |  14 ++
+ docs/verify/row29.md                          |  42 ++++++
+ scripts/ingest.ts                             |   8 +
+ src/app/api/jobs/pro/route.ts                 |   3 +-
+ src/lib/flags/flags.ts                        |   2 +
+ .../workAuthorizationRequirements.test.ts     | 140 ++++++++++++++++++
+ src/lib/jobs/service.ts                       |   4 +
+ src/lib/jobs/workAuthorizationRequirements.ts | 115 ++++++++++++++
+ 9 files changed, 354 insertions(+), 1 deletion(-)
+ create mode 100644 docs/proposed/executable/20261204e_job_work_authorization_requirements.sql
+ create mode 100644 docs/verify/row29.check.mjs
+ create mode 100644 docs/verify/row29.md
+ create mode 100644 src/lib/jobs/__tests__/workAuthorizationRequirements.test.ts
+ create mode 100644 src/lib/jobs/workAuthorizationRequirements.ts
+
+diff --git a/docs/proposed/executable/20261204e_job_work_authorization_requirements.sql b/docs/proposed/executable/20261204e_job_work_authorization_requirements.sql
+new file mode 100644
+index 00000000..56b9228f
+--- /dev/null
++++ b/docs/proposed/executable/20261204e_job_work_authorization_requirements.sql
+@@ -0,0 +1,27 @@
++-- =============================================================================
++-- Migration: 20261204e_job_work_authorization_requirements.sql   (NOT APPLIED - owner applies after approval)
++-- Record after applying manually in the Supabase SQL editor:
++--   node scripts/record-migration.cjs 20261204e_job_work_authorization_requirements
++--
++-- Row 29: one nullable jsonb column on public.jobs for what the posting STATES about visa sponsorship,
++-- citizenship, security clearance and work authorisation (src/lib/jobs/workAuthorizationRequirements.ts,
++-- work-authorization-requirements-v1). Ingestion writes it ONLY when WORK_AUTH_REQUIREMENTS_ENABLED=true AND this
++-- column exists (probed). No backfill; existing rows stay NULL (= never extracted). No index: nothing filters on it.
++-- Shape: {version, sponsorship|citizenship|clearance|workAuthorization: {status, quotes[], reason, ambiguous}}
++-- Idempotent: safe to run twice. Rollback at the end of this file.
++-- =============================================================================
++
++-- PREFLIGHT (read-only). Expect: 0 rows.
++-- SELECT column_name FROM information_schema.columns
++--  WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'work_authorization_requirements';
++
++ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS work_authorization_requirements jsonb;
++
++-- VERIFICATION (read-only). Expect 1 row: work_authorization_requirements | jsonb.
++-- SELECT column_name, data_type FROM information_schema.columns
++--  WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'work_authorization_requirements';
++
++-- =============================================================================
++-- Rollback (loses values written after the flag was turned on):
++--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS work_authorization_requirements;
++-- =============================================================================
+diff --git a/docs/verify/row29.check.mjs b/docs/verify/row29.check.mjs
+new file mode 100644
+index 00000000..ab8aa5f6
+--- /dev/null
++++ b/docs/verify/row29.check.mjs
+@@ -0,0 +1,14 @@
++// Row 29 read-only live check. Plain GETs to our own production site only, no login, max 2 requests.
++// The field lives on the signed-in Pro detail route, so anonymously we can only prove nothing leaks to guests.
++// Usage: node docs/verify/row29.check.mjs
++const SITE = "https://careermonke.com";
++let fail = 0;
++const check = (n, ok, d) => { console.log(`${ok ? "PASS" : "FAIL"} ${n}${d ? ` (${d})` : ""}`); if (!ok) fail++; };
++const s = await fetch(`${SITE}/api/jobs/search?page=1&pageSize=5`);
++const sb = s.ok ? await s.text() : "";
++check("search body never carries workAuthorizationRequirements", s.ok && !sb.includes("workAuthorizationRequirements"), `status ${s.status}`);
++const id = (() => { try { return JSON.parse(sb).jobs?.[0]?.id; } catch { return undefined; } })();
++const p = await fetch(`${SITE}/api/jobs/pro?id=${encodeURIComponent(id ?? "x")}`);
++const pb = await p.text();
++check("guest Pro detail refused and carries no field", p.status >= 400 && !pb.includes("workAuthorizationRequirements"), `status ${p.status}`);
++process.exit(fail ? 1 : 0);
+diff --git a/docs/verify/row29.md b/docs/verify/row29.md
+new file mode 100644
+index 00000000..08d4ba0d
+--- /dev/null
++++ b/docs/verify/row29.md
+@@ -0,0 +1,42 @@
++# Verify: row 29 (sponsorship, citizenship, clearance, work authorisation as stated)
++
++Flag: `WORK_AUTH_REQUIREMENTS_ENABLED` (server, strict `"true"`, default OFF).
++SQL: `docs/proposed/executable/20261204e_job_work_authorization_requirements.sql` (owner applies; NOT applied).
++
++## Behaviour
++- OFF: `/api/jobs/pro` single-job body byte-identical (same object); ingestion makes no extra probe or write.
++- ON, Pro job detail: `job.workAuthorizationRequirements = {version, sponsorship, citizenship, clearance, workAuthorization}`.
++  Each field: `stated_yes` / `stated_no` / `requirement_stated` with the exact sentence in `quotes`, or `status: null`
++  with `reason` ("not stated", or ambiguous wording / statements disagree, `ambiguous: true`).
++- ON, ingestion: writes `work_authorization_requirements` only when the 20261204e column exists.
++- Never used by search, feed, ranking, filters or eligibility (test-pinned): it cannot remove a job. No screen reads it.
++
++## Steps (owner)
++1. Now or after deploy: `node docs/verify/row29.check.mjs` (2 GETs). Expect 2 PASS (nothing leaks to guests).
++2. Needs deploy + flag: set `WORK_AUTH_REQUIREMENTS_ENABLED=true` on the web host, redeploy, open one Pro job detail
++   as a Pro user and check the network response has `workAuthorizationRequirements` with 4 fields. (Signed in: not scripted.)
++3. Apply 20261204e (preflight first; expect 0 rows). Set the flag on the ingest runner, run one ingest, then the SQL below.
++4. Rollback: unset the flag (web and ingest); SQL rollback is at the end of the migration file.
++
++## Read-only SQL (owner, after step 3)
++```sql
++-- A. Honesty: a firm status always has a quote; a null status always has a reason.
++SELECT f AS field,
++       count(*) FILTER (WHERE w->f->>'status' IS NOT NULL) AS firm,
++       count(*) FILTER (WHERE w->f->>'status' IS NOT NULL AND jsonb_array_length(w->f->'quotes') = 0) AS firm_without_quote,
++       count(*) FILTER (WHERE w->f->>'status' IS NULL AND coalesce(w->f->>'reason','') = '') AS null_without_reason
++FROM (SELECT work_authorization_requirements w FROM public.jobs
++      WHERE work_authorization_requirements IS NOT NULL AND last_seen_at > now() - interval '1 day') t,
++     unnest(ARRAY['sponsorship','citizenship','clearance','workAuthorization']) f
++GROUP BY f ORDER BY f;
++-- PASS: 4 rows, firm_without_quote = 0 AND null_without_reason = 0 on every row.
++
++-- B. Silence stays silent: most jobs say nothing. A field "not stated" share below 50% means over-matching: FAIL, review.
++SELECT f, round(100.0 * avg((w->f->>'reason' = 'not stated')::int), 1) AS pct_not_stated
++FROM (SELECT work_authorization_requirements w FROM public.jobs WHERE work_authorization_requirements IS NOT NULL) t,
++     unnest(ARRAY['sponsorship','citizenship','clearance','workAuthorization']) f GROUP BY f;
++
++-- C. Spot check 20 firm quotes by eye.
++SELECT id, title, work_authorization_requirements->'sponsorship' FROM public.jobs
++WHERE work_authorization_requirements->'sponsorship'->>'status' IS NOT NULL LIMIT 20;
++```
+diff --git a/scripts/ingest.ts b/scripts/ingest.ts
+index 4748d6bc..5e37af66 100644
+--- a/scripts/ingest.ts
++++ b/scripts/ingest.ts
+@@ -64,6 +64,7 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
+ import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
+ import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
+ import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
++import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
+ import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
+ import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
+ import { titleWinsCategory } from './utils/categoryPrecedence';
+@@ -255,6 +256,7 @@ let hasSourceIdColumn = false;
+ let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
+ let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
+ let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
++let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
+ 
+ // Entry-count guard, not a measured performance claim. Evicted companies
+ // follow the existing DB lookup path; correctness does not depend on a hit.
+@@ -335,6 +337,11 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
+       hasOccupationColumns = !occErr;
+       if (occErr) console.warn('[Occupation] flag is on but 20261204f columns are missing; occupation is not written.');
+     }
++    if (process.env[WORK_AUTH_REQUIREMENTS_FLAG] === 'true') {
++      const { error: waErr } = await supabase.from('jobs').select('work_authorization_requirements').limit(1);
++      hasWorkAuthColumn = !waErr;
++      if (waErr) console.warn('[WorkAuth] flag is on but the 20261204e column is missing; nothing extra is written.');
++    }
+   } catch (err: any) {
+     console.warn(`[Schema Detection Warning]: ${err.message}`);
+   }
+@@ -881,6 +888,7 @@ async function main() {
+               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
+               if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
++              if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));
+ 
+               return row;
+             });
+diff --git a/src/app/api/jobs/pro/route.ts b/src/app/api/jobs/pro/route.ts
+index 4bce8f94..83df5c75 100644
+--- a/src/app/api/jobs/pro/route.ts
++++ b/src/app/api/jobs/pro/route.ts
+@@ -1,4 +1,5 @@
+ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
++import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
+ import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
+ import { leanProListFields } from "@/lib/jobs/leanList";
+ import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+@@ -320,7 +321,7 @@ export async function GET(req: Request) {
+       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
+     };
+ 
+-    return NextResponse.json({ job: await withStoredSupplementalFields(formattedJob, supabaseAdmin as never), isPro: true });
++    return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });
+   } catch (err: any) {
+     try {
+       const parsed = JSON.parse(err?.message);
+diff --git a/src/lib/flags/flags.ts b/src/lib/flags/flags.ts
+index 70c08ebe..295c4d52 100644
+--- a/src/lib/flags/flags.ts
++++ b/src/lib/flags/flags.ts
+@@ -58,6 +58,8 @@ export const FLAGS: readonly FlagDefinition[] = [
+     description: "Row 39: /api/stats adds newToday counted from jobs.first_seen_at (IST day), or an honest not_available state. jobsToday is unchanged. No UI reads it." },
+   { envVar: "OCCUPATION_CLASSIFIER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
++  { envVar: "WORK_AUTH_REQUIREMENTS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
++    description: "Row 29: stated sponsorship/citizenship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
+   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
+     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
+   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+diff --git a/src/lib/jobs/__tests__/workAuthorizationRequirements.test.ts b/src/lib/jobs/__tests__/workAuthorizationRequirements.test.ts
+new file mode 100644
+index 00000000..9c811692
+--- /dev/null
++++ b/src/lib/jobs/__tests__/workAuthorizationRequirements.test.ts
+@@ -0,0 +1,140 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, it } from "vitest";
++import { getFlagDefinition } from "@/lib/flags/flags";
++import {
++  extractWorkAuthorizationRequirements as extract,
++  WORK_AUTH_REQUIREMENTS_FLAG,
++  withWorkAuthorizationRequirements,
++  workAuthorizationIngestColumns,
++  type WorkAuthField,
++} from "../workAuthorizationRequirements";
++
++type Expect = "stated_yes" | "stated_no" | "requirement_stated" | "ambiguous" | "not_stated";
++// 30 real-shaped statements: [sentence, field, expected].
++const FIXTURES: Array<[string, WorkAuthField, Expect]> = [
++  ["Visa sponsorship is available for this role.", "sponsorship", "stated_yes"],
++  ["We sponsor H-1B visas for qualified candidates.", "sponsorship", "stated_yes"],
++  ["We offer visa sponsorship and relocation support.", "sponsorship", "stated_yes"],
++  ["We are unable to sponsor visas for this position.", "sponsorship", "stated_no"],
++  ["This role is not eligible for visa sponsorship; no sponsorship is provided.", "sponsorship", "stated_no"],
++  ["Candidates must be able to work without visa sponsorship.", "sponsorship", "stated_no"],
++  ["We do not sponsor at this time.", "sponsorship", "stated_no"],
++  ["We do not sponsor at this time but may in future.", "sponsorship", "ambiguous"], // trap
++  ["Sponsorship may be considered for exceptional candidates.", "sponsorship", "ambiguous"],
++  ["Visa sponsorship is decided case-by-case.", "sponsorship", "ambiguous"],
++  ["Proud sponsor of local hackathons.", "sponsorship", "ambiguous"], // on topic, not a visa statement: never a yes
++  ["Must be a US citizen.", "citizenship", "requirement_stated"],
++  ["US citizenship is required due to government contract requirements.", "citizenship", "requirement_stated"],
++  ["This position is open to US citizens only.", "citizenship", "requirement_stated"],
++  ["Applicants must be a U.S. citizen or permanent resident.", "citizenship", "requirement_stated"],
++  ["We welcome applications from citizens of the EU.", "citizenship", "ambiguous"], // trap: not a requirement
++  ["US citizenship preferred.", "citizenship", "ambiguous"],
++  ["Active TS/SCI clearance required.", "clearance", "requirement_stated"],
++  ["Security clearance required.", "clearance", "requirement_stated"],
++  ["Candidates must be able to obtain a Secret security clearance.", "clearance", "requirement_stated"],
++  ["No security clearance is required for this role.", "clearance", "stated_no"],
++  ["This role does not require a security clearance.", "clearance", "stated_no"],
++  ["An active security clearance is a plus.", "clearance", "ambiguous"],
++  ["Ability to obtain a Top Secret clearance preferred.", "clearance", "ambiguous"],
++  ["You must be authorized to work in the United States.", "workAuthorization", "requirement_stated"],
++  ["Valid work authorization is required.", "workAuthorization", "requirement_stated"],
++  ["US work authorisation preferred.", "workAuthorization", "ambiguous"], // trap
++  ["Right to work in the UK is required.", "workAuthorization", "requirement_stated"],
++  ["Customs clearance experience and tax filings.", "clearance", "not_stated"], // not a security clearance
++  ["We build great software for banks.", "sponsorship", "not_stated"],
++];
++
++const outcome = (s: string, f: WorkAuthField): Expect => {
++  const r = extract({ description: s })[f];
++  return r.status ?? (r.ambiguous ? "ambiguous" : "not_stated");
++};
++
++describe("row 29: 30 real-shaped statements", () => {
++  it("has 30 fixtures", () => expect(FIXTURES).toHaveLength(30));
++  for (const [s, f, e] of FIXTURES) {
++    it(`${f}: ${s} -> ${e}`, () => {
++      const r = extract({ description: s })[f];
++      expect(outcome(s, f)).toBe(e);
++      if (r.status) { expect(r.quotes).toEqual([s]); expect(r.reason).toBeNull(); }
++      else expect(r.reason).toMatch(/\S/);
++      if (e === "not_stated") expect(r).toEqual({ status: null, quotes: [], reason: "not stated", ambiguous: false });
++    });
++  }
++});
++
++describe("row 29: fields are independent and conflicts are never resolved", () => {
++  it("a full posting fills each field from its own sentence, with the exact quote", () => {
++    const d = "About us.\nMust be a US citizen. Active TS/SCI clearance required.\nWe are unable to sponsor visas.";
++    const r = extract({ description: d });
++    expect(r.citizenship).toEqual({ status: "requirement_stated", quotes: ["Must be a US citizen."], reason: null, ambiguous: false });
++    expect(r.clearance.status).toBe("requirement_stated");
++    expect(r.sponsorship.status).toBe("stated_no");
++    expect(r.workAuthorization).toMatchObject({ status: null, reason: "not stated" });
++  });
++  it("yes and no in one posting: null, ambiguous, both quotes kept", () => {
++    const r = extract({ description: "Visa sponsorship is available. We are unable to sponsor visas." }).sponsorship;
++    expect(r).toMatchObject({ status: null, ambiguous: true, reason: "statements disagree" });
++    expect(r.quotes).toHaveLength(2);
++  });
++  it("missing / non-string description: every field not stated", () => {
++    for (const d of [undefined, null, 42, ""]) {
++      const r = extract({ description: d });
++      for (const f of ["sponsorship", "citizenship", "clearance", "workAuthorization"] as const) expect(r[f].reason).toBe("not stated");
++    }
++  });
++});
++
++describe("row 29: mutation tests (a fabricated default must fail)", () => {
++  const silent = extract({ description: "Join our friendly team in Berlin." });
++  const hedged = extract({ description: "We do not sponsor at this time but may in future." });
++  const mutants: Array<[string, () => boolean]> = [
++    ["sponsorship defaults to stated_no", () => silent.sponsorship.status === "stated_no"],
++    ["sponsorship defaults to stated_yes", () => silent.sponsorship.status === "stated_yes"],
++    ["citizenship defaults to requirement_stated", () => silent.citizenship.status === "requirement_stated"],
++    ["clearance defaults to stated_no", () => silent.clearance.status === "stated_no"],
++    ["hedge resolved to stated_no", () => hedged.sponsorship.status === "stated_no"],
++    ["ambiguous flag dropped", () => hedged.sponsorship.ambiguous === false],
++    ["reason dropped", () => silent.workAuthorization.reason === null],
++  ];
++  for (const [name, fab] of mutants) it(`kills mutant: ${name}`, () => expect(fab()).toBe(false));
++});
++
++describe("row 29: flag OFF is byte-identical; wiring and policy", () => {
++  const job = { id: "j", title: "Engineer", description: "Must be a US citizen." };
++  for (const env of [{}, { [WORK_AUTH_REQUIREMENTS_FLAG]: "" }, { [WORK_AUTH_REQUIREMENTS_FLAG]: "TRUE" }, { [WORK_AUTH_REQUIREMENTS_FLAG]: "1" }]) {
++    it(`detail OFF ${JSON.stringify(env)}: same object, same JSON`, () => {
++      const before = JSON.stringify(job);
++      const out = withWorkAuthorizationRequirements(job, env);
++      expect(out).toBe(job);
++      expect(JSON.stringify(out)).toBe(before);
++    });
++  }
++  it("ingest columns OFF add nothing; ON add one jsonb value", () => {
++    expect(workAuthorizationIngestColumns(job, undefined)).toEqual({});
++    expect(workAuthorizationIngestColumns(job, "1")).toEqual({});
++    expect(workAuthorizationIngestColumns(job, "true")).toHaveProperty("work_authorization_requirements.citizenship.status", "requirement_stated");
++  });
++  it("ON: detail adds only workAuthorizationRequirements", () => {
++    const { workAuthorizationRequirements, ...rest } = withWorkAuthorizationRequirements(job, { [WORK_AUTH_REQUIREMENTS_FLAG]: "true" }) as any;
++    expect(rest).toEqual(job);
++    expect(workAuthorizationRequirements.citizenship.status).toBe("requirement_stated");
++  });
++  it("flag registered server-side, default OFF", () => {
++    expect(getFlagDefinition(WORK_AUTH_REQUIREMENTS_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
++  });
++  it("call sites: Pro detail response and ingest (probed column only)", () => {
++    expect(readFileSync("src/app/api/jobs/pro/route.ts", "utf8")).toContain("NextResponse.json({ job: withWorkAuthorizationRequirements(formattedJob), isPro: true })");
++    const ingest = readFileSync("scripts/ingest.ts", "utf8");
++    expect(ingest).toContain("if (process.env[WORK_AUTH_REQUIREMENTS_FLAG] === 'true') {");
++    expect(ingest).toContain("if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));");
++  });
++  it("policy: no search, feed, ranking or filter code imports it (it can never remove a job)", () => {
++    for (const p of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/recommended/route.ts", "src/lib/jobs/recommendations.ts",
++      "src/lib/jobs/jobFilters.ts", "src/lib/jobs/searchFilters.ts", "src/lib/matcher/scoring.ts", "src/lib/jobs/eligibility.ts"]) {
++      expect(readFileSync(p, "utf8")).not.toContain("workAuthorizationRequirements");
++    }
++  });
++  it("never reads the candidate's work-auth preference", () => {
++    expect(readFileSync("src/lib/jobs/workAuthorizationRequirements.ts", "utf8")).not.toMatch(/from ["'][^"']*onboarding\/workAuth/);
++  });
++});
+diff --git a/src/lib/jobs/service.ts b/src/lib/jobs/service.ts
+index 0753e9e2..97674428 100644
+--- a/src/lib/jobs/service.ts
++++ b/src/lib/jobs/service.ts
+@@ -1,4 +1,5 @@
+ import { trackFeedImpression } from "@/lib/analytics/userEvents";
++import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
+ import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
+ import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
+ import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
+@@ -93,6 +94,8 @@ export interface LiveJob {
+   scoreRevisionStaleFrom?: string | null;
+   matchReasons?: string[];
+   companyProfile?: CompanyProfile | null;
++  /** Row 29, Pro detail only, present only when WORK_AUTH_REQUIREMENTS_ENABLED is on server-side. No UI or filter reads it. */
++  workAuthorizationRequirements?: WorkAuthRequirements;
+   /** Row 84, Pro detail only, present only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on server-side. No UI reads it. */
+   supplemental?: SupplementalJobFieldsWire;
+ }
+@@ -1230,6 +1233,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
+                 skills: job.skills || [],
+                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
+                 firstSeenAt: job.first_seen_at ?? null,
++                ...(job.workAuthorizationRequirements ? { workAuthorizationRequirements: job.workAuthorizationRequirements as WorkAuthRequirements } : {}),
+                 ...(job.supplemental ? { supplemental: job.supplemental as SupplementalJobFieldsWire } : {}),
+                 isExpired: isInactive,
+                 status: isInactive ? "expired" : (job.status || "active"),
+diff --git a/src/lib/jobs/workAuthorizationRequirements.ts b/src/lib/jobs/workAuthorizationRequirements.ts
+new file mode 100644
+index 00000000..dea60da0
+--- /dev/null
++++ b/src/lib/jobs/workAuthorizationRequirements.ts
+@@ -0,0 +1,115 @@
++/**
++ * Row 29: what a job posting STATES about visa sponsorship, citizenship, security clearance and work authorisation.
++ * Deterministic, explicit statements only. Never reads the candidate's preference (src/lib/onboarding/workAuth.ts),
++ * the employer, host, title or country, and is never used by any filter or ranking (policy: it cannot remove a job).
++ *
++ * Per field the result is one of:
++ *   stated_yes          e.g. "visa sponsorship available"
++ *   stated_no           e.g. "we are unable to sponsor visas", "no security clearance required"
++ *   requirement_stated  e.g. "must be a US citizen", "active TS/SCI clearance required" (with the exact quote)
++ *   null + reason       "not stated", or ambiguous: hedged/preferred/conditional wording or statements that disagree
++ *                       (ambiguous: true). Ambiguity is never resolved into a guess.
++ * The quote is the whole sentence as written (whitespace collapsed). Open PR #921 is a richer offline contract for the
++ * same row; this module does not depend on it.
++ * shortcut: sentence-level regexes; widen only with a fixture showing the new wording.
++ */
++import { isFlagEnabled } from "@/lib/flags/flags";
++import { jobDescriptionText } from "@/lib/jobs/descriptionText";
++
++export const WORK_AUTH_REQUIREMENTS_VERSION = "work-authorization-requirements-v1";
++export const WORK_AUTH_REQUIREMENTS_FLAG = "WORK_AUTH_REQUIREMENTS_ENABLED";
++
++export type WorkAuthStatus = "stated_yes" | "stated_no" | "requirement_stated";
++export type WorkAuthField = "sponsorship" | "citizenship" | "clearance" | "workAuthorization";
++
++export interface WorkAuthFinding {
++  status: WorkAuthStatus | null;
++  /** Exact sentence(s) that decided or competed. Empty only when nothing was stated. */
++  quotes: string[];
++  reason: string | null;
++  ambiguous: boolean;
++}
++
++export type WorkAuthRequirements = { version: string } & Record<WorkAuthField, WorkAuthFinding>;
++
++// Hedges turn any match in the same sentence into "ambiguous" (never a yes or a no).
++const HEDGE = /\b(may|might|could|possibly|potentially|case[- ]by[- ]case|in (?:the )?future|preferred|a plus|nice to have|ideally|depending|subject to|considered)\b/i;
++
++type Rule = { status: WorkAuthStatus; re: RegExp };
++const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
++  sponsorship: {
++    topic: /\bsponsor(?:ship|s|ed|ing)?\b/i,
++    rules: [
++      { status: "stated_no", re: /\b(?:unable to|cannot|can ?not|can't|will not|won't|do(?:es)? not|don't|are not able to|not able to)\s+(?:currently\s+|provide\s+|offer\s+)?(?:\w+\s+)?sponsor|\bno\s+(?:visa\s+)?sponsorship\b|\bsponsorship\s+(?:is\s+)?not\s+(?:available|offered|provided)|\bwithout\s+(?:the\s+need\s+for\s+)?(?:visa\s+)?sponsorship\b|\bnot\s+(?:offer|provide)\w*\s+(?:visa\s+)?sponsorship/i },
++      { status: "stated_yes", re: /\b(?:visa\s+)?sponsorship\s+(?:is\s+)?(?:available|offered|provided)\b|\b(?:we|will|can|do)\s+(?:\w+\s+)?sponsor\s+(?:\w+\s+)?(?:visas?|h-?1b|work permits?|candidates?)\b|\bvisa\s+sponsorship\s+(?:offered|available|provided)\b|\boffer(?:s|ing)?\s+visa\s+sponsorship\b/i },
++    ],
++  },
++  citizenship: {
++    topic: /\bcitizen(?:s|ship)?\b/i,
++    rules: [
++      { status: "requirement_stated", re: /\b(?:must|need to|required to|have to|shall)\s+(?:be|hold|have)\s+(?:a\s+|an\s+)?(?:[\w.]+\s+){0,3}citizen(?:ship)?\b|\bcitizenship\s+(?:is\s+)?(?:required|mandatory)\b|\bonly\s+(?:\w+\s+){0,2}citizens\b|\bcitizens\s+only\b|\brestricted\s+to\s+(?:\w+\s+){0,2}citizens\b/i },
++    ],
++  },
++  clearance: {
++    topic: /\b(?:security\s+clearance|clearance\s+(?:level|required)|ts\/sci|top\s+secret|secret\s+clearance|public\s+trust|\bdv\b|\bsc\s+clearance|polygraph)\b/i,
++    rules: [
++      { status: "stated_no", re: /\bno\s+(?:security\s+)?clearance\s+(?:is\s+)?(?:required|needed)\b|\b(?:does|do)\s+not\s+require\s+(?:a\s+|any\s+)?(?:security\s+)?clearance\b/i },
++      { status: "requirement_stated", re: /\b(?:clearance|ts\/sci|top\s+secret|public\s+trust|polygraph)\b[^.]*\b(?:required|requirement|mandatory)\b|\b(?:must|required to|need to)\s+(?:hold|have|possess|obtain|maintain|be able to obtain)\b[^.]*\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b|\b(?:active|current)\s+(?:ts\/sci|top\s+secret|secret|security)\b[^.]*\bclearance\b|\brequires?\s+(?:an?\s+)?(?:active\s+)?(?:ts\/sci|top\s+secret|secret|security)\b[^.]*clearance/i },
++    ],
++  },
++  workAuthorization: {
++    topic: /\b(?:authori[sz](?:ed|ation)|eligib(?:le|ility)|right)\s+to\s+work\b|\bwork\s+authori[sz]ation\b/i,
++    rules: [
++      { status: "requirement_stated", re: /\b(?:must|need to|required to|have to)\s+(?:be|have|hold)\s+(?:legally\s+)?(?:authori[sz]ed|eligible|the right|valid work authori[sz]ation|work authori[sz]ation)\b|\bwork\s+authori[sz]ation\s+(?:is\s+)?required\b|\b(?:authori[sz]ation|eligibility|right)\s+to\s+work\b[^.]*\brequired\b/i },
++    ],
++  },
++};
++
++const sentences = (text: string) =>
++  // Split before a capital only, and never right after a one-letter abbreviation, so "U.S. citizen" stays whole.
++  text.split(/(?<=[.!?])(?<!\b[A-Z]\.)\s+(?=[A-Z])|\r?\n+/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
++
++function findField(field: WorkAuthField, lines: string[]): WorkAuthFinding {
++  const { topic, rules } = RULES[field];
++  const hits: { status: WorkAuthStatus | "ambiguous"; quote: string }[] = [];
++  for (const line of lines) {
++    if (!topic.test(line)) continue;
++    const rule = rules.find((r) => r.re.test(line));
++    if (!rule) { hits.push({ status: "ambiguous", quote: line }); continue; } // on topic, no explicit statement
++    hits.push({ status: HEDGE.test(line) ? "ambiguous" : rule.status, quote: line });
++  }
++  if (!hits.length) return { status: null, quotes: [], reason: "not stated", ambiguous: false };
++  const quotes = hits.map((h) => h.quote);
++  const firm = Array.from(new Set(hits.filter((h) => h.status !== "ambiguous").map((h) => h.status)));
++  if (firm.length > 1) return { status: null, quotes, reason: "statements disagree", ambiguous: true };
++  if (firm.length === 0) return { status: null, quotes, reason: "ambiguous wording (hedged, preferred or not an explicit statement)", ambiguous: true };
++  // One firm status; an extra hedged sentence on the same topic still makes it ambiguous rather than picked.
++  if (hits.some((h) => h.status === "ambiguous")) return { status: null, quotes, reason: "a firm statement and a hedged one", ambiguous: true };
++  return { status: firm[0] as WorkAuthStatus, quotes, reason: null, ambiguous: false };
++}
++
++export function extractWorkAuthorizationRequirements(row: { description?: unknown }): WorkAuthRequirements {
++  const lines = sentences(jobDescriptionText(typeof row?.description === "string" ? row.description : null, true));
++  return {
++    version: WORK_AUTH_REQUIREMENTS_VERSION,
++    sponsorship: findField("sponsorship", lines),
++    citizenship: findField("citizenship", lines),
++    clearance: findField("clearance", lines),
++    workAuthorization: findField("workAuthorization", lines),
++  };
++}
++
++/** Job detail response. OFF (or extractor error): the same object. ON: a copy with `workAuthorizationRequirements`. */
++export function withWorkAuthorizationRequirements<J extends object>(job: J, env: Record<string, string | undefined> = process.env): J | (J & { workAuthorizationRequirements: WorkAuthRequirements }) {
++  if (!isFlagEnabled(WORK_AUTH_REQUIREMENTS_FLAG, env)) return job;
++  try {
++    return { ...job, workAuthorizationRequirements: extractWorkAuthorizationRequirements(job as { description?: unknown }) };
++  } catch {
++    return job;
++  }
++}
++
++/** Ingestion output. OFF: {} (row unchanged). ON: one jsonb column, written only when 20261204e is applied (probed). */
++export function workAuthorizationIngestColumns(job: { description?: unknown }, flagValue: string | undefined | null): Record<string, unknown> {
++  return flagValue === "true" ? { work_authorization_requirements: extractWorkAuthorizationRequirements(job) } : {};
++}
+-- 
+2.34.1
+
