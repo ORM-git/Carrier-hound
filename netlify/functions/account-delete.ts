@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
+import { twinRateLimit } from "../../src/lib/security/netlifyTwinRateLimit";
 
 export interface AccountDeleteDeps {
   getSupabaseAdmin?: () => any;
@@ -87,6 +88,10 @@ export function createHandler(deps: AccountDeleteDeps = {}) {
     }
 
     const userId = user.id;
+
+    // #1098 P3: per-user limit, as in src/lib/account/deleteHandler.ts (flag OFF: null).
+    const limited = await twinRateLimit("account_delete", userId, headers);
+    if (limited) return limited;
 
     // 0. Moderation check: Refuse deletion if user is banned (fail-closed)
     const { data: banRecord, error: banLookupError } = await supabaseAdmin

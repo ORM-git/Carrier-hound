@@ -2,6 +2,9 @@
    Faithful logic, DOM APIs only (zero HTML-string sinks per token/XSS guards), deterministic seeded PRNG, no random API.
    Ships with desktop pinned features disabled, exactly like his `if(true||...)` in setPin(). */
 
+import { parseTickerResponse, type TickerItemParsed } from "@/lib/api/clientSchemas";
+import { isOfficialLogoPath } from "@/lib/companies/officialLogoAssets";
+
 type RankRow = [string, string, number];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -98,8 +101,11 @@ export function initCareerMonkeLandingV2(): () => void {
     })
   );
 
-  /* map pins */
-  const map = D.getElementById("map")!;
+  /* map pins (the city-map demo block is optional: owner removed it from the page on 4 Dec) */
+  const mapRoot = D.getElementById("map");
+  let mapObs: { observe(e: Element): void; disconnect(): void } = noopObs;
+  const initMap = () => {
+  const map = mapRoot as HTMLElement;
   /* map pins sit on dry land, placed in map coordinates so phones and desktops agree */
   const mapSvg = map.querySelector("svg.base") as SVGSVGElement;
   const thames = mapSvg.querySelector("#thames") as unknown as SVGPathElement;
@@ -275,7 +281,7 @@ export function initCareerMonkeLandingV2(): () => void {
   }
   let mapW = 0,
     mapH = 0;
-  const mapObs = RO ? new ResizeObserver((es) => {
+  mapObs = RO ? new ResizeObserver((es) => {
     const r = es[0].contentRect;
     if (Math.abs(r.width - mapW) > 0.5 || Math.abs(r.height - mapH) > 0.5) {
       mapW = r.width;
@@ -298,6 +304,8 @@ export function initCareerMonkeLandingV2(): () => void {
     })
   );
 
+  };
+  if (mapRoot) initMap();
   /* in-view */
   const demos = D.getElementById("demos")!,
     feats = Array.from(demos.querySelectorAll(".demo")) as HTMLElement[];
@@ -533,6 +541,39 @@ export function initCareerMonkeLandingV2(): () => void {
         r.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }], { duration: 700, easing: "cubic-bezier(.2,.7,.2,1)" });
     });
   }
+  /* feature demos replay for as long as they are on screen (reduced motion keeps them still) */
+  const vis = new Map<Element, boolean>();
+  const watchVis = (e: Element) => {
+    vis.set(e, false);
+    if (!IO) return;
+    const o = new IntersectionObserver((es) => {
+      const was = vis.get(e);
+      vis.set(e, es[es.length - 1].isIntersecting);
+      if (!was && vis.get(e)) e.dispatchEvent(new Event("revisit"));
+    }, { threshold: 0.3 });
+    o.observe(e);
+    offs.push(() => o.disconnect());
+  };
+  const restartCss = (e: Element) => {
+    if (typeof e.getAnimations !== "function") return;
+    e.getAnimations({ subtree: true }).forEach((an) => {
+      if ((an as CSSAnimation).animationName) {
+        an.cancel();
+        an.play();
+      }
+    });
+  };
+  let scanTimer = 0;
+  function loopScan() {
+    if (reduce || dead) return;
+    if (scanTimer) clearTimeout(scanTimer);
+    scanTimer = window.setTimeout(() => {
+      scanTimer = 0;
+      if (!vis.get(scanBox)) return;
+      if (!scanning) runScan();
+      else loopScan();
+    }, 2400);
+  }
   function runScan() {
     if (scanning) return;
     scanning = true;
@@ -569,12 +610,30 @@ export function initCareerMonkeLandingV2(): () => void {
           place(kept(), true);
           later(() => {
             scanning = false;
+            loopScan();
           }, 750);
         }, 1000);
       }, 2550);
     }, moved ? 550 : 0);
   }
-  on(D.getElementById("scanDemo")!, "enter", runScan);
+  const scanBox = D.getElementById("scanDemo")!;
+  watchVis(scanBox);
+  on(scanBox, "enter", runScan);
+  on(scanBox, "revisit", () => {
+    if (!scanning && scanBox.classList.contains("in")) runScan();
+  });
+  offs.push(() => {
+    if (scanTimer) clearTimeout(scanTimer);
+  });
+  /* comparison face pop replays while on screen */
+  const vsBox = D.querySelector(".vs") as HTMLElement | null;
+  if (vsBox && !reduce) {
+    watchVis(vsBox);
+    const iv = window.setInterval(() => {
+      if (!dead && vis.get(vsBox) && vsBox.classList.contains("in")) restartCss(vsBox);
+    }, 7000);
+    offs.push(() => clearInterval(iv));
+  }
 
   /* matches demo */
   const ranks = D.getElementById("ranks")!;
@@ -613,9 +672,17 @@ export function initCareerMonkeLandingV2(): () => void {
       renderRanks((b as HTMLElement).dataset.p || "da");
     })
   );
-  on(D.getElementById("matchDemo")!, "enter", () =>
-    renderRanks((D.querySelector('.seg [aria-selected="true"]') as HTMLElement).dataset.p || "da")
-  );
+  const matchBox = D.getElementById("matchDemo")!;
+  const replayRanks = () => renderRanks((D.querySelector('.seg [aria-selected="true"]') as HTMLElement).dataset.p || "da");
+  watchVis(matchBox);
+  on(matchBox, "enter", replayRanks);
+  if (!reduce) {
+    const iv = window.setInterval(() => {
+      if (dead || !vis.get(matchBox) || !matchBox.classList.contains("in")) return;
+      replayRanks();
+    }, 5200);
+    offs.push(() => clearInterval(iv));
+  }
 
   /* reviews drift by themselves; a finger, mouse or focus stops them and they can be swiped or dragged */
   const tl = D.getElementById("tl") as HTMLElement,
@@ -744,6 +811,115 @@ export function initCareerMonkeLandingV2(): () => void {
     }, { passive: true });
   }
 
+  /* Live jobs in the jobs tape (owner direction, Dec 4): new jobs the way the site ticker shows
+     them, inside the existing tape, no separate strip. Source /api/ticker, the site ticker's own
+     feed. His static demo chips stay until live rows land and return whenever the feed has
+     nothing current to show. */
+  const jobsTape = D.querySelector(".tape.t2 .tape-track") as HTMLElement | null;
+  let tapeIv = 0;
+  let tapeCtrl: AbortController | null = null;
+  if (jobsTape && typeof fetch === "function" && typeof AbortController === "function") {
+    const staticKids = Array.from(jobsTape.childNodes) as HTMLElement[];
+    const safeTapeLogo = (raw: string | null): string | null => {
+      /* same acceptance rules as the site ticker (LiveLandingTicker.safeTickerLogo) */
+      if (!raw) return null;
+      if (isOfficialLogoPath(raw)) return raw;
+      try {
+        const url = new URL(raw);
+        return url.protocol === "https:" && url.hostname.endsWith(".supabase.co") &&
+          !url.username && !url.password && url.pathname.includes("/company-logos/") ? url.href : null;
+      } catch {
+        return null;
+      }
+    };
+    const tapeRelTime = (posted: string): string => {
+      /* same wording as the site ticker (formatRelativeTime) */
+      const t = Date.parse(posted);
+      if (!Number.isFinite(t)) return "just now";
+      const diffMin = Math.floor((Date.now() - t) / 60000);
+      if (diffMin < 1) return "just now";
+      if (diffMin < 60) return `${diffMin} minute${diffMin === 1 ? "" : "s"} ago`;
+      const diffHours = Math.floor(diffMin / 60);
+      if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
+      const diffDays = Math.floor(diffHours / 24);
+      return `${diffDays} day${diffDays === 1 ? "" : "s"} ago`;
+    };
+    const chip = (job: TickerItemParsed): HTMLElement => {
+      const item = el("span", "ti tj");
+      const tile = el("b", "tj-t");
+      const letter = () => {
+        tile.textContent = (job.company.trim()[0] || "?").toUpperCase();
+      };
+      const logo = safeTapeLogo(job.logo_url);
+      if (logo) {
+        const img = new Image();
+        img.alt = "";
+        img.className = "lg";
+        img.style.objectFit = "contain";
+        img.referrerPolicy = "no-referrer";
+        img.onerror = letter;
+        img.src = logo;
+        tile.appendChild(img);
+      } else letter();
+      item.appendChild(tile);
+      item.appendChild(D.createTextNode(job.title + " "));
+      item.appendChild(el("span", "tj-c", "\u00b7 " + job.company));
+      item.appendChild(el("em", "tnum", tapeRelTime(job.posted_at)));
+      return item;
+    };
+    const loadTape = async () => {
+      if (dead || document.visibilityState === "hidden") return;
+      tapeCtrl = new AbortController();
+      const to = window.setTimeout(() => tapeCtrl?.abort(), 10000);
+      try {
+        const res = await fetch("/api/ticker", { cache: "no-cache", signal: tapeCtrl.signal });
+        if (!res.ok) throw new Error("ticker unavailable");
+        const rows = parseTickerResponse(await res.json())
+          .filter((j) => j.company.trim() && j.title.trim() && Number.isFinite(Date.parse(j.posted_at)) && Date.parse(j.posted_at) <= Date.now() + 300000)
+          .slice(0, 14);
+        if (dead) return;
+        if (rows.length >= 5) {
+          const half = rows.map(chip);
+          jobsTape.replaceChildren(...half, ...half.map((c) => c.cloneNode(true) as HTMLElement));
+        } else {
+          jobsTape.replaceChildren(...staticKids);
+        }
+      } catch {
+        /* feed down or aborted: his static chips stay */
+      } finally {
+        window.clearTimeout(to);
+      }
+    };
+    loadTape();
+    tapeIv = window.setInterval(loadTape, 5 * 60 * 1000);
+  }
+
+  /* ---------- sticky View Jobs bar (owner 2026-12-04: back as before; hidden while founder in view) ---------- */
+  const STICKY_SHOW_AFTER = "#compare"; // show-point switch: e.g. "#founder" to start the bar later
+  const sb = D.querySelector<HTMLElement>(".sb");
+  const sbAfter = D.querySelector(STICKY_SHOW_AFTER);
+  const sbFounder = D.getElementById("founder");
+  if (sb && sbAfter) {
+    const sbCheck = () => {
+      const past = sbAfter.getBoundingClientRect().top < window.innerHeight * 0.5;
+      const fr = sbFounder ? sbFounder.getBoundingClientRect() : null;
+      const founderInView = fr ? fr.top < window.innerHeight && fr.bottom > 0 : false;
+      sb.classList.toggle("on", past && !founderInView);
+    };
+    on(window, "scroll", sbCheck, { passive: true });
+    on(window, "resize", sbCheck);
+    sbCheck();
+  }
+
+  /* ---------- owner 2026-12-04: whole hero preview deck navigates to the View Jobs destination ---------- */
+  const deck = D.querySelector<HTMLElement>(".deck-zone");
+  const deckHref = D.querySelector(".hero-cta a.btn")?.getAttribute("href");
+  if (deck && deckHref) {
+    on(deck, "click", () => {
+      window.location.assign(deckHref);
+    });
+  }
+
   /* load moment */
   const start = () => {
     root.classList.add("loaded");
@@ -753,6 +929,8 @@ export function initCareerMonkeLandingV2(): () => void {
 
   return () => {
     dead = true;
+    if (tapeIv) clearInterval(tapeIv);
+    tapeCtrl?.abort();
     offs.forEach((f) => f());
     timeouts.forEach((id) => clearTimeout(id));
     rafs.forEach((id) => cancelAnimationFrame(id));

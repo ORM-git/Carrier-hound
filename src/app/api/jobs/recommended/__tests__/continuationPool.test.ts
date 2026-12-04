@@ -1,0 +1,148 @@
+// Option A: /api/jobs/recommended continuation pool behind CONTINUATION_POOL_ENABLED (default off). Mocked Supabase only.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const preds: Array<(r: any) => boolean> = [];
+    const orders: Array<{ col: string; asc: boolean }> = [];
+    let range: [number, number] | null = null;
+    const run = () => {
+      if (table.startsWith("jobs")) {
+        state.jobQueries += 1;
+        if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
+      }
+      let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
+      data.sort((a, b) => {
+        for (const o of orders) {
+          if (a[o.col] === b[o.col]) continue;
+          if (a[o.col] == null) return 1;
+          if (b[o.col] == null) return -1;
+          return (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1);
+        }
+        return 0;
+      });
+      if (range) data = data.slice(range[0], range[1] + 1);
+      return { data, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
+        if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
+        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async (t: string) => (t === "tok-free" ? { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
+    from,
+  };
+  return { createClient: () => client };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const DAY = 864e5;
+const base = Date.now() - 5 * DAY;
+const job = (id: string, o: Record<string, unknown>) => ({
+  id, company: `Co ${id}`, company_id: `co_${id}`, category: "engineering", remote: false, remote_scope: "onsite", job_type: "full-time",
+  salary_min: 100000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$100k - $120k",
+  source_type: "direct", source: "direct", status: "active", is_active: true, posted_at: new Date(base).toISOString(), created_at: new Date(base).toISOString(), ...o,
+});
+// Strict tier: frontend roles in India. "unknown" is the known job's twin with every requirement field unknown (row 50).
+const KNOWN = job("t0-known", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+const UNKNOWN = job("t0-unknown", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", job_type: null, salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null, remote_scope: null, remote_eligibility: null });
+const GEO = job("t1-us-frontend", { title: "Frontend Developer", location: "Austin, TX", country_code: "US", country: "US", posted_at: new Date(base + DAY).toISOString() });
+const OCC = job("t2-in-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+const OCC_US = job("t2-us-sales", { title: "Sales Manager", category: "sales", location: "Boston, MA", country_code: "US", country: "US" });
+
+let GET: (r: Request) => Promise<Response>;
+const call = async (qs = "", token: string | null = "tok-free") => {
+  const res = await GET(new Request(`http://localhost/api/jobs/recommended?x=1${qs}&pageSize=50`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }));
+  return { status: res.status, body: await res.json() };
+};
+const ids = (body: any) => body.jobs.map((j: any) => j.id);
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+  });
+  GET = (await import("@/app/api/jobs/recommended/route")).GET;
+}, 30000);
+
+beforeEach(() => {
+  delete process.env.CONTINUATION_POOL_ENABLED;
+  state.jobQueries = 0;
+  state.failJobsQueryNo = 0;
+  const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
+  state.tables = {
+    jobs, jobs_public: jobs, subscriptions: [],
+    user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
+  };
+});
+afterEach(() => { delete process.env.CONTINUATION_POOL_ENABLED; });
+
+describe("flag off (default)", () => {
+  it("matched list only, one pool query, body shape unchanged", async () => {
+    const { body } = await call();
+    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(state.jobQueries).toBe(1);
+    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
+  });
+});
+
+describe("flag on", () => {
+  beforeEach(() => { process.env.CONTINUATION_POOL_ENABLED = "true"; });
+
+  it("matched rows first, then the off-role rows the hard filters still allow; totalCount stays the matched count", async () => {
+    const { body } = await call();
+    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(ids(body).slice(2)).toEqual(["t2-in-sales"]); // India sales; US rows stay out (saved country is a hard filter)
+    expect(body.totalCount).toBe(2);
+    expect(new Set(ids(body)).size).toBe(ids(body).length);
+  });
+
+  it("the list does not end at the last match: paging continues into the continuation without duplicates", async () => {
+    const p1 = (await call("&pageSize=2&page=1")).body;
+    const p2 = (await call("&pageSize=2&page=2")).body;
+    expect(ids(p1).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(p1.hasNextPage).toBe(true);
+    expect(ids(p2)).toEqual(["t2-in-sales"]);
+    expect(p2.hasNextPage).toBeUndefined();
+  });
+
+  it("a failed continuation query serves the matched list", async () => {
+    state.failJobsQueryNo = 2;
+    const { status, body } = await call();
+    expect(status).toBe(200);
+    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
+  });
+
+  it("continuation rows obey the per-company cap (3 in the first 30): a flood from one company is deferred behind the rest", async () => {
+    const big = [1, 2, 3, 4, 5].map((n) => job(`big-${n}`, {
+      title: "Account Executive", category: "sales", company_id: "co_big", company: "Big Co", location: "Mumbai, India", country_code: "IN", country: "IN",
+      posted_at: new Date(base + 2 * DAY + n * 1000).toISOString(),
+    }));
+    const jobs = [KNOWN, UNKNOWN, OCC, ...big];
+    state.tables.jobs = jobs; state.tables.jobs_public = jobs;
+    const { body } = await call();
+    const order = ids(body);
+    expect(order.slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    const bigIdx = order.map((id: string, i: number) => (id.startsWith("big-") ? i : -1)).filter((i: number) => i >= 0);
+    expect(bigIdx).toHaveLength(5);
+    // Only 3 of Big Co sit before the other company's row; the other 2 are deferred behind it.
+    const other = order.indexOf("t2-in-sales");
+    expect(bigIdx.filter((i: number) => i < other)).toHaveLength(3);
+    expect(bigIdx.filter((i: number) => i > other)).toHaveLength(2);
+    expect(new Set(order).size).toBe(order.length);
+  });
+});

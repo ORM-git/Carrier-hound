@@ -47,6 +47,14 @@ async function openFirst() {
   expect(captured?.job?.id).toBe("fx-1");
 }
 
+// Owner, 4 Dec: a known-Free tap goes to the starting page, so the Free case reaches the detail through the deep link instead.
+async function openFirstByLink() {
+  window.history.replaceState(null, "", "/jobs?jobId=fx-1");
+  render(<JobsPage />);
+  await flush();
+  await waitFor(() => expect(captured?.job?.id).toBe("fx-1"));
+}
+
 const simIds = () => Array.from(document.querySelectorAll('[data-testid="sim-item"]')).map((el) => el.getAttribute("data-job-id"));
 
 describe("row 44 rollout: Similar jobs rail hide policy", () => {
@@ -64,9 +72,8 @@ describe("row 44 rollout: Similar jobs rail hide policy", () => {
     h.isPro = false;
     const masked = (i: number) => fixtureJob(i, { company: "Verified Employer", logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" });
     h.transport = async () => page([masked(1), masked(2), masked(3)], false, 3);
-    render(<JobsPage />);
-    await flush();
-    await openFirst();
+    h.byId = async (id: string) => (id === "fx-1" ? masked(1) : null);
+    await openFirstByLink();
     expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 

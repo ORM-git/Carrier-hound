@@ -34,7 +34,7 @@ async function runTests() {
     'data-to="100" data-suf="k+"',
     "higher callback rate",
     "ATS keyword alignment",
-    "fresh roles active",
+    "Fresh roles active daily",
     "*Based on early access user surveys",
   ]) {
     assert.ok(pageSrc.includes(marker), `page.tsx must include stats marker: ${marker}`);

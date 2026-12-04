@@ -57,7 +57,7 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from . import conditional_state
+from . import conditional_state, raw_snapshots
 from .conditional_state import BoardUnchanged, ConditionalContext
 from .persistence import prevalidate_jobs, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
@@ -325,12 +325,26 @@ async def run_master_ingestion(
         cond_boards, cond_status = conditional_state.load_state(cond_path)
         cond_ctx = ConditionalContext(cond_boards, cond_status, datetime.now(timezone.utc), cond_ats)
 
+    # Row 25: raw snapshot capture. Flag off, dry run or no credentials -> {} and the client is built as before.
+    snap_cfg = raw_snapshots.snapshot_config()
+    snap_hooks = raw_snapshots.client_hooks(snap_cfg, dry_run=dry_run, has_credentials=credentials is not None)
+    snapshot_results: list[dict[str, Any]] = []
+
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(25.0),
         follow_redirects=True,
         transport=transport,
         headers={"User-Agent": "CareerHound-HighVolumeIngest/1.0"},
+        **snap_hooks,
     ) as client:
+        async def snap_writer(key: str, item: dict[str, Any]) -> dict[str, Any]:
+            return await raw_snapshots.write_snapshot(
+                client, credentials[0], credentials[1], source_key=key, source_url=item["url"],
+                content_type=item["content_type"], fetched_at=item["fetched_at"], body=item["body"], cfg=snap_cfg)
+
+        def snap(sid: str, f: Callable[[], Awaitable[Any]]) -> Callable[[], Awaitable[Any]]:
+            return raw_snapshots.with_capture(sid, f, snap_writer, snapshot_results) if snap_hooks else f
+
         def factory(p: dict[str, Any]) -> Callable[[], Awaitable[Any]]:
             kind, seed = p["kind"], p["seed"]
             if kind == "layer1":
@@ -385,7 +399,7 @@ async def run_master_ingestion(
                         # per-tenant spacing, limiter wait and retry sleeps are all included, plus transport
                         metrics["elapsed_seconds"] = round(time.monotonic() - t0, 3)
 
-                rep = await run_isolated_source(sid, "workday", fetch, is_full_coverage=False)
+                rep = await run_isolated_source(sid, "workday", snap(sid, fetch), is_full_coverage=False)
                 rep["measures"] = {k: metrics[k] for k in WORKDAY_MEASURES if k in metrics}
                 rep["measures"]["retry_after_seconds_seen"] = metrics["retry_after_seconds_seen"] or None
                 if rep["completed"]:  # a recovered 429/5xx is a completed board: no terminal cause
@@ -408,7 +422,7 @@ async def run_master_ingestion(
             return reports
 
         other_tasks = [
-            asyncio.create_task(run_isolated_source(p["id"], p["type"], factory(p), is_full_coverage=p["full"], conditional=cond_ctx))
+            asyncio.create_task(run_isolated_source(p["id"], p["type"], snap(p["id"], factory(p)), is_full_coverage=p["full"], conditional=cond_ctx))
             for p in selected_plan if p["type"] != "workday"
         ]
         other_reports, workday_reports = await asyncio.gather(asyncio.gather(*other_tasks), run_workday_boards())
@@ -805,6 +819,7 @@ async def run_master_ingestion(
             "guard_block_reason": guard_block_reason,
             "outcome": "noop_deferred" if noop else None,
             "dry_run": dry_run,
+            **({"raw_snapshots": raw_snapshots.summarize(snapshot_results)} if snap_hooks else {}),
             "fetched": fetched_count,
             "selected": selected_count,
             "validated": validated_count,

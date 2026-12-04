@@ -36,22 +36,17 @@ async function runTests() {
     'id="features"',
     "The whole hunt, in one place",
     'id="demos"',
-    "Explore jobs by city",
-    "Verified employer jobs",
-    "Personalized matches",
-    'id="map"',
-    'id="mapPan"',
-    'id="pins"',
+    "Verified jobs only",
+    "Personalized AI job matches",
     'id="scan"',
     'id="scanDemo"',
     'id="matchDemo"',
     'id="ranks"',
-    'id="thames"',
   ]) {
     assert.ok(page.includes(marker), `page.tsx must include demo marker: ${marker}`);
   }
   assert.strictEqual((page.match(/className="srow"/g) || []).length, 5, "scan demo keeps 5 rows");
-  assert.strictEqual((page.match(/className="chip"/g) || []).length, 3, "map keeps 3 filter chips (Hybrid/Remote/Visa)");
+  assert.ok(!page.includes("demo-map") && !page.includes('id="map"') && !page.includes("Explore jobs by city</h3>"), "city-map demo block stays removed (owner 4 Dec)");
   console.log("  -> [PASS-LOCAL] Demo structure verified.");
 
   console.log("\nTest 2: map pins are runtime-generated with the seeded PRNG...");
@@ -63,6 +58,29 @@ async function runTests() {
   console.log("\nTest 3: desktop pinned features stay disabled exactly like the owner HTML...");
   assert.ok(runtime.includes("if (true || reduce"), "setPin must keep the owner's literal `if(true||...)` (stacked list ships)");
   console.log("  -> [PASS-LOCAL] Pinned-features behavior matches owner HTML.");
+
+  console.log("\nTest 4: each section uses the feature as heading and the owner's text as subheading (owner 4 Dec 6:26)...");
+  const pairs: Array<[string, string]> = [
+    ["Personalized AI job matches", "Get matched to roles you&apos;re actually qualified for, with early alerts and zero fake listings."],
+    ["Find jobs globally &amp; locally", "Spin the globe, zoom into any city, and tap to see every live open role there."],
+    ["Verified jobs only", "Verified employers and live listings, loaded fresh so you get hired faster."],
+  ];
+  let at = -1;
+  for (const [h, sub] of pairs) {
+    const k = page.indexOf(`<h3 className="h3">${h}</h3>\n<p className="d-p">${sub}</p>`);
+    assert.ok(k > at, `heading+subheading for "${h}" must exist, in order matches, globe, verified`);
+    at = k;
+  }
+  assert.ok(!page.includes("gl-feats"), "separate 3-feature row under the globe stays removed");
+  console.log("  -> [PASS-LOCAL] Section headings verified.");
+
+  console.log("\nTest 5: non-interactive feature demos loop while on screen, reduced motion stays still (owner 4 Dec 5:51)...");
+  assert.ok(runtime.includes("loopScan()") && runtime.includes("function loopScan"), "scan demo must replay via loopScan");
+  assert.ok(runtime.includes("replayRanks") && runtime.includes("setInterval"), "match bars must replay on an interval");
+  assert.ok(runtime.includes("restartCss(vsBox)"), "vs face pop must replay");
+  assert.ok(/if \(reduce \|\| dead\) return;[\s\S]{0,80}scanTimer/.test(runtime), "scan loop must be skipped under reduced motion");
+  assert.ok(runtime.includes("if (vsBox && !reduce)") && runtime.includes("if (!reduce) {\n    const iv"), "other loops must be skipped under reduced motion");
+  console.log("  -> [PASS-LOCAL] Demo loops verified.");
 
   console.log("\nALL LANDING FEATURE DEMOS (v2) TESTS PASSED [PASS-LOCAL]");
 }

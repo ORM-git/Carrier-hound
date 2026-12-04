@@ -214,6 +214,7 @@ describe("three-page warm-up and bounded look-ahead", () => {
   });
 
   it("appending prefetched pages keeps earlier cards in place, in order and clickable, without moving the scroll", async () => {
+    h.user = { id: "fx-user", email: "fixture@example.invalid" }; h.isPro = true; // owner 4 Dec: guests and known-Free taps go to the starting page, so this detail-opening test runs as Pro
     h.transport = endless;
     const scrollTo = vi.spyOn(window, "scrollTo");
     await mount();
@@ -485,6 +486,7 @@ describe("reset and isolation", () => {
   });
 
   it("opening a job and going Back keeps every loaded page without refetching", async () => {
+    h.user = { id: "fx-user", email: "fixture@example.invalid" }; h.isPro = true; // owner 4 Dec: guests and known-Free taps go to the starting page, so this detail-opening test runs as Pro
     h.transport = endless;
     await mount();
     expect(uniqueTitles()).toHaveLength(75);

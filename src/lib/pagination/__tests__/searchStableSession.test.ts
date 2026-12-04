@@ -308,3 +308,22 @@ describe("wire helpers", () => {
     expect(sessionTokenFor(q("q=x&sortBy=newest&cursor=d"))).toBeNull();
   });
 });
+
+// Composition with the shared caches (#1151/#1152 stack): a session token or a session page is never shared.
+describe("stable session x shared caches", () => {
+  it("the guest shared response cache refuses any body that carries a session", async () => {
+    const { isSharedSafeBody } = await import("@/lib/cache/sharedResponseCache");
+    const base = { isPro: false, jobs: [{ matchScore: null }] };
+    expect(isSharedSafeBody(JSON.stringify(base))).toBe(true);
+    expect(isSharedSafeBody(JSON.stringify({ ...base, session: { page: 2 } }))).toBe(false);
+  });
+  it("the route skips the signed-in rows cache for a session-served page and keeps one store call", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
+    expect(src).toContain("const rowsCache = sessionServed !== null ?");
+    expect(src.indexOf("let sessionServed")).toBeLessThan(src.indexOf("const rowsCache = sessionServed"));
+    expect(src.indexOf("if (sessionServed !== null) {\n      // served above")).toBeLessThan(src.indexOf("} else if (rowsCache.hit) {"));
+    expect(src.match(/sharedCache\.store\(/g)).toHaveLength(1);
+    expect(src).toContain("if (!rowsCache.hit) await rowsCache.store(");
+  });
+});

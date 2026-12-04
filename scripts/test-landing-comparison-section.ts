@@ -30,8 +30,13 @@ async function runTests() {
 
   console.log("Test 1: grind section wrapper + heading...");
   assert.ok(pageSrc.includes('id="compare"'), "Must include grind section id='compare'");
-  assert.ok(pageSrc.includes("The Usual Grind"), "Must include 'The Usual Grind'");
-  assert.ok(pageSrc.includes("The Career Monke Way"), "Must include 'The Career Monke Way'");
+  assert.ok(pageSrc.includes('<span className="g-old">Usual Grind</span>'), "one-line heading part 'Usual Grind'");
+  { const cssSrc = fs.readFileSync(path.join(ROOT, "src", "styles", "careermonke-landing-v2.css"), "utf8"); assert.ok(cssSrc.includes(".cmv2 .h2.vs-h2 .g-old{justify-self:end") && cssSrc.includes(".cmv2 .h2.vs-h2 .g-new{display:inline;color:var(--accent);justify-self:start"), "owner 4 Dec 7:28: both heading parts hug the centered vs (equal gap each side)"); }
+  assert.ok(pageSrc.includes('<h2 className="h2 vs-h2"'), "heading uses vs-h2 3-column grid"); assert.ok(pageSrc.includes('<span className="g-new">Career Monke</span>'), "heading part 'Career Monke'");
+  assert.ok(!pageSrc.includes("The Usual Grind"), "owner 12-04: drop 'The'");
+  assert.ok(!pageSrc.includes("Career Monke Way"), "owner 12-04: drop 'Way'");
+  assert.ok(pageSrc.includes('<h3 className="vs-h old">Usual Grind</h3>'), "old card title 'Usual Grind'");
+  assert.ok(pageSrc.includes('<h3 className="vs-h new">Career Monke</h3>'), "new card title 'Career Monke'");
   console.log("  -> [PASS-LOCAL] Comparison heading and section verified.");
 
   console.log("\nTest 2: all 5 comparison rows, owner HTML v2 copy verbatim...");
@@ -53,6 +58,10 @@ async function runTests() {
   assert.strictEqual((pageSrc.match(/className="vs-card new"/g) || []).length, 1, "one new card");
   assert.ok(pageSrc.includes('aria-label="Sad monkey"'), "sad monkey face present");
   assert.ok(pageSrc.includes('aria-label="Happy monkey"'), "happy monkey face present");
+  assert.strictEqual((pageSrc.match(/className="mk-face"/g) || []).length, 2, "two minimal monkey SVG faces");
+  for (const cls of ['className="m-sad"', 'className="m-happy"', 'className="m-heart"', 'className="m-tear"']) {
+    assert.ok(pageSrc.includes(cls), `minimal monkey part ${cls} present`);
+  }
   console.log("  -> [PASS-LOCAL] Faces verified.");
 
   console.log("\nTest 4: zero heavy comparison GIF (light first load)...");
