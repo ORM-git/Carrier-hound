@@ -251,7 +251,7 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
-let hasOccupationColumns = false; // proposal 20261204b (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
+let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
@@ -325,7 +325,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     if (process.env[OCCUPATION_FLAG] === 'true') {
       const { error: occErr } = await supabase.from('jobs').select('normalized_title, occupation_code, occupation_reason, occupation_evidence').limit(1);
       hasOccupationColumns = !occErr;
-      if (occErr) console.warn('[Occupation] flag is on but 20261204b columns are missing; occupation is not written.');
+      if (occErr) console.warn('[Occupation] flag is on but 20261204f columns are missing; occupation is not written.');
     }
   } catch (err: any) {
     console.warn(`[Schema Detection Warning]: ${err.message}`);

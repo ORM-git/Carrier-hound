@@ -92,7 +92,7 @@ const on = (flagValue: string | undefined | null) => flagValue === "true";
 
 /**
  * Ingestion output behind the flag. OFF: {} (the row is unchanged). ON: four columns from the title only.
- * Written only when the owner applied 20261204b and the ingest probe found the columns.
+ * Written only when the owner applied 20261204f and the ingest probe found the columns.
  */
 export function occupationIngestColumns(job: { title?: string | null }, flagValue: string | undefined | null): Record<string, unknown> {
   if (!on(flagValue)) return {};

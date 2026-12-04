@@ -1,7 +1,7 @@
 -- =============================================================================
--- Migration: 20261204b_job_occupation_columns.sql   (NOT APPLIED - owner applies after approval)
+-- Migration: 20261204f_job_occupation_columns.sql   (NOT APPLIED - owner applies after approval)
 -- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261204b_job_occupation_columns
+--   node scripts/record-migration.cjs 20261204f_job_occupation_columns
 --
 -- Rows 24 and 15: four nullable columns on public.jobs for the title-only occupation classifier
 -- (src/lib/jobs/occupationClassifier.ts, occupation-v1). Ingestion writes them ONLY when
