@@ -136,7 +136,7 @@ describe("rows 24/15 wiring: flag ON", () => {
 
 describe("rows 24/15 wiring: call sites", () => {
   it("search spreads occupationSearchFields where `jobs:` was (jobs stays the first key)", () => {
-    expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("return NextResponse.json({\n      ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),\n      totalCount: approximateTotalCount,");
+    expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("return sharedCache.store(NextResponse.json({\n      ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),\n      totalCount: approximateTotalCount,");
   });
   it("ingest probes the columns only with the flag on and writes only when they exist", () => {
     const src = readFileSync("scripts/ingest.ts", "utf8");
