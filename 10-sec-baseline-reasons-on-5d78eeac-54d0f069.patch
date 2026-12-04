@@ -1,0 +1,126 @@
+From 9e9a9dded22b405659c9c257c59c8ff40324afcb Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 21:38:06 +0530
+Subject: [PATCH] docs(security): correct audit-baseline reasons: production is
+ the Cloudflare build (middleware + edge routes), not a static export; no
+ entries added or removed
+
+---
+ security/audit-baseline.json | 24 ++++++++++++------------
+ 1 file changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/security/audit-baseline.json b/security/audit-baseline.json
+index 5886292d..d7c9ad5e 100644
+--- a/security/audit-baseline.json
++++ b/security/audit-baseline.json
+@@ -5,7 +5,7 @@
+     "severity": "high",
+     "source": 1112653,
+     "title": "Next.js HTTP request deserialization can lead to DoS when using insecure React Server Components",
+-    "reason": "Next.js 14.2.15 RSC DoS advisory. Unexploitable in CareerMonke due to static export (output: 'export'); no live Node.js React Server Component runtime in production. Scheduled for Next.js 15.5+ upgrade prior to public launch."
++    "reason": "Next.js 14 RSC request-deserialization DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated."
+   },
+   {
+     "id": "GHSA-q4gf-8mx6-v5v3",
+@@ -13,7 +13,7 @@
+     "severity": "high",
+     "source": 1116376,
+     "title": "Next.js has a Denial of Service with Server Components",
+-    "reason": "Next.js Server Components DoS. Unexploitable in CareerMonke because the application is built with static export; server components are compiled at build time, not rendered dynamically by a Node server."
++    "reason": "Next.js Server Components DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated."
+   },
+   {
+     "id": "GHSA-8h8q-6873-q5fj",
+@@ -21,7 +21,7 @@
+     "severity": "high",
+     "source": 1117931,
+     "title": "Next.js Vulnerable to Denial of Service with Server Components",
+-    "reason": "Next.js Server Components DoS. Unexploitable due to static export compilation; dynamic requests are handled by serverless Netlify Functions, not Next.js Node server."
++    "reason": "Next.js Server Components DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated."
+   },
+   {
+     "id": "GHSA-c4j6-fc7j-m34r",
+@@ -29,7 +29,7 @@
+     "severity": "high",
+     "source": 1118954,
+     "title": "Next.js vulnerable to server-side request forgery in applications using WebSocket upgrades",
+-    "reason": "Next.js SSRF in WebSocket upgrades. CareerMonke static export does not implement or expose Next.js WebSocket upgrade endpoints."
++    "reason": "Next.js SSRF via WebSocket upgrades on self-hosted Node servers. Not reachable on Cloudflare Pages: no custom Node server, no WebSocket upgrade handler in src (not independently pen-tested). Fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-36qx-fr4f-26g5",
+@@ -37,7 +37,7 @@
+     "severity": "high",
+     "source": 1118962,
+     "title": "Next.js has a Middleware / Proxy bypass in Pages Router applications using i18n",
+-    "reason": "Next.js Pages Router i18n middleware bypass. CareerMonke uses App Router with static export and does not use Pages Router i18n."
++    "reason": "Next.js Pages Router i18n middleware bypass. Not applicable: there is no src/pages or pages directory and next.config.mjs sets no i18n. Fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-m99w-x7hq-7vfj",
+@@ -45,7 +45,7 @@
+     "severity": "high",
+     "source": 1124172,
+     "title": "Next.js: Denial of Service in App Router using Server Actions",
+-    "reason": "Next.js Server Actions DoS. CareerMonke does not use Next.js Server Actions; dynamic backend functionality is hosted on Netlify Functions."
++    "reason": "Next.js Server Actions DoS. Not reachable today: no 'use server' directive anywhere under src. If one is added before the Next 16 upgrade this entry no longer holds."
+   },
+   {
+     "id": "GHSA-89xv-2m56-2m9x",
+@@ -53,7 +53,7 @@
+     "severity": "high",
+     "source": 1124185,
+     "title": "Next.js: Server-Side Request Forgery in Server Actions on custom servers",
+-    "reason": "Next.js SSRF in Server Actions on custom servers. CareerMonke does not deploy a custom Node.js server or use Server Actions."
++    "reason": "Next.js SSRF in Server Actions on custom servers. Not reachable today: no 'use server' under src and no custom Node server. Fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-p9j2-gv94-2wf4",
+@@ -61,7 +61,7 @@
+     "severity": "high",
+     "source": 1124193,
+     "title": "Next.js: Server-Side Request Forgery in rewrites via attacker-controlled destination hostname",
+-    "reason": "Next.js rewrite SSRF. Rewrites are statically declared in netlify.toml without user-controlled dynamic destination hostnames."
++    "reason": "Next.js rewrite SSRF via attacker-controlled destination hostname. next.config.mjs declares no rewrites; public/_redirects and netlify.toml proxy rules use fixed destinations. Not reachable today; fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-p293-qw3h-jr36",
+@@ -69,7 +69,7 @@
+     "severity": "critical",
+     "source": 1193677,
+     "title": "Next.js: Unauthenticated Remote Code Execution on windows-hosted servers",
+-    "reason": "Next.js Windows server RCE. CareerMonke production deployments run on Netlify (Linux serverless / static CDN), not Windows server hosting."
++    "reason": "Next.js RCE on Windows-hosted servers. Not applicable: production runs on Cloudflare Workers (not Windows). Fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-2xp9-vwfh-vxw4",
+@@ -77,7 +77,7 @@
+     "severity": "critical",
+     "source": 1193733,
+     "title": "Next.js: Unauthenticated Remote Code Execution in Image Optimization API when AVIF files are used",
+-    "reason": "Next.js Image Optimization API AVIF RCE. CareerMonke relies on static assets and Netlify Image CDN rather than the vulnerable Next.js dynamic image optimizer server."
++    "reason": "Next.js Image Optimization API RCE (AVIF). next.config.mjs sets images.unoptimized: true, so the built-in optimizer is not used. Fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-2464-fhr4-w9xw",
+@@ -85,7 +85,7 @@
+     "severity": "critical",
+     "source": 1242817,
+     "title": "Next.js: Unauthenticated Remote Code Execution in Image Optimization API when SVG files are used",
+-    "reason": "Next.js Image Optimization API SVG RCE. CareerMonke is statically exported; self-hosted Next.js image optimization API is disabled and unreachable."
++    "reason": "Next.js Image Optimization API RCE (SVG). next.config.mjs sets images.unoptimized: true, so the built-in optimizer is not used. Fixed by the Next 16 upgrade."
+   },
+   {
+     "id": "GHSA-p3m5-59mp-jv5r",
+@@ -93,7 +93,7 @@
+     "severity": "high",
+     "source": 1242819,
+     "title": "Next.js: Denial of Service in App Router using Server Actions",
+-    "reason": "Next.js Server Actions DoS in App Router. Server Actions are not implemented or enabled in the codebase."
++    "reason": "Next.js Server Actions DoS in App Router. Not reachable today: no 'use server' directive anywhere under src. If one is added before the Next 16 upgrade this entry no longer holds."
+   },
+   {
+     "id": "GHSA-6g55-p6wh-862q",
+-- 
+2.34.1
+
