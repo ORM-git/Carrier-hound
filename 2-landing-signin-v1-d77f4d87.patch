@@ -1,0 +1,166 @@
+diff --git a/scripts/test-landing-comparison-section.ts b/scripts/test-landing-comparison-section.ts
+index 3ac5aa79..06d3e89e 100644
+--- a/scripts/test-landing-comparison-section.ts
++++ b/scripts/test-landing-comparison-section.ts
+@@ -31,6 +31,7 @@ async function runTests() {
+   console.log("Test 1: grind section wrapper + heading...");
+   assert.ok(pageSrc.includes('id="compare"'), "Must include grind section id='compare'");
+   assert.ok(pageSrc.includes('<span className="g-old">Usual Grind</span>'), "one-line heading part 'Usual Grind'");
++  { const cssSrc = fs.readFileSync(path.join(ROOT, "src", "styles", "careermonke-landing-v2.css"), "utf8"); assert.ok(cssSrc.includes(".cmv2 .h2.vs-h2 .g-old{justify-self:end") && cssSrc.includes(".cmv2 .h2.vs-h2 .g-new{display:inline;color:var(--accent);justify-self:start"), "owner 4 Dec 7:28: both heading parts hug the centered vs (equal gap each side)"); }
+   assert.ok(pageSrc.includes('<h2 className="h2 vs-h2"'), "heading uses vs-h2 3-column grid"); assert.ok(pageSrc.includes('<span className="g-new">Career Monke</span>'), "heading part 'Career Monke'");
+   assert.ok(!pageSrc.includes("The Usual Grind"), "owner 12-04: drop 'The'");
+   assert.ok(!pageSrc.includes("Career Monke Way"), "owner 12-04: drop 'Way'");
+diff --git a/scripts/test-landing-top-artifact.ts b/scripts/test-landing-top-artifact.ts
+index 886f2af2..81bd9559 100644
+--- a/scripts/test-landing-top-artifact.ts
++++ b/scripts/test-landing-top-artifact.ts
+@@ -53,7 +53,8 @@ async function runTests() {
+   console.log("  -> [PASS-LOCAL] Hero copy and structure verified.");
+ 
+   console.log("\nTest 2: nav CTA wiring...");
+-  assert.ok(page.includes('href="/signup"'), "nav Sign up for free must link /signup");
++  assert.ok(page.includes('<a className="nav-btn" href="/login">Sign in</a>'), "nav CTA is Sign in and links /login (owner 4 Dec 7:28)");
++  assert.ok(page.includes('href="/signup"'), "match CTAs still link /signup");
+   assert.ok(page.includes("VIEW_JOBS_AUTH_HREF"), "View Jobs CTAs must use VIEW_JOBS_AUTH_HREF (auth-aware)");
+   console.log("  -> [PASS-LOCAL] Nav + hero CTA wiring verified.");
+ 
+diff --git a/src/app/login/__tests__/signupHint.test.tsx b/src/app/login/__tests__/signupHint.test.tsx
+new file mode 100644
+index 00000000..4f0d138d
+--- /dev/null
++++ b/src/app/login/__tests__/signupHint.test.tsx
+@@ -0,0 +1,50 @@
++// @vitest-environment jsdom
++// Owner 4 Dec: a failed sign-in offers the sign-up path with the typed email carried over.
++// The failure message stays the same for every cause (no account enumeration), so the path is a link, not an automatic redirect.
++import React from "react";
++import { describe, it, expect, vi, afterEach } from "vitest";
++import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
++
++const mocks = vi.hoisted(() => ({ password: vi.fn(), signup: vi.fn(), replace: vi.fn(), push: vi.fn() }));
++vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace, push: mocks.push }) }));
++vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
++vi.mock("@/components/Footer", () => ({ default: () => null }));
++vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidReturnUrl: (_s: unknown, f: string) => f }));
++vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signInWithPassword: mocks.password, signUp: mocks.signup, signInWithOAuth: vi.fn() } }) }));
++vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
++import Login from "../page";
++import Signup from "../../signup/page";
++
++afterEach(() => {
++  cleanup();
++  vi.clearAllMocks();
++  window.history.replaceState(null, "", "/");
++});
++
++describe("sign-in to sign-up hand-off", () => {
++  it("failed sign-in shows the same error plus a sign-up link carrying the email, and never navigates by itself", async () => {
++    mocks.password.mockResolvedValue({ error: { code: "invalid_credentials" } });
++    render(<Login />);
++    expect(screen.queryByTestId("auth-signup-hint")).toBeNull();
++    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new.person@example.test" } });
++    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "whatever-pass" } });
++    fireEvent.submit(screen.getByLabelText("Email").closest("form")!);
++    await waitFor(() => expect(screen.getByTestId("auth-signup-hint")).toBeTruthy());
++    expect(screen.getByRole("alert").textContent).toContain("Incorrect email or password");
++    const link = screen.getByText("Create an account").closest("a")!;
++    expect(link.getAttribute("href")).toBe("/signup?email=new.person%40example.test");
++    expect(mocks.replace).not.toHaveBeenCalled();
++    expect(mocks.push).not.toHaveBeenCalled();
++  });
++
++  it("sign-up prefills a valid carried email and ignores an invalid one", async () => {
++    window.history.replaceState(null, "", "/signup?email=new.person%40example.test");
++    render(<Signup />);
++    await waitFor(() => expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("new.person@example.test"));
++    cleanup();
++    window.history.replaceState(null, "", "/signup?email=not-an-email");
++    render(<Signup />);
++    await new Promise((r) => setTimeout(r, 30));
++    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("");
++  });
++});
+diff --git a/src/app/login/page.tsx b/src/app/login/page.tsx
+index 2ae2423d..bc0d8acc 100644
+--- a/src/app/login/page.tsx
++++ b/src/app/login/page.tsx
+@@ -45,6 +45,8 @@ export default function LoginPage() {
+   const [loading, setLoading] = useState(false);
+   const [googleLoading, setGoogleLoading] = useState(false);
+   const [error, setError] = useState("");
++  // Shown after a failed password sign-in: same message for every failure (no account enumeration), plus a sign-up path.
++  const [signinFailed, setSigninFailed] = useState(false);
+   const [password, setPassword] = useState("");
+   const [mode, setMode] = useState<"signin" | "forgot" | "resetSent">("signin");
+   const [resendTimer, setResendTimer] = useState(0);
+@@ -129,6 +131,7 @@ export default function LoginPage() {
+ 
+     setLoading(true);
+     setError("");
++    setSigninFailed(false);
+     reportAuthEvent("password_signin", cleanEmail);
+ 
+     try {
+@@ -136,6 +139,7 @@ export default function LoginPage() {
+       const { error: signInError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+       if (signInError) {
+         setError(friendlyAuthError(signInError, "signin"));
++        setSigninFailed(true);
+         setLoading(false);
+         return;
+       }
+@@ -258,6 +262,14 @@ export default function LoginPage() {
+               <span className="leading-snug">{error}</span>
+             </div>
+           )}
++          {signinFailed && error && (
++            <p className="text-[14px] text-[#475569]" data-testid="auth-signup-hint">
++              New here?{" "}
++              <a className="font-semibold text-[#1C41BA] underline" href={`/signup?email=${encodeURIComponent(email.trim())}`}>
++                Create an account
++              </a>
++            </p>
++          )}
+ 
+           {mode === "resetSent" ? (
+             <div
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index f5ee5f89..9d39a185 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -62,7 +62,7 @@ export default function HomePage() {
+ <header className="nav" id="nav">
+ <div className="wrap nav-in">
+ <a className="logo" href="#top" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
+-<a className="nav-btn" href="/signup">Sign up for free</a>
++<a className="nav-btn" href="/login">Sign in</a>
+ </div>
+ </header>
+ 
+diff --git a/src/app/signup/page.tsx b/src/app/signup/page.tsx
+index f45f4f90..717fa1f4 100644
+--- a/src/app/signup/page.tsx
++++ b/src/app/signup/page.tsx
+@@ -59,6 +59,9 @@ export default function SignupPage() {
+       const rawNext = params.get("returnTo") || params.get("return_to") || params.get("next");
+       setNext(getValidReturnUrl(rawNext, "/onboarding"));
+       if (params.get("reason") === "link_unusable") setLinkRecovery(true);
++      // Carried over from /login ("New here? Create an account"): prefill only, nothing is sent.
++      const carried = (params.get("email") || "").trim();
++      if (carried && validateEmail(carried) === null) setEmail(carried);
+       const queryError = params.get("error");
+       if (queryError) {
+         setError(queryError);
+diff --git a/src/styles/careermonke-landing-v2.css b/src/styles/careermonke-landing-v2.css
+index 9323fa57..960b2ed1 100644
+--- a/src/styles/careermonke-landing-v2.css
++++ b/src/styles/careermonke-landing-v2.css
+@@ -57,7 +57,7 @@
+ 
+ /* owner 12-04: vs heading alignment - 3-column grid, vs centred, titles balanced over the cards below */
+ .cmv2 .grind .h2.vs-h2{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;text-align:center}
+-.cmv2 .h2.vs-h2 .g-new{display:inline;color:var(--accent)}
++.cmv2 .h2.vs-h2 .g-new{display:inline;color:var(--accent);justify-self:start;width:max-content;max-width:100%}
+ .cmv2 .h2.vs-h2 .g-vs{padding:0 .35em}
+ 
+ /* owner 12-04: tighten empty space between hunt CTA and early-access reviews */
