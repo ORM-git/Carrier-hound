@@ -1,0 +1,762 @@
+{
+  "scoreVersion": 1,
+  "now": "2026-11-25T00:00:00Z",
+  "jobs": [
+    {
+      "id": "g01",
+      "title": "Senior Frontend Engineer",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "React TypeScript GraphQL design systems",
+      "skills": [
+        "React",
+        "TypeScript"
+      ],
+      "salary_text": "$150k - $180k"
+    },
+    {
+      "id": "g02",
+      "title": "Staff Frontend Engineer",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "React at scale",
+      "skills": [
+        "React"
+      ],
+      "salary_text": null
+    },
+    {
+      "id": "g03",
+      "title": "Frontend Developer",
+      "company": "Acme",
+      "location": "Berlin, Germany",
+      "remote": false,
+      "remote_scope": null,
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "software",
+      "country_code": "DE",
+      "posted_at": "2026-11-24T12:00:00Z",
+      "description": "",
+      "skills": [],
+      "salary_text": null
+    },
+    {
+      "id": "g04",
+      "title": "Data Analyst",
+      "company": "Acme",
+      "location": "Berlin, Germany",
+      "remote": false,
+      "remote_scope": "hybrid",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "data-analytics",
+      "country_code": "DE",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "SQL Python Tableau dashboards",
+      "skills": [
+        "SQL",
+        "Python"
+      ],
+      "salary_text": null
+    },
+    {
+      "id": "g05",
+      "title": "Senior Data Scientist",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "ai-ml",
+      "country_code": "US",
+      "posted_at": "2026-10-01T00:00:00Z",
+      "description": "Python machine learning",
+      "skills": [
+        "Python"
+      ],
+      "salary_text": null
+    },
+    {
+      "id": "g06",
+      "title": "Software Engineer Intern",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "internship",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "Go services",
+      "skills": [
+        "Python",
+        "Go"
+      ],
+      "salary_text": null
+    },
+    {
+      "id": "g07",
+      "title": "Junior Backend Engineer",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "us_only",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "",
+      "skills": [
+        "Go",
+        "PostgreSQL"
+      ],
+      "salary_text": null
+    },
+    {
+      "id": "g08",
+      "title": "Head of Engineering",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "Lead 40 engineers",
+      "skills": [],
+      "salary_text": null
+    },
+    {
+      "id": "g09",
+      "title": "Sales Engineer",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "sales",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "Demos and technical sales",
+      "skills": [],
+      "salary_text": null
+    },
+    {
+      "id": "g10",
+      "title": "Product Designer",
+      "company": "Acme",
+      "location": "London, UK",
+      "remote": false,
+      "remote_scope": null,
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "design",
+      "country_code": "GB",
+      "posted_at": "2026-08-01T00:00:00Z",
+      "description": "",
+      "skills": [],
+      "salary_text": null
+    },
+    {
+      "id": "g11",
+      "title": "Backend Engineer (Contract)",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "contract",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": null,
+      "description": "",
+      "skills": [
+        "Go"
+      ],
+      "salary_text": null
+    },
+    {
+      "id": "g12",
+      "title": "",
+      "company": "Acme",
+      "location": null,
+      "remote": null,
+      "remote_scope": null,
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": null,
+      "country_code": null,
+      "posted_at": null,
+      "description": "",
+      "skills": [],
+      "salary_text": null
+    }
+  ],
+  "profiles": [
+    {
+      "key": "fe-senior-remote",
+      "answers": {
+        "roles": [
+          "Frontend Engineer"
+        ],
+        "experienceLevel": "senior",
+        "remotePreference": "remote",
+        "locations": [],
+        "employmentTypes": [
+          "full-time"
+        ],
+        "categories": [
+          "software"
+        ],
+        "countryCode": "US"
+      },
+      "candidate": {
+        "name": "fe",
+        "email": "",
+        "phone": "",
+        "headline": "Senior Frontend Engineer",
+        "summary": "",
+        "skills": [
+          "React",
+          "TypeScript",
+          "GraphQL",
+          "CSS"
+        ],
+        "experience": [
+          {
+            "id": "fe-0",
+            "company": "Co",
+            "role": "Frontend Engineer",
+            "startDate": "2016",
+            "endDate": "2020",
+            "bullets": []
+          },
+          {
+            "id": "fe-1",
+            "company": "Co",
+            "role": "Senior Frontend Engineer",
+            "startDate": "2020",
+            "endDate": "2025",
+            "bullets": []
+          }
+        ],
+        "education": [],
+        "certifications": [],
+        "confirmedAt": "2026-11-01T00:00:00Z",
+        "updatedAt": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "key": "data-mid-berlin",
+      "answers": {
+        "roles": [
+          "Data Analyst"
+        ],
+        "experienceLevel": "mid",
+        "remotePreference": "hybrid",
+        "locations": [
+          "Berlin"
+        ],
+        "employmentTypes": [
+          "full-time"
+        ],
+        "categories": [
+          "data-analytics"
+        ],
+        "countryCode": "DE"
+      },
+      "candidate": {
+        "name": "da",
+        "email": "",
+        "phone": "",
+        "headline": "Data Analyst",
+        "summary": "",
+        "skills": [
+          "SQL",
+          "Python",
+          "Tableau"
+        ],
+        "experience": [
+          {
+            "id": "da-0",
+            "company": "Co",
+            "role": "Data Analyst",
+            "startDate": "2021",
+            "endDate": "2025",
+            "bullets": []
+          }
+        ],
+        "education": [],
+        "certifications": [],
+        "confirmedAt": "2026-11-01T00:00:00Z",
+        "updatedAt": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "key": "entry-any",
+      "answers": {
+        "roles": [
+          "Software Engineer"
+        ],
+        "experienceLevel": "entry",
+        "remotePreference": "any",
+        "locations": [],
+        "employmentTypes": [],
+        "categories": [],
+        "preferredSkills": [
+          "Python",
+          "Go"
+        ]
+      },
+      "candidate": {
+        "name": "en",
+        "email": "",
+        "phone": "",
+        "headline": "Graduate Engineer",
+        "summary": "",
+        "skills": [
+          "Python",
+          "Go"
+        ],
+        "experience": [
+          {
+            "id": "en-0",
+            "company": "Co",
+            "role": "Intern",
+            "startDate": "2024",
+            "endDate": "2025",
+            "bullets": []
+          }
+        ],
+        "education": [],
+        "certifications": [],
+        "confirmedAt": "2026-11-01T00:00:00Z",
+        "updatedAt": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "key": "empty-profile",
+      "answers": {},
+      "candidate": {
+        "name": "em",
+        "email": "",
+        "phone": "",
+        "headline": "",
+        "summary": "",
+        "skills": [],
+        "experience": [],
+        "education": [],
+        "certifications": [],
+        "confirmedAt": "2026-11-01T00:00:00Z",
+        "updatedAt": "2026-11-02T00:00:00Z"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "job": "g01",
+      "profile": "fe-senior-remote",
+      "score": 100,
+      "label": "high",
+      "fitScore": 100,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g01",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 22,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g01",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g01",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g02",
+      "profile": "fe-senior-remote",
+      "score": 97,
+      "label": "high",
+      "fitScore": 100,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g02",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 22,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g02",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g02",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g03",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 58,
+      "fitLabel": "good"
+    },
+    {
+      "job": "g03",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 27,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g03",
+      "profile": "entry-any",
+      "score": 29,
+      "label": "low",
+      "fitScore": 18,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g03",
+      "profile": "empty-profile",
+      "score": 5,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g04",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 15,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g04",
+      "profile": "data-mid-berlin",
+      "score": 100,
+      "label": "high",
+      "fitScore": 82,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g04",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 43,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g04",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g05",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 25,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g05",
+      "profile": "data-mid-berlin",
+      "score": 48,
+      "label": "moderate",
+      "fitScore": 80,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g05",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 29,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g05",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g06",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 28,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g06",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 57,
+      "fitLabel": "good"
+    },
+    {
+      "job": "g06",
+      "profile": "entry-any",
+      "score": 97,
+      "label": "high",
+      "fitScore": 86,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g06",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 12,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g07",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 23,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g07",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 37,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g07",
+      "profile": "entry-any",
+      "score": 50,
+      "label": "moderate",
+      "fitScore": 76,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g07",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 7,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g08",
+      "profile": "fe-senior-remote",
+      "score": 72,
+      "label": "good",
+      "fitScore": 45,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g08",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 32,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g08",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g08",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g09",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 53,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g09",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 37,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g09",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 46,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g09",
+      "profile": "empty-profile",
+      "score": 3,
+      "label": "low",
+      "fitScore": 12,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g10",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 25,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g10",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 27,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g10",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 18,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g10",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g11",
+      "profile": "fe-senior-remote",
+      "score": 55,
+      "label": "good",
+      "fitScore": 53,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g11",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 47,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g11",
+      "profile": "entry-any",
+      "score": 46,
+      "label": "moderate",
+      "fitScore": 76,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g11",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 12,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g12",
+      "profile": "fe-senior-remote",
+      "score": 0,
+      "label": "low",
+      "fitScore": 25,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g12",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 27,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g12",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 18,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g12",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    }
+  ]
+}
