@@ -4,7 +4,7 @@
   "files": {
     "netlify.toml": "dfb7c8014b07d5ab44d2f194845490147880c42d14d37d8286aa7c63b782189a",
     "next.config.mjs": "b34c92433af8875fc77036dfe97a8fa13a33aa8cdab1885fe206134e41daff90",
-    "package.json": "c34f23a7e240902c3157ac33bcbf321a8f4ecd656ecbdfc771c844b8abc790dd",
+    "package.json": "5acf4f8df860e39423ddae22f0a78f35d9f2318ebc26d4905c0017ab0cd273eb",
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
     ".github/workflows/ci.yml": "f017fbc245554452129fc3d4dfcba7b5fb3b067c302ed58854913d86f418c821",

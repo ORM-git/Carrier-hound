@@ -32,6 +32,7 @@
  *       "" for a job that HAS a salary, so the UI shows "Not disclosed" (search/route.ts:216 vs
  *       jobs_public view, service.ts:1318-1325).
  * When a finding is fixed its it.fails turns red: flip it to it() and delete the evidence test.
+ * F2 on description is fixed (search-perf-A) and already flipped; F1, F2 on company, F3 are still open.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac, createHash } from "node:crypto";
@@ -289,8 +290,13 @@ const ORACLES: Array<[string, string, Record<string, string>, Record<string, str
   ["F3 guest salaryMin", "salaryMin", { salaryMin: "100000" }, {}, ["guest"]],
 ];
 const ORACLE_SURFACES = ["search list", "netlify list"];
-const ORACLE_CASES = ORACLES.flatMap(([name, , a, b, tiers]) =>
+const ALL_ORACLE_CASES = ORACLES.flatMap(([name, , a, b, tiers]) =>
   ORACLE_SURFACES.flatMap((s) => tiers.map((t) => [name, s, t, a, b] as const)));
+// F2 keyword-on-description is FIXED (the unindexed description ILIKE was dropped from the non-Pro keyword search):
+// its policy assertion is a normal test now. The other oracles are still open and stay as it.fails + EVIDENCE.
+const FIXED_ORACLE = "F2 keyword on description";
+const FIXED_CASES = ALL_ORACLE_CASES.filter((c) => c[0] === FIXED_ORACLE);
+const ORACLE_CASES = ALL_ORACLE_CASES.filter((c) => c[0] !== FIXED_ORACLE);
 
 describe("FINDINGS F1-F3: non-Pro filters on masked company / description / salary act as oracles", () => {
   it.each(ORACLE_CASES)("EVIDENCE %s on %s / %s: result set narrows to the matching job (current behavior)", async (_n, surface, tier, a, b) => {
@@ -302,6 +308,12 @@ describe("FINDINGS F1-F3: non-Pro filters on masked company / description / sala
   it.fails.each(ORACLE_CASES)("POLICY %s on %s / %s: masked attribute must not change the non-Pro result set", async (_n, surface, tier, a, b) => {
     const [ra, rb] = [await SURFACES[surface](tier, a), await SURFACES[surface](tier, b)];
     expect(ids(ra)).toEqual(ids(rb));
+  });
+
+  it.each(FIXED_CASES)("FIXED POLICY %s on %s / %s: masked attribute must not change the non-Pro result set", async (_n, surface, tier, a, b) => {
+    const [ra, rb] = [await SURFACES[surface](tier, a), await SURFACES[surface](tier, b)];
+    expect(ids(ra)).toEqual(ids(rb));
+    expect(ids(ra)).not.toEqual([IDA]); // a description-only keyword no longer narrows to the matching job
   });
 });
 
