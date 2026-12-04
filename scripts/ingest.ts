@@ -65,6 +65,8 @@ import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
+import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
+import { titleWinsCategory } from './utils/categoryPrecedence';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
 import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
@@ -252,6 +254,7 @@ let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
+let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
@@ -326,6 +329,11 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
       hasSupplementalColumns = !supErr;
       if (supErr) console.warn('[Supplemental] flag is on but the 20261204g columns are missing; nothing extra is written.');
+    }
+    if (process.env[OCCUPATION_FLAG] === 'true') {
+      const { error: occErr } = await supabase.from('jobs').select('normalized_title, occupation_code, occupation_reason, occupation_evidence').limit(1);
+      hasOccupationColumns = !occErr;
+      if (occErr) console.warn('[Occupation] flag is on but 20261204f columns are missing; occupation is not written.');
     }
   } catch (err: any) {
     console.warn(`[Schema Detection Warning]: ${err.message}`);
@@ -830,7 +838,7 @@ async function main() {
                 salary_min: j.salary_min,
                 salary_max: j.salary_max,
                 currency: j.currency || 'USD',
-                category: j.category || detectCategory(j.title),
+                category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
                 last_seen_at: new Date().toISOString(),
                 is_active: true,
@@ -872,6 +880,7 @@ async function main() {
 
               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
+              if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
 
               return row;
             });

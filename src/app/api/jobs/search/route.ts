@@ -7,6 +7,7 @@ import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedC
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
+import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
@@ -970,7 +971,7 @@ async function getHandler(req: Request) {
     });
 
     return NextResponse.json({
-      jobs: formattedJobs,
+      ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
       totalCountScope,
       nextCursor,
