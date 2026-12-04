@@ -13,6 +13,22 @@ import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landi
 
 export default function HomePage() {
   useEffect(() => initCareerMonkeLandingV2(), []);
+  useEffect(() => {
+    // Owner globe (his HTML): cobe is bundled inside this static module, no npm dependency or CDN.
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    const globeSrc: string = "/landing/cm-globe.js";
+    import(/* webpackIgnore: true */ globeSrc)
+      .then((m: unknown) => {
+        if (cancelled) return;
+        stop = (m as { initCmGlobe: () => () => void }).initCmGlobe();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (stop) stop();
+    };
+  }, []);
 
   return (
     <main className="min-h-screen cmv2">
@@ -78,7 +94,7 @@ export default function HomePage() {
 <div className="stats">
 <div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="3" data-suf="x">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
 <div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="94" data-suf="%">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="100" data-suf="k+">100k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">fresh roles active</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="100" data-suf="k+">100k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
 </div>
 <p className="foot-note">*Based on early access user surveys</p>
 </div>
@@ -92,7 +108,7 @@ export default function HomePage() {
 
 <section className="grind" id="compare">
 <div className="wrap">
-<h2 className="h2" data-in><span className="g-old">Usual Grind</span> <span className="g-new"><span className="g-vs">vs</span> Career Monke</span></h2>
+<h2 className="h2 vs-h2" data-in><span className="g-old">Usual Grind</span> <span className="g-vs">vs</span> <span className="g-new">Career Monke</span></h2>
 <div className="vs" data-in>
 <div className="vs-card old" aria-hidden="true"></div><div className="vs-card new" aria-hidden="true"></div>
 <div className="vs-face old" role="img" aria-label="Sad monkey"><svg className="mk-face" viewBox="0 0 120 96" aria-hidden="true"><g className="m-sad"><circle cx="18" cy="48" r="13" fill="#A7AFC2" /><circle cx="102" cy="48" r="13" fill="#A7AFC2" /><circle cx="60" cy="50" r="38" fill="#A7AFC2" /><ellipse cx="45" cy="45" rx="4.6" ry="6.8" fill="#39414F" /><ellipse cx="75" cy="45" rx="4.6" ry="6.8" fill="#39414F" /><path d="M45 68Q60 59 75 68" stroke="#39414F" strokeWidth="4.6" strokeLinecap="round" fill="none" /><path className="m-tear" d="M36 52c0 0-4.2 5.2-4.2 7.8a4.2 4.2 0 0 0 8.4 0c0-2.6-4.2-7.8-4.2-7.8z" fill="#8FB0FF" /></g></svg></div>
@@ -112,6 +128,13 @@ export default function HomePage() {
 </div>
 </section>
 
+<svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true"><defs>
+<filter id="cmSticker" x="-30%" y="-30%" width="160%" height="160%"><feMorphology in="SourceAlpha" operator="dilate" radius="2.4" result="d" /><feFlood floodColor="#fff" /><feComposite in2="d" operator="in" result="o" /><feMerge><feMergeNode in="o" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+<linearGradient id="cmg-tech" gradientUnits="userSpaceOnUse" x1="2" y1="4" x2="22" y2="20"><stop offset="0" stopColor="#38BDF8" /><stop offset=".5" stopColor="#4F6BFF" /><stop offset="1" stopColor="#8B5CF6" /></linearGradient>
+<linearGradient id="cmg-marketing" gradientUnits="userSpaceOnUse" x1="3" y1="6" x2="21" y2="18"><stop offset="0" stopColor="#FFB020" /><stop offset=".5" stopColor="#FF6A3D" /><stop offset="1" stopColor="#F43F8E" /></linearGradient>
+<linearGradient id="cmg-hr" gradientUnits="userSpaceOnUse" x1="2" y1="3" x2="22" y2="21"><stop offset="0" stopColor="#34D399" /><stop offset=".55" stopColor="#10B981" /><stop offset="1" stopColor="#06B6D4" /></linearGradient>
+<linearGradient id="cmg-analysis" gradientUnits="userSpaceOnUse" x1="3" y1="21" x2="21" y2="3"><stop offset="0" stopColor="#F97316" /><stop offset=".5" stopColor="#F59E0B" /><stop offset="1" stopColor="#FACC15" /></linearGradient>
+</defs></svg>
 <section className="hunt" id="features">
 <div className="wrap">
 <h2 className="h2">The whole hunt, in one place</h2>
@@ -134,22 +157,6 @@ export default function HomePage() {
 </div></div><a className="btn btn-ghost d-cta" href={VIEW_JOBS_AUTH_HREF}>Open the map <span className="ar">→</span></a>
 </article>
 
-<article className="demo" id="scanDemo" data-in>
-<h3 className="h3">Verified employer jobs</h3>
-<p className="d-p">Reposts and expired ads dropped.</p>
-<div className="slot"><div className="slot-in"><div className="scan" id="scan">
-<div className="scan-h"><svg className="scan-logo" viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg><span className="tnum">5 jobs checked</span></div>
-<div className="beam"></div>
-<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="s-main"><span className="s-role">Data Analyst</span><span className="s-meta">Microsoft, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
-<div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Data Lead</span><span className="s-meta">Reposted 9 times</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
-<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></span><span className="s-main"><span className="s-role">ML Engineer</span><span className="s-meta">Docker, direct from employer</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
-<div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Analyst</span><span className="s-meta">Expired 3 weeks ago</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
-<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></span><span className="s-main"><span className="s-role">Backend Engineer</span><span className="s-meta">PlanetScale, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
-</div>
-
-</div></div><a className="btn btn-ghost d-cta" href={VIEW_JOBS_AUTH_HREF}>Explore jobs <span className="ar">→</span></a>
-</article>
-
 <article className="demo" id="matchDemo" data-in>
 <h3 className="h3">Personalized matches</h3>
 <p className="d-p">Know your fit before applying.</p>
@@ -161,6 +168,33 @@ export default function HomePage() {
 
 </div></div><a className="btn btn-ghost d-cta" href="/signup">Find my matches <span className="ar">→</span></a>
 </article>
+
+<article className="demo demo-globe" id="globeDemo">
+<h3 className="h3">Jobs for every kind of role</h3>
+<p className="d-p">Pick your field. We match you to verified openings.</p>
+<div className="slot"><div className="slot-in cm-gl"><div className="cm-globe" id="cmGlobe"><canvas id="cmCv" tabIndex={0} role="img" aria-label="Globe with job hubs in tech, marketing, HR and analysis. Drag or use the arrow keys to spin."></canvas><div className="cm-pins" id="cmPins" aria-hidden="true"></div></div></div></div>
+<ul className="gl-feats">
+<li><b>Personalized AI job matches</b><span>Get a match score for every role, based on your resume.</span></li>
+<li><b>Find jobs globally &amp; locally</b><span>Explore jobs by city and filter by role, location and work mode.</span></li>
+<li><b>Verified jobs only</b><span>Verified employer listings, with reposts and expired ads dropped.</span></li>
+</ul>
+</article>
+
+<article className="demo" id="scanDemo" data-in>
+<h3 className="h3">Verified employer jobs</h3>
+<p className="d-p">Reposts and expired ads dropped.</p>
+<div className="slot"><div className="slot-in"><div className="scan" id="scan">
+<div className="scan-h"><img className="scan-logo" src="/careermonke-logo-final.png" alt="" aria-hidden="true" /><span className="tnum">5 jobs checked</span></div>
+<div className="beam"></div>
+<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="s-main"><span className="s-role">Data Analyst</span><span className="s-meta">Microsoft, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Data Lead</span><span className="s-meta">Reposted 9 times</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></span><span className="s-main"><span className="s-role">ML Engineer</span><span className="s-meta">Docker, direct from employer</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Analyst</span><span className="s-meta">Expired 3 weeks ago</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></span><span className="s-main"><span className="s-role">Backend Engineer</span><span className="s-meta">PlanetScale, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+</div>
+
+</div></div><a className="btn btn-ghost d-cta" href={VIEW_JOBS_AUTH_HREF}>Explore jobs <span className="ar">→</span></a>
+</article>
 </div>
 </div>
 </div>
@@ -171,9 +205,9 @@ export default function HomePage() {
 <h2 className="h2">From early‑access users</h2>
 <div className="tl" id="tl" tabIndex={0} role="region" aria-label="Reviews from early-access users">
 <div className="tset">
-<figure className="tcard feat"><span className="tq" aria-hidden="true">“</span><blockquote>The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><img src="/images/avatars/female-1.webp" alt="" width={160} height={160} /></span><span><span className="t-name">Pooja Verma</span><span className="t-city">Pune</span></span></figcaption></figure>
-<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><img src="/images/avatars/male-1.webp" alt="" width={160} height={160} /></span><span><span className="t-name">Rohan S.</span><span className="t-city">Bengaluru</span></span></figcaption></figure>
-<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><img src="/images/avatars/male-5.webp" alt="" width={160} height={160} /></span><span><span className="t-name">Marcus T.</span><span className="t-city">Chicago, IL</span></span></figcaption></figure>
+<figure className="tcard feat"><span className="tq" aria-hidden="true">“</span><blockquote>The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>PV</span></span><span><span className="t-name">Pooja Verma</span><span className="t-city">Pune</span></span></figcaption></figure>
+<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>RS</span></span><span><span className="t-name">Rohan S.</span><span className="t-city">Bengaluru</span></span></figcaption></figure>
+<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>MT</span></span><span><span className="t-name">Marcus T.</span><span className="t-city">Chicago, IL</span></span></figcaption></figure>
 </div>
 </div>
 </div>
@@ -233,13 +267,13 @@ export default function HomePage() {
 </div>
 </div>
 </div>
-<div className="wrap"><svg className="ft-logo" viewBox="0 0 1600 342" role="img" aria-label="Career Monke"><use href="#cm-logo" /></svg></div>
+<div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.png" alt="Career Monke" /></div>
 <div className="wrap"><p className="ft-bot">© 2026 Olive Ridley Media Private Limited. All rights reserved.</p></div>
 </footer>
 
 
 <aside className="sb" aria-label="View jobs">
-<img src="/careermonke-logo-v2.png" alt="Career Monke logo" width={56} height={56} />
+<img src="/careermonke-logo-final.png" alt="Career Monke logo" width={56} height={12} />
 <p><b>Career Monke</b><span>Verified jobs, direct from employers</span></p>
 <a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>

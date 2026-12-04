@@ -31,7 +31,7 @@ async function runTests() {
   console.log("Test 1: grind section wrapper + heading...");
   assert.ok(pageSrc.includes('id="compare"'), "Must include grind section id='compare'");
   assert.ok(pageSrc.includes('<span className="g-old">Usual Grind</span>'), "one-line heading part 'Usual Grind'");
-  assert.ok(pageSrc.includes('<span className="g-vs">vs</span> Career Monke</span>'), "one-line heading part 'vs Career Monke'");
+  assert.ok(pageSrc.includes('<h2 className="h2 vs-h2"'), "heading uses vs-h2 3-column grid"); assert.ok(pageSrc.includes('<span className="g-new">Career Monke</span>'), "heading part 'Career Monke'");
   assert.ok(!pageSrc.includes("The Usual Grind"), "owner 12-04: drop 'The'");
   assert.ok(!pageSrc.includes("Career Monke Way"), "owner 12-04: drop 'Way'");
   assert.ok(pageSrc.includes('<h3 className="vs-h old">Usual Grind</h3>'), "old card title 'Usual Grind'");
