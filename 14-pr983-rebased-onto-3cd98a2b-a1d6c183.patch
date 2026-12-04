@@ -1,0 +1,369 @@
+From b08b136a9ae5b8394bf784f0792f8e3932d8d026 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 21:24:10 +0530
+Subject: [PATCH] feat(checklist): offline multi-retriever union contract (row
+ 66 offline half; unwired), rebased onto main 3cd98a2b; negative-control
+ exempts scoreConsistency.ts only
+
+---
+ docs/proposed/multi_retriever_union_schema.md |  88 ++++++++++++
+ .../__tests__/multiRetrieverUnion.test.ts     | 119 +++++++++++++++++
+ src/lib/checklist/multiRetrieverUnion.ts      | 125 ++++++++++++++++++
+ 3 files changed, 332 insertions(+)
+ create mode 100644 docs/proposed/multi_retriever_union_schema.md
+ create mode 100644 src/lib/checklist/__tests__/multiRetrieverUnion.test.ts
+ create mode 100644 src/lib/checklist/multiRetrieverUnion.ts
+
+diff --git a/docs/proposed/multi_retriever_union_schema.md b/docs/proposed/multi_retriever_union_schema.md
+new file mode 100644
+index 00000000..e1519c6e
+--- /dev/null
++++ b/docs/proposed/multi_retriever_union_schema.md
+@@ -0,0 +1,88 @@
++# Multi-retriever union contract (row 66, offline half) — proposed, unwired
++
++Contract: `multi-retriever-union-v1` in `src/lib/checklist/multiRetrieverUnion.ts`. Nothing imports it. It runs no
++retriever, query, embedding or event pipeline, and accepts fixture inputs only. Every output carries
++`claim: "contract_only"` and `evidenceBasis: "fixture-derived"`. A fixture union says nothing about recall, relevance or
++quality.
++
++**Today (read-only reference, unchanged):** `src/lib/jobs/recommendations.ts` builds one SQL superset pre-filter
++(`buildRelevancePrefilter`) over one bounded recency pool, then scores and ranks in process
++(`rankJobsByRecommendation`). There are no separately budgeted retrievers.
++
++**Relation to #935:** #935's `unionRetrievers` cuts over-budget results down to the budget and orders by first
++appearance, which depends on the order the retrievers are passed in. This contract rejects over-budget results and uses
++the declared rule below, which doesn't depend on input order. Only one of the two should be kept when they merge.
++
++## Retriever result schema
++
++```ts
++RetrieverKind = "lexical" | "semantic" | "preference" | "behavior"
++RetrieverResult = {
++  retrieverId: string,
++  kind: RetrieverKind,
++  results: Array<{ canonicalJobId: string, score: number }>,   // ranked best-first; scores are per-retriever, never fused
++  budget: { requested: number, used: number },                // used must equal results.length
++  evidenceBasis: "fixture",                                   // the only basis accepted
++}
++```
++
++- **behavior** is declared but absent in product: there are no events or consent policy (row 67). A schema-valid
++  behavior fixture is accepted as schema proof only, reported as `absent_in_product`, and never enters the union.
++- **semantic** has no provider, index or cost approval (row 65). Its fixture results are unioned like any other kind,
++  and the output marks them `productStatus: "absent_in_product"`.
++
++## Budget contract
++
++Each retriever is validated against its own budget only. A retriever is rejected as a whole, with a reason, when:
++
++- it returns more results than `budget.requested`;
++- `budget.used` doesn't match what it returned;
++- it has a duplicate id within itself, a missing id, or a non-finite score;
++- its `retrieverId` appears more than once (every copy is rejected, so input order doesn't matter);
++- its evidence basis isn't a fixture.
++
++A rejected retriever contributes nothing and takes no slot or budget from any other retriever.
++
++## Canonical union and declared merge rule
++
++Results are deduped by `canonicalJobId` only, never by similarity. Every surviving id carries `provenance`: each
++contributing retriever with its kind, rank and score, sorted by `retrieverId`.
++
++**Merge rule `best_rank_then_retriever_count_then_job_id`** (this contract's own rule):
++
++1. `bestRank` ascending: the best rank any accepted retriever gave the job.
++2. Number of contributing retrievers, descending.
++3. `canonicalJobId` ascending, in code-point order.
++
++Scores are not used, because scores from different retrievers aren't comparable. The rule doesn't depend on the order
++the retrievers are passed in; the tests check every permutation of the fixtures.
++
++**Absent kinds:** each kind reports `present`, `absent` (no retriever supplied, every one rejected, or no results) or
++`absent_in_product` (behavior). An absent kind is never treated as an empty result and never fabricated.
++
++## Sample union output (real)
++
++The inputs are fixture retrievers `lex-fts` (j1, j2, j3), `pref-onboarding` (j2, j4, j1), `sem-fixture` (j5, j3),
++`beh-fixture` (j9), and `greedy`, which has a budget of 2 but returned 3 results.
++
++```json
++{"contractVersion":"multi-retriever-union-v1","row":"66","claim":"contract_only","evidenceBasis":"fixture-derived","mergeRule":"best_rank_then_retriever_count_then_job_id",
++ "union":[
++  {"canonicalJobId":"j1","bestRank":1,"provenance":[{"retrieverId":"lex-fts","kind":"lexical","rank":1,"score":0.9},{"retrieverId":"pref-onboarding","kind":"preference","rank":3,"score":60}]},
++  {"canonicalJobId":"j2","bestRank":1,"provenance":[{"retrieverId":"lex-fts","kind":"lexical","rank":2,"score":0.7},{"retrieverId":"pref-onboarding","kind":"preference","rank":1,"score":81}]},
++  {"canonicalJobId":"j5","bestRank":1,"provenance":[{"retrieverId":"sem-fixture","kind":"semantic","rank":1,"score":0.88}]},
++  {"canonicalJobId":"j3","bestRank":2,"provenance":[{"retrieverId":"lex-fts","kind":"lexical","rank":3,"score":0.4},{"retrieverId":"sem-fixture","kind":"semantic","rank":2,"score":0.8}]},
++  {"canonicalJobId":"j4","bestRank":2,"provenance":[{"retrieverId":"pref-onboarding","kind":"preference","rank":2,"score":77}]}],
++ "kinds":{
++  "lexical":{"status":"present","reason":"1 retriever(s) with results","retrievers":["lex-fts"]},
++  "semantic":{"status":"present","reason":"1 retriever(s) with results","retrievers":["sem-fixture"],"productStatus":"absent_in_product","productReason":"no semantic provider, index or cost approval (row 65 owner gate)"},
++  "preference":{"status":"present","reason":"1 retriever(s) with results","retrievers":["pref-onboarding"]},
++  "behavior":{"status":"absent_in_product","reason":"no behavior events or consent policy (row 67 owner gate); fixture accepted as schema proof only, excluded from the union","retrievers":["beh-fixture"]}},
++ "rejected":[{"retrieverId":"greedy","reason":"over budget: 3 results for a budget of 2"}]}
++```
++
++## Verification matrix — row 66
++
++| Closeout | Proven offline | Owner gates (open) |
++|---|---|---|
++| Partial | Retriever result schema, including the declared-but-absent behavior kind; independent per-retriever budgets with over-budget results rejected; dedupe by canonical id with provenance; a declared merge rule that doesn't depend on input order; absent kinds flagged | Real lexical and preference retrievers; route wiring (backend lane, `recommendations.ts` untouched); semantic provider choice and cost (row 65); behavior events and consent (row 67); live recall measurement on judged data (rows 61/62) |
+diff --git a/src/lib/checklist/__tests__/multiRetrieverUnion.test.ts b/src/lib/checklist/__tests__/multiRetrieverUnion.test.ts
+new file mode 100644
+index 00000000..af000d78
+--- /dev/null
++++ b/src/lib/checklist/__tests__/multiRetrieverUnion.test.ts
+@@ -0,0 +1,119 @@
++import { readdirSync, readFileSync } from "node:fs";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++import { ROW66_MATRIX, unionRetrieverResults, validateUnion, type RetrieverResult } from "../multiRetrieverUnion";
++
++const r = (retrieverId: string, kind: RetrieverResult["kind"], ids: Array<[string, number]>, requested = 5): RetrieverResult =>
++  ({ retrieverId, kind, results: ids.map(([canonicalJobId, score]) => ({ canonicalJobId, score })), budget: { requested, used: ids.length }, evidenceBasis: "fixture" });
++
++const lexical = r("lex-fts", "lexical", [["j1", 0.9], ["j2", 0.7], ["j3", 0.4]]);
++const preference = r("pref-onboarding", "preference", [["j2", 81], ["j4", 77], ["j1", 60]]);
++const semantic = r("sem-fixture", "semantic", [["j5", 0.88], ["j3", 0.8]]);
++const behavior = r("beh-fixture", "behavior", [["j9", 3]]);
++const FIXTURES = [lexical, preference, semantic, behavior];
++
++describe("dedupe with provenance", () => {
++  it("merges overlapping retrievers by canonical job id and keeps every contributing hit", () => {
++    const out = unionRetrieverResults(FIXTURES);
++    expect(out.union.map((e) => e.canonicalJobId)).toEqual(["j1", "j2", "j5", "j3", "j4"]);
++    expect(out.union.find((e) => e.canonicalJobId === "j1")).toEqual({
++      canonicalJobId: "j1", bestRank: 1,
++      provenance: [{ retrieverId: "lex-fts", kind: "lexical", rank: 1, score: 0.9 }, { retrieverId: "pref-onboarding", kind: "preference", rank: 3, score: 60 }],
++    });
++    expect(out.union.find((e) => e.canonicalJobId === "j3")!.provenance.map((p) => [p.retrieverId, p.rank])).toEqual([["lex-fts", 3], ["sem-fixture", 2]]);
++    expect(validateUnion(out)).toEqual([]);
++  });
++  it("never merges on anything but the canonical id", () => {
++    const out = unionRetrieverResults([r("a", "lexical", [["job-1", 1]]), r("b", "preference", [["JOB-1", 1]])]);
++    expect(out.union.map((e) => e.canonicalJobId)).toEqual(["JOB-1", "job-1"]);
++  });
++});
++
++describe("budget independence", () => {
++  it("rejects an over-budget retriever without touching any other retriever's results or budget", () => {
++    const greedy = r("greedy", "lexical", [["j1", 1], ["j6", 1], ["j7", 1]], 2);
++    const out = unionRetrieverResults([greedy, preference]);
++    expect(out.rejected).toEqual([{ retrieverId: "greedy", reason: "over budget: 3 results for a budget of 2" }]);
++    expect(out.union.map((e) => e.canonicalJobId)).toEqual(["j2", "j4", "j1"]);
++    expect(out.union.flatMap((e) => e.provenance.map((p) => p.retrieverId))).not.toContain("greedy");
++    // the union is exactly what preference alone produces: greedy consumed none of its budget or slots
++    expect(out.union).toEqual(unionRetrieverResults([preference]).union);
++  });
++  it("rejects a budget.used that misstates the results, duplicate ids, and non-fixture inputs", () => {
++    const lying = { ...lexical, budget: { requested: 5, used: 1 } };
++    const dup = r("dup", "lexical", [["j1", 1], ["j1", 0.5]]);
++    const live = { ...preference, retrieverId: "live-pref", evidenceBasis: "live" as never };
++    const reasons = unionRetrieverResults([lying, dup, live]).rejected.map((x) => x.reason);
++    expect(reasons).toEqual(["duplicate canonicalJobId within one retriever", "budget.used (1) does not equal the 3 results returned", "only fixture inputs are accepted by this contract"]);
++  });
++  it("a retrieverId supplied twice rejects every copy (order-independent)", () => {
++    const out = unionRetrieverResults([lexical, { ...lexical, results: [{ canonicalJobId: "j8", score: 1 }], budget: { requested: 5, used: 1 } }]);
++    expect(out.union).toEqual([]);
++    expect(out.rejected).toHaveLength(2);
++  });
++});
++
++describe("declared merge rule is deterministic", () => {
++  const permutations = <T,>(xs: T[]): T[][] => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
++  it("same fixtures give the same union across repeated runs and every retriever input order", () => {
++    const expected = JSON.stringify(unionRetrieverResults(FIXTURES));
++    for (const p of permutations(FIXTURES)) expect(JSON.stringify(unionRetrieverResults(p))).toBe(expected);
++    for (let i = 0; i < 5; i++) expect(JSON.stringify(unionRetrieverResults(FIXTURES))).toBe(expected);
++  });
++  it("ties on bestRank break by retriever count, then canonical id", () => {
++    const out = unionRetrieverResults([r("a", "lexical", [["z", 1], ["y", 1]]), r("b", "preference", [["x", 1], ["y", 1]])]);
++    // bestRank: z=1, x=1, y=2 -> z/x tie on rank and count (1 each) -> id order x, z; then y
++    expect(out.union.map((e) => [e.canonicalJobId, e.bestRank, e.provenance.length])).toEqual([["x", 1, 1], ["z", 1, 1], ["y", 2, 2]]);
++  });
++});
++
++describe("absent kinds", () => {
++  it("a kind with no retriever, or no results, is flagged absent, never treated as empty", () => {
++    const out = unionRetrieverResults([lexical, r("pref-empty", "preference", [])]);
++    expect(out.kinds.lexical.status).toBe("present");
++    expect(out.kinds.preference).toMatchObject({ status: "absent", reason: "accepted retriever(s) returned no results" });
++    expect(out.kinds.semantic).toMatchObject({ status: "absent", reason: "no retriever of this kind supplied" });
++    expect(unionRetrieverResults([{ ...semantic, budget: { requested: 1, used: 2 } }]).kinds.semantic).toMatchObject({ status: "absent", reason: "every retriever of this kind was rejected" });
++  });
++  it("a schema-valid behavior fixture is schema proof only: absent in product and excluded from the union", () => {
++    const out = unionRetrieverResults(FIXTURES);
++    expect(out.rejected).toEqual([]);
++    expect(out.kinds.behavior).toMatchObject({ status: "absent_in_product", retrievers: ["beh-fixture"] });
++    expect(out.kinds.behavior.reason).toMatch(/schema proof only/);
++    expect(out.union.map((e) => e.canonicalJobId)).not.toContain("j9");
++    expect(out.kinds.semantic).toMatchObject({ status: "present", productStatus: "absent_in_product" });
++  });
++});
++
++describe("negative controls", () => {
++  it("no checklist module imports recommendations, a route, cache, scoring or network/client library", () => {
++    const dir = join(__dirname, "..");
++    for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
++      // scoreConsistency.ts (#976, row 43/12) deliberately runs the real reconcileFeedWithDetail from matcher/scoreCache; it is the only exemption.
++      const scoreCache = f === "scoreConsistency.ts" ? "" : "|matcher\\/scoreCache";
++      const forbidden = new RegExp(`from ["'][^"']*(jobs\\/recommendations|app\\/api|\\/route|lib\\/cache\\/|matcher\\/scoring${scoreCache}|redis|axios|node-fetch|undici|openai|@supabase)["']`);
++      expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(forbidden);
++    }
++  });
++  it("every output is contract_only, fixture-derived and claims no recall, quality or activation", () => {
++    const outs = [unionRetrieverResults(FIXTURES), unionRetrieverResults([]), ROW66_MATRIX];
++    for (const o of outs) {
++      expect(o).toMatchObject({ claim: "contract_only", evidenceBasis: "fixture-derived" });
++    }
++    for (const o of outs.slice(0, 2)) expect(JSON.stringify(o)).not.toMatch(/\brecall\b|quality|relevan|activat|\blive\b|better|improve/i);
++  });
++  it("matrix names the owner gates without closing row 66", () => {
++    expect(ROW66_MATRIX.closeout).toBe("Partial");
++    const gates = ROW66_MATRIX.ownerGates.join(" | ");
++    for (const g of ["real lexical and preference retriever", "route wiring", "semantic provider choice and cost", "behavior events and consent", "live recall"]) expect(gates).toContain(g);
++  });
++});
++
++describe("mutation check", () => {
++  it("dropping provenance from union entries is caught", () => {
++    const out = unionRetrieverResults(FIXTURES);
++    const stripped = { ...out, union: out.union.map(({ provenance: _p, ...e }) => ({ ...e, provenance: [] })) };
++    expect(validateUnion(stripped)).toHaveLength(out.union.length);
++    expect(validateUnion(stripped)[0]).toMatch(/no provenance/);
++  });
++});
+diff --git a/src/lib/checklist/multiRetrieverUnion.ts b/src/lib/checklist/multiRetrieverUnion.ts
+new file mode 100644
+index 00000000..1e931fe4
+--- /dev/null
++++ b/src/lib/checklist/multiRetrieverUnion.ts
+@@ -0,0 +1,125 @@
++/**
++ * Multi-retriever union contract (checklist row 66, offline half). Pure and UNWIRED: nothing imports it; it runs no
++ * retriever, query, embedding or event pipeline. It defines the retriever result schema, independent per-retriever
++ * budgets and a declared, input-order-independent canonical union, over FIXTURE inputs only.
++ * Differs from #935 unionRetrievers (budget truncation, first-appearance order); reconcile before both merge.
++ * Every output is contract_only and fixture-derived: no recall, relevance or quality claim.
++ * See docs/proposed/multi_retriever_union_schema.md.
++ */
++
++export const CONTRACT_VERSION = "multi-retriever-union-v1";
++export const CLAIM = "contract_only" as const;
++export const EVIDENCE_BASIS = "fixture-derived" as const;
++
++export const KINDS = ["lexical", "semantic", "preference", "behavior"] as const;
++export type RetrieverKind = (typeof KINDS)[number];
++
++/** Kinds with no product implementation today. Behavior fixtures are schema proof only and never enter the union. */
++export const ABSENT_IN_PRODUCT: Partial<Record<RetrieverKind, string>> = {
++  semantic: "no semantic provider, index or cost approval (row 65 owner gate)",
++  behavior: "no behavior events or consent policy (row 67 owner gate)",
++};
++const SCHEMA_ONLY: ReadonlySet<RetrieverKind> = new Set<RetrieverKind>(["behavior"]);
++
++export interface RetrieverResult {
++  retrieverId: string;
++  kind: RetrieverKind;
++  /** Ranked best-first. Scores are per-retriever and never compared or fused across retrievers. */
++  results: Array<{ canonicalJobId: string; score: number }>;
++  budget: { requested: number; used: number };
++  /** Only fixture inputs are accepted by this contract. */
++  evidenceBasis: "fixture";
++}
++
++export interface ProvenanceHit { retrieverId: string; kind: RetrieverKind; rank: number; score: number }
++export interface UnionEntry { canonicalJobId: string; bestRank: number; provenance: ProvenanceHit[] }
++export type KindStatus = "present" | "absent" | "absent_in_product";
++
++/**
++ * Declared merge rule (this contract's own): order by
++ *   1. bestRank ascending (the best rank any accepted retriever gave the job),
++ *   2. number of contributing retrievers descending,
++ *   3. canonicalJobId ascending (code-point order).
++ * Scores are not used. Retriever input order and duplicate-free result order across retrievers do not matter.
++ */
++export const MERGE_RULE = "best_rank_then_retriever_count_then_job_id" as const;
++
++const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
++const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
++
++function rejectReason(r: RetrieverResult, dupIds: Set<string>): string | null {
++  if (!str(r?.retrieverId)) return "retrieverId missing";
++  if (dupIds.has(r.retrieverId)) return "retrieverId supplied more than once; every copy rejected";
++  if (!KINDS.includes(r.kind)) return `unknown kind ${String(r.kind)}`;
++  if (r.evidenceBasis !== "fixture") return "only fixture inputs are accepted by this contract";
++  const { requested, used } = r.budget ?? ({} as RetrieverResult["budget"]);
++  if (!(Number.isSafeInteger(requested) && requested >= 0)) return "budget.requested must be a non-negative integer";
++  if (!Array.isArray(r.results)) return "results missing";
++  if (used !== r.results.length) return `budget.used (${String(used)}) does not equal the ${r.results.length} results returned`;
++  if (r.results.length > requested) return `over budget: ${r.results.length} results for a budget of ${requested}`;
++  if (r.results.some((h) => !str(h?.canonicalJobId) || typeof h.score !== "number" || !Number.isFinite(h.score))) return "a result lacks a canonicalJobId or a finite score";
++  if (new Set(r.results.map((h) => h.canonicalJobId)).size !== r.results.length) return "duplicate canonicalJobId within one retriever";
++  return null;
++}
++
++export function unionRetrieverResults(inputs: RetrieverResult[]) {
++  const all = Array.isArray(inputs) ? inputs : [];
++  const seen = new Set<string>(), dupIds = new Set<string>();
++  for (const r of all) if (str(r?.retrieverId)) (seen.has(r.retrieverId) ? dupIds : seen).add(r.retrieverId);
++
++  // Each retriever is validated against its own budget only; nothing it returns counts against another.
++  const rejected: Array<{ retrieverId: string | null; reason: string }> = [];
++  const accepted: RetrieverResult[] = [];
++  for (const r of all) {
++    const reason = rejectReason(r, dupIds);
++    if (reason) rejected.push({ retrieverId: str(r?.retrieverId) ? r.retrieverId : null, reason });
++    else accepted.push(r);
++  }
++  rejected.sort((a, b) => cmp(a.retrieverId ?? "", b.retrieverId ?? "") || cmp(a.reason, b.reason));
++
++  const byJob = new Map<string, ProvenanceHit[]>();
++  for (const r of accepted) {
++    if (SCHEMA_ONLY.has(r.kind)) continue;
++    r.results.forEach((h, i) => byJob.set(h.canonicalJobId, [...(byJob.get(h.canonicalJobId) ?? []), { retrieverId: r.retrieverId, kind: r.kind, rank: i + 1, score: h.score }]));
++  }
++  const union: UnionEntry[] = Array.from(byJob, ([canonicalJobId, hits]) => ({
++    canonicalJobId,
++    bestRank: Math.min(...hits.map((h) => h.rank)),
++    provenance: hits.sort((a, b) => cmp(a.retrieverId, b.retrieverId)),
++  })).sort((a, b) => a.bestRank - b.bestRank || b.provenance.length - a.provenance.length || cmp(a.canonicalJobId, b.canonicalJobId));
++
++  const kinds = Object.fromEntries(KINDS.map((kind) => {
++    const ofKind = accepted.filter((r) => r.kind === kind).map((r) => r.retrieverId).sort(cmp);
++    const withResults = accepted.filter((r) => r.kind === kind && r.results.length > 0);
++    let status: KindStatus, reason: string;
++    if (SCHEMA_ONLY.has(kind)) { status = "absent_in_product"; reason = `${ABSENT_IN_PRODUCT[kind]}; ${ofKind.length ? "fixture accepted as schema proof only, excluded from the union" : "no fixture supplied"}`; }
++    else if (!ofKind.length) { status = "absent"; reason = rejected.length && all.some((r) => r?.kind === kind) ? "every retriever of this kind was rejected" : "no retriever of this kind supplied"; }
++    else if (!withResults.length) { status = "absent"; reason = "accepted retriever(s) returned no results"; }
++    else { status = "present"; reason = `${withResults.length} retriever(s) with results`; }
++    return [kind, { status, reason, retrievers: ofKind, ...(ABSENT_IN_PRODUCT[kind] && !SCHEMA_ONLY.has(kind) ? { productStatus: "absent_in_product", productReason: ABSENT_IN_PRODUCT[kind] } : {}) }];
++  })) as Record<RetrieverKind, { status: KindStatus; reason: string; retrievers: string[]; productStatus?: string; productReason?: string }>;
++
++  return { contractVersion: CONTRACT_VERSION, row: "66", claim: CLAIM, evidenceBasis: EVIDENCE_BASIS, mergeRule: MERGE_RULE, union, kinds, rejected };
++}
++
++/** Structural check any consumer can run: every entry must carry provenance consistent with its rank. */
++export function validateUnion(out: ReturnType<typeof unionRetrieverResults>): string[] {
++  const errors: string[] = [];
++  for (const e of out?.union ?? []) {
++    if (!Array.isArray(e.provenance) || e.provenance.length === 0) { errors.push(`${e.canonicalJobId}: no provenance`); continue; }
++    if (e.bestRank !== Math.min(...e.provenance.map((p) => p.rank))) errors.push(`${e.canonicalJobId}: bestRank does not match provenance`);
++  }
++  return errors;
++}
++
++/** Row 66 verification matrix entry. Never closed here. */
++export const ROW66_MATRIX = {
++  row: "66",
++  closeout: "Partial",
++  provenOffline: ["retriever result schema incl. declared-but-absent behavior kind", "independent per-retriever budgets; over-budget results rejected",
++    "dedupe by canonical job id with per-retriever provenance", "declared, input-order-independent merge rule", "absent kinds flagged, never fabricated"],
++  ownerGates: ["real lexical and preference retriever implementations", "route wiring (backend lane; recommendations.ts untouched)",
++    "semantic provider choice and cost (row 65)", "behavior events and consent (row 67)", "live recall measurement on judged data (rows 61/62)"],
++  claim: CLAIM,
++  evidenceBasis: EVIDENCE_BASIS,
++} as const;
+-- 
+2.34.1
+
