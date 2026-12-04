@@ -3,7 +3,8 @@
 Same contract as src/lib/ingestion/rawSourceSnapshot.ts: the only write path is the service-role RPC
 record_raw_source_snapshot; hash and length are recomputed by the database from the bytes.
 
-Disabled unless RAW_SOURCE_SNAPSHOTS_ENABLED=true. NOT wired into run_ingestion.py in this slice.
+Disabled unless RAW_SOURCE_SNAPSHOTS_ENABLED=true. run_ingestion.py installs capture_response_hook only when the flag
+is on and the run writes (not dry run); otherwise its HTTP client is built exactly as before.
 write_snapshot never raises: every outcome is a dict with a status, so a snapshot problem can never stop
 ingestion or change the job write. Never stored: request headers, cookies, URL userinfo or
 credential-looking query parameters.
@@ -11,11 +12,12 @@ credential-looking query parameters.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import os
 import re
-from datetime import datetime
-from typing import Any, Mapping
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable, Mapping
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 HARD_MAX_BYTES = 1_048_576  # identical to the CHECK in 20261130a
@@ -121,3 +123,60 @@ async def write_snapshot(
                 "sha256": sha, "bytes": size}
     except Exception as exc:  # never break ingestion
         return {"status": "failed", "reason": "write_error", "bytes": size, "sha256": sha, "detail": type(exc).__name__}
+
+
+# --- capture + wiring (row 25, second slice) -------------------------------------------------------------------
+MAX_CAPTURES_PER_SOURCE = 25  # same bound as the TS capture scope
+_capture: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar("raw_snapshot_capture", default=None)
+
+
+def client_hooks(cfg: Mapping[str, Any], *, dry_run: bool, has_credentials: bool) -> dict[str, Any]:
+    """httpx.AsyncClient kwargs. Flag off, dry run or no write credentials: {} (client unchanged)."""
+    if not cfg.get("enabled") or dry_run or not has_credentials:
+        return {}
+    return {"event_hooks": {"response": [capture_response_hook]}}
+
+
+async def capture_response_hook(response: Any) -> None:
+    """httpx response hook. Keeps 2xx bodies only inside a with_capture scope (max 25 per source); never raises."""
+    bucket = _capture.get()
+    if bucket is None or len(bucket) >= MAX_CAPTURES_PER_SOURCE or not 200 <= response.status_code < 300:
+        return
+    try:
+        body = await response.aread()
+        bucket.append({"url": str(response.request.url), "content_type": response.headers.get("content-type"),
+                       "fetched_at": datetime.now(timezone.utc), "body": body})
+    except Exception:  # a capture problem never changes the fetch
+        return
+
+
+def with_capture(source_key: str, coro_factory: Callable[[], Awaitable[Any]],
+                 writer: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+                 sink: list[dict[str, Any]]) -> Callable[[], Awaitable[Any]]:
+    """Runs one source's fetch inside its own capture scope, then writes what it captured.
+
+    The fetch result (or exception) is returned/raised unchanged. Writes happen after the scope closes, so the RPC
+    response itself is never captured. Every write outcome goes to `sink`; a writer error is recorded, never raised.
+    """
+    async def run() -> Any:
+        token = _capture.set([])
+        try:
+            return await coro_factory()
+        finally:
+            bucket = _capture.get() or []
+            _capture.reset(token)
+            for item in bucket:
+                try:
+                    res = await writer(source_key, item)
+                except Exception as exc:
+                    res = {"status": "failed", "reason": "write_error", "detail": type(exc).__name__}
+                sink.append({"source": source_key, **res})
+    return run
+
+
+def summarize(results: list[dict[str, Any]]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for r in results:
+        k = r.get("status", "unknown") if r.get("status") != "skipped" else f"skipped_{r.get('reason', 'unknown')}"
+        out[k] = out.get(k, 0) + 1
+    return out
