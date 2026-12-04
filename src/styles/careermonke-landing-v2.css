@@ -57,7 +57,7 @@
 
 /* owner 12-04: vs heading alignment - 3-column grid, vs centred, titles balanced over the cards below */
 .cmv2 .grind .h2.vs-h2{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;text-align:center}
-.cmv2 .h2.vs-h2 .g-new{display:inline;color:var(--accent)}
+.cmv2 .h2.vs-h2 .g-new{display:inline;color:var(--accent);justify-self:start;width:max-content;max-width:100%}
 .cmv2 .h2.vs-h2 .g-vs{padding:0 .35em}
 
 /* owner 12-04: tighten empty space between hunt CTA and early-access reviews */
