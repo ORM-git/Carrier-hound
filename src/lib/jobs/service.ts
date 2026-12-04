@@ -88,6 +88,8 @@ export interface LiveJob {
   matchScore?: number | null;
   /** Server-stamped revision of this job's score inputs (scoreInputRevision); a feed score is reused only on a match. */
   scoreRevision?: string | null;
+  /** Set only with NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the older card revision this row's score replaced. Not rendered. */
+  scoreRevisionStaleFrom?: string | null;
   matchReasons?: string[];
   companyProfile?: CompanyProfile | null;
 }

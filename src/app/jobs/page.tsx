@@ -43,6 +43,8 @@ const MAX_AUTO_HIDDEN_FETCHES = 3;
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
+// Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
+const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
 import type { User } from "@supabase/supabase-js";
 import {
   Search,
@@ -2042,7 +2044,7 @@ function JobsPageInner() {
   }, [scoreSnap, liveJobs]);
   // A detail fetch with a newer score-input revision makes that card's feed score stale: invalidate it there too.
   useEffect(() => {
-    if (selectedJob) setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob));
+    if (selectedJob) setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED));
   }, [selectedJob]);
   // Paid-only score: entitlement is applied before any feed/remembered score reaches the detail (see detailJobForEntitlement).
   const detailJob = useMemo(() => detailJobForEntitlement(selectedJob, liveJobs, isPro, scoreSnap), [selectedJob, liveJobs, scoreSnap, isPro]);

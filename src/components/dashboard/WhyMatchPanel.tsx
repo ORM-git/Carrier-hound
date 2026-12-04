@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { Sparkles, Ban, Heart, ArrowRight, Lock, RefreshCw, AlertCircle } from "lucide-react";
 import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
-import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import {
   generateJobFitExplanation,
@@ -100,6 +100,18 @@ export function getMatchThresholdLabel(score: number): "Strong match" | "Good ma
   if (score > 70) return "Strong match";
   if (score >= 50) return "Good match";
   return "Fair match";
+}
+
+// Owner decision for #1144 (4 Dec): the panel shows the server matchScore, as the card and detail do. Build-time flag, OFF.
+const PANEL_SERVER_SCORE_ENABLED = process.env.NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED === "true";
+
+/**
+ * The panel's overall number. OFF: today's browser fit score only. ON: displayMatchScore (server score first, then the
+ * fit score), the same function the card and detail use, so the three numbers agree. Labels and cut-offs unchanged.
+ */
+export function panelOverallScore(job: { matchScore?: number | null }, diagnostics: { score: number } | null, serverScoreOn: boolean = PANEL_SERVER_SCORE_ENABLED): number | null {
+  if (serverScoreOn) return displayMatchScore(job, diagnostics);
+  return diagnostics ? Math.max(10, Math.min(99, Math.round(diagnostics.score))) : null;
 }
 
 /**
@@ -338,9 +350,7 @@ export default function WhyMatchPanel({
 
   const subScores = useMemo(() => computeSubScores(diagnostics), [diagnostics]);
 
-  const overallScore = diagnostics
-    ? Math.max(10, Math.min(99, Math.round(diagnostics.score)))
-    : null;
+  const overallScore = panelOverallScore(job, diagnostics);
 
   const thresholdLabel = overallScore !== null ? getMatchThresholdLabel(overallScore) : null;
 
