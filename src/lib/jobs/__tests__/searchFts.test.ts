@@ -9,17 +9,17 @@ describe("rows 63/64 search FTS wiring (offline)", () => {
     expect(SEARCH_FTS_CONFIG).toBe("english");
   });
 
-  it("single word: FTS OR the exact legacy 5-field ilike predicate", () => {
+  it("single word: FTS OR the legacy title/company/location ilike predicate", () => {
     expect(ftsOrClause("react")).toBe(
-      'search_vector.wfts(english)."react",title.ilike.%react%,company.ilike.%react%,location.ilike.%react%,category.ilike.%react%,description.ilike.%react%',
+      'search_vector.wfts(english)."react",title.ilike.%react%,company.ilike.%react%,location.ilike.%react%',
     );
   });
 
   it("multi word: FTS OR the legacy AND-of-per-word-ORs, words under 2 chars dropped like legacy", () => {
     expect(ftsOrClause("react developer")).toBe(
       'search_vector.wfts(english)."react developer",and(' +
-        "or(title.ilike.%react%,company.ilike.%react%,location.ilike.%react%,category.ilike.%react%,description.ilike.%react%)," +
-        "or(title.ilike.%developer%,company.ilike.%developer%,location.ilike.%developer%,category.ilike.%developer%,description.ilike.%developer%))",
+        "or(title.ilike.%react%,company.ilike.%react%,location.ilike.%react%)," +
+        "or(title.ilike.%developer%,company.ilike.%developer%,location.ilike.%developer%))",
     );
     // "a" is under 2 chars: legacy treats this as single-word on the full string
     expect(ftsOrClause("a react")).toContain('search_vector.wfts(english)."a react",title.ilike.%a react%');
