@@ -1,4 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
+import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/jobs/highVolumeEnrichment";
 import {
   rankJobsByRecommendation,
+  rankContinuation,
   scoreJobRecommendation,
   hasOnboardingAnswers,
   buildRelevancePrefilter,
@@ -93,6 +95,8 @@ export interface LiveJob {
   scoreRevisionStaleFrom?: string | null;
   matchReasons?: string[];
   companyProfile?: CompanyProfile | null;
+  /** Row 29, Pro detail only, present only when WORK_AUTH_REQUIREMENTS_ENABLED is on server-side. No UI or filter reads it. */
+  workAuthorizationRequirements?: WorkAuthRequirements;
   /** Row 84, Pro detail only, present only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on server-side. No UI reads it. */
   supplemental?: SupplementalJobFieldsWire;
 }
@@ -426,6 +430,8 @@ export function mergeFeedConstraints(
  * are NEVER queried or included in the network response.
  * When sortBy is "match", computes fit across the full corpus on the server/DB.
  */
+const CLIENT_MATCH_POOL = 1000;
+
 export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
@@ -579,7 +585,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           jobs: (json.jobs || []).map(normalizeLeanWireRow),
           totalCount: count,
           nextCursor: null,
-          hasNextPage: (page * pageSize) < count,
+          hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
           isDegraded: false,
         };
       }
@@ -666,6 +672,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       ? extractCandidateRelevanceTerms(candidate, preferences)
       : [];
 
+    const jobTypeClause = jobTypeOrClause(jobType);
+    const workModelClause = workModelOrClause(workModel);
+    // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
+    const buildBaseQuery = () => {
     let query = supabase
       .from("jobs_public")
       .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
@@ -730,7 +740,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     }
 
-    const jobTypeClause = jobTypeOrClause(jobType);
     if (jobTypeClause) query = query.or(jobTypeClause);
 
     if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
@@ -763,7 +772,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     }
 
-    const workModelClause = workModelOrClause(workModel);
     if (workModelClause) query = query.or(workModelClause);
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
@@ -785,8 +793,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     }
 
+    return query;
+    };
+    const query = buildBaseQuery();
+
     let data: any[] | null = null;
     let count: number | null = null;
+    let moreAfterMatches: boolean | null = null;
 
     if (isMatchSort && candidate && relevanceTerms.length > 0) {
       // 1. Corpus-wide matching for candidate profile
@@ -794,7 +807,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       const matchQuery = query
         .or(matchClause)
         .order("posted_at", { ascending: false, nullsFirst: false })
-        .range(0, 249);
+        .range(0, CLIENT_MATCH_POOL - 1);
 
       const res = await matchQuery;
       if (res.error && !isLegacyBehavior) {
@@ -867,7 +880,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
         catQuery = catQuery
           .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(0, 249);
+          .range(0, CLIENT_MATCH_POOL - 1);
         const catRes = await catQuery;
         if (catRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -890,8 +903,24 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // with the resume's titles, headline and skills added to the saved preferences.
         const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt);
         const cappedPool = capJobsPerCompany(ranked, 3, 30);
-        data = cappedPool.slice(from, to + 1);
+        // Option A: the list does not end at the last match. The same filtered pool without the relevance
+        // gate (ranked by the same scorer, minus ranked rows) follows. count stays the matched total.
+        let continuation: any[] = [];
+        if (to + 1 >= cappedPool.length) {
+          const contRes = await buildBaseQuery()
+            .order("posted_at", { ascending: false, nullsFirst: false })
+            .order("id", { ascending: false })
+            .range(0, CLIENT_MATCH_POOL - 1);
+          if (!contRes.error) {
+            const seen = new Set<string>(cappedPool.map((j: any) => j.id));
+            continuation = rankContinuation((contRes.data || []).filter((j: any) => !seen.has(j.id)), answersFromCandidate(candidate, preferences), scoredAt);
+          }
+        }
+        // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
+        const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
+        data = composedPool.slice(from, to + 1);
         count = cappedPool.length;
+        moreAfterMatches = to + 1 < composedPool.length;
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
@@ -1120,7 +1149,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         jobs: filteredJobs,
         totalCount: count ?? 0,
         nextCursor: null,
-        hasNextPage: (page * pageSize) < (count ?? 0),
+        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
       };
     }
   } catch (err) {
@@ -1230,6 +1259,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 skills: job.skills || [],
                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
                 firstSeenAt: job.first_seen_at ?? null,
+                ...(job.workAuthorizationRequirements ? { workAuthorizationRequirements: job.workAuthorizationRequirements as WorkAuthRequirements } : {}),
                 ...(job.supplemental ? { supplemental: job.supplemental as SupplementalJobFieldsWire } : {}),
                 isExpired: isInactive,
                 status: isInactive ? "expired" : (job.status || "active"),

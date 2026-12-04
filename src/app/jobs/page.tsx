@@ -1,6 +1,7 @@
 "use client";
 
 import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
+import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -1000,6 +1001,16 @@ function JobsPageInner() {
     lastQueryKeyRef.current = "";
   }, []);
 
+  // Scroll offset to return to after a Back restore (row 69); applied once the restored rows are on screen.
+  const restoreScrollYRef = useRef<number | null>(null);
+  useEffect(() => {
+    const y = restoreScrollYRef.current;
+    if (y === null || liveJobs.length === 0) return;
+    restoreScrollYRef.current = null;
+    const id = requestAnimationFrame(() => window.scrollTo(0, y));
+    return () => cancelAnimationFrame(id);
+  }, [liveJobs]);
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     if (user && !isPro && !isProDefinitive) {
@@ -1042,6 +1053,34 @@ function JobsPageInner() {
       return;
     }
     lastQueryKeyRef.current = queryKey;
+
+    // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
+    const restored = readFeedSnapshot(queryKey);
+    if (restored) {
+      chainGenRef.current++;
+      pendingRefillRef.current = false;
+      autoLoadArmedRef.current = false;
+      reachedPageRef.current = restored.loadedPage;
+      loadedPageRef.current = restored.loadedPage;
+      refillTargetRef.current = restored.loadedPage;
+      hasNextPageRef.current = restored.hasNextPage;
+      cursorRef.current = null;
+      seenCursorsRef.current = new Set();
+      seenJobIdsRef.current = new Set();
+      scrollAnchorRef.current = null;
+      liveJobsRef.current = restored.rows;
+      restoreScrollYRef.current = restored.scrollY;
+      setLoadMoreError(false);
+      setAutoLoadPaused(false);
+      setLoadingMore(false);
+      setPage(restored.loadedPage);
+      setLiveJobs(restored.rows);
+      setTotalCount(restored.totalCount);
+      setTotalCountScope(restored.totalCountScope);
+      setHasNextPage(restored.hasNextPage);
+      setLoadingJobs(false);
+      return;
+    }
 
     pageLoaderRef.current.reset();
     firstPageAbortRef.current?.abort();
@@ -1909,6 +1948,16 @@ function JobsPageInner() {
     // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
     // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
     if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
+      // Row 69: remember the loaded list and place for this history entry, so Back returns here instead of page 1.
+      saveFeedSnapshot({
+        queryKey: lastQueryKeyRef.current,
+        rows: liveJobsRef.current,
+        loadedPage: loadedPageRef.current,
+        hasNextPage: hasNextPageRef.current,
+        totalCount,
+        totalCountScope,
+        scrollY: window.scrollY,
+      });
       router.push(NON_PRO_TAP_TARGET);
       return;
     }

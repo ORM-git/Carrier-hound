@@ -59,6 +59,9 @@ export default function SignupPage() {
       const rawNext = params.get("returnTo") || params.get("return_to") || params.get("next");
       setNext(getValidReturnUrl(rawNext, "/onboarding"));
       if (params.get("reason") === "link_unusable") setLinkRecovery(true);
+      // Carried over from /login ("New here? Create an account"): prefill only, nothing is sent.
+      const carried = (params.get("email") || "").trim();
+      if (carried && validateEmail(carried) === null) setEmail(carried);
       const queryError = params.get("error");
       if (queryError) {
         setError(queryError);

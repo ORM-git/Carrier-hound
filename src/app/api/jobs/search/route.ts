@@ -29,9 +29,11 @@ import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
+import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponseCache";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -125,6 +127,10 @@ async function getHandler(req: Request) {
       }
     } catch {}
 
+    // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
+    const sharedCache = await sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));
+    if (sharedCache.hit) return sharedCache.hit;
+
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
 
@@ -133,6 +139,7 @@ async function getHandler(req: Request) {
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    const sponsorshipFilterOn = sponsorshipFilterActive(searchParams, process.env, targetTable);
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
@@ -555,6 +562,8 @@ async function getHandler(req: Request) {
     }
 
 
+    if (sponsorshipFilterOn) query = query.or(SPONSORSHIP_NOT_NO_FILTER);
+
     // Search query matching: company and description guarded when jobs_public is used
     if (cleanQuery) {
       const parts = cleanQuery.split(" ").filter((p) => p.length >= 2);
@@ -629,7 +638,17 @@ async function getHandler(req: Request) {
     let approximateTotalCount = 0;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
-    if (isEligibilityFilterActive && !isMultiWord) {
+    // Task 10: signed-in shared cache of the user-independent ranked rows (SIGNED_IN_SHARED_CACHE_ENABLED, OFF).
+    // Every per-user field (matchScore, currency, masking) is computed below from these rows, hit or miss.
+    const rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
+      tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
+      eligibilityActive: isEligibilityFilterActive,
+    });
+    if (rowsCache.hit) {
+      rows = rowsCache.hit.rows as any[];
+      ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
+      totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
+    } else if (isEligibilityFilterActive && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
       let accumulatedEligible: any[] = [];
       let totalFilteredOut = 0;
@@ -843,6 +862,8 @@ async function getHandler(req: Request) {
       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
     }
 
+    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });
+
     // Cap jobs per company server-side (max 3 per company in visible top-30)
     // Ensures mass postings are capped even for free users using opaque company_id
     rows = capJobsPerCompany(rows, 3, 30);
@@ -970,7 +991,7 @@ async function getHandler(req: Request) {
       };
     });
 
-    return NextResponse.json({
+    return sharedCache.store(NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
       totalCountScope,
@@ -981,7 +1002,7 @@ async function getHandler(req: Request) {
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
-    });
+    }));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);

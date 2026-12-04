@@ -58,10 +58,20 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Row 39: /api/stats adds newToday counted from jobs.first_seen_at (IST day), or an honest not_available state. jobsToday is unchanged. No UI reads it." },
   { envVar: "OCCUPATION_CLASSIFIER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
+  { envVar: "WORK_AUTH_REQUIREMENTS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 29: stated sponsorship/citizenship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
+  { envVar: "SHARED_RESPONSE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
+  { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
+  { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 84: adds sourced benefits/why-join/recruiter/easy-apply fields to the Pro job detail response (no UI reads them)." },
+  { envVar: "SEARCH_SPONSORSHIP_FILTER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Task 11: lets /api/jobs/search?excludeSponsorshipNo=true drop jobs whose posting states no visa sponsorship (unstated kept). Needs migration 20261204e (#1150) first." },
 ];
 
 export function getFlagDefinition(envVar: string): FlagDefinition | undefined {
