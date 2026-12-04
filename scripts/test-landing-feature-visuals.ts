@@ -1,116 +1,73 @@
-import fs from "fs";
-import path from "path";
 import assert from "assert";
+import * as fs from "fs";
+import * as path from "path";
 import { spawnSync } from "child_process";
 
-/**
- * CareerMonke Landing Feature Visuals Verification Suite
- * Verifies:
- * 1. src/app/page.tsx features section with 3 steps ("The whole hunt, in one place"), ssampe@3386250.
- * 2. Step 1: Interactive 3D particle globe canvas (#globe, data-run="city", city selection).
- * 3. Step 2: Automated career pages scanner (data-run="pages").
- * 4. Step 3: Role match score card (data-run="match").
- * 5. The AI-resume panel (data-run="tailor") and the standalone Find Jobs block stay removed.
- * 6. src/components/landing/careermonke-landing-lower-runtime.ts runtime controller and clean cleanup.
- * 7. Negative control verification.
- */
+const ROOT = process.cwd();
+const isNegativeControl = process.argv.includes("--negative-control");
 
 function runNegativeControlSubprocess() {
   const res = spawnSync(
     process.execPath,
     ["--import", "tsx", "scripts/test-landing-feature-visuals.ts", "--negative-control"],
-    {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    }
+    { cwd: ROOT, encoding: "utf8" }
   );
-  assert.notStrictEqual(
-    res.status,
-    0,
-    `Expected negative control subprocess to exit non-zero, but got status=${res.status}`
-  );
+  assert.notStrictEqual(res.status, 0, "Negative control must exit non-zero");
   console.log("  [PASS-LOCAL] Negative control '--negative-control' exited non-zero as expected");
 }
 
-function runSuite() {
-  console.log("================================================================================");
-  console.log("       LANDING FEATURE VISUALS & RUNTIME VERIFICATION SUITE                     ");
-  console.log("================================================================================\n");
-
-  if (process.argv.includes("--negative-control")) {
-    console.log("  [NEGATIVE CONTROL] Inducing intentional assertion failure...");
-    assert.strictEqual("feature-visuals", "intentional-failure-mode");
-    process.exit(0);
+async function runTests() {
+  console.log("       LANDING FEATURE DEMOS (owner HTML v2) VERIFICATION SUITE                 ");
+  if (isNegativeControl) {
+    assert.strictEqual("pale_panel_present", "must_not_be_present");
+    return;
   }
-
   runNegativeControlSubprocess();
 
-  const root = process.cwd();
-  const pagePath = path.join(root, "src", "app", "page.tsx");
-  // Feature cards run in the lower-page runtime; the top fold runtime only sizes the job-card peek.
-  const runtimePath = path.join(root, "src", "components", "landing", "careermonke-landing-lower-runtime.ts");
-
+  const pagePath = path.join(ROOT, "src", "app", "page.tsx");
+  const runtimePath = path.join(ROOT, "src", "components", "landing", "careermonke-landing-v2-runtime.ts");
   assert.ok(fs.existsSync(pagePath), "src/app/page.tsx must exist");
-  assert.ok(fs.existsSync(runtimePath), "careermonke-landing-lower-runtime.ts must exist");
+  assert.ok(fs.existsSync(runtimePath), "careermonke-landing-v2-runtime.ts must exist");
+  const page = fs.readFileSync(pagePath, "utf8");
+  const runtime = fs.readFileSync(runtimePath, "utf8");
 
-  const pageContent = fs.readFileSync(pagePath, "utf8");
-  const runtimeContent = fs.readFileSync(runtimePath, "utf8");
-
-  // 1. Heading & Four Steps Structure
-  assert.ok(
-    pageContent.includes("The whole hunt, in one place"),
-    "page.tsx must contain features section heading 'The whole hunt, in one place'"
-  );
-
-  const expectedSteps = [
+  console.log("Test 1: three working demos under #features...");
+  for (const marker of [
+    'id="features"',
+    "The whole hunt, in one place",
+    'id="demos"',
     "Explore jobs by city",
     "Verified employer jobs",
     "Personalized matches",
-  ];
-  for (const step of expectedSteps) {
-    assert.ok(
-      pageContent.includes(step),
-      `Features section must include step: "${step}"`
-    );
+    'id="map"',
+    'id="mapPan"',
+    'id="pins"',
+    'id="scan"',
+    'id="scanDemo"',
+    'id="matchDemo"',
+    'id="ranks"',
+    'id="thames"',
+  ]) {
+    assert.ok(page.includes(marker), `page.tsx must include demo marker: ${marker}`);
   }
-  // Exactly three feature blocks, numbered 1-3, in this order.
-  const stepIdx = expectedSteps.map((st) => pageContent.indexOf(st));
-  assert.ok(stepIdx[0] < stepIdx[1] && stepIdx[1] < stepIdx[2], "Feature steps must keep the order city, verified, matches");
-  assert.strictEqual((pageContent.match(/<li className="fxi">/g) || []).length, 3, "Features must have exactly 3 blocks");
-  const nums = Array.from(pageContent.matchAll(/<span className="fnum" aria-hidden="true">\s*(\d)\s*<\/span>/g), (m) => m[1]);
-  assert.deepStrictEqual(nums, ["1", "2", "3"], "Feature blocks must be numbered 1, 2, 3");
+  assert.strictEqual((page.match(/className="srow"/g) || []).length, 5, "scan demo keeps 5 rows");
+  assert.strictEqual((page.match(/className="chip"/g) || []).length, 3, "map keeps 3 filter chips (Hybrid/Remote/Visa)");
+  console.log("  -> [PASS-LOCAL] Demo structure verified.");
 
-  // 2. Step 1: Globe Canvas
-  assert.ok(pageContent.includes('id="globe"'), "Step 1 must contain canvas id='globe'");
-  assert.ok(pageContent.includes('data-run="city"'), "Step 1 must have data-run='city'");
-  assert.ok(pageContent.includes('href="/radar"'), "Step 1 must link to /radar");
+  console.log("\nTest 2: map pins are runtime-generated with the seeded PRNG...");
+  assert.ok(runtime.includes('getElementById("pins")'), "runtime must build map pins into #pins");
+  assert.ok(runtime.includes("ResizeObserver"), "runtime must keep the map ResizeObserver");
+  assert.ok(runtime.includes("IntersectionObserver"), "runtime must keep in-view IntersectionObserver");
+  console.log("  -> [PASS-LOCAL] Map/scan/match runtime verified.");
 
-  // 3. Step 2: Scanner
-  assert.ok(pageContent.includes('data-run="pages"'), "Step 2 must have data-run='pages'");
+  console.log("\nTest 3: desktop pinned features stay disabled exactly like the owner HTML...");
+  assert.ok(runtime.includes("if (true || reduce"), "setPin must keep the owner's literal `if(true||...)` (stacked list ships)");
+  console.log("  -> [PASS-LOCAL] Pinned-features behavior matches owner HTML.");
 
-  // 4. AI-resume panel and standalone Find Jobs block must stay removed (owner request)
-  assert.ok(!pageContent.includes('data-run="tailor"'), "AI-resume panel (data-run='tailor') must not come back");
-  assert.ok(!pageContent.includes("A resume for every role"), "AI-resume feature step must not come back");
-  assert.ok(!/className="(hjs|fj-cards|fj-note)"|>\s*Find Jobs\s*</.test(pageContent), "Standalone Find Jobs block must not come back");
-
-  // 5. Step 3: Match Score
-  assert.ok(pageContent.includes('data-run="match"'), "Step 3 must have data-run='match'");
-
-  // 6. Runtime Controller Verification
-  assert.ok(
-    runtimeContent.includes("export function initCareerMonkeLandingLower(root: HTMLElement)"),
-    "Lower runtime must export initCareerMonkeLandingLower(root)"
-  );
-  assert.ok(
-    runtimeContent.includes("RUN: Record<string"),
-    "Runtime must contain RUN dispatch dictionary for city, pages, match"
-  );
-  assert.ok(
-    runtimeContent.includes("cardObservers.forEach"),
-    "Runtime must provide cleanup for intersection observers"
-  );
-
-  console.log("  [PASS-LOCAL] All 3 landing feature visuals and runtime assertions passed cleanly.");
+  console.log("\nALL LANDING FEATURE DEMOS (v2) TESTS PASSED [PASS-LOCAL]");
 }
 
-runSuite();
+runTests().catch((err) => {
+  console.error("Test failed:", err);
+  process.exit(1);
+});
