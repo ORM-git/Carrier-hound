@@ -5,6 +5,7 @@ import {
   stripHtmlAndExecutableMarkup,
 } from "../security/xss";
 
+import { hasUnsafeFileNameChars, sniffResumeKind, verifyDocxInflation } from "@/lib/onboarding/step2Resume";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/parser" } });
@@ -32,6 +33,10 @@ export function validateResumeUploadFile(file: {
   const sanitizedFilename = sanitizeDownloadFilename(rawName, "resume");
   const dotParts = rawName.split(".");
   const extension = dotParts.length > 1 ? dotParts.pop()!.toLowerCase().trim() : "";
+
+  if (hasUnsafeFileNameChars(rawName)) {
+    return { valid: false, sanitizedFilename, extension, error: "That file name isn't allowed." };
+  }
 
   if (typeof file?.size !== "number" || file.size <= 0) {
     return {
@@ -120,6 +125,13 @@ export async function extractTextFromFile(file: File): Promise<string> {
 
   const extension = validation.extension;
 
+  // Same byte checks as the onboarding upload: a real DOCX ZIP directory, a PDF that is not also a ZIP/PE polyglot.
+  if (extension === "docx" || extension === "pdf") {
+    const head = new Uint8Array(await file.arrayBuffer());
+    const ok = extension === "docx" ? await verifyDocxInflation(head) : sniffResumeKind(head) === "pdf";
+    if (!ok) throw new Error(`That file's contents don't match a ${extension.toUpperCase()}.`);
+  }
+
   if (extension === "docx") {
     // Dynamically import mammoth
     try {
@@ -128,8 +140,9 @@ export async function extractTextFromFile(file: File): Promise<string> {
       const result = await mammoth.extractRawText({ arrayBuffer });
       return stripHtmlAndExecutableMarkup(result.value || "");
     } catch (err) {
-      log.warn("Mammoth DOCX extraction failed, falling back to basic reader", { error: err });
-      return stripHtmlAndExecutableMarkup(await file.text());
+      // No raw-bytes fallback: the file already passed the ZIP check, and reading an archive as text is never a resume.
+      log.warn("Mammoth DOCX extraction failed", { error: err });
+      throw new Error("Could not read that DOCX file. Please try another file or paste your resume text.");
     }
   }
 

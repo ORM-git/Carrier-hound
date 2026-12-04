@@ -22,6 +22,8 @@ export const ROUTE_TIME_BUDGETS_MS: Record<string, number> = {
   "/api/early-access": 3000,
   // Public read endpoints backed by the jobs table.
   "/api/jobs/search": 2000,
+  // Personalized recommended feed: matching/scoring on top of the jobs read. PROPOSED budget.
+  "/api/jobs/recommended": 3000,
   // Cheap public reads.
   "/api/stats": 1000,
   "/api/ticker": 1000,

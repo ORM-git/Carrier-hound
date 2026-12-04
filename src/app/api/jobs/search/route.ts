@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -31,29 +31,13 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
 export const runtime = "edge";
 
 
-
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -265,9 +249,9 @@ async function getHandler(req: Request) {
 
       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
-      const originalSalary = formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period) || jobRow.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
+        ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
         : originalSalary;
 
       // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
@@ -407,7 +391,9 @@ async function getHandler(req: Request) {
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
     const isEligibilityFilterActive = Boolean(isEligibilityActive && normalizedUserCountries.codes.length > 0);
-    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive) ? "exact" : "estimated";
+    // A keyword search ORs unindexed substring branches, so an exact count scans every row and runs into the
+    // 15s statement timeout (then re-runs). Keyword searches take the planner estimate; the page itself is still exact.
+    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive && !cleanQuery) ? "exact" : "estimated";
     const fetchLimit = pageSize + 1; // fetch 1 extra to determine hasNextPage
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
@@ -877,9 +863,9 @@ async function getHandler(req: Request) {
     const formattedJobs = rows.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = preferredCurrency
-        ? (formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
+        ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period, { displayCurrency: preferredCurrency }) || row.salary_text || null)
         : originalSalary;
       const resolvedRoleCategory =
         row.role_category || detectRoleCategory(row.title, row.category, isPro && hasServiceKey ? row.skills : null);
@@ -914,7 +900,7 @@ async function getHandler(req: Request) {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at),
+          date: formatPostedDate(row.posted_at || row.created_at),
           salary: displaySalary || originalSalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -954,7 +940,7 @@ async function getHandler(req: Request) {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at),
+        date: formatPostedDate(row.posted_at || row.created_at),
         salary: userId ? (displaySalary || originalSalary || "") : "",
         salary_display: userId ? displaySalary : null,
         salary_original: userId ? originalSalary : null,

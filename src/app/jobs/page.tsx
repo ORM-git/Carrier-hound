@@ -1956,6 +1956,8 @@ function JobsPageInner() {
 
   const handleHideJob = (e: React.MouseEvent, jobId: string) => {
     e.stopPropagation();
+    // Already hidden: a repeat tap must not push a duplicate id (the count badge counts entries).
+    if (hiddenJobIds.includes(jobId)) return;
     const updated = [...hiddenJobIds, jobId];
     setHiddenJobIds(updated);
     try {
@@ -1964,6 +1966,21 @@ function JobsPageInner() {
     } catch {}
     toast.info(
       "Job hidden from feed",
+      { autoClose: 3000 }
+    );
+  };
+
+  const handleUnhideJob = (e: React.MouseEvent, jobId: string) => {
+    e.stopPropagation();
+    if (!hiddenJobIds.includes(jobId)) return;
+    const updated = hiddenJobIds.filter((id) => id !== jobId);
+    setHiddenJobIds(updated);
+    try {
+      const storageKey = getScopedHiddenJobsKey(user?.id);
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+    } catch {}
+    toast.info(
+      "Job restored to feed",
       { autoClose: 3000 }
     );
   };
@@ -2611,6 +2628,8 @@ function JobsPageInner() {
                               getTagColorClass={getTagColorClass}
                               formatRelativeTime={formatRelativeTime}
                               handleHideJob={handleHideJob}
+                              isHidden={hiddenJobIds.includes(job.id)}
+                              handleUnhideJob={handleUnhideJob}
                               handleToggleApplied={handleToggleApplied}
                               handleSaveJob={handleSaveJob}
                               handleSelectJob={handleSelectJob}

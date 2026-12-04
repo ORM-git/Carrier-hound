@@ -124,8 +124,28 @@ export function isForbiddenDomain(url: string): boolean {
 }
 
 // Hosts whose own robots.txt governs them. The registrable domain's robots.txt belongs to a
-// different property (rippling.com marketing site disallows /api, ats.rippling.com does not).
-const ROBOTS_OWN_HOSTS = new Set(['ats.rippling.com']);
+// different property (rippling.com marketing site disallows /api, ats.rippling.com does not; customer career sites;
+// iCIMS tenants such as careers-gale disallow everything).
+const ROBOTS_OWN_HOSTS = new Set([
+  'ats.rippling.com',
+  'careers-here.icims.com',
+  'externalsp-spplus.icims.com',
+  'jobs.atos.net',
+  'jobs.heromotocorp.com',
+  'careers.payu.in',
+  'jobs.volvogroup.com',
+  'jobs.mahindracareers.com',
+  'ebwg.fa.us2.oraclecloud.com',
+  'egug.fa.us2.oraclecloud.com',
+  'eofd.fa.us6.oraclecloud.com',
+  'eofe.fa.us2.oraclecloud.com',
+  'fa-escq-saasfaprod1.fa.ocs.oraclecloud.com',
+  'fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com',
+  'fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com',
+  'iabgcp.fa.ocs.oraclecloud.com',
+  'iablcp.fa.ocs.oraclecloud.com',
+  'ibqbjb.fa.ocs.oraclecloud.com',
+]);
 
 /**
  * Inspects registrable domain robots.txt for disallow rules matching User-Agent or *.

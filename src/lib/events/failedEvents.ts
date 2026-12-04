@@ -23,6 +23,14 @@ const log = createLogger({ context: { module: "events/failedEvents" } });
 
 export type FailedEventStatus = "pending" | "replayed" | "dead";
 
+/**
+ * Record-only sources: owner-review incidents with no replay handler. Re-recording refreshes the row in place,
+ * broad replay never selects them, an explicit source request reports them as skips, and they never dead-letter.
+ * razorpay_verify: verify-side fulfilment failures (#874). razorpay_payment_incident: provider refund/dispute/
+ * payment.failed webhook flags.
+ */
+export const RECORD_ONLY_SOURCES: readonly string[] = ["razorpay_verify", "razorpay_payment_incident"];
+
 export interface FailedEventRecord {
   id?: string;
   source: string;
@@ -347,7 +355,7 @@ export async function recordFailedEvent(
       // next_retry_at are NEVER touched here, so user retries can never dead-letter the record
       // (paired with the replay-dispatch skip below, a razorpay_verify row can never become dead).
       // Every other source keeps exactly the behavior below.
-      if (source === "razorpay_verify") {
+      if (RECORD_ONLY_SOURCES.includes(source)) {
         const { error: refreshErr } = await client
           .from("failed_events")
           .update({
@@ -693,7 +701,7 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
     // oldest-first with a LIMIT: permanently-pending rows would otherwise fill every batch and
     // starve replayable sources of slots. An explicit source/sources request still selects them
     // (the dispatch loop below reports them as record-only skips without touching the rows).
-    query = query.neq("source", "razorpay_verify");
+    for (const recordOnly of RECORD_ONLY_SOURCES) query = query.neq("source", recordOnly);
   }
 
   const { data: rows, error: fetchErr } = await query;
@@ -722,7 +730,7 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
     // verify-side replay handler) and they must never be dead-lettered by the unknown-source
     // fall-through or the max-attempts check. Row stays pending with attempts unchanged, so the
     // incident remains inspectable via GET /api/admin/replay until a human resolves it.
-    if (event.source === "razorpay_verify") {
+    if (RECORD_ONLY_SOURCES.includes(event.source)) {
       skippedCount++;
       results.push({
         id: event.id!,
@@ -730,7 +738,7 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
         eventId: event.event_id,
         status: event.status,
         attempts: event.attempts,
-        error: "Record-only incident: replay is not applicable to razorpay_verify",
+        error: `Record-only incident: replay is not applicable to ${event.source}`,
       });
       continue;
     }
