@@ -62,7 +62,7 @@ export default function HomePage() {
 <header className="nav" id="nav">
 <div className="wrap nav-in">
 <a className="logo" href="#top" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
-<a className="nav-btn" href="/signup">Sign up for free</a>
+<a className="nav-btn" href="/login">Sign in</a>
 </div>
 </header>
 
