@@ -29,10 +29,10 @@ async function runTests() {
   const page = fs.readFileSync(pagePath, "utf8");
 
   console.log("Test 1: demo CTA labels verbatim...");
-  for (const label of ["Open the map", "Explore jobs", "Find my matches"]) {
+  for (const label of ["Explore jobs", "Find my matches"]) {
     assert.ok(page.includes(label), `demo CTA missing: ${label}`);
   }
-  assert.strictEqual((page.match(/className="btn btn-ghost d-cta"/g) || []).length, 3, "exactly 3 demo CTAs");
+  assert.strictEqual((page.match(/className="btn btn-ghost d-cta"/g) || []).length, 2, "exactly 2 demo CTAs (city-map demo removed by owner 4 Dec)");
   console.log("  -> [PASS-LOCAL] Demo CTAs verified.");
 
   console.log("\nTest 2: CTA targets (placeholder hrefs wired to real routes)...");

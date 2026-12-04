@@ -101,8 +101,11 @@ export function initCareerMonkeLandingV2(): () => void {
     })
   );
 
-  /* map pins */
-  const map = D.getElementById("map")!;
+  /* map pins (the city-map demo block is optional: owner removed it from the page on 4 Dec) */
+  const mapRoot = D.getElementById("map");
+  let mapObs: { observe(e: Element): void; disconnect(): void } = noopObs;
+  const initMap = () => {
+  const map = mapRoot as HTMLElement;
   /* map pins sit on dry land, placed in map coordinates so phones and desktops agree */
   const mapSvg = map.querySelector("svg.base") as SVGSVGElement;
   const thames = mapSvg.querySelector("#thames") as unknown as SVGPathElement;
@@ -278,7 +281,7 @@ export function initCareerMonkeLandingV2(): () => void {
   }
   let mapW = 0,
     mapH = 0;
-  const mapObs = RO ? new ResizeObserver((es) => {
+  mapObs = RO ? new ResizeObserver((es) => {
     const r = es[0].contentRect;
     if (Math.abs(r.width - mapW) > 0.5 || Math.abs(r.height - mapH) > 0.5) {
       mapW = r.width;
@@ -301,6 +304,8 @@ export function initCareerMonkeLandingV2(): () => void {
     })
   );
 
+  };
+  if (mapRoot) initMap();
   /* in-view */
   const demos = D.getElementById("demos")!,
     feats = Array.from(demos.querySelectorAll(".demo")) as HTMLElement[];
@@ -536,6 +541,39 @@ export function initCareerMonkeLandingV2(): () => void {
         r.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }], { duration: 700, easing: "cubic-bezier(.2,.7,.2,1)" });
     });
   }
+  /* feature demos replay for as long as they are on screen (reduced motion keeps them still) */
+  const vis = new Map<Element, boolean>();
+  const watchVis = (e: Element) => {
+    vis.set(e, false);
+    if (!IO) return;
+    const o = new IntersectionObserver((es) => {
+      const was = vis.get(e);
+      vis.set(e, es[es.length - 1].isIntersecting);
+      if (!was && vis.get(e)) e.dispatchEvent(new Event("revisit"));
+    }, { threshold: 0.3 });
+    o.observe(e);
+    offs.push(() => o.disconnect());
+  };
+  const restartCss = (e: Element) => {
+    if (typeof e.getAnimations !== "function") return;
+    e.getAnimations({ subtree: true }).forEach((an) => {
+      if ((an as CSSAnimation).animationName) {
+        an.cancel();
+        an.play();
+      }
+    });
+  };
+  let scanTimer = 0;
+  function loopScan() {
+    if (reduce || dead) return;
+    if (scanTimer) clearTimeout(scanTimer);
+    scanTimer = window.setTimeout(() => {
+      scanTimer = 0;
+      if (!vis.get(scanBox)) return;
+      if (!scanning) runScan();
+      else loopScan();
+    }, 2400);
+  }
   function runScan() {
     if (scanning) return;
     scanning = true;
@@ -572,12 +610,30 @@ export function initCareerMonkeLandingV2(): () => void {
           place(kept(), true);
           later(() => {
             scanning = false;
+            loopScan();
           }, 750);
         }, 1000);
       }, 2550);
     }, moved ? 550 : 0);
   }
-  on(D.getElementById("scanDemo")!, "enter", runScan);
+  const scanBox = D.getElementById("scanDemo")!;
+  watchVis(scanBox);
+  on(scanBox, "enter", runScan);
+  on(scanBox, "revisit", () => {
+    if (!scanning && scanBox.classList.contains("in")) runScan();
+  });
+  offs.push(() => {
+    if (scanTimer) clearTimeout(scanTimer);
+  });
+  /* comparison face pop replays while on screen */
+  const vsBox = D.querySelector(".vs") as HTMLElement | null;
+  if (vsBox && !reduce) {
+    watchVis(vsBox);
+    const iv = window.setInterval(() => {
+      if (!dead && vis.get(vsBox) && vsBox.classList.contains("in")) restartCss(vsBox);
+    }, 7000);
+    offs.push(() => clearInterval(iv));
+  }
 
   /* matches demo */
   const ranks = D.getElementById("ranks")!;
@@ -616,9 +672,17 @@ export function initCareerMonkeLandingV2(): () => void {
       renderRanks((b as HTMLElement).dataset.p || "da");
     })
   );
-  on(D.getElementById("matchDemo")!, "enter", () =>
-    renderRanks((D.querySelector('.seg [aria-selected="true"]') as HTMLElement).dataset.p || "da")
-  );
+  const matchBox = D.getElementById("matchDemo")!;
+  const replayRanks = () => renderRanks((D.querySelector('.seg [aria-selected="true"]') as HTMLElement).dataset.p || "da");
+  watchVis(matchBox);
+  on(matchBox, "enter", replayRanks);
+  if (!reduce) {
+    const iv = window.setInterval(() => {
+      if (dead || !vis.get(matchBox) || !matchBox.classList.contains("in")) return;
+      replayRanks();
+    }, 5200);
+    offs.push(() => clearInterval(iv));
+  }
 
   /* reviews drift by themselves; a finger, mouse or focus stops them and they can be swiped or dragged */
   const tl = D.getElementById("tl") as HTMLElement,
