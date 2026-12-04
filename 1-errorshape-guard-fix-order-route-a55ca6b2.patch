@@ -1,0 +1,25 @@
+diff --git a/src/app/api/billing/razorpay/order/route.ts b/src/app/api/billing/razorpay/order/route.ts
+index e5b12d20..9a73708a 100644
+--- a/src/app/api/billing/razorpay/order/route.ts
++++ b/src/app/api/billing/razorpay/order/route.ts
+@@ -340,10 +340,19 @@ export async function POST(req: Request) {
+         );
+       }
+       const refusal = planRefusal(owned.plan, pricing.code as PlanCode);
++      if (refusal === "PLAN_ALREADY_OWNED") {
++        return NextResponse.json(
++          {
++            error: "You already have this plan",
++            code: refusal,
++          },
++          { status: 409 }
++        );
++      }
+       if (refusal) {
+         return NextResponse.json(
+           {
+-            error: refusal === "PLAN_ALREADY_OWNED" ? "You already have this plan" : "You already have a higher plan",
++            error: "You already have a higher plan",
+             code: refusal,
+           },
+           { status: 409 }
