@@ -1,0 +1,26 @@
+From 258e96aed9a31c238cbcaf07583495071ce972fd Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Thu, 3 Dec 2026 22:08:16 +0530
+Subject: [PATCH] ci: run on push to main only; pull requests already run the
+ same job (it ran twice per PR commit)
+
+---
+ .github/workflows/ci.yml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 779f8b26..6eba252a 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -2,7 +2,7 @@ name: Continuous Integration (Build, Lint & Test)
+ 
+ on:
+   push:
+-    branches: ['**']
++    branches: [main]
+   pull_request:
+     branches: ['**']
+   workflow_dispatch:
+-- 
+2.34.1
+

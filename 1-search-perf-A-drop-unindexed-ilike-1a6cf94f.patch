@@ -1,0 +1,55 @@
+From 3d9462eb7e90e8549d2a906cf74004c428f7b4c5 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Thu, 3 Dec 2026 23:11:14 +0530
+Subject: [PATCH] perf(search): FTS path drops unindexed description/category
+ ILIKE branches
+
+---
+ src/lib/jobs/__tests__/searchFts.test.ts | 8 ++++----
+ src/lib/jobs/searchFts.ts                | 4 +++-
+ 2 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/src/lib/jobs/__tests__/searchFts.test.ts b/src/lib/jobs/__tests__/searchFts.test.ts
+index a6e89a73..303dee3b 100644
+--- a/src/lib/jobs/__tests__/searchFts.test.ts
++++ b/src/lib/jobs/__tests__/searchFts.test.ts
+@@ -9,17 +9,17 @@ describe("rows 63/64 search FTS wiring (offline)", () => {
+     expect(SEARCH_FTS_CONFIG).toBe("english");
+   });
+ 
+-  it("single word: FTS OR the exact legacy 5-field ilike predicate", () => {
++  it("single word: FTS OR the legacy title/company/location ilike predicate", () => {
+     expect(ftsOrClause("react")).toBe(
+-      'search_vector.wfts(english)."react",title.ilike.%react%,company.ilike.%react%,location.ilike.%react%,category.ilike.%react%,description.ilike.%react%',
++      'search_vector.wfts(english)."react",title.ilike.%react%,company.ilike.%react%,location.ilike.%react%',
+     );
+   });
+ 
+   it("multi word: FTS OR the legacy AND-of-per-word-ORs, words under 2 chars dropped like legacy", () => {
+     expect(ftsOrClause("react developer")).toBe(
+       'search_vector.wfts(english)."react developer",and(' +
+-        "or(title.ilike.%react%,company.ilike.%react%,location.ilike.%react%,category.ilike.%react%,description.ilike.%react%)," +
+-        "or(title.ilike.%developer%,company.ilike.%developer%,location.ilike.%developer%,category.ilike.%developer%,description.ilike.%developer%))",
++        "or(title.ilike.%react%,company.ilike.%react%,location.ilike.%react%)," +
++        "or(title.ilike.%developer%,company.ilike.%developer%,location.ilike.%developer%))",
+     );
+     // "a" is under 2 chars: legacy treats this as single-word on the full string
+     expect(ftsOrClause("a react")).toContain('search_vector.wfts(english)."a react",title.ilike.%a react%');
+diff --git a/src/lib/jobs/searchFts.ts b/src/lib/jobs/searchFts.ts
+index f661da1e..a254f7d1 100644
+--- a/src/lib/jobs/searchFts.ts
++++ b/src/lib/jobs/searchFts.ts
+@@ -14,7 +14,9 @@
+  */
+ export const SEARCH_FTS_CONFIG = "english";
+ 
+-const LEGACY_FIELDS = ["title", "company", "location", "category", "description"] as const;
++// description and category have no trigram index; an OR branch on them forces a sequential scan.
++// description is still searched through search_vector.
++const LEGACY_FIELDS = ["title", "company", "location"] as const;
+ 
+ function ilikeGroup(word: string): string {
+   return `or(${LEGACY_FIELDS.map((f) => `${f}.ilike.%${word}%`).join(",")})`;
+-- 
+2.34.1
+
