@@ -374,6 +374,7 @@ import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
 const log = createLogger({ context: { module: "jobs/service" } });
 export { capJobsPerCompany };
@@ -607,7 +608,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (options.eligibility) params.set("eligibility", options.eligibility);
       if (options.currency) params.set("currency", options.currency);
 
-      const res = await fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, { headers, signal: options.signal });
+      // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
+      const sessionToken = sessionTokenFor(params);
+      const res = await fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
       if (res.status === 403) {
         return {
           jobs: [],
@@ -630,6 +633,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
       if (res.ok) {
         const json = await res.json();
+        rememberSearchSession(params, json);
         trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
           jobs: (json.jobs || []).map(normalizeLeanWireRow),

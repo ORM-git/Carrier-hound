@@ -44,6 +44,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Restores the earlier fail-open behavior in the early-access mailer cap." },
   { envVar: "__CAREERMONKE_LEGACY_DIGEST_SEND_EMPTY", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Restores the earlier behavior of sending an empty digest." },
+  { envVar: "SEARCH_STABLE_PAGINATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "#1147: stable search sessions (with FEED_SESSION_SECRET) and strict-ISO cursor keys on /api/jobs/search. No UI change." },
   { envVar: "__CAREERMONKE_LEGACY_EARLY_ACCESS", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Restores the earlier early-access behavior." },
   { envVar: "__CAREERMONKE_LEGACY_JOBS_SERVICE", rule: "strict_true", defaultEnabled: false, scope: "server",
