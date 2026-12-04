@@ -112,11 +112,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                             Early applicant
                                           </span>
                                         ) : null}
-                                        {job.remote && (
-                                          <span className="h-[22px] px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-[#475569] inline-flex items-center">
-                                            Remote Eligible
-                                          </span>
-                                        )}
                                       </div>
                                     </div>
 

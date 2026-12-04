@@ -29,7 +29,6 @@ function run() {
     cardCode = cardCode.replace(/job-card-posted-tag/g, "corrupted-tag");
     cardCode = cardCode.replace(/getTagColorClass/g, "corruptedColor");
     cardCode = cardCode.replace(/font-semibold text-\[#0F172A\]/g, "text-gray-200");
-    cardCode = cardCode.replace(/Remote Eligible/g, "Corrupted Badge");
     jobsPageCode = jobsPageCode.replace(/formatDesktopPillTime/g, "formatBrokenPillTime");
     jobsPageCode = jobsPageCode.replace(/getCompanyTagPills\(job\.category\)/g, "getCompanyTagPills((job as any))");
     menuCompCode = menuCompCode.replace(/Remove From List/g, "Delete All");
@@ -87,16 +86,6 @@ function run() {
     failures.push("EARLY APPLICANT FAIL: Card top row must include Early applicant tag in CM-blue family derived strictly from real data posted within 24h.");
   } else {
     console.log("  [PASS] Top pills: Early applicant tag in CM-blue family derived strictly from real data (< 24h old)");
-  }
-
-  // Remote Eligible badge on desktop top row
-  const hasRemoteBadge = cardCode.includes("job.remote &&") &&
-    cardCode.includes("Remote Eligible") &&
-    cardCode.includes("bg-slate-100 text-[#475569]");
-  if (!hasRemoteBadge) {
-    failures.push("REMOTE BADGE FAIL: Desktop top row must preserve the Remote Eligible badge when job.remote is true.");
-  } else {
-    console.log("  [PASS] Top row badges: Remote Eligible badge preserved on desktop");
   }
 
   // -------------------------------------------------------------------------
