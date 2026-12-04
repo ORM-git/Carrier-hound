@@ -107,7 +107,7 @@ async function runParityTests() {
   assert.ok(css.includes(".cmv2 .sb.on{"), "sticky bar shown state CSS");
   assert.ok(css.includes(".cmv2 .jobs{cursor:pointer}"), "deck click cursor");
   assert.ok(css.includes("--ph:88px"), "founder photo restored to previous 88px sizing");
-  assert.ok(!css.includes(".cmv2 .t-av{width:44px"), "owner 12-04 (evening): testimonial avatars back to old initials ring, no 44px photo override");
+  assert.ok(css.includes(".cmv2 .t-av{width:44px;height:44px;--ring:0px"), "owner 4 Dec 6:35: testimonial photo avatars restored at 44px (initials only as fallback)");
   console.log("  -> [PASS-LOCAL] Sticky bar, deck click and photo sizing verified.");
 
   console.log("\nALL LANDING PARITY (v2) TESTS PASSED [PASS-LOCAL]");

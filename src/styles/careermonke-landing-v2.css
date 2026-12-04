@@ -90,3 +90,4 @@
 @media(max-width:899px){.cmv2 .hunt .slot:has(.cm-gl){padding:10px 4px}}
 @media(min-width:900px){.cmv2 .gp-ic svg{width:38px;height:38px}.cmv2 .gp b{font-size:12.5px}}
 @media(prefers-reduced-motion:reduce){.cmv2 .gp-ic{animation:none}.cmv2 .cm-globe canvas,.cmv2 .gp{transition:none}}
+.cmv2 .t-av{width:44px;height:44px;--ring:0px;position:relative;box-shadow:none}.cmv2 .t-av>img{position:absolute;inset:0;z-index:1}
