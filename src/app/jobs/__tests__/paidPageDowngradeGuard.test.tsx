@@ -22,8 +22,11 @@ describe("independent page memo entitlement", () => {
   it.each([false,true])("selected stale score is stripped for Free but retained for Pro: %s", async pro => {
     h.isPro = pro; h.user = { id: "review-user", email: "review@example.invalid" };
     h.transport = async () => page([fixtureJob(1, { matchScore: 87 })], false);
-    window.history.replaceState(null, "", "/jobs"); render(<JobsPage />); await flush();
-    fireEvent.click(screen.getAllByRole("heading", { name: "Fixture Analyst 1" })[0]); await flush();
+    // owner 4 Dec: a known-Free tap goes to the starting page, so the Free case opens the detail through the deep link
+    h.byId = async () => fixtureJob(1, { matchScore: 87 });
+    window.history.replaceState(null, "", pro ? "/jobs" : "/jobs?jobId=fx-1"); render(<JobsPage />); await flush();
+    if (pro) { fireEvent.click(screen.getAllByRole("heading", { name: "Fixture Analyst 1" })[0]); await flush(); }
+    await waitFor(() => expect(screen.getByTestId("review-detail")).toBeTruthy());
     expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBe(pro ? "87" : "null");
   });
   it("same selected detail loses stale cached score after subscription downgrade", async () => {

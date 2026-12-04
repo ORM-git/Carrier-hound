@@ -14,7 +14,7 @@
  *    - Repeat login: visiting /onboarding redirects to /jobs (Dashboard retired) (seen exactly once).
  *    - Guest: visiting /onboarding redirects to /login?returnTo=/onboarding.
  * 3. Settings > Billing & Plans Real Catalog & Subscription:
- *    - Uses real catalog from src/config/plans.ts (Monthly: ₹1,499 / month).
+ *    - Uses real catalog from src/config/plans.ts (Monthly: ₹1,799 / month).
  *    - No fake renewal date when user has no real subscription record.
  *    - Hardcoded obsolete "Rs 199 / month" and "12/14/2026" removed.
  * 4. Negative Control Mode:
@@ -400,7 +400,7 @@ async function runOnboardingSuite() {
   // 4a. Real plan catalog verification
   const monthlyPlan = PLANS.find((p) => p.id === "monthly");
   assert.ok(monthlyPlan, "Catalog must define monthly plan.");
-  assert.strictEqual(monthlyPlan.price, 499, "Default Pro monthly plan price must be ₹499.");
+  assert.strictEqual(monthlyPlan.price, 799, "Default Pro monthly plan price must be ₹799.");
   assert.strictEqual(monthlyPlan.currency, "INR", "Default Pro monthly currency must be INR.");
   assert.strictEqual(monthlyPlan.isDefault, true, "Monthly plan must be marked isDefault: true.");
 

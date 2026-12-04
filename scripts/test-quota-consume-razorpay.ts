@@ -138,14 +138,14 @@ async function runQuotaConsumeRazorpaySuite() {
   // ---------------------------------------------------------------------------
   console.log("\nTest 4: Verifying server-authoritative Razorpay price resolution...");
 
-  // Plans: weekly (Rs 399), monthly (Rs 499), quarterly (Rs 2,199)
+  // Plans: weekly (Rs 399), monthly (Rs 799), quarterly (Rs 2,199)
   const weeklyPricing = resolveOrderPricing({ planCode: "weekly" });
   assert.strictEqual(weeklyPricing?.amount_paise, 39900);
   assert.strictEqual(weeklyPricing?.type, "plan");
   assert.strictEqual(weeklyPricing?.duration_days, 7);
 
   const monthlyPricing = resolveOrderPricing({ planCode: "monthly" });
-  assert.strictEqual(monthlyPricing?.amount_paise, 49900);
+  assert.strictEqual(monthlyPricing?.amount_paise, 79900);
   assert.strictEqual(monthlyPricing?.type, "plan");
   assert.strictEqual(monthlyPricing?.duration_days, 30);
 

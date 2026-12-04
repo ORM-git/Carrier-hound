@@ -45,6 +45,8 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
+  // Shown after a failed password sign-in: same message for every failure (no account enumeration), plus a sign-up path.
+  const [signinFailed, setSigninFailed] = useState(false);
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"signin" | "forgot" | "resetSent">("signin");
   const [resendTimer, setResendTimer] = useState(0);
@@ -129,6 +131,7 @@ export default function LoginPage() {
 
     setLoading(true);
     setError("");
+    setSigninFailed(false);
     reportAuthEvent("password_signin", cleanEmail);
 
     try {
@@ -136,6 +139,7 @@ export default function LoginPage() {
       const { error: signInError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
       if (signInError) {
         setError(friendlyAuthError(signInError, "signin"));
+        setSigninFailed(true);
         setLoading(false);
         return;
       }
@@ -257,6 +261,14 @@ export default function LoginPage() {
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#DC2626]" />
               <span className="leading-snug">{error}</span>
             </div>
+          )}
+          {signinFailed && error && (
+            <p className="text-[14px] text-[#475569]" data-testid="auth-signup-hint">
+              New here?{" "}
+              <a className="font-semibold text-[#1C41BA] underline" href={`/signup?email=${encodeURIComponent(email.trim())}`}>
+                Create an account
+              </a>
+            </p>
           )}
 
           {mode === "resetSent" ? (

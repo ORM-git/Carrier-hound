@@ -19,7 +19,7 @@ let y = 0;
 let calls: { top: number; detail: string | null }[] = [];
 beforeAll(installBrowserStandIns);
 beforeEach(() => {
-  resetHarness(); localStorage.clear(); sessionStorage.clear(); y = 0; calls = [];
+  resetHarness(); h.isPro = true; h.user = { id: "scroll-pro", email: "pro@example.invalid" }; localStorage.clear(); sessionStorage.clear(); y = 0; calls = [];
   Object.defineProperty(window, "scrollY", { configurable: true, get: () => y });
   window.scrollTo = ((x: number | ScrollToOptions, top?: number) => {
     y = typeof x === "object" ? x.top ?? y : top ?? 0;

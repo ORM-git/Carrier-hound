@@ -22,7 +22,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter } from "@/lib/jobs/recommendations";
+import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
@@ -268,7 +268,7 @@ async function getHandler(req: Request) {
 
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies, which only change the saved-country superset (step 3) and the relevance pre-filter (step 14).
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
@@ -456,7 +456,7 @@ async function getHandler(req: Request) {
     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
-    const relevancePrefilter = buildRelevancePrefilter(tierAnswers);
+    const relevancePrefilter = skipRelevance ? null : buildRelevancePrefilter(tierAnswers);
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter.orClause);
     }
@@ -483,7 +483,8 @@ async function getHandler(req: Request) {
     let cachedIds: string[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
     if (getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true") {
+      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
+      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
       for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
         if (k === "page" || k === "pageSize") continue;
@@ -603,7 +604,28 @@ async function getHandler(req: Request) {
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
     totalCount = cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
-    paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+    // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
+    // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
+    let moreAfterMatches = false;
+    let continuationRows: any[] = [];
+    if (!cachedIds && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true") {
+      const matchedCount = cappedJobs.length;
+      if (to + 1 >= matchedCount) {
+        const { data: contData, error: contError } = await buildPoolQuery(answers, true);
+        if (contError) {
+          log.warn("Continuation query failed; serving the matched list only", { error: contError.message || contError });
+        } else {
+          const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
+          continuationRows = rankContinuation((contData || []).filter((j: any) => !seen.has(j.id)), answers, scoredAt);
+        }
+      }
+      // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
+      const composed = capJobsPerCompany([...cappedJobs, ...continuationRows], 3, 30);
+      moreAfterMatches = to + 1 < composed.length;
+      paginatedJobs = composed.slice(from, to + 1);
+    } else {
+      paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+    }
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
     if (cacheKeyInput && !cachedIds) {
@@ -745,6 +767,8 @@ async function getHandler(req: Request) {
     return respond({
       jobs: formattedJobs,
       totalCount,
+      // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
+      ...(!cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,

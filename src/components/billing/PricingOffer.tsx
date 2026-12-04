@@ -1,0 +1,958 @@
+"use client";
+
+/**
+ * Pricing offer (owner's design, 4 Dec): the 10-minute "% off expires" bar, the
+ * "Spin to unlock your personal plan!" sheet and the "You won a discount" sheet,
+ * ported from the owner's HTML preview. His markup, styles and behavior are kept as-is.
+ *
+ * Money boundary: the discount is UI/state only. CONFIG.checkoutUrl stays null and
+ * nothing here touches plan prices, Razorpay amounts or the payment server. The monthly
+ * reference price comes from PLAN_PRICING (the single source of truth), never hardcoded.
+ *
+ * The page listens for the same CustomEvents as the preview: cm:offer-claimed,
+ * cm:offer-expired, cm:get-plan, cm:offer-reset.
+ */
+import React, { useEffect, useRef } from "react";
+import { PLAN_PRICING } from "@/config/plans";
+import { toast } from "react-toastify";
+
+const OFFER_CSS = `
+  :root {
+    --cm-blue:          #2540E8;
+    --cm-lime:          #D4F73A;
+    --cm-ink:           #0E1330;
+    --cm-muted:         #6B7290;
+
+    --cm-wheel-sheet:   #2540E8;
+    --cm-wheel-text:    #FFFFFF;
+    --cm-wheel-soft:    rgba(255,255,255,0.75);
+    --cm-cta:           #D4F73A;
+    --cm-cta-text:      #0B0B0B;
+
+    --cm-seg-light:     #5470FF;
+    --cm-seg-dark:      #1A2CB5;
+    --cm-seg-line:      rgba(255,255,255,0.9);
+    --cm-seg-label:     #FFFFFF;
+    --cm-rim:           #1A2CB5;
+    --cm-rim-inner:     #EEF1FF;
+    --cm-bulb:          #FFD84D;
+    --cm-bulb-dim:      #FFF3C4;
+    --cm-hub:           #FFFFFF;
+    --cm-hub-dot:       #2540E8;
+    --cm-pointer:       #D4F73A;
+
+    --cm-scrim:         rgba(8, 14, 60, 0.5);
+    --cm-sheet:         #FFFFFF;
+    --cm-sheet-title:   #2540E8;
+    --cm-win-bg:        #F5F7FF;
+    --cm-win-line:      #D9DFFF;
+    --cm-win-amount:    #2540E8;
+
+    --cm-confetti-1:    #D4F73A;
+    --cm-confetti-2:    #2540E8;
+    --cm-confetti-3:    #7C8CFF;
+    --cm-confetti-4:    #FF7AB8;
+    --cm-confetti-5:    #FFD24A;
+
+    --cm-urgent:        #D92D20;   /* timer red */
+    --cm-bar-bg:        #FFFFFF;
+    --cm-bar-line:      #E5E8F2;
+    --cm-bar-btn:       #2540E8;
+    --cm-bar-btn-text:  #FFFFFF;
+
+    --cm-font: Plus Jakarta Sans, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+
+  :where(#cm-offer, #cm-offer *) { box-sizing: border-box; margin: 0; padding: 0; }
+  #cm-offer { font-family: var(--cm-font); -webkit-font-smoothing: antialiased; }
+
+  .cm-scrim {
+    position: fixed; inset: 0;
+    background: var(--cm-scrim);
+    opacity: 0; pointer-events: none;
+    transition: opacity .3s ease;
+    z-index: 9000;
+  }
+  .cm-scrim.show { opacity: 1; pointer-events: auto; }
+  .cm-scrim.light { background: rgba(8, 14, 60, 0.25); z-index: 9002; }
+
+  .cm-sheet {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    margin: 0 auto;
+    width: 100%; max-width: 480px; max-height: 92dvh;
+    overflow-y: auto;
+    border-radius: 28px 28px 0 0;
+    text-align: center;
+    transform: translateY(105%);
+    transition: transform .5s cubic-bezier(.22, 1, .36, 1);
+    box-shadow: 0 -10px 40px rgba(0,0,0,0.2);
+  }
+  .cm-sheet.show { transform: translateY(0); }
+  .cm-handle { width: 40px; height: 5px; border-radius: 99px; margin: 0 auto; }
+
+  #cmWheelSheet {
+    background: var(--cm-wheel-sheet);
+    color: var(--cm-wheel-text);
+    padding: 10px 22px max(22px, env(safe-area-inset-bottom));
+    z-index: 9001;
+  }
+  #cmWheelSheet .cm-handle { background: rgba(255,255,255,0.35); }
+  .cm-close {
+    position: absolute; top: 14px; right: 14px;
+    width: 34px; height: 34px;
+    border: 0; border-radius: 50%;
+    background: rgba(255,255,255,0.14);
+    color: var(--cm-wheel-text);
+    font: 400 20px/34px var(--cm-font);
+    cursor: pointer;
+  }
+  .cm-title {
+    margin-top: 22px;
+    font-size: clamp(24px, 7vw, 28px);
+    line-height: 1.15; font-weight: 800; letter-spacing: -0.03em;
+    color: var(--cm-wheel-text);
+  }
+  .cm-title em { font-style: normal; color: var(--cm-lime); display: block; }
+  .cm-sub {
+    margin: 8px auto 0;
+    font-size: 14.5px; line-height: 1.45;
+    color: var(--cm-wheel-soft);
+    max-width: 290px;
+  }
+
+  .cm-wheel-box {
+    position: relative;
+    width: min(76vw, 310px, 44dvh);
+    aspect-ratio: 1;
+    margin: 24px auto 26px;
+  }
+  #cmWheel { width: 100%; height: 100%; will-change: transform; }
+  #cmWheel svg { width: 100%; height: 100%; display: block; overflow: visible; }
+
+  .cm-seg-light { fill: var(--cm-seg-light); }
+  .cm-seg-dark  { fill: var(--cm-seg-dark); }
+  .cm-seg-sep   { stroke: var(--cm-seg-line); stroke-width: 1.2; }
+  .cm-seg-label { fill: var(--cm-seg-label); font-family: var(--cm-font); font-weight: 800; font-size: 17px; }
+  .cm-rim       { fill: var(--cm-rim); }
+  .cm-rim-inner { fill: none; stroke: var(--cm-rim-inner); stroke-width: 2.5; }
+  .cm-bulb      { fill: var(--cm-bulb-dim); transition: fill .15s; }
+  .cm-bulb.on   { fill: var(--cm-bulb); }
+  .cm-hub       { fill: var(--cm-hub); }
+  .cm-hub-ring  { fill: none; stroke: var(--cm-seg-dark); stroke-width: 3; }
+  .cm-hub-dot   { fill: var(--cm-hub-dot); }
+
+  .cm-pointer {
+    position: absolute; top: -6px; left: 50%;
+    width: 28px; height: 28px;
+    transform: translateX(-50%);
+    transform-origin: 50% 15%;
+    z-index: 3;
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.3));
+  }
+  .cm-pointer path { fill: var(--cm-pointer); }
+  .cm-pointer.tick { animation: cmTick .12s ease-out; }
+  @keyframes cmTick { 40% { transform: translateX(-50%) rotate(-12deg); } }
+
+  .cm-cta {
+    appearance: none; border: 0; cursor: pointer;
+    width: 100%; display: block;
+    padding: 18px 24px;
+    border-radius: 16px;
+    background: var(--cm-cta);
+    color: var(--cm-cta-text);
+    font: 800 17px var(--cm-font);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    transition: transform .1s ease, opacity .2s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .cm-cta:active { transform: scale(0.98); }
+  .cm-cta:disabled { opacity: .6; cursor: default; transform: none; }
+
+  #cmResultSheet {
+    background: var(--cm-sheet);
+    color: var(--cm-ink);
+    padding: 10px 22px max(22px, env(safe-area-inset-bottom));
+    max-height: 70dvh;
+    z-index: 9003;
+  }
+  #cmResultSheet .cm-handle { background: #DDE1EE; margin-bottom: 18px; }
+  #cmResultSheet h2 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--cm-sheet-title); }
+  .cm-win-box {
+    margin: 16px 0 14px;
+    padding: 18px 16px;
+    border: 1.5px solid var(--cm-win-line);
+    background: var(--cm-win-bg);
+    border-radius: 18px;
+  }
+  .cm-win-label  { font-size: 15px; font-weight: 600; }
+  .cm-win-amount { font-size: 44px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; color: var(--cm-win-amount); margin: 4px 0 2px; }
+  .cm-win-note   { font-size: 13.5px; color: var(--cm-muted); font-weight: 500; }
+  .cm-perday { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
+  .cm-perday strong { font-size: 48px; line-height: 1; font-weight: 800; letter-spacing: -0.03em; }
+  .cm-perday span { font-size: 18px; font-weight: 600; color: var(--cm-muted); }
+  .cm-perday s { font-size: 18px; font-weight: 600; color: var(--cm-muted); margin-left: 6px; }
+  .cm-renews { margin: 8px 0 10px; font-size: 14.5px; line-height: 1.4; color: var(--cm-muted); font-weight: 500; }
+  .cm-renews b { color: var(--cm-ink); font-weight: 700; }
+  .cm-timer-line { margin: 0 0 14px; font-size: 13.5px; font-weight: 700; color: var(--cm-urgent); font-variant-numeric: tabular-nums; }
+
+  /* Timer bar */
+  .cm-bar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 8999;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: max(8px, env(safe-area-inset-top)) 16px 8px;
+    background: var(--cm-bar-bg); border-bottom: 1px solid var(--cm-bar-line);
+    font-family: var(--cm-font); color: var(--cm-ink);
+    transform: translateY(-110%); transition: transform .4s ease;
+  }
+  .cm-bar.show { transform: none; }
+  .cm-bar-label { font-size: 12px; font-weight: 700; }
+  .cm-clock { display: flex; align-items: flex-start; gap: 4px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .cm-clock b { display: block; font-size: 26px; line-height: 1; font-weight: 800; letter-spacing: -0.02em; }
+  .cm-clock small { display: block; text-align: center; font-size: 10px; font-weight: 500; color: var(--cm-muted); margin-top: 2px; }
+  .cm-clock i { font-style: normal; font-size: 22px; line-height: 1; font-weight: 800; }
+  .cm-bar.urgent .cm-clock b, .cm-bar.urgent .cm-clock i { color: var(--cm-urgent); }
+  .cm-bar-btn {
+    border: 0; border-radius: 12px; padding: 13px 16px; cursor: pointer; white-space: nowrap;
+    background: var(--cm-bar-btn); color: var(--cm-bar-btn-text);
+    font: 800 13px var(--cm-font); letter-spacing: 0.04em; text-transform: uppercase;
+  }
+  .cm-bar-expired { display: none; font-size: 14px; font-weight: 700; }
+  .cm-bar.expired .cm-bar-expired { display: block; }
+  .cm-bar.expired .cm-bar-live, .cm-bar.expired .cm-bar-btn { display: none; }
+
+  #cmConfetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9010; }
+`;
+
+const CONFIG = {
+  segments: [10, 30, 15, 50, 20, 40], // clockwise from top
+  offer: 40,
+  monthly: PLAN_PRICING.monthly.price_inr, // single source of truth, never hardcoded
+  daysInMonth: PLAN_PRICING.monthly.duration_days,
+  autoOpenDelayMs: 1200,
+  offerMinutes: 10, // the offer really ends when the timer hits zero
+  showOncePerUser: true, // add ?resetoffer to the URL to see it again
+  checkoutUrl: null as string | null, // discount is UI/state only; never a payment-amount change
+  spinMs: 5400,
+  fullTurns: 6,
+  storageKey: "cm_offer_v1",
+};
+
+/* Signed-out fallback for the first payment: pinned at Rs 499 (the server pins 49900 paise
+   for signed-in users). The wheel graphic keeps its 40% segment, but no TEXT may claim
+   "40% off": the real 799 -> 499 discount is 37.5%, so text stays percent-free. */
+const GUEST_FIRST_MONTH_INR = 499;
+
+export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
+  const started = useRef(false);
+  const startFired = useRef(false);
+  const startImpl = useRef<(token: string | null) => void>(() => {});
+  const tokenRef = useRef<string | null>(null);
+  tokenRef.current = accessToken;
+
+  useEffect(() => {
+    if (started.current) return; // init once; the widget lives for the page's lifetime
+    started.current = true;
+
+    const $ = (id: string) => document.getElementById(id)!;
+    // Guest fallback: first month is pinned at Rs 499; signed-in amounts come from the server only.
+    const firstMonth = GUEST_FIRST_MONTH_INR;
+    const inr = (n: number) => "₹" + n.toLocaleString("en-IN");
+    const fill = (k: string, v: string) =>
+      document.querySelectorAll(`[data-cm="${k}"]`).forEach((el) => (el.textContent = v));
+    // Displayed offer values. When the user is signed in, the server's issued offer replaces these.
+    let current = { offer: CONFIG.offer, firstMonth, regular: CONFIG.monthly, offerId: null as string | null };
+    const applyValues = (v: typeof current) => {
+      fill("win-amount", inr(v.firstMonth));
+      fill("regular", inr(v.regular));
+      fill("final", inr(v.firstMonth));
+      fill("perday", inr(Math.round(v.firstMonth / CONFIG.daysInMonth)));
+      fill("perday-regular", inr(Math.round(v.regular / CONFIG.daysInMonth)));
+    };
+    applyValues(current);
+
+    /* Lifecycle hygiene: every listener, timer and animation frame below is paired in this effect's cleanup. */
+    const swipeDisposers: Array<() => void> = [];
+    const hapticSuccessTimers: Array<ReturnType<typeof setTimeout>> = [];
+    let barHideTimer: ReturnType<typeof setTimeout> | undefined;
+    let claimCloseTimer: ReturnType<typeof setTimeout> | undefined;
+    let showResultTimer: ReturnType<typeof setTimeout> | undefined;
+    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+    let autoOpenTimer: ReturnType<typeof setTimeout> | undefined;
+    let claimedRestoreTimer: ReturnType<typeof setTimeout> | undefined;
+    let eligibleAutoOpenTimer: ReturnType<typeof setTimeout> | undefined;
+    let resetOpenTimer: ReturnType<typeof setTimeout> | undefined;
+    let rafSpin = 0;
+    let rafConfetti = 0;
+
+    // Signed-in state: server issues/validates the ONE offer per user.
+    let isAuthed = false;
+    let accessToken = "";
+
+    const store = {
+      get(): any {
+        try {
+          return JSON.parse(localStorage.getItem(CONFIG.storageKey) || "null");
+        } catch (e) {
+          return null;
+        }
+      },
+      set(v: any) {
+        try {
+          localStorage.setItem(CONFIG.storageKey, JSON.stringify(v));
+        } catch (e) {}
+      },
+      clear() {
+        try {
+          localStorage.removeItem(CONFIG.storageKey);
+        } catch (e) {}
+      },
+    };
+    if (/[?&]resetoffer\b/.test(location.search)) store.clear();
+
+    /* Haptics: Vibration API on Android; hidden native switch on iOS 18+ Safari */
+    const haptic = (() => {
+      const canVibrate = typeof navigator.vibrate === "function";
+      let label: HTMLLabelElement | null = null;
+      if (!canVibrate) {
+        label = document.createElement("label");
+        label.setAttribute("aria-hidden", "true");
+        label.style.display = "none";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.setAttribute("switch", "");
+        label.appendChild(input);
+        document.body.appendChild(label);
+      }
+      const tapIOS = () => {
+        try {
+          label && label.click();
+        } catch (e) {}
+      };
+      return {
+        tap(ms = 12) {
+          canVibrate ? navigator.vibrate(ms) : tapIOS();
+        },
+        tick() {
+          canVibrate ? navigator.vibrate(6) : tapIOS();
+        },
+        success() {
+          if (canVibrate) navigator.vibrate([40, 60, 40, 60, 120]);
+          else
+        [0, 110, 220, 380].forEach((d) => {
+          const t = setTimeout(tapIOS, d);
+          hapticSuccessTimers.push(t);
+        });
+        },
+      };
+    })();
+
+    /* Wheel */
+    const N = CONFIG.segments.length,
+      SLICE = 360 / N;
+    const R_RIM = 110,
+      R_SEG = 94,
+      R_BULB = 102.5,
+      R_LABEL = 64,
+      BULBS = 18;
+    const rad = (d: number) => ((d - 90) * Math.PI) / 180;
+    const pt = (r: number, d: number) => [r * Math.cos(rad(d)), r * Math.sin(rad(d))];
+    const f = (n: number) => n.toFixed(2);
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const wheel = $("cmWheel");
+    const svgEl = document.createElementNS(SVG_NS, "svg");
+    svgEl.setAttribute("viewBox", "-112 -112 224 224");
+    const rim = document.createElementNS(SVG_NS, "circle");
+    rim.setAttribute("class", "cm-rim");
+    rim.setAttribute("r", String(R_RIM));
+    svgEl.appendChild(rim);
+    CONFIG.segments.forEach((val, i) => {
+      const a0 = i * SLICE,
+        mid = a0 + SLICE / 2;
+      const [x0, y0] = pt(R_SEG, a0),
+        [x1, y1] = pt(R_SEG, a0 + SLICE);
+      const flip = mid > 90 && mid < 270 ? 180 : 0;
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("class", i % 2 ? "cm-seg-dark" : "cm-seg-light");
+      path.setAttribute(
+        "d",
+        `M0 0 L${f(x0)} ${f(y0)} A${R_SEG} ${R_SEG} 0 0 1 ${f(x1)} ${f(y1)} Z`
+      );
+      svgEl.appendChild(path);
+      const g = document.createElementNS(SVG_NS, "g");
+      g.setAttribute("transform", `rotate(${mid})`);
+      const text = document.createElementNS(SVG_NS, "text");
+      text.setAttribute("class", "cm-seg-label");
+      text.setAttribute("x", "0");
+      text.setAttribute("y", String(-R_LABEL));
+      text.setAttribute("text-anchor", "middle");
+      text.setAttribute("dominant-baseline", "middle");
+      text.setAttribute("transform", `rotate(${flip} 0 ${-R_LABEL})`);
+      text.textContent = `${val}%`;
+      g.appendChild(text);
+      svgEl.appendChild(g);
+    });
+    CONFIG.segments.forEach((_, i) => {
+      const [x, y] = pt(R_SEG, i * SLICE);
+      const sep = document.createElementNS(SVG_NS, "line");
+      sep.setAttribute("class", "cm-seg-sep");
+      sep.setAttribute("x1", "0");
+      sep.setAttribute("y1", "0");
+      sep.setAttribute("x2", f(x));
+      sep.setAttribute("y2", f(y));
+      svgEl.appendChild(sep);
+    });
+    const rimInner = document.createElementNS(SVG_NS, "circle");
+    rimInner.setAttribute("class", "cm-rim-inner");
+    rimInner.setAttribute("r", String(R_SEG + 1));
+    svgEl.appendChild(rimInner);
+    for (let i = 0; i < BULBS; i++) {
+      const [x, y] = pt(R_BULB, (i * 360) / BULBS + 10);
+      const bulb = document.createElementNS(SVG_NS, "circle");
+      bulb.setAttribute("class", "cm-bulb");
+      bulb.setAttribute("cx", f(x));
+      bulb.setAttribute("cy", f(y));
+      bulb.setAttribute("r", "3.4");
+      svgEl.appendChild(bulb);
+    }
+    for (const [cls, r] of [
+      ["cm-hub", 17],
+      ["cm-hub-ring", 15],
+      ["cm-hub-dot", 7],
+    ] as const) {
+      const hub = document.createElementNS(SVG_NS, "circle");
+      hub.setAttribute("class", cls);
+      hub.setAttribute("r", String(r));
+      svgEl.appendChild(hub);
+    }
+    wheel.replaceChildren(svgEl);
+
+    const bulbs = Array.from(wheel.querySelectorAll(".cm-bulb"));
+    let step = 0,
+      bulbTimer: ReturnType<typeof setInterval>;
+    const runBulbs = (ms: number) => {
+      clearInterval(bulbTimer);
+      bulbTimer = setInterval(() => {
+        step++;
+        bulbs.forEach((b, i) => b.classList.toggle("on", (i + step) % 2 === 0));
+      }, ms);
+    };
+
+    /* Drawers */
+    const wheelSheet = $("cmWheelSheet"),
+      resultSheet = $("cmResultSheet");
+    const scrim = $("cmScrim"),
+      scrim2 = $("cmScrim2");
+    let angle = 0,
+      spun = false,
+      spinning = false;
+
+    function openWheel() {
+      document.body.classList.add("cm-locked");
+      document.body.style.overflow = "hidden";
+      scrim.classList.add("show");
+      wheelSheet.classList.add("show");
+      runBulbs(600);
+    }
+    function closeWheel() {
+      if (spinning) return;
+      wheelSheet.classList.remove("show");
+      scrim.classList.remove("show");
+      document.body.classList.remove("cm-locked");
+      document.body.style.overflow = "";
+      clearInterval(bulbTimer);
+    }
+    const openResult = () => {
+      scrim2.classList.add("show");
+      resultSheet.classList.add("show");
+    };
+    const closeResult = () => {
+      resultSheet.classList.remove("show");
+      scrim2.classList.remove("show");
+    };
+
+    const cmCloseEl = $("cmClose");
+    const onCloseClick = () => {
+      haptic.tap();
+      closeWheel();
+    };
+    scrim.addEventListener("click", closeWheel);
+    scrim2.addEventListener("click", closeResult);
+    cmCloseEl.addEventListener("click", onCloseClick);
+
+    function swipeToClose(el: HTMLElement, onClose: () => void) {
+      let y0: number | null = null;
+      const onTouchStart = (e: TouchEvent) => {
+        if (el.scrollTop > 0 || spinning) return;
+        y0 = e.touches[0].clientY;
+      };
+      const onTouchMove = (e: TouchEvent) => {
+        if (y0 === null) return;
+        el.style.transition = "none";
+        el.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - y0)}px)`;
+      };
+      const onTouchEnd = (e: TouchEvent) => {
+        if (y0 === null) return;
+        const dy = e.changedTouches[0].clientY - y0;
+        el.style.transition = "";
+        el.style.transform = "";
+        if (dy > 90) onClose();
+        y0 = null;
+      };
+      el.addEventListener("touchstart", onTouchStart, { passive: true });
+      el.addEventListener("touchmove", onTouchMove, { passive: true });
+      el.addEventListener("touchend", onTouchEnd);
+      swipeDisposers.push(() => {
+        el.removeEventListener("touchstart", onTouchStart);
+        el.removeEventListener("touchmove", onTouchMove);
+        el.removeEventListener("touchend", onTouchEnd);
+      });
+    }
+    swipeToClose(wheelSheet, closeWheel);
+    swipeToClose(resultSheet, closeResult);
+
+    /* Tell the page the offer was claimed (the pricing page listens for this) */
+    const announceWith = (v: typeof current) =>
+      document.dispatchEvent(
+        new CustomEvent("cm:offer-claimed", {
+          detail: { offer: v.offer, firstMonth: v.firstMonth, regular: v.regular, offerId: v.offerId },
+        })
+      );
+    const announce = () => announceWith(current);
+
+    /* ----- Countdown: the offer genuinely ends at zero ----- */
+    const bar = $("cmBar");
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const pad = (n: number) => String(n).padStart(2, "0");
+
+    function setBarSpace(on: boolean) {
+      const h = on ? bar.offsetHeight : 0;
+      document.documentElement.style.setProperty("--cm-bar-h", h + "px");
+      document.body.style.paddingTop = on ? h + "px" : "";
+    }
+
+    function startTimer(expiresAt: number) {
+      if (timer) clearInterval(timer);
+      bar.classList.remove("expired", "urgent");
+      bar.classList.add("show");
+      setBarSpace(true);
+      const tick = () => {
+        const left = Math.max(0, expiresAt - Date.now());
+        const m = Math.floor(left / 60000),
+          s = Math.floor(left / 1000) % 60;
+        $("cmMin").textContent = pad(m);
+        $("cmSec").textContent = pad(s);
+        fill("clock", `${pad(m)}:${pad(s)}`);
+        bar.classList.toggle("urgent", left < 60000);
+        if (left <= 0) expire();
+      };
+      tick();
+      timer = setInterval(tick, 250);
+    }
+
+    function expire() {
+      if (timer) clearInterval(timer);
+      const saved = store.get() || {};
+      if (!isAuthed) store.set({ ...saved, expired: true });
+      bar.classList.add("expired");
+      setBarSpace(true);
+      closeResult();
+      spinning = false;
+      closeWheel();
+      document.dispatchEvent(new CustomEvent("cm:offer-expired"));
+      barHideTimer = setTimeout(() => {
+        bar.classList.remove("show");
+        setBarSpace(false);
+      }, 5000);
+    }
+
+    const onBarClick = () => {
+      haptic.tap();
+      if (CONFIG.checkoutUrl) {
+        location.href = CONFIG.checkoutUrl;
+        return;
+      }
+      document.dispatchEvent(new CustomEvent("cm:get-plan"));
+    };
+    const cmBarBtnEl = $("cmBarBtn");
+    cmBarBtnEl.addEventListener("click", onBarClick);
+
+    const onClaimClick = () => {
+      haptic.tap(15);
+      if (CONFIG.checkoutUrl) {
+        location.href = CONFIG.checkoutUrl;
+        return;
+      }
+      // Signed-out visitors can spin locally but must sign in before the claim is honored.
+      if (!isAuthed) {
+        location.href = `/login?returnTo=${encodeURIComponent("/pricing")}`;
+        return;
+      }
+      closeResult();
+      claimCloseTimer = setTimeout(closeWheel, 150);
+    };
+    const cmClaimBtnEl = $("cmClaimBtn");
+    cmClaimBtnEl.addEventListener("click", onClaimClick);
+
+    /* Spin */
+    const pointer = $("cmPointer"),
+      spinBtn = $("cmSpinBtn") as HTMLButtonElement;
+    const ease = (t: number) => 1 - Math.pow(1 - t, 4);
+
+    function spin() {
+      if (spun) {
+        haptic.tap();
+        openResult();
+        return;
+      }
+      spun = spinning = true;
+      haptic.tap(18);
+      spinBtn.disabled = true;
+      spinBtn.textContent = "Spinning…";
+      $("cmClose").style.visibility = "hidden";
+      runBulbs(110);
+
+      const idx = CONFIG.segments.indexOf(CONFIG.offer);
+      const mid = idx * SLICE + SLICE / 2;
+      // Deterministic: the wheel lands dead-center on the server-fixed offer segment.
+      const jitter = 0;
+      const start = angle;
+      const target = start - (start % 360) + CONFIG.fullTurns * 360 + (360 - mid) + jitter;
+      const dur = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1200 : CONFIG.spinMs;
+      let lastSlice = Math.floor(start / SLICE),
+        lastBuzz = 0;
+      const t0 = performance.now();
+
+      (function frame(now: number) {
+        const t = Math.min(1, (now - t0) / dur);
+        angle = start + (target - start) * ease(t);
+        wheel.style.transform = `rotate(${angle}deg)`;
+        const s = Math.floor(angle / SLICE);
+        if (s !== lastSlice) {
+          lastSlice = s;
+          pointer.classList.remove("tick");
+          void pointer.getBoundingClientRect();
+          pointer.classList.add("tick");
+          if (now - lastBuzz > 45) {
+            haptic.tick();
+            lastBuzz = now;
+          }
+        }
+        if (t < 1) rafSpin = requestAnimationFrame(frame);
+        else finish();
+      })(t0);
+    }
+
+    const showResult = () => {
+      showResultTimer = setTimeout(() => {
+        spinning = false;
+        haptic.success();
+        openResult();
+        confetti();
+        spinBtn.disabled = false;
+        spinBtn.textContent = "Claim my discount";
+        $("cmClose").style.visibility = "";
+      }, 450);
+    };
+
+    // Server expiry uses expiresAt - serverNow, never the device clock alone.
+    const serverDeadline = (o: { expiresAt: string; serverNow: string }) =>
+      Date.now() + Math.max(0, new Date(o.expiresAt).getTime() - new Date(o.serverNow).getTime());
+
+    async function finish() {
+      runBulbs(250);
+      if (isAuthed) {
+        try {
+          const res = await fetch("/api/billing/offer", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          if (res.ok) {
+            const body = await res.json();
+            const o = body?.offer;
+            if (o && o.status === "active") {
+              current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
+              applyValues(current);
+              announce();
+              startTimer(serverDeadline(o));
+              showResult();
+              return;
+            }
+          }
+          throw new Error(`offer issue failed: ${res.status}`);
+        } catch (e) {
+          // Degrade gracefully: no claim, no discounted display; the user can retry.
+          spun = spinning = false;
+          spinBtn.disabled = false;
+          spinBtn.textContent = "Spin";
+          $("cmClose").style.visibility = "";
+          runBulbs(600);
+          toast.error("Couldn't create your offer right now. Please try again.");
+          return;
+        }
+      }
+      const expiresAt = Date.now() + CONFIG.offerMinutes * 60000;
+      store.set({ offer: CONFIG.offer, expiresAt });
+      announce();
+      startTimer(expiresAt);
+      showResult();
+    }
+    spinBtn.addEventListener("click", spin);
+
+    /* Confetti. Visual randomness comes from the CSPRNG (token guard forbids Math random). */
+    const rand = (): number => {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      return buf[0] / 4294967296;
+    };
+    const canvas = $("cmConfetti") as HTMLCanvasElement,
+      ctx = canvas.getContext("2d");
+    function confetti() {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (!ctx) return;
+      const dpr = window.devicePixelRatio || 1,
+        W = innerWidth,
+        H = innerHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const cs = getComputedStyle(document.documentElement);
+      const colors = [1, 2, 3, 4, 5].map((i) => cs.getPropertyValue(`--cm-confetti-${i}`).trim());
+      const burst = (x: number, dir: number) =>
+        Array.from({ length: 80 }, () => ({
+          x,
+          y: H * 0.6,
+          vx: dir * (rand() * 9 + 3),
+          vy: -rand() * 16 - 6,
+          w: 6 + rand() * 5,
+          h: 9 + rand() * 7,
+          rot: rand() * 360,
+          vr: (rand() - 0.5) * 18,
+          c: colors[(rand() * colors.length) | 0],
+          round: rand() < 0.3,
+        }));
+      const parts = [...burst(0, 1), ...burst(W, -1)];
+      const t0 = performance.now(),
+        LIFE = 3800;
+      (function draw(now: number) {
+        const t = now - t0;
+        ctx.clearRect(0, 0, W, H);
+        ctx.globalAlpha = Math.max(0, 1 - t / LIFE);
+        parts.forEach((p) => {
+          p.vy += 0.4;
+          p.vx *= 0.985;
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vr;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.rot * Math.PI) / 180);
+          ctx.fillStyle = p.c;
+          if (p.round) {
+            ctx.beginPath();
+            ctx.arc(0, 0, p.w / 2, 0, Math.PI * 2);
+            ctx.fill();
+          } else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.restore();
+        });
+        if (t < LIFE) rafConfetti = requestAnimationFrame(draw);
+        else ctx.clearRect(0, 0, W, H);
+      })(t0);
+    }
+
+    /* Checkout rejected the offer server-side (409): hide the bar, clear any saved spin. */
+    const onRevoked = () => {
+      if (timer) clearInterval(timer);
+      store.clear();
+      bar.classList.remove("show", "expired", "urgent");
+      setBarSpace(false);
+      spun = spinning = false;
+    };
+    document.addEventListener("cm:offer-revoked", onRevoked);
+
+    /* Start: signed-in users get the server's one offer; guests get the local flow. */
+    const localStart = () => {
+      const saved = store.get();
+      if (saved && !saved.expired && saved.expiresAt > Date.now()) {
+        spun = true;
+        spinBtn.textContent = "Claim my discount";
+        restoreTimer = setTimeout(() => {
+          announce();
+          startTimer(saved.expiresAt);
+        }, 0);
+      }
+      if (!(CONFIG.showOncePerUser && saved)) autoOpenTimer = setTimeout(openWheel, CONFIG.autoOpenDelayMs);
+    };
+    startImpl.current = (token: string | null) => {
+      if (!token) {
+        localStart();
+        return;
+      }
+      (async () => {
+        try {
+          isAuthed = true;
+          accessToken = token;
+          const res = await fetch("/api/billing/offer", {
+            headers: { Authorization: `Bearer ${accessToken}` },
+          });
+          if (!res.ok) {
+            isAuthed = false;
+            localStart(); // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE: degrade gracefully
+            return;
+          }
+          const body = await res.json();
+          const o = body?.offer;
+          if (o && o.status === "active") {
+            current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
+            applyValues(current);
+            spun = true;
+            spinBtn.textContent = "Claim my discount";
+            claimedRestoreTimer = setTimeout(() => {
+              announce();
+              startTimer(serverDeadline(o));
+            }, 0);
+            return; // already claimed: bar shows, wheel stays closed
+          }
+          if (o && (o.status === "used" || o.status === "expired")) return; // once per user
+          eligibleAutoOpenTimer = setTimeout(openWheel, CONFIG.autoOpenDelayMs); // no offer yet: eligible
+        } catch {
+          isAuthed = false;
+          localStart(); // network or auth failure: degrade gracefully
+        }
+      })();
+    };
+
+    /* Full reset: clears the saved spin and puts the wheel back to the start */
+    function reset() {
+      store.clear();
+      if (timer) clearInterval(timer);
+      bar.classList.remove("show", "expired", "urgent");
+      setBarSpace(false);
+      spun = spinning = false;
+      angle = 0;
+      wheel.style.transform = "rotate(0deg)";
+      spinBtn.disabled = false;
+      spinBtn.textContent = "Spin";
+      $("cmClose").style.visibility = "";
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      closeResult();
+      document.dispatchEvent(new CustomEvent("cm:offer-reset"));
+      resetOpenTimer = setTimeout(openWheel, 300);
+    }
+
+    (window as any).CareermonkeOffer = { open: openWheel, reset };
+
+    return () => {
+      scrim.removeEventListener("click", closeWheel);
+      scrim2.removeEventListener("click", closeResult);
+      cmCloseEl.removeEventListener("click", onCloseClick);
+      swipeDisposers.forEach((dispose) => dispose());
+      cmBarBtnEl.removeEventListener("click", onBarClick);
+      cmClaimBtnEl.removeEventListener("click", onClaimClick);
+      spinBtn.removeEventListener("click", spin);
+      document.removeEventListener("cm:offer-revoked", onRevoked);
+      hapticSuccessTimers.forEach((t) => clearTimeout(t));
+      if (barHideTimer !== undefined) clearTimeout(barHideTimer);
+      if (claimCloseTimer !== undefined) clearTimeout(claimCloseTimer);
+      if (showResultTimer !== undefined) clearTimeout(showResultTimer);
+      if (restoreTimer !== undefined) clearTimeout(restoreTimer);
+      if (autoOpenTimer !== undefined) clearTimeout(autoOpenTimer);
+      if (claimedRestoreTimer !== undefined) clearTimeout(claimedRestoreTimer);
+      if (eligibleAutoOpenTimer !== undefined) clearTimeout(eligibleAutoOpenTimer);
+      if (resetOpenTimer !== undefined) clearTimeout(resetOpenTimer);
+      cancelAnimationFrame(rafSpin);
+      cancelAnimationFrame(rafConfetti);
+      started.current = false;
+    };
+  }, []);
+
+  // Start once the page's auth state is known (guest vs signed-in decides the flow).
+  useEffect(() => {
+    if (!authReady || startFired.current) return;
+    startFired.current = true;
+    startImpl.current(tokenRef.current);
+  }, [authReady]);
+
+  return (
+    <div id="cm-offer">
+      <style id="cm-offer-css">{OFFER_CSS}</style>
+      <div className="cm-bar" id="cmBar" role="status">
+        <div className="cm-bar-live">
+          <div className="cm-bar-label">
+            Offer expires in
+          </div>
+          <div className="cm-clock">
+            <div>
+              <b id="cmMin">10</b>
+              <small>min</small>
+            </div>
+            <i>:</i>
+            <div>
+              <b id="cmSec">00</b>
+              <small>sec</small>
+            </div>
+          </div>
+        </div>
+        <div className="cm-bar-expired">
+          Your offer has expired
+        </div>
+        <button className="cm-bar-btn" id="cmBarBtn" type="button">
+          Get my plan
+        </button>
+      </div>
+      <div className="cm-scrim" id="cmScrim"></div>
+      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
+        <div className="cm-handle"></div>
+        <button className="cm-close" id="cmClose" type="button" aria-label="Close">
+          ×
+        </button>
+        <h2 className="cm-title" id="cmTitle">
+          Spin to unlock your <em>personal plan!</em>
+        </h2>
+        <p className="cm-sub">Your job-search plan is ready. Spin to reveal your personal offer 🎁</p>
+        <div className="cm-wheel-box">
+          <svg className="cm-pointer" id="cmPointer" viewBox="0 0 30 30" aria-hidden="true">
+            <path d="M3 3 H27 L15 26 Z" />
+          </svg>
+          <div id="cmWheel" role="img" aria-label="Discount wheel"></div>
+        </div>
+        <button className="cm-cta" id="cmSpinBtn" type="button">
+          Spin
+        </button>
+      </section>
+
+      <div className="cm-scrim light" id="cmScrim2"></div>
+      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle">
+        <div className="cm-handle"></div>
+        <h2 id="cmWinTitle">Woo hoo! 🥳</h2>
+        <div className="cm-win-box">
+          <div className="cm-win-label">You won a discount</div>
+          <div className="cm-win-amount">
+            <span data-cm="win-amount"></span>
+          </div>
+          <div className="cm-win-note">It will be applied automatically</div>
+        </div>
+        <div className="cm-perday">
+          <strong data-cm="perday"></strong>
+          <span>/day</span>
+          <s data-cm="perday-regular"></s>
+        </div>
+        <p className="cm-renews">
+          You pay <b data-cm="final"></b> today, then{" "}
+          <b>
+            <span data-cm="regular"></span>/month
+          </b>{" "}
+          after the first month.
+        </p>
+        <p className="cm-timer-line">
+          ⏱ Offer expires in <span data-cm="clock"></span>
+        </p>
+        <button className="cm-cta" id="cmClaimBtn" type="button">
+          Claim my discount
+        </button>
+      </section>
+
+      <canvas id="cmConfetti"></canvas>
+    </div>
+  );
+}
