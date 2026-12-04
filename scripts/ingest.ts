@@ -1,4 +1,15 @@
 import { LruCache } from "../src/lib/cache/lru";
+import {
+  BOARD_SELF_HEAL_FLAG,
+  carryForward,
+  decideBoard,
+  loadSelfHealConfig,
+  nextRecord,
+  readBoardHistory,
+  retryWithBackoff,
+  selfHealEnabled,
+  type BoardRecord,
+} from '../src/lib/ingest/boardSelfHeal';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -468,6 +479,12 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
   }
 }
 
+/** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
+async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
+  const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+  return rawJobs;
+}
+
 /** A source-level failure (timeout, network, adapter error) is ONE warning, never N failed jobs. */
 export function recordSourceFailure(stats: SourceStats, err: unknown): void {
   stats.warnings = 1;
@@ -676,6 +693,28 @@ async function main() {
 
   console.log(`Found ${sources.length} active sources to process.\n`);
 
+  // Per-board self-healing (BOARD_SELF_HEAL_ENABLED, default OFF). With the flag off none of this runs.
+  const SELF_HEAL_ON = selfHealEnabled(process.env[BOARD_SELF_HEAL_FLAG]);
+  const selfHealCfg = loadSelfHealConfig(process.env);
+  const boardHistory: Record<string, BoardRecord> = {};
+  const boardRecordsOut: Record<string, BoardRecord> = {};
+  if (SELF_HEAL_ON) {
+    // Fail open: unreadable history means every board simply runs.
+    try {
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('ingest_runs')
+          .select('per_source_counts,finished_at')
+          .order('finished_at', { ascending: false })
+          .limit(300);
+        if (data && !error) Object.assign(boardHistory, readBoardHistory(data));
+      }
+    } catch {
+      // history unavailable: all boards run
+    }
+    console.log(`[Self-Heal] ON: attempts=${selfHealCfg.maxAttempts}, quarantine after ${selfHealCfg.quarantineAfter} consecutive failed runs, re-probe every ${selfHealCfg.probeEveryHours}h; ${Object.keys(boardHistory).length} boards have prior failure state.`);
+  }
+
   const summary: IngestionRunSummary = {
     startedAt: new Date(startTime).toISOString(),
     completedAt: '',
@@ -719,6 +758,19 @@ async function main() {
 
     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
+    let boardProbe = false;
+    if (SELF_HEAL_ON) {
+      const decision = decideBoard(boardHistory[source.id], new Date().toISOString(), selfHealCfg);
+      if (decision.action === 'skip') {
+        // Still red/quarantined and visible: state is re-emitted into this run's record, nothing is hidden or deleted.
+        boardRecordsOut[source.id] = carryForward(boardHistory[source.id], new Date().toISOString());
+        console.warn(`   🔴 [Self-Heal] ${source.name} is QUARANTINED (${boardHistory[source.id].consecutiveFailures} consecutive failed runs); skipped, next re-probe ${decision.nextProbeAt}.`);
+        return;
+      }
+      boardProbe = decision.probe;
+      if (boardProbe) console.log(`   🔁 [Self-Heal] re-probing quarantined board ${source.name}.`);
+    }
+
     const sourceStartedAt = new Date().toISOString();
     try {
       const sourceAdapter = getAdapter(source.type);
@@ -730,7 +782,30 @@ async function main() {
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
       const fetchCtx: FetchContext = {};
-      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+      let rawJobs: NormalizedJob[];
+      if (!SELF_HEAL_ON) {
+        rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
+      } else {
+        try {
+          // A probe is a single attempt; a normal run retries transient errors with backoff (same polite fetch path, same UA and rate limits).
+          const attemptsCfg = boardProbe ? { ...selfHealCfg, maxAttempts: 1 } : selfHealCfg;
+          const res = await retryWithBackoff(
+            () => fetchRawJobsRaced(adapter, source, fetchCtx),
+            attemptsCfg,
+            { onRetry: ({ attempt, delayMs, error }) => console.warn(`   ↻ [Self-Heal] ${source.name} attempt ${attempt} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${delayMs}ms.`) }
+          );
+          rawJobs = res.value;
+          const prevRec = boardHistory[source.id];
+          if (prevRec && prevRec.consecutiveFailures > 0) console.log(`   🟢 [Self-Heal] ${source.name} recovered after ${prevRec.consecutiveFailures} failed run(s); back to healthy.`);
+          // Healthy records are emitted only to supersede an older red record.
+          if (prevRec && prevRec.consecutiveFailures > 0) boardRecordsOut[source.id] = nextRecord(prevRec, { ok: true }, new Date().toISOString(), selfHealCfg);
+        } catch (fetchErr) {
+          const rec = nextRecord(boardHistory[source.id], { ok: false, error: fetchErr, probe: boardProbe }, new Date().toISOString(), selfHealCfg);
+          boardRecordsOut[source.id] = rec;
+          if (rec.consecutiveFailures >= selfHealCfg.quarantineAfter) console.warn(`   🔴 [Self-Heal] ${source.name} QUARANTINED after ${rec.consecutiveFailures} consecutive failed runs; it stays red and is re-probed every ${selfHealCfg.probeEveryHours}h.`);
+          throw fetchErr;
+        }
+      }
       if (capture) {
         const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
         const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
@@ -1223,7 +1298,7 @@ async function main() {
             (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
             {}
           ),
-          coverage: coverageData,
+          coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData,
         },
         status: summary.totalFailed > 0 ? (summary.totalInserted > 0 ? 'warning' : 'failed') : ((summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
       };
