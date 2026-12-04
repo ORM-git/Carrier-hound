@@ -66,6 +66,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 | `payment_orders` | `20261103_plans_addons_usage.sql` |
 | `plan_usage_events` | `20261103_plans_addons_usage.sql` |
 | `plans` | `20261103_plans_addons_usage.sql` |
+| `pricing_offers` | `20261204a_pricing_offers.sql` |
 | `push_subscriptions` | `20261106i_push_subscriptions.sql` |
 | `rate_limits` | `20261020_rate_limits.sql` |
 | `raw_source_snapshots` | `20261130a_raw_source_snapshots.sql` |
@@ -89,7 +90,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 68
+baseline-count: 69
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: ai_concurrency_leases | 20261104a_global_ai_budget.sql
@@ -139,6 +140,7 @@ table: page_views | 20261011_admin_page_views_and_blocked_users.sql
 table: payment_orders | 20261103_plans_addons_usage.sql
 table: plan_usage_events | 20261103_plans_addons_usage.sql
 table: plans | 20261103_plans_addons_usage.sql
+table: pricing_offers | 20261204a_pricing_offers.sql
 table: push_subscriptions | 20261106i_push_subscriptions.sql
 table: rate_limits | 20261020_rate_limits.sql
 table: raw_source_snapshots | 20261130a_raw_source_snapshots.sql

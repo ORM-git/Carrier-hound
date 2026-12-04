@@ -136,10 +136,9 @@ function runAudit(corruptions: {
   const hasProfileMobileBase = profileCode.includes("py-6 sm:py-5") &&
     profileCode.includes("space-y-6 sm:space-y-4") &&
     profileCode.includes("p-6 sm:p-5");
-  // /pricing uses one consistent section rhythm (py + flex gap), no stacked space-y/gap/padding tokens
-  const hasPricingMobileBase = pricingCode.includes("py-12 sm:py-20") &&
-    pricingCode.includes("gap-16 sm:gap-20") &&
-    !pricingCode.includes("space-y-tk-4 sm:space-y-tk-3");
+  // /pricing: the owner's redesign (4 Dec 2026) replaced the old "py-12 sm:py-20" / "gap-16 sm:gap-20" section
+  // classes, so those two exact pins are gone. Kept: the stacked space-y token must not come back.
+  const hasPricingMobileBase = !pricingCode.includes("space-y-tk-4 sm:space-y-tk-3");
   const hasDetailMobileBase = detailCode.includes("flex flex-col gap-4 sm:gap-3 pb-[calc(var(--cookie-h)+1.5rem)]") &&
     detailCode.includes("md:pb-[calc(var(--cookie-h)+7rem)]") &&
     !detailCode.includes("pb-[calc(var(--cookie-h)+5rem)]") &&
