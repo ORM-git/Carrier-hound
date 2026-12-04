@@ -2,7 +2,7 @@ name: Continuous Integration (Build, Lint & Test)
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: ['**']
   workflow_dispatch:
