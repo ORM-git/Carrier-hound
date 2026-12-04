@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { countRetainedJobsToday } from "../../src/lib/api/retainedJobsToday";
+import { twinRateLimitByIp } from "../../src/lib/security/netlifyTwinRateLimit";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -50,6 +51,9 @@ export async function handler(event?: any) {
   };
 
   try {
+    const limited = await twinRateLimitByIp("stats", event, headers); // #1098 P3, flag OFF: null
+    if (limited) return limited;
+
     const supabase = getSupabaseAdmin();
     const authHeader = event?.headers?.authorization || event?.headers?.Authorization;
 

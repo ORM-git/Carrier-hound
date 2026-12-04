@@ -42,6 +42,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
   { envVar: "ALLOW_LOCALHOST_CORS", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Allows localhost origins in the Netlify functions CORS list outside development." },
+  { envVar: "NETLIFY_TWIN_RATE_LIMIT_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Route audit #1098 P3: the Next ticker/stats/account-delete rate limits on their Netlify twins. OFF: no limiter call." },
   { envVar: "AI_GLOBAL_DISABLE", rule: "truthy_words", defaultEnabled: false, scope: "server",
     description: "Emergency kill switch for AI routes." },
   { envVar: "__CAREERMONKE_LEGACY_CAP_FAIL_OPEN", rule: "strict_true", defaultEnabled: false, scope: "server",
