@@ -201,7 +201,7 @@ describe("row 70: PINNED, found live on 4 Dec (owner question Q3)", () => {
   it("the cursor is taken from the sorted window BEFORE capJobsPerCompany reorders the page, so display order inside a page is not the keyset order", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    const cursorAt = src.indexOf("nextCursor = encodeCursor(lastItem.posted_at, lastItem.id, cursorKeyOpts(lastItem));");
+    const cursorAt = src.indexOf("nextCursor = encodeCursor(cursorTs(lastItem.posted_at), lastItem.id, cursorKeyOpts(lastItem));");
     const capAt = src.indexOf("rows = capJobsPerCompany(rows, 3, 30);");
     expect(cursorAt).toBeGreaterThan(0);
     expect(capAt).toBeGreaterThan(cursorAt);

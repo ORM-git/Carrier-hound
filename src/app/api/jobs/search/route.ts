@@ -16,6 +16,9 @@ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { getCountryFilterClause } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
+import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
+import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, searchBinding, sessionSecret, type OpenedSearchSession } from "@/lib/pagination/searchSessionWire";
+import { isFlagEnabled } from "@/lib/flags/flags";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
 import {
@@ -408,18 +411,25 @@ async function getHandler(req: Request) {
     const sortByParam = searchParams.get("sortBy") || "match";
     // Only the match sort leads with verified, so only its cursor carries that key.
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (sortByParam === "match" ? { verified: r.verified ?? null } : undefined);
+    // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
+    const stableEnv = { [STABLE_SEARCH_FLAG]: getRuntimeEnv(STABLE_SEARCH_FLAG, cfEnv), [FEED_SESSION_SECRET_ENV]: getRuntimeEnv(FEED_SESSION_SECRET_ENV, cfEnv) };
+    const stableOn = isFlagEnabled(STABLE_SEARCH_FLAG, stableEnv);
+    const cursorTs = (v: string | null | undefined) => cursorPostedAt(v, stableOn) as string | null | undefined;
+    const sessionKey = isMultiWord ? null : sessionSecret(stableEnv, FEED_SESSION_SECRET_ENV);
+    const binding = sessionKey ? searchBinding(searchParams, userId, isPro ? "pro" : userId ? "free" : "guest", pageSize) : null;
 
     let ftsDisabled = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
       activeFrom?: number,
-      activeLimit?: number
+      activeLimit?: number,
+      selectOverride?: string
     ) => {
       let query = (excludedSkillKeys.length
         ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, countMode ? { count: countMode } : undefined)
         : supabaseAdmin.from(targetTable))
-        .select(selectColumns, countMode && !excludedSkillKeys.length ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
+        .select(selectOverride ?? selectColumns, countMode && !excludedSkillKeys.length ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
 
@@ -638,13 +648,42 @@ async function getHandler(req: Request) {
     let approximateTotalCount = 0;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
+    // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
+    let sessionServed: number | null = null;
+    const sessionToken = sessionKey && binding && cursorParam ? req.headers.get(SESSION_HEADER) : null;
+    const sessionRead = sessionToken
+      ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
+      : null;
+    if (sessionRead?.ok) {
+      const { data: sData, error: sErr } = await buildSearchQuery(null, null, 0, sessionRead.ids.length).in("id", sessionRead.ids);
+      if (!sErr) {
+        let survivors: any[] = orderSurvivors(sessionRead.ids, (sData || []) as any[]);
+        if (isEligibilityFilterActive) {
+          const kept = survivors.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }));
+          appliedEligibility = { countries: normalizedUserCountries.names, filteredOut: survivors.length - kept.length };
+          totalCountScope = "unfiltered_estimate";
+          survivors = kept;
+        }
+        rows = survivors;
+        // A capped session's last page hands over to today's keyset cursor, so search stays unbounded.
+        hasNextPage = sessionRead.page < sessionRead.pageCount || sessionRead.capped;
+        const last = rows[rows.length - 1];
+        // shortcut: a session page whose every id dropped out ends paging here; rare, upgrade by signing a boundary key.
+        nextCursor = hasNextPage && last ? encodeCursor(cursorTs(last.posted_at), last.id, cursorKeyOpts(last)) : null;
+        sessionServed = sessionRead.page;
+      }
+    }
+
     // Task 10: signed-in shared cache of the user-independent ranked rows (SIGNED_IN_SHARED_CACHE_ENABLED, OFF).
     // Every per-user field (matchScore, currency, masking) is computed below from these rows, hit or miss.
-    const rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
+    // A session page serves its own frozen ids: it neither reads nor writes the shared rows cache (its rows are not the keyset page for this query).
+    const rowsCache = sessionServed !== null ? { hit: null, store: async () => {} } as Awaited<ReturnType<typeof signedInRowsCache>> : await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
       tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
       eligibilityActive: isEligibilityFilterActive,
     });
-    if (rowsCache.hit) {
+    if (sessionServed !== null) {
+      // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
+    } else if (rowsCache.hit) {
       rows = rowsCache.hit.rows as any[];
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
@@ -740,13 +779,13 @@ async function getHandler(req: Request) {
         hasNextPage = true;
         rows = accumulatedEligible.slice(0, pageSize);
         const lastEligible = rows[rows.length - 1];
-        nextCursor = lastEligible ? encodeCursor(lastEligible.posted_at, lastEligible.id, cursorKeyOpts(lastEligible)) : null;
+        nextCursor = lastEligible ? encodeCursor(cursorTs(lastEligible.posted_at), lastEligible.id, cursorKeyOpts(lastEligible)) : null;
       } else {
         rows = accumulatedEligible;
         // Compute hasNextPage from raw fetched rows, not post-filter rows
         hasNextPage = rawHasMore;
         if (hasNextPage && curCursor) {
-          nextCursor = encodeCursor(curCursor.posted_at, curCursor.id, cursorKeyOpts(curCursor));
+          nextCursor = encodeCursor(cursorTs(curCursor.posted_at), curCursor.id, cursorKeyOpts(curCursor));
         }
       }
 
@@ -852,7 +891,7 @@ async function getHandler(req: Request) {
           rows = rows.slice(0, pageSize);
           const lastItem = rows[rows.length - 1] as any;
           if (lastItem) {
-            nextCursor = encodeCursor(lastItem.posted_at, lastItem.id, cursorKeyOpts(lastItem));
+            nextCursor = encodeCursor(cursorTs(lastItem.posted_at), lastItem.id, cursorKeyOpts(lastItem));
           }
         } else if (page > 1 && !cursorParam) {
           hasNextPage = (count ? from + rows.length < count : false);
@@ -863,6 +902,31 @@ async function getHandler(req: Request) {
     }
 
     if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });
+
+    // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
+    let sessionOpened: OpenedSearchSession | null = null;
+    if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
+      try {
+        const memberCols = `id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}`;
+        const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
+        if (!mErr && Array.isArray(mData)) {
+          const raw = (mData as any[]).slice(0, MAX_MEMBERS);
+          const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
+          sessionOpened = await openSearchSession({
+            page1Ids: rows.map((r: any) => String(r.id)),
+            membershipIds: eligible.map((r: any) => String(r.id)),
+            moreBeyondFetch: mData.length > MAX_MEMBERS,
+            binding,
+            secret: sessionKey,
+            pageSize,
+            now: Date.now(),
+          });
+        }
+      } catch (sessionErr: any) {
+        log.warn("search session not opened; keyset cursor only", { error: sessionErr?.message || String(sessionErr) });
+        sessionOpened = null;
+      }
+    }
 
     // Cap jobs per company server-side (max 3 per company in visible top-30)
     // Ensures mass postings are capped even for free users using opaque company_id
@@ -1002,7 +1066,8 @@ async function getHandler(req: Request) {
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
-    }));
+      ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
+    }, sessionOpened || sessionServed !== null ? { headers: { "Cache-Control": "no-store" } } : undefined));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);

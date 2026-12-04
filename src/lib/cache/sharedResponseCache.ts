@@ -61,7 +61,8 @@ export function readValue(raw: string | null, want: { tier: Tier; dataVersion: s
 export function isSharedSafeBody(body: string): boolean {
   try {
     const b = JSON.parse(body);
-    return b?.isPro === false && Array.isArray(b.jobs) && b.jobs.every((j: { matchScore?: unknown }) => j?.matchScore === null || j?.matchScore === undefined);
+    // A stable-search-session token is bound to one binding and one membership snapshot: never shared.
+    return b?.isPro === false && b.session === undefined && Array.isArray(b.jobs) && b.jobs.every((j: { matchScore?: unknown }) => j?.matchScore === null || j?.matchScore === undefined);
   } catch { return false; }
 }
 
