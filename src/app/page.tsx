@@ -238,6 +238,12 @@ export default function HomePage() {
 </footer>
 
 
+<aside className="sb" aria-label="View jobs">
+<img src="/careermonke-logo-v2.png" alt="Career Monke logo" width={56} height={56} />
+<p><b>Career Monke</b><span>Verified jobs, direct from employers</span></p>
+<a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
+</aside>
+
     </main>
   );
 }

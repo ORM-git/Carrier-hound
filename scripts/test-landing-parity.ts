@@ -99,6 +99,17 @@ async function runParityTests() {
   assert.strictEqual((page.match(/className="mq-av"/g) || []).length, 24, "every wall card carries a photo avatar");
   console.log("  -> [PASS-LOCAL] Wall verified.");
 
+  console.log("\nTest 8: sticky View Jobs bar + deck click + previous photo sizing (owner 12-04)...");
+  assert.ok(page.includes('className="sb"'), "sticky bar markup present");
+  assert.ok(page.includes('aria-label="View jobs"'), "sticky bar aria label");
+  assert.ok(page.includes("/careermonke-logo-v2.png"), "sticky bar logo asset");
+  assert.ok(css.includes(".cmv2 .sb{"), "sticky bar CSS present");
+  assert.ok(css.includes(".cmv2 .sb.on{"), "sticky bar shown state CSS");
+  assert.ok(css.includes(".cmv2 .jobs{cursor:pointer}"), "deck click cursor");
+  assert.ok(css.includes("--ph:88px"), "founder photo restored to previous 88px sizing");
+  assert.ok(css.includes(".cmv2 .t-av{width:44px;height:44px"), "testimonial avatars restored to previous 44px sizing");
+  console.log("  -> [PASS-LOCAL] Sticky bar, deck click and photo sizing verified.");
+
   console.log("\nALL LANDING PARITY (v2) TESTS PASSED [PASS-LOCAL]");
 }
 

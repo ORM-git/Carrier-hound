@@ -830,6 +830,32 @@ export function initCareerMonkeLandingV2(): () => void {
     tapeIv = window.setInterval(loadTape, 5 * 60 * 1000);
   }
 
+  /* ---------- sticky View Jobs bar (owner 2026-12-04: back as before; hidden while founder in view) ---------- */
+  const STICKY_SHOW_AFTER = "#compare"; // show-point switch: e.g. "#founder" to start the bar later
+  const sb = D.querySelector<HTMLElement>(".sb");
+  const sbAfter = D.querySelector(STICKY_SHOW_AFTER);
+  const sbFounder = D.getElementById("founder");
+  if (sb && sbAfter) {
+    const sbCheck = () => {
+      const past = sbAfter.getBoundingClientRect().top < window.innerHeight * 0.5;
+      const fr = sbFounder ? sbFounder.getBoundingClientRect() : null;
+      const founderInView = fr ? fr.top < window.innerHeight && fr.bottom > 0 : false;
+      sb.classList.toggle("on", past && !founderInView);
+    };
+    on(window, "scroll", sbCheck, { passive: true });
+    on(window, "resize", sbCheck);
+    sbCheck();
+  }
+
+  /* ---------- owner 2026-12-04: whole hero preview deck navigates to the View Jobs destination ---------- */
+  const deck = D.querySelector<HTMLElement>(".deck-zone");
+  const deckHref = D.querySelector(".hero-cta a.btn")?.getAttribute("href");
+  if (deck && deckHref) {
+    on(deck, "click", () => {
+      window.location.assign(deckHref);
+    });
+  }
+
   /* load moment */
   const start = () => {
     root.classList.add("loaded");
