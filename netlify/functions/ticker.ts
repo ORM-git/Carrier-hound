@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
+import { twinRateLimitByIp } from "./_twinRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "../../src/lib/jobs/sourcePolicy";
 
 function getSupabaseAdmin() {
@@ -82,6 +83,9 @@ export async function handler(event?: any) {
   };
 
   try {
+    const limited = await twinRateLimitByIp("ticker", event, headers); // #1098 P3, flag OFF: null
+    if (limited) return limited;
+
     const { supabase, supabaseUrl } = getSupabaseAdmin();
 
     const TARGET_ITEMS = 20;
