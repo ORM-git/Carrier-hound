@@ -5,7 +5,10 @@
  * - normalizedTitle: normalizeTitle() from titleOccupation.ts (#919), unchanged.
  * - Role qualifiers are removed before matching: "head of / vp of / director of / lead of" prefixes and
  *   intern/internship/trainee/apprentice tokens. They say level, not occupation.
- * - "assistant to X" / "executive assistant" is administrative support, which has no taxonomy slug: null.
+ * - Administrative and assistant roles and "Chief of Staff" (owner decision for #1146, 4 Dec) map to the one
+ *   occupation-only slug "administrative", which is NOT a CANONICAL_CATEGORIES slug: it never reaches category pills,
+ *   the taxonomy or the globe, only the flagged occupation outputs. Only titles that clearly say the role map;
+ *   "Assistant Manager", "Research Assistant", "Assistant Professor" and the like do not.
  * - Phrases are matched as whole words. Generic engineering nouns (engineer, developer, software) decide only when
  *   no specific role phrase is present. Otherwise the phrase with the most words wins; equal word counts that map
  *   to different slugs are ambiguous: null, both kept as evidence. Nothing is picked by list order.
@@ -15,7 +18,7 @@
 import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
 import { normalizeTitle } from "@/lib/jobs/titleOccupation";
 
-export const OCCUPATION_CLASSIFIER_VERSION = "occupation-v1";
+export const OCCUPATION_CLASSIFIER_VERSION = "occupation-v2";
 export const OCCUPATION_FLAG = "OCCUPATION_CLASSIFIER_ENABLED";
 
 // [phrase, slug]. Multi-word role nouns first so they beat their parts ("sales engineer" over "engineer").
@@ -46,7 +49,10 @@ const PHRASES: ReadonlyArray<readonly [string, string]> = [
 
 const QUALIFIER_PREFIX = /^(?:head|vp|vice president|director|lead|chief) of /;
 const LEVEL_TOKENS = new Set(["intern", "internship", "trainee", "apprentice"]);
-const ASSISTANT_TO = /^(?:executive |personal |administrative )?assistant to\b|^executive assistant\b|^ea to\b/;
+/** Occupation-only slugs (not in CANONICAL_CATEGORIES). Emitted only through the flagged outputs below. */
+export const OCCUPATION_ONLY_SLUGS = ["administrative"] as const;
+// Checked before the "chief of" qualifier is stripped, so "Chief of Staff" is not read as "staff".
+const ADMINISTRATIVE = /\b(?:chief of staff|executive assistant|personal assistant|administrative assistant|admin assistant|administrative coordinator|administrative officer|office administrator)\b|^(?:executive |personal |administrative )?assistant to\b|^ea to\b/;
 
 export interface OccupationResult {
   version: string;
@@ -67,7 +73,9 @@ export function classifyOccupation(input: { title?: string | null; employerIndus
   const out = (occupationCode: string | null, evidence: OccupationResult["evidence"], reason: string | null): OccupationResult =>
     ({ version: OCCUPATION_CLASSIFIER_VERSION, rawTitle, normalizedTitle: normalized, occupationCode, evidence, reason, employerIndustry });
   if (!normalized) return out(null, [], "no title");
-  if (ASSISTANT_TO.test(normalized)) return out(null, [], "assistant role: administrative support has no taxonomy slug; the principal's area is not the occupation");
+  const admin = ADMINISTRATIVE.exec(normalized);
+  // The principal's area ("assistant to the CFO") is not the occupation: the administrative role decides.
+  if (admin) return out("administrative", [{ phrase: admin[0], slug: "administrative" }], null);
 
   const words = ` ${normalized.replace(QUALIFIER_PREFIX, "").replace(/[-/&,]+/g, " ").split(/\s+/).filter((w) => !LEVEL_TOKENS.has(w)).join(" ")} `;
   const all = PHRASES.filter(([p]) => words.includes(` ${p} `));
@@ -85,8 +93,9 @@ export function classifyOccupation(input: { title?: string | null; employerIndus
 }
 
 /** Every code this module can emit; a test proves each is a CANONICAL_CATEGORIES slug. */
-export const OCCUPATION_CODES = Array.from(new Set(PHRASES.map(([, s]) => s)));
+export const OCCUPATION_CODES = Array.from(new Set([...PHRASES.map(([, s]) => s), ...OCCUPATION_ONLY_SLUGS]));
 export const isTaxonomySlug = (s: string) => CANONICAL_CATEGORIES.some((c) => c.slug === s);
+export const isOccupationSlug = (s: string) => isTaxonomySlug(s) || (OCCUPATION_ONLY_SLUGS as readonly string[]).includes(s);
 
 const on = (flagValue: string | undefined | null) => flagValue === "true";
 

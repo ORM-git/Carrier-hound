@@ -65,6 +65,7 @@ import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
+import { titleWinsCategory } from './utils/categoryPrecedence';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
 import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
@@ -830,7 +831,7 @@ async function main() {
                 salary_min: j.salary_min,
                 salary_max: j.salary_max,
                 currency: j.currency || 'USD',
-                category: j.category || detectCategory(j.title),
+                category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
                 last_seen_at: new Date().toISOString(),
                 is_active: true,

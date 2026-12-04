@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { getFlagDefinition } from "@/lib/flags/flags";
-import { classifyOccupation, isTaxonomySlug, OCCUPATION_CODES, occupationIngestColumns, occupationSearchFields } from "../occupationClassifier";
+import { classifyOccupation, isOccupationSlug, isTaxonomySlug, OCCUPATION_CODES, OCCUPATION_FLAG, OCCUPATION_ONLY_SLUGS, occupationIngestColumns, occupationSearchFields } from "../occupationClassifier";
+import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
+import { CATEGORIES } from "@/data/categories";
+import { titleWinsCategory } from "../../../../scripts/utils/categoryPrecedence";
 
 // 40 real-shaped titles. [title, employer industry, expected occupation code or null].
 const FIXTURES: Array<[string, string | null, string | null]> = [
@@ -16,8 +19,8 @@ const FIXTURES: Array<[string, string | null, string | null]> = [
   ["VP, Engineering", null, "software"],
   ["Head of Sales", "software", "sales"],
   ["Director of Product Management", null, "product"],
-  ["Assistant to the CEO", "software", null],
-  ["Executive Assistant to the CFO", "finance", null],
+  ["Assistant to the CEO", "software", "administrative"],
+  ["Executive Assistant to the CFO", "finance", "administrative"],
   ["Sales Engineer", "software", "sales"],
   ["Solutions Engineer, EMEA", null, "sales"],
   ["Customer Success Engineer", "software", "customer-support"],
@@ -43,7 +46,7 @@ const FIXTURES: Array<[string, string | null, string | null]> = [
   ["Senior Counsel, Privacy", null, "legal"],
   ["Registered Nurse", "healthcare", "healthcare"],
   ["Technical Writer", "software", "writing"],
-  ["Chief of Staff", "software", null],
+  ["Chief of Staff", "software", "administrative"],
   ["Barista", "food", null],
 ];
 
@@ -79,8 +82,9 @@ describe("rows 24/15: ambiguity and taxonomy", () => {
     expect(r.occupationCode).toBeNull();
     expect(r.reason).toMatch(/^ambiguous/);
   });
-  it("every code it can emit is an existing CANONICAL_CATEGORIES slug", () => {
-    for (const c of OCCUPATION_CODES) expect(isTaxonomySlug(c)).toBe(true);
+  it("every code it can emit is a CANONICAL_CATEGORIES slug, except the declared occupation-only slugs", () => {
+    for (const c of OCCUPATION_CODES) expect(isOccupationSlug(c)).toBe(true);
+    expect(OCCUPATION_CODES.filter((c) => !isTaxonomySlug(c))).toEqual(["administrative"]);
   });
   it("normalizedTitle is the #919 normalizer output, raw title kept", () => {
     expect(classifyOccupation({ title: "Sr.  Back-End Engineer!" })).toMatchObject({ rawTitle: "Sr.  Back-End Engineer!", normalizedTitle: "sr back-end engineer", occupationCode: "software" });
@@ -88,7 +92,7 @@ describe("rows 24/15: ambiguity and taxonomy", () => {
 });
 
 describe("rows 24/15: mutation tests (fabricated defaults must fail)", () => {
-  const unclassifiable = ["Barista", "Chief of Staff", "Assistant to the CEO", ""].map((t) => classifyOccupation({ title: t, employerIndustry: "finance" }));
+  const unclassifiable = ["Barista", "Assistant Professor", "Research Assistant", ""].map((t) => classifyOccupation({ title: t, employerIndustry: "finance" }));
   const mutants: Array<[string, (r: ReturnType<typeof classifyOccupation>) => boolean]> = [
     ["defaults to software", (r) => r.occupationCode === "software"],
     ["defaults to the employer industry", (r) => r.occupationCode === "finance"],
@@ -141,9 +145,69 @@ describe("rows 24/15 wiring: call sites", () => {
   });
 });
 
-describe("row 15 PINNED (owner question, not fixed): adapters let the employer-level config category override the title", () => {
-  it("scripts/adapters/* use `source.category || detectCategory(title, ...)` and ingest feeds j.category into detectRoleCategory", () => {
+describe("row 15 decided (owner, 4 Dec: title wins): applied once in ingestion, adapters unchanged", () => {
+  it("adapters still read `source.category || detectCategory(...)`; ingest routes the result through titleWinsCategory", () => {
     expect(readFileSync("scripts/adapters/bamboohr.ts", "utf8")).toContain("category: source.category || detectCategory(title,");
+    expect(readFileSync("scripts/ingest.ts", "utf8")).toContain("category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),");
     expect(readFileSync("scripts/ingest.ts", "utf8")).toContain("row.role_category = j.role_category || detectRoleCategory(j.title, j.category, j.skills);");
+  });
+  it("OFF (unset, '', 'TRUE', '1'): returns the adapter's category untouched", () => {
+    for (const f of [undefined, "", "TRUE", "1"]) expect(titleWinsCategory("Backend Engineer", "finance", "finance", f ?? "unset")).toBe("finance");
+  });
+  it("ON: the title's category wins over the employer-level source category", () => {
+    expect(titleWinsCategory("Backend Engineer", "finance", "finance", "true")).toBe("engineering");
+    expect(titleWinsCategory("Senior Sales Engineer", "finance", "finance", "true")).toBe("sales");
+    expect(titleWinsCategory("Product Designer", "fintech", "fintech", "true")).toBe("design");
+  });
+  it("ON: a title that states nothing keeps the source category (no invented default)", () => {
+    expect(titleWinsCategory("Barista", "finance", "finance", "true")).toBe("finance");
+    expect(titleWinsCategory("Chief of Staff", "finance", "finance", "true")).toBe("finance");
+  });
+  it("ON: no source category, or an adapter value that is not the source category, is never touched", () => {
+    expect(titleWinsCategory("Backend Engineer", "marketing", undefined, "true")).toBe("marketing");
+    expect(titleWinsCategory("Backend Engineer", "marketing", "finance", "true")).toBe("marketing");
+  });
+});
+
+describe("owner-decided role pins (4 Dec)", () => {
+  for (const [title, code] of [
+    ["Sales Engineer", "sales"], ["Solutions Engineer", "sales"],
+    ["Customer Success Engineer", "customer-support"], ["Support Engineer", "customer-support"],
+  ] as const) it(`${title} -> ${code}`, () => expect(classifyOccupation({ title, employerIndustry: "software" }).occupationCode).toBe(code));
+});
+
+describe("administrative slug (owner, 4 Dec)", () => {
+  for (const t of ["Executive Assistant", "Administrative Assistant", "Admin Assistant - Finance", "Personal Assistant to the Founder",
+    "Office Administrator", "Chief of Staff to the CEO", "Deputy Chief of Staff", "EA to the COO"]) {
+    it(`${t} -> administrative`, () => {
+      const r = classifyOccupation({ title: t });
+      expect(r.occupationCode).toBe("administrative");
+      expect(r.evidence).toEqual([{ phrase: expect.any(String), slug: "administrative" }]);
+    });
+  }
+  for (const [t, code] of [["Assistant Manager", null], ["Assistant Professor", null], ["Research Assistant", null], ["Teaching Assistant", null],
+    ["Assistant Store Manager", null], ["Sales Assistant", "sales"], ["Chief Executive Officer", null]] as const) {
+    it(`does not over-match: ${t} -> ${code ?? "null"}`, () => expect(classifyOccupation({ title: t }).occupationCode).toBe(code));
+  }
+  it("is NOT in CANONICAL_CATEGORIES or the category pills (src/data/categories.ts), so no filter option or pill lists it", () => {
+    expect(CANONICAL_CATEGORIES.map((c) => c.slug)).not.toContain("administrative");
+    expect(CATEGORIES.map((c) => c.slug)).not.toContain("administrative");
+    expect(OCCUPATION_ONLY_SLUGS).toEqual(["administrative"]);
+  });
+  it("flag OFF (unset, '', 'TRUE', '1'): no facet and no per-row code reaches the search response or the ingest row", () => {
+    const jobs = [{ title: "Executive Assistant" }, { title: "Chief of Staff" }];
+    for (const f of [undefined, "", "TRUE", "1"]) {
+      const out = occupationSearchFields(jobs, f) as Record<string, unknown>;
+      expect(out).toEqual({ jobs });
+      expect((out as { jobs: unknown[] }).jobs).toBe(jobs);
+      expect(JSON.stringify(out)).not.toContain("administrative");
+      expect(occupationIngestColumns({ title: "Executive Assistant" }, f)).toEqual({});
+    }
+  });
+  it("flag ON: it appears only as occupationFacets.administrative and the per-row occupation.code", () => {
+    const out = occupationSearchFields([{ title: "Executive Assistant" }, { title: "Barista" }], "true") as any;
+    expect(out.occupationFacets).toEqual({ administrative: 1, unclassified: 1 });
+    expect(out.jobs[0].occupation.code).toBe("administrative");
+    expect(OCCUPATION_FLAG).toBe("OCCUPATION_CLASSIFIER_ENABLED");
   });
 });
