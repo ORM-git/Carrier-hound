@@ -1133,3 +1133,29 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     matchScore: s.score,
   }));
 }
+
+/**
+ * Continuation rows (shown after the ranked matches): the same hard filters as the ranked list (seniority,
+ * country eligibility, minimum salary, work model) with only the role/field relevance gate relaxed, so the
+ * list keeps going instead of ending at the last role match. Never widens a job a hard filter excludes.
+ */
+export function rankContinuation<T extends JobScoringCandidate = JobScoringCandidate>(
+  jobs: T[],
+  answers: OnboardingAnswers | null | undefined,
+  now: number = Date.now()
+): (T & { _matchScore?: number; matchScore?: number })[] {
+  if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
+  const relaxed: OnboardingAnswers = {
+    ...answers,
+    roles: [],
+    categories: [],
+    preferredSkills: undefined,
+    resumeProfile: answers.resumeProfile
+      ? { ...answers.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] }
+      : answers.resumeProfile,
+  };
+  const ranked = rankJobsByRecommendation(jobs, relaxed, now);
+  return hasOnboardingAnswers(relaxed)
+    ? ranked.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
+    : ranked;
+}
