@@ -34,6 +34,10 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Payments. Stays off until the owner activates billing." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_FLOW_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables new mobile-first onboarding flow for new users." },
+  { envVar: "NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    description: "Rows 12/43: a feed card replaced by a newer detail score revision records the stale revision (scoreRevisionStaleFrom). No screen change." },
+  { envVar: "NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    description: "#1144 decision: the dashboard WhyMatchPanel shows the server matchScore (as the card and detail do), else the fit score. Same layout and labels." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
   { envVar: "ALLOW_LOCALHOST_CORS", rule: "strict_true", defaultEnabled: false, scope: "server",
@@ -54,6 +58,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
+  { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 84: adds sourced benefits/why-join/recruiter/easy-apply fields to the Pro job detail response (no UI reads them)." },
 ];
 
 export function getFlagDefinition(envVar: string): FlagDefinition | undefined {

@@ -47,16 +47,26 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
           update: vi.fn(() => builder),
           then: (resolve: any) => Promise.resolve({ data: null, error: null }).then(resolve),
           catch: (reject: any) => Promise.resolve({ data: null, error: null }).catch(reject),
-          limit: vi.fn(async () => {
-            if (table === "payment_orders") {
-              if (overrides?.orderError) return { data: null, error: overrides.orderError };
-              return { data: overrides?.paidOrders || [], error: null };
-            }
-            if (table === "subscriptions") {
-              if (overrides?.subError) return { data: null, error: overrides.subError };
-              return { data: overrides?.subscriptions || [], error: null };
-            }
-            return { data: [], error: null };
+          order: vi.fn(() => builder),
+          limit: vi.fn(() => {
+            const compute = () => {
+              if (table === "payment_orders") {
+                if (overrides?.orderError) return { data: null, error: overrides.orderError };
+                return { data: overrides?.paidOrders || [], error: null };
+              }
+              if (table === "subscriptions") {
+                if (overrides?.subError) return { data: null, error: overrides.subError };
+                return { data: overrides?.subscriptions || [], error: null };
+              }
+              return { data: [], error: null };
+            };
+            // Awaitable (list) and .maybeSingle() (first row), like the real query builder
+            const result: any = Promise.resolve(compute());
+            result.maybeSingle = async () => {
+              const r = compute();
+              return { data: Array.isArray(r.data) ? (r.data[0] ?? null) : r.data, error: r.error };
+            };
+            return result;
           }),
           single: vi.fn(async () => ({ data: { id: "po_1" }, error: null })),
           maybeSingle: vi.fn(async () => ({ data: null, error: null })),
@@ -92,11 +102,11 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       expect(getPlanPricePaise("weekly")).toBe(39900);
       expect(getPlanPriceINR("weekly")).toBe(399);
 
-      // Monthly: Rs 499 for everyone, 30 days
-      expect(PLAN_PRICING.monthly.price_paise).toBe(49900);
+      // Monthly: Rs 799 for everyone, 30 days
+      expect(PLAN_PRICING.monthly.price_paise).toBe(79900);
       expect(PLAN_PRICING.monthly.duration_days).toBe(30);
-      expect(getPlanPricePaise("monthly")).toBe(49900);
-      expect(getPlanPriceINR("monthly")).toBe(499);
+      expect(getPlanPricePaise("monthly")).toBe(79900);
+      expect(getPlanPriceINR("monthly")).toBe(799);
 
       // Quarterly: Rs 2,199, 90 days
       expect(PLAN_PRICING.quarterly.price_paise).toBe(219900);
@@ -109,7 +119,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       expect(PLAN_DEFINITIONS.weekly.price_paise).toBe(39900);
       expect(PLAN_DEFINITIONS.weekly.duration_days).toBe(7);
 
-      expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(49900);
+      expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(79900);
       expect(PLAN_DEFINITIONS.monthly.duration_days).toBe(30);
 
       expect(PLAN_DEFINITIONS.quarterly.price_paise).toBe(219900);
@@ -122,7 +132,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       expect(weekly?.duration_days).toBe(7);
 
       const monthly = resolveOrderPricing({ planCode: "monthly" });
-      expect(monthly?.amount_paise).toBe(49900);
+      expect(monthly?.amount_paise).toBe(79900);
       expect(monthly?.duration_days).toBe(30);
 
       const quarterly = resolveOrderPricing({ planCode: "quarterly" });
@@ -132,7 +142,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
   });
 
   describe("Order Route Server-Side Amount Enforcement (Tampered Amount Immunity)", () => {
-    it("ignores client-supplied tampered amount (e.g. 100 paise) and bills Rs 499 for monthly", async () => {
+    it("ignores client-supplied tampered amount (e.g. 100 paise) and bills Rs 799 for monthly", async () => {
       let createdOrderAmount = 0;
       const fakeOrderReq = new Request("http://localhost:3000/api/billing/razorpay/order", {
         method: "POST",
@@ -171,10 +181,10 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
 
       const res = await handleOrderPost(fakeOrderReq);
       expect(res.status).toBe(200);
-      // Authoritative Rs 499 (49900 paise) must be sent to Razorpay, NOT the client's 100
-      expect(createdOrderAmount).toBe(49900);
+      // Authoritative Rs 799 (79900 paise) must be sent to Razorpay, NOT the client's 100
+      expect(createdOrderAmount).toBe(79900);
       const resJson = await res.json();
-      expect(resJson.amount).toBe(49900);
+      expect(resJson.amount).toBe(79900);
     });
   });
 
@@ -197,7 +207,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
           order_id: orderId,
           payment_id: paymentId,
           razorpay_signature: signature,
-          amount: 39900, // payload claims 39900 but recorded order is 49900
+          amount: 39900, // payload claims 39900 but recorded order is 79900
         }),
       });
 
@@ -219,7 +229,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
                     mode: "test",
                     provider_order_id: orderId,
                     plan_code: "monthly",
-                    amount_paise: 49900,
+                    amount_paise: 79900,
                     currency: "INR",
                     status: "created",
                   },
@@ -273,7 +283,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
                     mode: "test",
                     provider_order_id: orderId,
                     plan_code: "monthly",
-                    amount_paise: 49900,
+                    amount_paise: 79900,
                     currency: "INR",
                     status: "created",
                   },
@@ -291,7 +301,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
           id: paymentId,
           order_id: orderId,
           status: "captured",
-          amount: 20000, // Provider charged 20000 instead of recorded 49900
+          amount: 20000, // Provider charged 20000 instead of recorded 79900
           currency: "INR",
         }),
       };
@@ -510,11 +520,13 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       // 2. 20261114a_payment_plan_stack_guard.sql
       // 3. 20261115a_autorenew.sql
       // 4. 20261117a_update_plan_prices_399_499_2199.sql
+      // 5. 20261204b_update_monthly_price_799.sql
       const migrations = [
         "20261104b_payment_order_mode_isolation.sql",
         "20261114a_payment_plan_stack_guard.sql",
         "20261115a_autorenew.sql",
         "20261117a_update_plan_prices_399_499_2199.sql",
+        "20261204b_update_monthly_price_799.sql",
       ];
 
       for (const m of migrations) {
@@ -554,7 +566,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       await pg.query(`INSERT INTO auth.users (id, email) VALUES ($1, $2)`, [uMonthly, "monthly@example.com"]);
       await pg.query(
         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
-         VALUES ($1, 'razorpay', 'ord_monthly_real', 'monthly', 49900, 'created', 'live')`,
+         VALUES ($1, 'razorpay', 'ord_monthly_real', 'monthly', 79900, 'created', 'live')`,
         [uMonthly]
       );
       const resM = await pg.query<{ result: any }>(
@@ -602,14 +614,14 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       const existingFutureEnd = new Date(Date.now() + 10 * 86400000);
       await pg.query(
         `INSERT INTO public.subscriptions (user_id, plan_id, provider, currency, amount, status, current_period_start, current_period_end)
-         VALUES ($1, 'monthly', 'razorpay', 'INR', 49900, 'active', NOW(), $2)`,
+         VALUES ($1, 'monthly', 'razorpay', 'INR', 79900, 'active', NOW(), $2)`,
         [uExtend, existingFutureEnd.toISOString()]
       );
 
       // User buys 30-day monthly plan -> period end should be existingFutureEnd + 30 days
       await pg.query(
         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
-         VALUES ($1, 'razorpay', 'ord_extend_active', 'monthly', 49900, 'created', 'live')`,
+         VALUES ($1, 'razorpay', 'ord_extend_active', 'monthly', 79900, 'created', 'live')`,
         [uExtend]
       );
 
@@ -634,14 +646,14 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       const pastEnd = new Date(Date.now() - 10 * 86400000);
       await pg.query(
         `INSERT INTO public.subscriptions (user_id, plan_id, provider, currency, amount, status, current_period_start, current_period_end)
-         VALUES ($1, 'monthly', 'razorpay', 'INR', 49900, 'canceled', $2, $2)`,
+         VALUES ($1, 'monthly', 'razorpay', 'INR', 79900, 'canceled', $2, $2)`,
         [uExpired, pastEnd.toISOString()]
       );
 
       // User buys 30-day monthly plan -> period end should be NOW + 30 days, NOT pastEnd + 30 days
       await pg.query(
         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
-         VALUES ($1, 'razorpay', 'ord_restart_expired', 'monthly', 49900, 'created', 'live')`,
+         VALUES ($1, 'razorpay', 'ord_restart_expired', 'monthly', 79900, 'created', 'live')`,
         [uExpired]
       );
 
@@ -664,7 +676,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       await pg.query(`INSERT INTO auth.users (id, email) VALUES ($1, $2)`, [uIdem, "idem@example.com"]);
       await pg.query(
         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
-         VALUES ($1, 'razorpay', 'ord_idem_real', 'monthly', 49900, 'created', 'live')`,
+         VALUES ($1, 'razorpay', 'ord_idem_real', 'monthly', 79900, 'created', 'live')`,
         [uIdem]
       );
 
@@ -713,7 +725,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       // Order 2: Monthly (30 days)
       await pg.query(
         `INSERT INTO public.payment_orders (user_id, provider, provider_order_id, plan_code, amount_paise, status, mode)
-         VALUES ($1, 'razorpay', 'ord_stack_2', 'monthly', 49900, 'created', 'live')`,
+         VALUES ($1, 'razorpay', 'ord_stack_2', 'monthly', 79900, 'created', 'live')`,
         [uStack]
       );
 

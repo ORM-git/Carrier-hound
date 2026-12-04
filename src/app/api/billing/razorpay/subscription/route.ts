@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
-import { normalizePlanCode } from "@/lib/billing/quota";
+import { normalizePlanCode, mapPlanIdToCode, type PlanCode } from "@/lib/billing/quota";
+import { planRefusal } from "@/lib/billing/planEligibility";
 import { getAutoRenewPlan } from "@/lib/billing/autorenewPlans";
 import {
   KeyMode,
@@ -256,7 +257,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 5. Parse and validate plan code: weekly Rs 399, monthly Rs 499, quarterly Rs 2,199
+    // 5. Parse and validate plan code: weekly Rs 399, monthly Rs 799, quarterly Rs 2,199
     const rawPlan = bodyJson?.planCode || bodyJson?.planId || "monthly";
     const planCode = normalizePlanCode(rawPlan);
     const autoRenewPlan = getAutoRenewPlan(planCode);
@@ -359,7 +360,7 @@ export async function POST(req: Request) {
       // Check for an active non-expired subscription
       const { data: existingSub } = await supabaseAdmin
         .from("subscriptions")
-        .select("id, status, current_period_end, subscription_id, metadata")
+        .select("id, status, current_period_end, subscription_id, metadata, plan_id")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -387,6 +388,25 @@ export async function POST(req: Request) {
           },
           { status: 409 }
         );
+      }
+
+      // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed).
+      // "Live" = active or trialing and the period end is in the future, the same rule as the order route.
+      const isLiveOrTrialing =
+        (existingSub?.status === "active" || existingSub?.status === "trialing") &&
+        periodEnd &&
+        periodEnd.getTime() > Date.now();
+      if (isLiveOrTrialing && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
+        const refusal = planRefusal(
+          { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
+          planCode as PlanCode
+        );
+        if (refusal) {
+          return NextResponse.json(
+            { error: "This plan is not available for your current plan.", code: refusal },
+            { status: 409 }
+          );
+        }
       }
 
       const fetchCaller = deps.fetchFn || fetch;

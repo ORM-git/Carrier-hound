@@ -75,6 +75,8 @@ function createMockSupabase(db: MockDbState, validUsers: Record<string, any>) {
 
       const queryObj: any = {
         select: () => queryObj,
+        order: () => queryObj,
+        limit: () => queryObj,
         eq: (col: string, val: any) => {
           if (col === "provider_order_id" || col === "id") filterOrderId = val;
           if (col === "user_id") filterUserId = val;
@@ -300,9 +302,17 @@ async function runRazorpayModeIsolationSuite() {
     email: "live-user@careermonke.com",
   };
 
+  // 9A's live-order checks need a user with no owned plan: plan purchases must be upgrades
+  // (planEligibility), and TEST 7 fulfils a live monthly plan for validLiveUser.
+  const validB2User = {
+    id: "00000000-0000-4000-a000-000000000003",
+    email: "b2-user@careermonke.com",
+  };
+
   const validTokens: Record<string, any> = {
     "token-test-user": validTestUser,
     "token-live-user": validLiveUser,
+    "token-b2-user": validB2User,
   };
 
   const mockDb: MockDbState = {
@@ -1043,7 +1053,7 @@ async function runRazorpayModeIsolationSuite() {
     rzpApiCallCount = 0;
     const b2LiveNetlifyRes = await b2LiveNetlifyHandler({
       httpMethod: "POST",
-      headers: { authorization: "Bearer token-live-user" },
+      headers: { authorization: "Bearer token-b2-user" },
       body: JSON.stringify({ planCode: "weekly" }),
     });
     assert.strictEqual(
@@ -1060,7 +1070,7 @@ async function runRazorpayModeIsolationSuite() {
     // 9A.2 Next order handler with live credentials
     const b2LiveNextReq = new Request("http://localhost:3000/api/billing/razorpay/order", {
       method: "POST",
-      headers: { authorization: "Bearer token-live-user", "content-type": "application/json" },
+      headers: { authorization: "Bearer token-b2-user", "content-type": "application/json" },
       body: JSON.stringify({ planCode: "weekly" }),
     });
     (b2LiveNextReq as any).__testDeps = {
@@ -1529,7 +1539,7 @@ async function runRazorpayModeIsolationSuite() {
       rzpApiCallCount = 0;
       const liveNetlifyRes = await liveProdNetlifyOrder({
         httpMethod: "POST",
-        headers: { authorization: "Bearer token-live-user", ...lc.headers },
+        headers: { authorization: "Bearer token-b2-user", ...lc.headers },
         body: JSON.stringify({ planCode: "weekly" }),
       });
       assert.strictEqual(
@@ -1547,7 +1557,7 @@ async function runRazorpayModeIsolationSuite() {
       const liveNextReq = new Request("https://careermonke.com/api/billing/razorpay/order", {
         method: "POST",
         headers: {
-          authorization: "Bearer token-live-user",
+          authorization: "Bearer token-b2-user",
           "content-type": "application/json",
           ...lc.headers,
         },

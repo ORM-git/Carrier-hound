@@ -64,6 +64,7 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
 import { titleWinsCategory } from './utils/categoryPrecedence';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
@@ -252,6 +253,7 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
+let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 
 // Entry-count guard, not a measured performance claim. Evicted companies
@@ -265,10 +267,10 @@ function getSupabaseClient(): SupabaseClient | null {
 
   if (!supabaseUrl || !serviceRoleKey) {
     if (isDryRun) {
-      console.warn('⚠️ [Ingest] Supabase credentials not found in env, proceeding in offline DRY-RUN mode.');
+      console.warn('â ï¸ [Ingest] Supabase credentials not found in env, proceeding in offline DRY-RUN mode.');
       return null;
     }
-    console.error('❌ [Ingest] Missing Supabase credentials in environment:');
+    console.error('â [Ingest] Missing Supabase credentials in environment:');
     if (!supabaseUrl) console.error('   - Missing: NEXT_PUBLIC_SUPABASE_URL / SUPABASE_URL');
     if (!serviceRoleKey) console.error('   - Missing: SUPABASE_SERVICE_ROLE_KEY / SUPABASE_SERVICE_KEY');
     console.error('   Please configure repository secrets in GitHub: Settings -> Secrets and variables -> Actions.');
@@ -277,9 +279,9 @@ function getSupabaseClient(): SupabaseClient | null {
 
   try {
     const parsed = new URL(supabaseUrl);
-    console.log(`🔌 [Ingest] Initialized Supabase client for host: ${parsed.host}`);
+    console.log(`ð [Ingest] Initialized Supabase client for host: ${parsed.host}`);
   } catch {
-    console.error(`❌ [Ingest] Invalid Supabase URL format in environment.`);
+    console.error(`â [Ingest] Invalid Supabase URL format in environment.`);
     process.exit(1);
   }
 
@@ -323,6 +325,11 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       .limit(1);
     hasNormalizationColumns = !normErr;
 
+    if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
+      const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
+      hasSupplementalColumns = !supErr;
+      if (supErr) console.warn('[Supplemental] flag is on but the 20261204g columns are missing; nothing extra is written.');
+    }
     if (process.env[OCCUPATION_FLAG] === 'true') {
       const { error: occErr } = await supabase.from('jobs').select('normalized_title, occupation_code, occupation_reason, occupation_evidence').limit(1);
       hasOccupationColumns = !occErr;
@@ -488,11 +495,11 @@ export function recordInsertFailure(
 ): void {
   if (err?.code === '23505' && isApplyUrlUniqueViolation(err)) {
     stats.duplicateSkipped = (stats.duplicateSkipped || 0) + 1;
-    console.log(`   ↷ [Duplicate Skipped] ${stats.sourceName}: ${item.source_job_id} apply_url already owned by another job: ${item.apply_url}`);
+    console.log(`   â· [Duplicate Skipped] ${stats.sourceName}: ${item.source_job_id} apply_url already owned by another job: ${item.apply_url}`);
     return;
   }
   stats.failed++;
-  console.warn(`   ⚠️ [Write Error] ${stats.sourceName}: insert of ${item.source_job_id} failed: ${err?.message}`);
+  console.warn(`   â ï¸ [Write Error] ${stats.sourceName}: insert of ${item.source_job_id} failed: ${err?.message}`);
 }
 
 /** Only real per-job write failures fail a shard; source warnings do not. */
@@ -565,7 +572,7 @@ export async function updateExistingJobs(
 async function main() {
   const startTime = Date.now();
   console.log(`\n======================================================`);
-  console.log(`🚀 CareerMonke Large-Scale Storage-Optimized Ingestion`);
+  console.log(`ð CareerMonke Large-Scale Storage-Optimized Ingestion`);
   console.log(`======================================================`);
   console.log(`Mode: ${isDryRun ? 'DRY RUN (No writes)' : 'LIVE PRODUCTION'}`);
   console.log(`Config Source: ${configCustom || (isScheduledRun ? 'companies-scheduled.json' : isSeedRun ? 'companies-seed.json' : 'sources.json')}`);
@@ -585,7 +592,7 @@ async function main() {
   if (isCleanupOnly) {
     if (!supabase) {
       if (isDryRun) {
-        console.warn('⚠️ [Cleanup] Supabase credentials not found in env; skipping cleanup in offline DRY-RUN mode.');
+        console.warn('â ï¸ [Cleanup] Supabase credentials not found in env; skipping cleanup in offline DRY-RUN mode.');
         return;
       }
       console.error('Cleanup requires valid Supabase credentials.');
@@ -622,16 +629,16 @@ async function main() {
 
     const skipUnseen = !safetyCheck.allowed;
     if (skipUnseen) {
-      console.warn(`⚠️ [Cleanup Safety] Global unseen expiration SKIPPED: ${safetyCheck.reason}`);
+      console.warn(`â ï¸ [Cleanup Safety] Global unseen expiration SKIPPED: ${safetyCheck.reason}`);
     } else {
-      console.log(`✅ [Cleanup Safety] Global unseen expiration ENABLED: ${safetyCheck.reason}`);
+      console.log(`â [Cleanup Safety] Global unseen expiration ENABLED: ${safetyCheck.reason}`);
     }
 
     await runJobCleanup(supabase, {
       dryRun: isDryRun,
       skipUnseenCheck: skipUnseen,
     });
-    console.log(`\n🎉 Cleanup complete.`);
+    console.log(`\nð Cleanup complete.`);
     return;
   }
 
@@ -639,7 +646,7 @@ async function main() {
   if (sourceFilter) {
     sources = sources.filter((s) => s.id === sourceFilter || s.target === sourceFilter);
     if (sources.length === 0) {
-      console.error(`❌ Source with id or target "${sourceFilter}" not found in config.`);
+      console.error(`â Source with id or target "${sourceFilter}" not found in config.`);
       process.exit(1);
     }
   }
@@ -703,7 +710,7 @@ async function main() {
       failed: 0,
     };
 
-    console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
+    console.log(`[${sourceIndex + 1}/${sources.length}] â¶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
     const sourceStartedAt = new Date().toISOString();
     try {
@@ -872,6 +879,7 @@ async function main() {
               }
 
               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+              if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
               if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
 
               return row;
@@ -996,12 +1004,12 @@ async function main() {
               if (toUpdate.length > 0) {
                 const firstUpdateError = await updateExistingJobs(supabase, toUpdate, stats, hasJobDescriptionsTable);
                 if (firstUpdateError) {
-                  console.warn(`   ⚠️ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);
+                  console.warn(`   â ï¸ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);
                 }
               }
             }
           }
-          console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated).`);
+          console.log(`   â Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated).`);
 
           // Board success tracking & Job Disappearance Detection for ATS boards
           if (isAts && supabase && !isDryRun) {
@@ -1040,9 +1048,9 @@ async function main() {
 
               if (isCappedOrIncomplete) {
                 if (validJobs.length === 0) {
-                  console.log(`   🛡️ [Destructive Safety] Source returned 0 jobs. Skipping disappearance detection to preserve active jobs.`);
+                  console.log(`   ð¡ï¸ [Destructive Safety] Source returned 0 jobs. Skipping disappearance detection to preserve active jobs.`);
                 } else {
-                  console.log(`   🛡️ [Destructive Safety] Incomplete or capped fetch detected. Skipping disappearance detection.`);
+                  console.log(`   ð¡ï¸ [Destructive Safety] Incomplete or capped fetch detected. Skipping disappearance detection.`);
                 }
               } else {
                 const cleanCompName = source.name.replace(/\s*\((?:Greenhouse|Lever|Ashby|SmartRecruiters|Recruitee|Workable)\)$/i, '').trim();
@@ -1064,7 +1072,7 @@ async function main() {
                   // do not mass-expire in a single sync (protect against partial/paginated API outages)
                   const isSuspiciousDrop = dbActiveJobs.length > 5 && validJobs.length < dbActiveJobs.length * 0.5;
                   if (isSuspiciousDrop) {
-                    console.warn(`   ⚠️ [Destructive Safety] Anomaly detected: returned ${validJobs.length} jobs vs ${dbActiveJobs.length} active in DB (>50% drop). Preserving active jobs.`);
+                    console.warn(`   â ï¸ [Destructive Safety] Anomaly detected: returned ${validJobs.length} jobs vs ${dbActiveJobs.length} active in DB (>50% drop). Preserving active jobs.`);
                   } else {
                     const returnedIds = new Set(validJobs.map((j) => j.source_job_id));
                     const disappearedIds = dbActiveJobs
@@ -1082,7 +1090,7 @@ async function main() {
                         .in('id', disappearedIds);
 
                       if (!expErr) {
-                        console.log(`   📉 Disappearance Detection: Expired ${disappearedIds.length} obsolete jobs verified removed from ATS board.`);
+                        console.log(`   ð Disappearance Detection: Expired ${disappearedIds.length} obsolete jobs verified removed from ATS board.`);
                         summary.cleanup.markedExpired += disappearedIds.length;
                       }
                     }
@@ -1090,7 +1098,7 @@ async function main() {
                 }
               }
             } catch (err: any) {
-              console.warn(`   ⚠️ Board tracking/closure warning: ${err.message}`);
+              console.warn(`   â ï¸ Board tracking/closure warning: ${err.message}`);
             }
           }
         }
@@ -1105,7 +1113,7 @@ async function main() {
           outcome: { ok: false },
         });
       }
-      console.warn(`   ⚠️ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
+      console.warn(`   â ï¸ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
 
       // Track consecutive board failures
       if (isAtsSource(source.type) && supabase && !isDryRun) {
@@ -1130,7 +1138,7 @@ async function main() {
             .eq('slug', source.target);
 
           if (shouldDisable) {
-            console.warn(`   ⚠️ Board [${source.type}] ${source.target} disabled after 3 consecutive failures. Active jobs preserved.`);
+            console.warn(`   â ï¸ Board [${source.type}] ${source.target} disabled after 3 consecutive failures. Active jobs preserved.`);
             // DESTRUCTIVE SAFETY: Do NOT mass-expire jobs on fetch failures!
             // A source fetch returning empty or error must NEVER be treated as proof that jobs disappeared.
           }
@@ -1140,7 +1148,7 @@ async function main() {
       const written = stats.inserted + stats.updated;
       const warnings = stats.warnings || 0;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
+        `   ð [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
       );
     }
 
@@ -1258,7 +1266,7 @@ async function main() {
 
   // Print Summary Table
   console.log(`\n======================================================`);
-  console.log(`📊 INGESTION SUMMARY REPORT`);
+  console.log(`ð INGESTION SUMMARY REPORT`);
   console.log(`======================================================`);
   console.table(
     summary.sources.map((s) => ({
@@ -1289,7 +1297,7 @@ async function main() {
   console.log(`======================================================\n`);
 
   if (shouldFailShard(summary)) {
-    console.error(`❌ [Ingest Failure] Shard encountered ${summary.totalFailed} job write errors. Exiting non-zero.`);
+    console.error(`â [Ingest Failure] Shard encountered ${summary.totalFailed} job write errors. Exiting non-zero.`);
     process.exit(1);
   }
 }
