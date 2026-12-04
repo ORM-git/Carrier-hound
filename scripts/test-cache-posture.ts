@@ -307,7 +307,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     authRequirement: "Dual-Mode: Public (masked) / User Auth (Bearer: Pro & prefs)",
     classification: "public cacheable",
     authenticatedClassification: "private/no-store",
-    hasCacheControl: false,
+    hasCacheControl: true,
+    expectedHeaderSnippet: "no-store",
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
@@ -693,7 +694,7 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
 check("catalog contains 57 total files (54 endpoints + 3 helpers)", entries.length === 57 && routableEndpoints.length === 54);
-check("catalog records exact header presence counts (21 with Cache-Control, 33 none set)", sendingCacheControl.length === 21 && sendingNoneSet.length === 33);
+check("catalog records exact header presence counts (22 with Cache-Control, 32 none set)", sendingCacheControl.length === 22 && sendingNoneSet.length === 32);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
