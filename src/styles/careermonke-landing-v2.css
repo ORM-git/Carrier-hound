@@ -41,9 +41,9 @@
 @media(min-width:900px){.cmv2 .grind{padding-bottom:64px}.cmv2 .hunt{padding-top:64px}.cmv2 .hunt .demo{padding-top:64px}}
 
 /* owner 2026-12-04 v5: sticky View Jobs bar back (ported from old landing .sb, scoped), deck clickable, previous photo sizing */
-.cmv2 .sb{position:fixed;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));z-index:50;display:flex;align-items:center;gap:12px;max-width:680px;margin:0 auto;padding:8px 8px 8px 12px;background:var(--navy);border-radius:20px;color:#fff;box-shadow:0 12px 32px -8px rgba(9,14,52,.5);transform:translateY(calc(100% + 32px));visibility:hidden;transition:transform .4s ease,visibility 0s .4s}
+.cmv2 .sb{position:fixed;left:12px;right:12px;bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--cm-cookie-notice-height,0px));z-index:50;display:flex;align-items:center;gap:12px;max-width:680px;margin:0 auto;padding:8px 8px 8px 12px;background:var(--navy);border-radius:20px;color:#fff;box-shadow:0 12px 32px -8px rgba(9,14,52,.5);transform:translateY(calc(100% + 32px));visibility:hidden;transition:transform .4s ease,visibility 0s .4s}
 .cmv2 .sb.on{transform:none;visibility:visible;transition:transform .4s ease}
-.cmv2 .sb img{width:48px;height:48px;object-fit:contain;background:#fff;border-radius:12px;padding:5px}
+.cmv2 .sb img{flex:none;width:48px;height:48px;object-fit:contain;background:#fff;border-radius:12px;padding:5px}
 .cmv2 .sb p{flex:1;margin:0;min-width:0;line-height:1.25}
 .cmv2 .sb b{display:block;text-transform:uppercase;letter-spacing:.08em;font-size:14px}
 .cmv2 .sb p span{font-size:13px;opacity:.85}
