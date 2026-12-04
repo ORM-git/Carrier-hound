@@ -59,7 +59,7 @@ export function gaps(surf: Surface[], covered: Map<string, Covered>, min = PROPO
 }
 
 export function table(surf: Surface[], covered: Map<string, Covered>, min = PROPOSED_MIN_LIVE_JOBS): string {
-  const codes = Array.from(new Set([...surf.flatMap((s) => s.codes), ...covered.keys()])).sort();
+  const codes = Array.from(new Set([...surf.flatMap((s) => s.codes), ...Array.from(covered.keys())])).sort();
   const rows = codes.map((code) => {
     const c = covered.get(code);
     const offered = surf.filter((s) => s.codes.includes(code)).map((s) => s.id).join(", ") || "none";
