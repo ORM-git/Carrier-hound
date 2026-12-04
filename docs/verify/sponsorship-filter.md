@@ -30,7 +30,7 @@ Expected: the `stated_no` count is the only number removed. Fails if the filtere
 ## Live check
 Needs deploy, migration and flag: the parameter has no effect today (flag OFF), so there is nothing to see live.
 A plain GET of `https://careermonke.com/api/jobs/search?excludeSponsorshipNo=true` today should return the same job ids
-as the same URL without the parameter (guests read `jobs_public`, where the filter never applies).
+as the same URL without the parameter (the flag is OFF). Not run: it proves nothing beyond the OFF test.
 
 ## Tests
 `src/app/api/jobs/search/__tests__/sponsorshipFilter.test.ts` (4): stated_no excluded with unstated/ambiguous/yes/NULL kept;
