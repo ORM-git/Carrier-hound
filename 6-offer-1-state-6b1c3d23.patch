@@ -1,0 +1,715 @@
+From 21292b6dbe8d6dd0f0a07867ae03129575076bca Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 07:19:46 +0530
+Subject: [PATCH] feat(billing): server-issued first-payment pricing offer
+ state (GET/POST /api/billing/offer) + pricing_offers migration (NOT APPLIED)
+
+---
+ docs/cache-posture.md                         |   3 +-
+ docs/data-classification.md                   |   1 +
+ docs/openapi.yaml                             |  26 +++
+ docs/schema-drift-baseline.md                 |   4 +-
+ scripts/test-cache-posture.ts                 |  13 +-
+ src/app/api/billing/offer/route.ts            |  85 ++++++++++
+ src/lib/__tests__/pricingOffer.test.ts        | 103 ++++++++++++
+ src/lib/billing/offerRoute.ts                 |  17 ++
+ src/lib/billing/offers.ts                     | 149 ++++++++++++++++++
+ .../migrations/20261204a_pricing_offers.sql   |  75 +++++++++
+ supabase/schema.generated.sql                 |  84 +++++++++-
+ 11 files changed, 554 insertions(+), 6 deletions(-)
+ create mode 100644 src/app/api/billing/offer/route.ts
+ create mode 100644 src/lib/__tests__/pricingOffer.test.ts
+ create mode 100644 src/lib/billing/offerRoute.ts
+ create mode 100644 src/lib/billing/offers.ts
+ create mode 100644 supabase/migrations/20261204a_pricing_offers.sql
+
+diff --git a/docs/cache-posture.md b/docs/cache-posture.md
+index 22a29f91..542b6ac4 100644
+--- a/docs/cache-posture.md
++++ b/docs/cache-posture.md
+@@ -58,6 +58,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
+ | `src/app/api/ai/stream/route.ts` | POST | User Auth (`Bearer`) / Quota | `"no-cache, no-transform"` (200 SSE) / `none set` (errors) | Target: `private/no-store` (Current: `no-cache, no-transform`) | ⚠️ **Directive Distinction**: Sends `no-cache, no-transform` for SSE framing (prevents proxy buffering/transform), which is **not** `private/no-store`. Should add `private, no-store` on SSE and `no-store` on JSON errors. |
+ | `src/app/api/auth/security-event/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Security telemetry ingest returning `204`. |
+ | `src/app/api/billing/razorpay/order/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation lacks explicit `no-store`. |
++| `src/app/api/billing/offer/route.ts` | GET, POST | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user pricing offer state sends `no-store` on every response. |
+ | `src/app/api/billing/razorpay/receipt/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Read-only payment receipt for the caller's own paid order sends `no-store` on success and on every error response. |
+ | `src/app/api/billing/razorpay/subscription/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation lacks explicit `no-store`. |
+ | `src/app/api/billing/razorpay/verify/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification mutation (`Bearer`-authed) lacks explicit `no-store`. |
+@@ -118,7 +119,7 @@ Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, bil
+ - **Compliant (`no-store` already set)**:
+   - `src/app/api/health/route.ts`, `src/app/api/health/ready/route.ts`, `netlify/functions/health.ts` (`"no-store, no-cache, must-revalidate"`)
+   - `src/app/api/me/quota/route.ts`, `src/app/api/onboarding/route.ts`, `src/app/api/onboarding/linkedin/route.ts`, `src/app/api/onboarding/resume/route.ts`, `src/app/api/account/status/route.ts` (`"private, no-cache, no-store, must-revalidate"`)
+-  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
++  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `src/app/api/billing/offer/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
+   - `src/app/api/jobs/capabilities/route.ts` (`"no-store"`)
+   - `src/app/api/stats/route.ts` (**authenticated / any `Authorization` header branch**: `"no-store"` + `Vary: Authorization`)
+ - **Non-`no-store` / Missing `no-store` Remediation Targets**:
+diff --git a/docs/data-classification.md b/docs/data-classification.md
+index b30de77b..3ad9b74e 100644
+--- a/docs/data-classification.md
++++ b/docs/data-classification.md
+@@ -43,6 +43,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
+ | `inbound_replies` | sender address, subject, truncated body excerpt of replies to product mail | Personal correspondence; service-role only, no user-facing policies (20261106j, NOT APPLIED). |
+ | `ai_generations` | user id, feature type, prompt/completion tokens, model, latency, metadata | AI feature usage accounting and audit log; owner-only RLS and service-role access (20261116b, NOT APPLIED). |
+ | `user_events` | user id, event type (feed impression, login, job click, filter change, search), path, session id, job ids shown, filter and search choices | Behavioral; written only for signed-in users after cookie consent; service-role only (20261202a, NOT APPLIED). Optional 180-day retention in the migration. |
++| `pricing_offers` | user id, offer percent, plan code, issued and expiry time | Per-user first-payment discount state; service-role only, no user-facing policies (20261204a, NOT APPLIED). |
+ | `consent_logs` | user id (nullable), session id, consent type, granted boolean, IP address, user agent | Statutory DPDP and GDPR consent audit trail; owner-only read, service-role all (20261116b, NOT APPLIED). |
+ | `user_age_attestations` | user id, age confirmation boolean, IP address, user agent, timestamp | Statutory minor data protection compliance under DPDP; owner-only read, service-role all (20261116b, NOT APPLIED). |
+ 
+diff --git a/docs/openapi.yaml b/docs/openapi.yaml
+index 5f8877a3..b0310a13 100644
+--- a/docs/openapi.yaml
++++ b/docs/openapi.yaml
+@@ -202,6 +202,32 @@ paths:
+       description: Payments are disabled pre-launch (owner decision).
+       responses:
+         "200": { description: Order created }
++  /api/billing/offer:
++    get:
++      tags: [billing]
++      summary: The caller's pricing offer state (never issues)
++      description: >-
++        Returns { offer } or { offer: null }. Amounts are server-computed from the catalog price
++        (regularPaise, discountedPaise). Every response sends Cache-Control: no-store.
++      security: [{ bearerAuth: [] }]
++      responses:
++        "200": { description: Offer state }
++        "401": { description: Missing or invalid session }
++        "429": { description: Rate limited }
++        "503": { description: Billing off or offers not available yet }
++    post:
++      tags: [billing]
++      summary: Issue the caller's one pricing offer (idempotent)
++      description: >-
++        The server fixes the percent and the 10 minute expiry; the body is ignored. A second call
++        returns the existing offer and never reissues. Status is active, expired or used (the
++        user already has a paid order: the offer is for the first payment only).
++      security: [{ bearerAuth: [] }]
++      responses:
++        "200": { description: Offer state }
++        "401": { description: Missing or invalid session }
++        "429": { description: Rate limited }
++        "503": { description: Billing off or offers not available yet }
+   /api/billing/razorpay/receipt:
+     get:
+       tags: [billing]
+diff --git a/docs/schema-drift-baseline.md b/docs/schema-drift-baseline.md
+index 990889da..1b604609 100644
+--- a/docs/schema-drift-baseline.md
++++ b/docs/schema-drift-baseline.md
+@@ -66,6 +66,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
+ | `payment_orders` | `20261103_plans_addons_usage.sql` |
+ | `plan_usage_events` | `20261103_plans_addons_usage.sql` |
+ | `plans` | `20261103_plans_addons_usage.sql` |
++| `pricing_offers` | `20261204a_pricing_offers.sql` |
+ | `push_subscriptions` | `20261106i_push_subscriptions.sql` |
+ | `rate_limits` | `20261020_rate_limits.sql` |
+ | `raw_source_snapshots` | `20261130a_raw_source_snapshots.sql` |
+@@ -89,7 +90,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
+ 
+ <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
+ ```guard
+-baseline-count: 68
++baseline-count: 69
+ table: addon_packs | 20261103_plans_addons_usage.sql
+ table: admin_audit_log | 20261020_admin_audit_log.sql
+ table: ai_concurrency_leases | 20261104a_global_ai_budget.sql
+@@ -139,6 +140,7 @@ table: page_views | 20261011_admin_page_views_and_blocked_users.sql
+ table: payment_orders | 20261103_plans_addons_usage.sql
+ table: plan_usage_events | 20261103_plans_addons_usage.sql
+ table: plans | 20261103_plans_addons_usage.sql
++table: pricing_offers | 20261204a_pricing_offers.sql
+ table: push_subscriptions | 20261106i_push_subscriptions.sql
+ table: rate_limits | 20261020_rate_limits.sql
+ table: raw_source_snapshots | 20261130a_raw_source_snapshots.sql
+diff --git a/scripts/test-cache-posture.ts b/scripts/test-cache-posture.ts
+index c028a950..2a7ed9cc 100644
+--- a/scripts/test-cache-posture.ts
++++ b/scripts/test-cache-posture.ts
+@@ -218,6 +218,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
+     directiveProvidesNoStore: false,
+     needsRemediation: true,
+   },
++  "src/app/api/billing/offer/route.ts": {
++    filePath: "src/app/api/billing/offer/route.ts",
++    authRequirement: "User Auth (Bearer)",
++    classification: "private/no-store",
++    hasCacheControl: true,
++    directiveProvidesNoStore: true,
++    expectedHeaderSnippet: '"Cache-Control": "no-store"',
++    needsRemediation: false,
++  },
+   "src/app/api/billing/razorpay/receipt/route.ts": {
+     filePath: "src/app/api/billing/razorpay/receipt/route.ts",
+     authRequirement: "User Auth (Bearer)",
+@@ -692,8 +701,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
+ );
+ const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
+ 
+-check("catalog contains 57 total files (54 endpoints + 3 helpers)", entries.length === 57 && routableEndpoints.length === 54);
+-check("catalog records exact header presence counts (21 with Cache-Control, 33 none set)", sendingCacheControl.length === 21 && sendingNoneSet.length === 33);
++check("catalog contains 58 total files (55 endpoints + 3 helpers)", entries.length === 58 && routableEndpoints.length === 55);
++check("catalog records exact header presence counts (22 with Cache-Control, 33 none set)", sendingCacheControl.length === 22 && sendingNoneSet.length === 33);
+ check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
+ 
+ // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
+diff --git a/src/app/api/billing/offer/route.ts b/src/app/api/billing/offer/route.ts
+new file mode 100644
+index 00000000..088a2186
+--- /dev/null
++++ b/src/app/api/billing/offer/route.ts
+@@ -0,0 +1,85 @@
++import { NextResponse } from "next/server";
++import { createClient } from "@supabase/supabase-js";
++import { getIssuedOrExistingOffer, readOffer } from "@/lib/billing/offerRoute";
++import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
++import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
++import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
++import { createLogger } from "@/lib/observability/logger";
++
++// Pricing-page offer state. GET reads the caller's offer; POST issues it once (idempotent, one per user ever).
++// The user id comes only from the verified Bearer session; the body and query are never read. The server fixes
++// the percent and expiry. Display state only: the amount charged is decided by /api/billing/razorpay/order.
++const baseLog = createLogger({ context: { route: "/api/billing/offer" } });
++
++export const runtime = "edge";
++
++const HEADERS = { "Cache-Control": "no-store" };
++const fail = (status: number, code: string, error: string, extra?: Record<string, string>) =>
++  NextResponse.json({ error, code }, { status, headers: { ...HEADERS, ...extra } });
++
++async function getCloudflareEnv(deps?: any): Promise<Record<string, any> | undefined> {
++  if (deps?.cfEnv) return deps.cfEnv;
++  if (deps?.env) return deps.env;
++  try {
++    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
++    const ctx = mod?.getRequestContext?.();
++    if (ctx?.env) return ctx.env as Record<string, any>;
++  } catch {}
++  return undefined;
++}
++
++async function handle(req: Request, issue: boolean) {
++  const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
++  const deps = (req as any).__testDeps || {};
++  const cfEnv = await getCloudflareEnv(deps);
++  try {
++    if (getRuntimeEnv("NEXT_PUBLIC_BILLING_ENABLED", cfEnv) !== "true") {
++      return fail(503, "BILLING_DISABLED", "Billing is currently unavailable");
++    }
++    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
++    if (!authHeader || !authHeader.startsWith("Bearer ")) {
++      return fail(401, "UNAUTHORIZED", "Missing or invalid authorization header");
++    }
++    const token = authHeader.replace("Bearer ", "").trim();
++
++    let supabaseAdmin: any;
++    if (deps.getSupabaseAdmin) {
++      supabaseAdmin = deps.getSupabaseAdmin();
++    } else {
++      const url = getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", cfEnv) || getRuntimeEnv("SUPABASE_URL", cfEnv);
++      const key = getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
++      if (!url || !key) return fail(500, "CONFIG", "Supabase service configuration missing");
++      supabaseAdmin = createClient(url, key, { auth: { persistSession: false } });
++    }
++
++    const { data: { user } = { user: null }, error: userError } = await supabaseAdmin.auth.getUser(token);
++    if (userError || !user) return fail(401, "UNAUTHORIZED", "Invalid user session token");
++
++    const limiter = deps.checkRateLimit || checkSharedRateLimitStrict;
++    const rl = await limiter(`billing_offer:user:${user.id}`, 30, 60, { env: cfEnv });
++    if (!rl.allowed) {
++      if (rl.source === "unavailable") {
++        return fail(503, "RATE_LIMIT_UNAVAILABLE", "Temporarily unavailable. Please try again shortly.", { "Retry-After": "30" });
++      }
++      return fail(429, "RATE_LIMITED", "Too many requests", { "Retry-After": String(Math.max(1, Math.ceil(rl.retryAfter || 0))) });
++    }
++
++    const result = issue ? await getIssuedOrExistingOffer(supabaseAdmin, user.id) : await readOffer(supabaseAdmin, user.id);
++    if (!result.ok) {
++      log.error("offer lookup failed");
++      return fail(503, "OFFER_UNAVAILABLE", "Offers are temporarily unavailable");
++    }
++    return NextResponse.json({ offer: result.offer }, { status: 200, headers: HEADERS });
++  } catch (err: any) {
++    reportRequestErrorToSentry(req, err);
++    return fail(500, "INTERNAL", "Internal server error");
++  }
++}
++
++export async function GET(req: Request) {
++  return handle(req, false);
++}
++
++export async function POST(req: Request) {
++  return handle(req, true);
++}
+diff --git a/src/lib/__tests__/pricingOffer.test.ts b/src/lib/__tests__/pricingOffer.test.ts
+new file mode 100644
+index 00000000..ee6d1d57
+--- /dev/null
++++ b/src/lib/__tests__/pricingOffer.test.ts
+@@ -0,0 +1,103 @@
++import { describe, it, expect } from "vitest";
++import { discountedPaise, validateOfferForOrder, toOfferView, offerStatus, OFFER_PERCENT } from "@/lib/billing/offers";
++import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
++import { GET, POST } from "@/app/api/billing/offer/route";
++
++const ID = "11111111-1111-4111-8111-111111111111";
++const row = (o: Record<string, unknown> = {}) => ({
++  id: ID, plan_code: "monthly", percent: 40, issued_at: "2026-12-04T00:00:00Z", expires_at: "2026-12-04T00:10:00Z",
++  server_now: "2026-12-04T00:01:00Z", expired: false, consumed: false, ...o,
++});
++const admin = (r: any, err: any = null) => ({ rpc: async () => ({ data: r ? [r] : [], error: err }) });
++const REG = PLAN_DEFINITIONS.monthly.price_paise; // catalog price, whatever it is
++const OFF = discountedPaise(REG, 40);
++const monthly = { type: "plan", code: "monthly", amount_paise: REG };
++
++describe("discountedPaise", () => {
++  it("whole-rupee rounding: 499 at 40% is 299, 799 at 40% is 479", () => {
++    expect(discountedPaise(49900, 40)).toBe(29900);
++    expect(discountedPaise(79900, 40)).toBe(47900);
++    expect(discountedPaise(49900, 10)).toBe(44900);
++  });
++  it("a pinned first-payment amount wins, and must be below the regular price", () => {
++    expect(discountedPaise(79900, 40, 47900)).toBe(47900);
++    expect(discountedPaise(79900, 40, 49900)).toBe(49900);
++    expect(() => discountedPaise(79900, 40, 79900)).toThrow();
++    expect(() => discountedPaise(79900, 40, 50)).toThrow();
++  });
++  it("rejects percents outside the allowlist and bad prices", () => {
++    expect(() => discountedPaise(79900, 99)).toThrow();
++    expect(() => discountedPaise(79900, 0)).toThrow();
++    expect(() => discountedPaise(0, 40)).toThrow();
++    expect(() => discountedPaise(79.5, 40)).toThrow();
++  });
++});
++
++describe("validateOfferForOrder", () => {
++  it("accepts an active offer for the monthly plan and prices it server side", async () => {
++    const r = await validateOfferForOrder(admin(row()), "u1", ID, monthly);
++    expect(r).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: REG, amountPaise: OFF });
++  });
++  it("refuses expired, used, wrong id, missing offer, wrong plan, addon, bad id, and rpc errors", async () => {
++    expect(await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_EXPIRED" });
++    expect(await validateOfferForOrder(admin(row({ consumed: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_USED" });
++    expect(await validateOfferForOrder(admin(row({ id: "22222222-2222-4222-8222-222222222222" })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(null), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(row()), "u1", ID, { ...monthly, code: "weekly", amount_paise: 39900 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
++    expect(await validateOfferForOrder(admin(row()), "u1", ID, { type: "addon", code: "x", amount_paise: 5000 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
++    expect(await validateOfferForOrder(admin(row()), "u1", "not-an-id", monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(row()), "u1", undefined, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++    expect(await validateOfferForOrder(admin(null, { message: "x" }), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_UNAVAILABLE", status: 503 });
++  });
++  it("a stored percent outside the allowlist never prices an order", async () => {
++    expect(await validateOfferForOrder(admin(row({ percent: 95 })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
++  });
++});
++
++describe("offer view", () => {
++  it("status precedence: used beats expired; server amounts included", () => {
++    expect(offerStatus({ expired: true, consumed: true })).toBe("used");
++    expect(offerStatus({ expired: true, consumed: false })).toBe("expired");
++    const v = toOfferView(row() as any);
++    expect(v).toMatchObject({ status: "active", percent: OFFER_PERCENT, regularPaise: REG, discountedPaise: OFF, plan: "monthly" });
++  });
++});
++
++function call(handler: typeof GET, opts: { auth?: string; user?: any; offer?: any; rpcErr?: any; allowed?: boolean; billing?: string; calls?: string[] }) {
++  const req: any = new Request("https://x.test/api/billing/offer", { method: "POST", headers: opts.auth ? { Authorization: opts.auth } : {} });
++  req.__testDeps = {
++    env: { NEXT_PUBLIC_BILLING_ENABLED: opts.billing ?? "true" },
++    getSupabaseAdmin: () => ({
++      auth: { getUser: async () => (opts.user ? { data: { user: opts.user }, error: null } : { data: { user: null }, error: { message: "bad" } }) },
++      rpc: async (name: string, args: any) => { opts.calls?.push(`${name}:${JSON.stringify(args)}`); return { data: opts.offer ? [opts.offer] : [], error: opts.rpcErr ?? null }; },
++    }),
++    checkRateLimit: async () => ({ allowed: opts.allowed ?? true, retryAfter: 5 }),
++  };
++  return handler(req);
++}
++
++describe("/api/billing/offer", () => {
++  it("401 without a token, 401 on a bad session, 503 when billing is off", async () => {
++    expect((await call(GET, {})).status).toBe(401);
++    expect((await call(GET, { auth: "Bearer t" })).status).toBe(401);
++    expect((await call(GET, { auth: "Bearer t", user: { id: "u1" }, billing: "false" })).status).toBe(503);
++  });
++  it("POST issues with the server percent and the verified user only", async () => {
++    const calls: string[] = [];
++    const res = await call(POST, { auth: "Bearer t", user: { id: "u1" }, offer: row(), calls });
++    expect(res.status).toBe(200);
++    expect(res.headers.get("Cache-Control")).toBe("no-store");
++    expect((await res.json()).offer).toMatchObject({ id: ID, status: "active", percent: 40, discountedPaise: OFF });
++    expect(calls).toEqual([`issue_pricing_offer:${JSON.stringify({ p_user_id: "u1", p_percent: 40, p_minutes: 10 })}`]);
++  });
++  it("GET never issues; no offer yet returns null", async () => {
++    const calls: string[] = [];
++    const res = await call(GET, { auth: "Bearer t", user: { id: "u1" }, offer: null, calls });
++    expect((await res.json()).offer).toBeNull();
++    expect(calls.every((c) => c.startsWith("get_pricing_offer"))).toBe(true);
++  });
++  it("rpc failure is 503 (table not applied yet), rate limit is 429", async () => {
++    expect((await call(POST, { auth: "Bearer t", user: { id: "u1" }, rpcErr: { message: "no fn" } })).status).toBe(503);
++    expect((await call(POST, { auth: "Bearer t", user: { id: "u1" }, allowed: false })).status).toBe(429);
++  });
++});
+diff --git a/src/lib/billing/offerRoute.ts b/src/lib/billing/offerRoute.ts
+new file mode 100644
+index 00000000..dce44c30
+--- /dev/null
++++ b/src/lib/billing/offerRoute.ts
+@@ -0,0 +1,17 @@
++import { getOffer, issueOffer, toOfferView, type OfferView } from "@/lib/billing/offers";
++
++export type OfferResult = { ok: true; offer: OfferView | null } | { ok: false };
++
++/** Read the caller's offer, or null when none was issued. */
++export async function readOffer(supabaseAdmin: any, userId: string): Promise<OfferResult> {
++  const r = await getOffer(supabaseAdmin, userId);
++  if (!r.ok) return { ok: false };
++  return { ok: true, offer: r.row ? toOfferView(r.row) : null };
++}
++
++/** Issue the caller's single offer (idempotent) and return its current state. */
++export async function getIssuedOrExistingOffer(supabaseAdmin: any, userId: string): Promise<OfferResult> {
++  const r = await issueOffer(supabaseAdmin, userId);
++  if (!r.ok) return { ok: false };
++  return { ok: true, offer: r.row ? toOfferView(r.row) : null };
++}
+diff --git a/src/lib/billing/offers.ts b/src/lib/billing/offers.ts
+new file mode 100644
+index 00000000..7e34e692
+--- /dev/null
++++ b/src/lib/billing/offers.ts
+@@ -0,0 +1,149 @@
++// Server-issued pricing-page offer: a percentage off the FIRST payment only (the Monthly one-time order).
++// The server owns the percent and the expiry; the client only displays them. Later payments and renewals are
++// always the regular catalog price. DB access goes through service-role rpc functions (migration 20261204a).
++
++import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
++
++/** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
++export const OFFER_PERCENT = 40;
++/**
++ * Optional exact first-payment amount in paise. null = derive from OFFER_PERCENT with whole-rupee rounding.
++ * Set this single value to pin the first payment (for example 47900 for Rs 479, or 49900 for Rs 499).
++ * It must stay below the regular price; the Razorpay-side offer (subscription path) must be set to the same amount.
++ */
++export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
++export const OFFER_MINUTES = 10;
++export const OFFER_PLAN_CODE = "monthly" as const;
++export const ALLOWED_OFFER_PERCENTS = [10, 15, 20, 30, 40, 50] as const;
++
++export type OfferStatus = "active" | "expired" | "used";
++
++export interface OfferRow {
++  id: string;
++  plan_code: string;
++  percent: number;
++  issued_at: string;
++  expires_at: string;
++  server_now: string;
++  expired: boolean;
++  consumed: boolean;
++}
++
++export interface OfferView {
++  id: string;
++  status: OfferStatus;
++  percent: number;
++  plan: typeof OFFER_PLAN_CODE;
++  issuedAt: string;
++  expiresAt: string;
++  serverNow: string;
++  regularPaise: number;
++  discountedPaise: number;
++}
++
++/** Whole-rupee discount (same rounding as the pricing page: round(799 * 0.6) = 479). Integer paise out. */
++export function discountedPaise(
++  regularPaise: number,
++  percent: number,
++  firstPaymentPaise: number | null = OFFER_FIRST_PAYMENT_PAISE,
++): number {
++  if (!Number.isInteger(regularPaise) || regularPaise <= 0) throw new Error("invalid regular price");
++  if (!(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(percent)) throw new Error("invalid offer percent");
++  if (firstPaymentPaise !== null) {
++    if (!Number.isInteger(firstPaymentPaise) || firstPaymentPaise < 100 || firstPaymentPaise >= regularPaise) {
++      throw new Error("invalid first payment amount");
++    }
++    return firstPaymentPaise;
++  }
++  const rupees = Math.round((regularPaise / 100) * (100 - percent) / 100);
++  return Math.max(100, rupees * 100);
++}
++
++export function offerStatus(row: Pick<OfferRow, "expired" | "consumed">): OfferStatus {
++  if (row.consumed) return "used";
++  if (row.expired) return "expired";
++  return "active";
++}
++
++function normalizeRow(data: unknown): OfferRow | null {
++  const r = Array.isArray(data) ? data[0] : data;
++  if (!r || typeof r !== "object") return null;
++  const o = r as Record<string, unknown>;
++  if (typeof o.id !== "string" || typeof o.percent !== "number") return null;
++  return {
++    id: o.id,
++    plan_code: String(o.plan_code ?? ""),
++    percent: o.percent,
++    issued_at: String(o.issued_at ?? ""),
++    expires_at: String(o.expires_at ?? ""),
++    server_now: String(o.server_now ?? ""),
++    expired: o.expired === true,
++    consumed: o.consumed === true,
++  };
++}
++
++export function toOfferView(row: OfferRow): OfferView {
++  const regular = PLAN_DEFINITIONS[OFFER_PLAN_CODE].price_paise;
++  return {
++    id: row.id,
++    status: offerStatus(row),
++    percent: row.percent,
++    plan: OFFER_PLAN_CODE,
++    issuedAt: row.issued_at,
++    expiresAt: row.expires_at,
++    serverNow: row.server_now,
++    regularPaise: regular,
++    discountedPaise: discountedPaise(regular, row.percent),
++  };
++}
++
++export type OfferLookup = { ok: true; row: OfferRow | null } | { ok: false };
++
++export async function getOffer(supabaseAdmin: any, userId: string): Promise<OfferLookup> {
++  const { data, error } = await supabaseAdmin.rpc("get_pricing_offer", { p_user_id: userId });
++  if (error) return { ok: false };
++  return { ok: true, row: normalizeRow(data) };
++}
++
++export async function issueOffer(supabaseAdmin: any, userId: string): Promise<OfferLookup> {
++  const { data, error } = await supabaseAdmin.rpc("issue_pricing_offer", {
++    p_user_id: userId,
++    p_percent: OFFER_PERCENT,
++    p_minutes: OFFER_MINUTES,
++  });
++  if (error) return { ok: false };
++  return { ok: true, row: normalizeRow(data) };
++}
++
++export type OfferCheck =
++  | { ok: true; offerId: string; percent: number; regularPaise: number; amountPaise: number }
++  | { ok: false; code: "OFFER_UNAVAILABLE" | "OFFER_INVALID" | "OFFER_EXPIRED" | "OFFER_USED" | "OFFER_PLAN_MISMATCH"; status: number };
++
++/**
++ * Validate an offer for an order. Fail closed: any doubt refuses the order instead of charging the full price
++ * for an offer the user was shown.
++ */
++export async function validateOfferForOrder(
++  supabaseAdmin: any,
++  userId: string,
++  offerId: unknown,
++  pricing: { type: string; code: string; amount_paise: number },
++): Promise<OfferCheck> {
++  if (typeof offerId !== "string" || !/^[0-9a-f-]{36}$/i.test(offerId)) return { ok: false, code: "OFFER_INVALID", status: 409 };
++  if (pricing.type !== "plan" || pricing.code !== OFFER_PLAN_CODE) return { ok: false, code: "OFFER_PLAN_MISMATCH", status: 409 };
++  const lookup = await getOffer(supabaseAdmin, userId);
++  if (!lookup.ok) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
++  const row = lookup.row;
++  if (!row || row.id.toLowerCase() !== offerId.toLowerCase() || row.plan_code !== OFFER_PLAN_CODE) {
++    return { ok: false, code: "OFFER_INVALID", status: 409 };
++  }
++  if (row.consumed) return { ok: false, code: "OFFER_USED", status: 409 };
++  if (row.expired) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
++  let amountPaise: number;
++  try {
++    amountPaise = discountedPaise(pricing.amount_paise, row.percent);
++  } catch {
++    return { ok: false, code: "OFFER_INVALID", status: 409 };
++  }
++  return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
++}
+diff --git a/supabase/migrations/20261204a_pricing_offers.sql b/supabase/migrations/20261204a_pricing_offers.sql
+new file mode 100644
+index 00000000..50700ffb
+--- /dev/null
++++ b/supabase/migrations/20261204a_pricing_offers.sql
+@@ -0,0 +1,75 @@
++-- ============================================================================
++-- Migration: 20261204a_pricing_offers.sql
++-- Purpose:   Server-issued, single-per-user pricing-page offer (percent off the first Monthly one-time order).
++--            The server picks the percent and the expiry; the client only displays them. Validated again by
++--            POST /api/billing/razorpay/order before the amount is computed.
++-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
++--            node scripts/record-migration.cjs 20261204a_pricing_offers
++-- Notes:     Additive: one new table and two functions. Service role only (RLS on, no policies, no grants to
++--            anon/authenticated). One offer per user ever (unique user_id). Until applied, the offer route returns
++--            503 and the order route refuses any request that names an offer (it never charges the full price
++--            for an offer the user was shown).
++-- Rollback:  DROP FUNCTION IF EXISTS public.issue_pricing_offer(uuid, integer, integer);
++--            DROP FUNCTION IF EXISTS public.get_pricing_offer(uuid);
++--            DROP TABLE IF EXISTS public.pricing_offers;
++-- ============================================================================
++
++create table if not exists public.pricing_offers (
++  id          uuid primary key default gen_random_uuid(),
++  user_id     uuid not null unique references auth.users (id) on delete cascade,
++  plan_code   text not null default 'monthly' check (plan_code = 'monthly'),
++  percent     integer not null check (percent in (10, 15, 20, 30, 40, 50)),
++  issued_at   timestamptz not null default now(),
++  expires_at  timestamptz not null,
++  constraint pricing_offers_expiry_after_issue check (expires_at > issued_at)
++);
++
++alter table public.pricing_offers enable row level security;
++revoke all on public.pricing_offers from anon, authenticated;
++grant select, insert on public.pricing_offers to service_role;
++
++-- Current state of a user's offer. expired/consumed are computed with the database clock.
++-- consumed = the user has ANY paid order (the offer is for the first payment only; later payments and renewals
++-- are at the regular catalog price).
++create or replace function public.get_pricing_offer(p_user_id uuid)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language sql
++stable
++security invoker
++set search_path = public
++as $$
++  select o.id, o.plan_code, o.percent, o.issued_at, o.expires_at, now(),
++         o.expires_at <= now(),
++         exists (select 1 from public.payment_orders po where po.user_id = o.user_id and po.status = 'paid')
++  from public.pricing_offers o
++  where o.user_id = p_user_id;
++$$;
++
++-- Issue the user's one offer. Idempotent: a second call returns the existing row and never reissues.
++create or replace function public.issue_pricing_offer(p_user_id uuid, p_percent integer, p_minutes integer)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language plpgsql
++security invoker
++set search_path = public
++as $$
++begin
++  if p_minutes is null or p_minutes < 1 or p_minutes > 1440 then
++    raise exception 'invalid offer duration';
++  end if;
++  insert into public.pricing_offers (user_id, percent, expires_at)
++  values (p_user_id, p_percent, now() + make_interval(mins => p_minutes))
++  on conflict (user_id) do nothing;
++  return query select * from public.get_pricing_offer(p_user_id);
++end;
++$$;
++
++revoke all on function public.get_pricing_offer(uuid) from public, anon, authenticated;
++revoke all on function public.issue_pricing_offer(uuid, integer, integer) from public, anon, authenticated;
++grant execute on function public.get_pricing_offer(uuid) to service_role;
++grant execute on function public.issue_pricing_offer(uuid, integer, integer) to service_role;
+diff --git a/supabase/schema.generated.sql b/supabase/schema.generated.sql
+index 87953320..124b087f 100644
+--- a/supabase/schema.generated.sql
++++ b/supabase/schema.generated.sql
+@@ -1,7 +1,7 @@
+ -- ==============================================================================
+ -- CareerMonke Schema Representation (Generated from Migrations)
+--- Freshness Header: Generated on 2026-12-03
+--- Migrations Count: 105
++-- Freshness Header: Generated on 2026-12-04
++-- Migrations Count: 106
+ -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
+ -- ==============================================================================
+ 
+@@ -15206,3 +15206,83 @@ end $$;
+ -- CREATE POLICY "company_boards_public_read" ON public.company_boards FOR SELECT USING (enabled = true);
+ -- ============================================================================
+ 
++
++-- ------------------------------------------------------------------------------
++-- Migration: 20261204a_pricing_offers.sql
++-- ------------------------------------------------------------------------------
++-- ============================================================================
++-- Migration: 20261204a_pricing_offers.sql
++-- Purpose:   Server-issued, single-per-user pricing-page offer (percent off the first Monthly one-time order).
++--            The server picks the percent and the expiry; the client only displays them. Validated again by
++--            POST /api/billing/razorpay/order before the amount is computed.
++-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
++--            node scripts/record-migration.cjs 20261204a_pricing_offers
++-- Notes:     Additive: one new table and two functions. Service role only (RLS on, no policies, no grants to
++--            anon/authenticated). One offer per user ever (unique user_id). Until applied, the offer route returns
++--            503 and the order route refuses any request that names an offer (it never charges the full price
++--            for an offer the user was shown).
++-- Rollback:  DROP FUNCTION IF EXISTS public.issue_pricing_offer(uuid, integer, integer);
++--            DROP FUNCTION IF EXISTS public.get_pricing_offer(uuid);
++--            DROP TABLE IF EXISTS public.pricing_offers;
++-- ============================================================================
++
++create table if not exists public.pricing_offers (
++  id          uuid primary key default gen_random_uuid(),
++  user_id     uuid not null unique references auth.users (id) on delete cascade,
++  plan_code   text not null default 'monthly' check (plan_code = 'monthly'),
++  percent     integer not null check (percent in (10, 15, 20, 30, 40, 50)),
++  issued_at   timestamptz not null default now(),
++  expires_at  timestamptz not null,
++  constraint pricing_offers_expiry_after_issue check (expires_at > issued_at)
++);
++
++alter table public.pricing_offers enable row level security;
++revoke all on public.pricing_offers from anon, authenticated;
++grant select, insert on public.pricing_offers to service_role;
++
++-- Current state of a user's offer. expired/consumed are computed with the database clock.
++-- consumed = the user has ANY paid order (the offer is for the first payment only; later payments and renewals
++-- are at the regular catalog price).
++create or replace function public.get_pricing_offer(p_user_id uuid)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language sql
++stable
++security invoker
++set search_path = public
++as $$
++  select o.id, o.plan_code, o.percent, o.issued_at, o.expires_at, now(),
++         o.expires_at <= now(),
++         exists (select 1 from public.payment_orders po where po.user_id = o.user_id and po.status = 'paid')
++  from public.pricing_offers o
++  where o.user_id = p_user_id;
++$$;
++
++-- Issue the user's one offer. Idempotent: a second call returns the existing row and never reissues.
++create or replace function public.issue_pricing_offer(p_user_id uuid, p_percent integer, p_minutes integer)
++returns table (
++  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
++  server_now timestamptz, expired boolean, consumed boolean
++)
++language plpgsql
++security invoker
++set search_path = public
++as $$
++begin
++  if p_minutes is null or p_minutes < 1 or p_minutes > 1440 then
++    raise exception 'invalid offer duration';
++  end if;
++  insert into public.pricing_offers (user_id, percent, expires_at)
++  values (p_user_id, p_percent, now() + make_interval(mins => p_minutes))
++  on conflict (user_id) do nothing;
++  return query select * from public.get_pricing_offer(p_user_id);
++end;
++$$;
++
++revoke all on function public.get_pricing_offer(uuid) from public, anon, authenticated;
++revoke all on function public.issue_pricing_offer(uuid, integer, integer) from public, anon, authenticated;
++grant execute on function public.get_pricing_offer(uuid) to service_role;
++grant execute on function public.issue_pricing_offer(uuid, integer, integer) to service_role;
++
+-- 
+2.34.1
+
