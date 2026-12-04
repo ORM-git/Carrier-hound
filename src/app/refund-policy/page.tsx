@@ -33,7 +33,7 @@ export default function RefundPolicyPage() {
           1. Plans, Pricing, and Auto-Renewal
         </h2>
         <p className="mb-2">
-          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires. The Monthly plan is available as an auto-renewing subscription at flat ₹499 per month for up to 12 monthly cycles unless cancelled earlier. For the Monthly auto-renew subscription, your account is charged automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date from Settings &gt; Billing.
+          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires. The Monthly plan is available as an auto-renewing subscription at flat ₹799 per month for up to 12 monthly cycles unless cancelled earlier. For the Monthly auto-renew subscription, your account is charged automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date from Settings &gt; Billing.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>
