@@ -50,6 +50,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Restores the earlier jobs service behavior." },
   { envVar: "__CAREERMONKE_LEGACY_RATE_LIMIT", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Restores the earlier rate limit behavior on search and track." },
+  { envVar: "NEW_TODAY_FIRST_SEEN_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 39: /api/stats adds newToday counted from jobs.first_seen_at (IST day), or an honest not_available state. jobsToday is unchanged. No UI reads it." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
 ];
