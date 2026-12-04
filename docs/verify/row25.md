@@ -14,7 +14,7 @@ The missing writer path for the production Python pipeline: capture hook + per-s
 1. Preflight (read-only). Expect 0 rows before applying:
    `SELECT to_regclass('public.raw_source_snapshots') AS tbl, to_regprocedure('public.purge_raw_source_snapshots(boolean,integer)') AS purge;`
 2. Apply 20261130a (see `docs/raw-source-snapshots.md`, owner application steps). Rollback is at its end (irreversible: drops snapshots).
-3. One bounded live run, one source, write mode: `RAW_SOURCE_SNAPSHOTS_ENABLED=true python -m scripts.scraper.run_ingestion --sources <one-board> ...`
+3. One bounded live run, one source, write mode: `RAW_SOURCE_SNAPSHOTS_ENABLED=true python -m scripts.scraper.run_ingestion --source <one-board-id> --write-to-database --max-rows 50 --no-expire`
    Expected report: `"raw_snapshots": {"written": N}` with N >= 1. Re-run the same source: `{"duplicate": N}` (same bytes)
    or a mix with `written` (the board changed).
 4. Retention dry run (read-only effect): `SELECT * FROM public.purge_raw_source_snapshots(true, 1000);` expect 0 rows to delete on day 1.
