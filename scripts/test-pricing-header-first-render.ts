@@ -12,6 +12,9 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 
 import PricingPage from "../src/app/pricing/page";
+import { PLAN_PRICING } from "../src/config/plans";
+
+const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 const mockRouter = {
   push: () => {},
@@ -166,8 +169,8 @@ async function runPricingHeaderFirstRenderSuite() {
     "Pricing page must include the Monthly plan row"
   );
   assert.ok(
-    markup.includes("₹499"),
-    "Pricing page must include the Monthly price ₹499"
+    markup.includes(inr(PLAN_PRICING.monthly.price_inr)),
+    `Pricing page must include the Monthly price ${inr(PLAN_PRICING.monthly.price_inr)}`
   );
   assert.ok(
     markup.includes("90 days access"),
