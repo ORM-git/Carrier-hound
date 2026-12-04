@@ -23,7 +23,7 @@ const validPlanResponse = {
   period: "monthly",
   item: {
     id: "item_monthly_499",
-    amount: 49900,
+    amount: 79900,
     currency: "INR",
   },
 };
@@ -139,7 +139,7 @@ function createMockSupabase(
   return mockClient;
 }
 
-describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
+describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
   const originalEnv = { ...process.env };
   let fetchSpy: ReturnType<typeof vi.fn>;
 
@@ -376,7 +376,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
       expect(json.code).toBe("PLAN_FETCH_FAILED");
     });
 
-    it("returns 502 INVALID_PLAN_AMOUNT when plan amount is not 49900", async () => {
+    it("returns 502 INVALID_PLAN_AMOUNT when plan amount is not 79900", async () => {
       fetchSpy.mockImplementation(async (url: any) => {
         if (String(url).includes("/plans/")) {
           return new Response(
@@ -412,7 +412,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
   });
 
   describe("Subscription creation with durable consent (Next.js & Netlify)", () => {
-    it("successfully creates flat Rs 499 Razorpay subscription and stores consent durably", async () => {
+    it("successfully creates flat Rs 799 Razorpay subscription and stores consent durably", async () => {
       let rzpPayload: any = null;
       fetchSpy.mockImplementation(async (url: any, init: any) => {
         const urlStr = String(url);
@@ -457,13 +457,13 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
       const orders = mockDb._getOrders();
       expect(orders.length).toBe(1);
       expect(orders[0].provider_order_id).toBe("sub_rzp_monthly_499");
-      expect(orders[0].amount_paise).toBe(49900);
+      expect(orders[0].amount_paise).toBe(79900);
       expect(orders[0].plan_code).toBe("monthly");
       expect(orders[0].metadata?.consent?.agreed).toBe(true);
       expect(orders[0].metadata?.consent?.version).toBe("2026-11-autorenew-v1");
     });
 
-    it("creates flat Rs 499 subscription identically on Netlify function handler", async () => {
+    it("creates flat Rs 799 subscription identically on Netlify function handler", async () => {
       fetchSpy.mockImplementation(async (url: any, init: any) => {
         const urlStr = String(url);
         if (urlStr.includes("/plans/")) {
@@ -591,7 +591,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
 
       it("refuses a Razorpay plan whose amount does not match this plan's price", async () => {
         fetchSpy.mockImplementation(async () =>
-          new Response(JSON.stringify({ ...planResponse, item: { amount: 49900, currency: "INR" } }), { status: 200 })
+          new Response(JSON.stringify({ ...planResponse, item: { amount: 79900, currency: "INR" } }), { status: 200 })
         );
         const req = new Request("http://localhost:3000/api/billing/razorpay/subscription", {
           method: "POST",
@@ -630,7 +630,7 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 499)", () => {
   describe("One pending mandate per user across plans (Next.js & Netlify)", () => {
     const plans: Record<string, any> = {
       plan_w: { period: "weekly", interval: 1, item: { amount: 39900, currency: "INR" } },
-      plan_m: { period: "monthly", interval: 1, item: { amount: 49900, currency: "INR" } },
+      plan_m: { period: "monthly", interval: 1, item: { amount: 79900, currency: "INR" } },
       plan_q: { period: "monthly", interval: 3, item: { amount: 219900, currency: "INR" } },
     };
     let created: any[] = [];

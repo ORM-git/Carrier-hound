@@ -64,5 +64,17 @@
     "file": "public/fonts/plus-jakarta-sans/plus-jakarta-sans-3.woff2",
     "sha256": "153fc85b70298beeb1d61a5f723331649e7f23bb77302a66e61cb3e2fbdb5e79",
     "bytes": 27348
+  },
+  {
+    "url": "https://fonts.gstatic.com/s/sora/v17/xMQbuFFYT72XzQspDre2.woff2",
+    "file": "public/fonts/sora/sora-0.woff2",
+    "sha256": "c163c536f68befd99a83d4f17e8b88030e7f54229688a45c44f70c7149db7385",
+    "bytes": 15548
+  },
+  {
+    "url": "https://fonts.gstatic.com/s/sora/v17/xMQbuFFYT72XzQUpDg.woff2",
+    "file": "public/fonts/sora/sora-1.woff2",
+    "sha256": "fa26406eeda9a3c6ec3d9ea8813c3045d6dc755e30c716d5c094e8ef43be5a7f",
+    "bytes": 33652
   }
 ]
