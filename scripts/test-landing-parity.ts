@@ -34,7 +34,7 @@ async function runParityTests() {
   const css = fs.readFileSync(cssPath, "utf8");
 
   console.log("Test 1: every owner-HTML section present, in order...");
-  const sections = ['id="nav"', 'id="top"', 'className="tapes"', 'id="compare"', 'id="features"', 'id="reviews"', 'id="founder"', 'id="faq"', 'id="preview"', 'className="foot"'];
+  const sections = ['id="nav"', 'id="top"', 'className="tapes"', 'id="compare"', 'id="features"', 'id="reviews"', 'id="founder"', 'className="wall"', 'id="faq"', 'id="preview"', 'className="foot"'];
   let last = -1;
   for (const s of sections) {
     const i = page.indexOf(s);
@@ -88,6 +88,27 @@ async function runParityTests() {
     assert.ok(page.includes(`id="${sym}"`), `symbol #${sym} missing`);
   }
   console.log("  -> [PASS-LOCAL] Symbol library verified.");
+
+  console.log("\nTest 7: testimonial wall (owner 12-04: wall after founder, with motion)...");
+  assert.ok(page.includes('aria-labelledby="w-h"'), "wall section labelled by w-h");
+  assert.ok(page.includes("What job seekers are saying"), "wall heading");
+  assert.strictEqual((page.match(/className="wl-col/g) || []).length, 3, "3 wall columns");
+  assert.strictEqual((page.match(/className="wl-card"/g) || []).length, 24, "12 wall cards + 12 aria-hidden dupes");
+  assert.strictEqual((page.match(/className="wl-card" aria-hidden="true"/g) || []).length, 12, "12 aria-hidden wall dupes");
+  assert.ok(page.includes('className="wl-col wl-up"'), "middle column scrolls up");
+  assert.strictEqual((page.match(/className="mq-av"/g) || []).length, 24, "every wall card carries a photo avatar");
+  console.log("  -> [PASS-LOCAL] Wall verified.");
+
+  console.log("\nTest 8: sticky View Jobs bar + deck click + previous photo sizing (owner 12-04)...");
+  assert.ok(page.includes('className="sb"'), "sticky bar markup present");
+  assert.ok(page.includes('aria-label="View jobs"'), "sticky bar aria label");
+  assert.ok(page.includes("/careermonke-logo-v2.png"), "sticky bar logo asset");
+  assert.ok(css.includes(".cmv2 .sb{"), "sticky bar CSS present");
+  assert.ok(css.includes(".cmv2 .sb.on{"), "sticky bar shown state CSS");
+  assert.ok(css.includes(".cmv2 .jobs{cursor:pointer}"), "deck click cursor");
+  assert.ok(css.includes("--ph:88px"), "founder photo restored to previous 88px sizing");
+  assert.ok(css.includes(".cmv2 .t-av{width:44px;height:44px"), "testimonial avatars restored to previous 44px sizing");
+  console.log("  -> [PASS-LOCAL] Sticky bar, deck click and photo sizing verified.");
 
   console.log("\nALL LANDING PARITY (v2) TESTS PASSED [PASS-LOCAL]");
 }
