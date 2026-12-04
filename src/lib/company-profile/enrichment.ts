@@ -287,26 +287,26 @@ function extractOfficialCompanyPageInternal(input: {
   const organization = parsed.find((o) => isOrg(o) && clean(o.name, 120).toLowerCase().replace(/[^a-z0-9]/g, "") === expectedName);
   if (!organization) return { verified: false, facts: {}, leadership: [], news: [] };
   const facts: OfficialPageExtraction["facts"] = {};
-  const add = (key: CompanyFactKey, value: unknown, sourceKind: CompanyFact["sourceKind"] = "official_site", observedAt?: string | null) => {
+  const add = (key: CompanyFactKey, value: unknown, sourceKind: CompanyFact["sourceKind"] = "official_site", observedAt?: string | null, sourceField?: string) => {
     const text = clean(value, key === "overview" ? 700 : 180);
-    if (text) facts[key] = { value: text, sourceUrl: pageUrl, sourceKind, retrievedAt, observedAt: observedAt || null };
+    if (text) facts[key] = { value: text, sourceUrl: pageUrl, sourceKind, retrievedAt, observedAt: observedAt || null, ...(sourceField ? { sourceField } : {}) };
   };
   const website = safeCompanySourceUrl(typeof organization.url === "string" ? organization.url : `https://${expectedHost}/`);
-  if (website && normalizedHost(website) === expectedHost) facts.website = { value: website, sourceUrl: pageUrl, sourceKind: "official_site", retrievedAt };
+  if (website && normalizedHost(website) === expectedHost) facts.website = { value: website, sourceUrl: pageUrl, sourceKind: "official_site", retrievedAt, sourceField: "jsonld:Organization.url" };
   const metaDescription = input.html.match(/<meta\b(?=[^>]*\bname=["']description["'])(?=[^>]*\bcontent=["']([^"']*)["'])[^>]*>/i)?.[1];
-  add("overview", organization.description || metaDescription);
+  add("overview", organization.description || metaDescription, "official_site", null, clean(organization.description, 700) ? "jsonld:Organization.description" : "html:meta[name=description]");
   const address = organization.headquarters;
   if (address && typeof address === "object") {
-    add("headquarters", [address.addressLocality, address.addressRegion, address.addressCountry].filter(Boolean).join(", "));
+    add("headquarters", [address.addressLocality, address.addressRegion, address.addressCountry].filter(Boolean).join(", "), "official_site", null, "jsonld:Organization.headquarters");
   }
   const founded = iso(organization.foundingDate);
-  if (founded) add("founded_year", founded.slice(0, 4), "official_site", founded);
+  if (founded) add("founded_year", founded.slice(0, 4), "official_site", founded, "jsonld:Organization.foundingDate");
   const employees = organization.numberOfEmployees;
-  if (typeof employees === "string") add("employee_count_range", employees);
-  else if (employees && typeof employees === "object" && typeof employees.value === "number" && employees.value > 0) add("employee_count_range", `${employees.value}`);
+  if (typeof employees === "string") add("employee_count_range", employees, "official_site", null, "jsonld:Organization.numberOfEmployees");
+  else if (employees && typeof employees === "object" && typeof employees.value === "number" && employees.value > 0) add("employee_count_range", `${employees.value}`, "official_site", null, "jsonld:Organization.numberOfEmployees");
   const socialLinks = verifiedSocialLinks(organization, expectedName);
-  if (socialLinks.linkedin_url) add("linkedin_url", socialLinks.linkedin_url);
-  if (socialLinks.twitter_url) add("twitter_url", socialLinks.twitter_url);
+  if (socialLinks.linkedin_url) add("linkedin_url", socialLinks.linkedin_url, "official_site", null, "jsonld:Organization.sameAs");
+  if (socialLinks.twitter_url) add("twitter_url", socialLinks.twitter_url, "official_site", null, "jsonld:Organization.sameAs");
   const leadership: CompanyLeader[] = (/(?:about|leadership|team|management)/i.test(pagePath) ? parsed : []).filter((o) => {
     const types = Array.isArray(o["@type"]) ? o["@type"] : [o["@type"]];
     return types.includes("Person") && clean(o.name) && (o.jobTitle || o.hasOccupation) && personAffiliatedWithOrganization(o, organization, expectedName, expectedHost);

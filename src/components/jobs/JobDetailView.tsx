@@ -1,5 +1,13 @@
 "use client";
-import { applyDestinationLabel } from "@/lib/jobs/applyDestination";
+import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+
+/** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
+function applyLinkTitle(applyUrl: string | null | undefined): string {
+  const label = applyDestinationLabel(applyUrl);
+  return label === UNVERIFIED_APPLY_LABEL
+    ? "Initial URL only; ownership and redirects not verified."
+    : `${label}. Initial URL only; ownership and redirects not verified.`;
+}
 import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
 
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -533,7 +541,7 @@ export default function JobDetailView({
               </button>
             ) : isUnlocked && job.applyUrl ? (
               <a
-                title={`${applyDestinationLabel(job.applyUrl)}. Initial URL only; ownership and redirects not verified.`}
+                title={applyLinkTitle(job.applyUrl)}
                 href={job.applyUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -694,7 +702,7 @@ export default function JobDetailView({
 
                   {isUnlocked && job.applyUrl && (
                     <a
-                      title={`${applyDestinationLabel(job.applyUrl)}. Initial URL only; ownership and redirects not verified.`}
+                      title={applyLinkTitle(job.applyUrl)}
                       href={job.applyUrl}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -753,7 +761,7 @@ export default function JobDetailView({
             </button>
           ) : isUnlocked && job.applyUrl ? (
             <a
-              title={`${applyDestinationLabel(job.applyUrl)}. Initial URL only; ownership and redirects not verified.`}
+              title={applyLinkTitle(job.applyUrl)}
                 href={job.applyUrl}
               target="_blank"
               rel="noopener noreferrer"
@@ -819,7 +827,7 @@ export default function JobDetailView({
               {job.title}
             </h1>
 
-            {isUnlocked && job.applyUrl && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
+            {isUnlocked && job.applyUrl && applyDestinationLabel(job.applyUrl) !== UNVERIFIED_APPLY_LABEL && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
 
             {/* Mobile meta line: company / skill - skill - ... grey tags, single line, real data only */}
             {(job.company || (job.skills && job.skills.length > 0)) && (

@@ -1150,7 +1150,7 @@ export function detectJobType(title: string = '', rawType: string = ''): 'job' |
   return 'internship';
 }
 
-export { parseSalary, formatSalary } from '../../src/lib/salary/parser';
+export { parseSalary, formatSalary, formatSalaryUnlessUnknown, detectStatedPayPeriod } from '../../src/lib/salary/parser';
 export type { ParsedSalary, ParseSalaryOptions, SalaryPeriod } from '../../src/lib/salary/parser';
 export {
   COMPANY_CATEGORIES,

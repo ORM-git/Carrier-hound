@@ -1,5 +1,7 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
+import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -15,7 +17,7 @@ import {
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
 } from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { formatSalary } from "@/lib/salary/parser";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -30,6 +32,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -47,23 +50,6 @@ function sanitizeSearchQuery(input: string): string {
     .trim();
 }
 
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return "Recently";
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffHours = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 30) return `${diffDays}d ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  } catch {
-    return "Recently";
-  }
-}
-
 /**
  * GET /api/jobs/recommended
  *
@@ -76,7 +62,7 @@ function formatDate(dateStr?: string | null): string {
  * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
-export async function GET(req: Request) {
+async function getHandler(req: Request) {
   const timing = recommendationTiming(req.headers.get("cf-ray"));
   let responseStatus = 500;
   const respond = (body: any, init?: ResponseInit) => {
@@ -679,7 +665,7 @@ export async function GET(req: Request) {
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     const formattedJobs = paginatedJobs.map((row: any) => {
-      const originalSalary = formatSalary(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
+      const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
@@ -690,7 +676,7 @@ export async function GET(req: Request) {
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
+          date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
           salary: displaySalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
@@ -729,7 +715,7 @@ export async function GET(req: Request) {
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatDate(row.posted_at || row.created_at || row.first_seen_at),
+        date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
         salary: isSignedIn ? (displaySalary || "") : "",
         salary_display: isSignedIn ? displaySalary : null,
         salary_original: isSignedIn ? originalSalary : null,
@@ -773,4 +759,12 @@ export async function GET(req: Request) {
   } finally {
     timing.finish(responseStatus);
   }
+} 
+
+// Rows 45/74: the same route-level timing wrapper the search route has
+// (span + time-budget warning). The handler body is unchanged.
+export async function GET(req: Request) {
+  return withRouteSpan("/api/jobs/recommended", req, () =>
+    measureRouteBudget("/api/jobs/recommended", () => getHandler(req))
+  );
 }

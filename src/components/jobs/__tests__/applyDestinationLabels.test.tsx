@@ -12,7 +12,6 @@ describe("source provenance never becomes verified apply-destination claims",()=
  it.each([
   ["https://www.indeed.com/viewjob?jk=x","Aggregator link"],
   ["https://boards.greenhouse.io/stripe/jobs/123","Registered ATS link"],
-  ["https://careers.example.org/job","Unverified apply link"],
  ])("desktop and phone label the initial URL %s, not provider/verified flags",(url,label)=>{
    const r=render(<JobCardContent {...props} job={{...base,applyUrl:url,applyDestination:{kind:"employer_board",domain:"spoofed"}}}/>);
    expect(r.getByTestId("desktop-apply-destination").textContent).toBe(label);
@@ -20,12 +19,24 @@ describe("source provenance never becomes verified apply-destination claims",()=
    expect(r.queryByText("Verified Direct")).toBeNull();expect(r.queryByText("Direct Feed")).toBeNull();
    expect(r.getByText("Source Feed")).toBeTruthy();
  });
+ it.each([
+  "https://careers.example.org/job",
+  "https://boards.greenhouse.io/unknown-tenant/jobs/x",
+ ])("the unverified label is never shown (%s renders no destination element)",(url)=>{
+   const r=render(<JobCardContent {...props} job={{...base,applyUrl:url}}/>);
+   expect(r.queryByTestId("desktop-apply-destination")).toBeNull();
+   expect(r.queryByTestId("mobile-apply-destination")).toBeNull();
+   expect(r.queryByText("Unverified apply link")).toBeNull();
+ });
  it("Free and guests never derive or show a protected URL label from a leaked/stale object",()=>{
   const r=render(<JobCardContent {...props} isPro={false} job={{...base,applyUrl:"https://indeed.com/private"}}/>);
   expect(r.queryByTestId("desktop-apply-destination")).toBeNull();expect(r.queryByTestId("mobile-apply-destination")).toBeNull();
  });
  it("source and remote status do not upgrade unknown URLs or unregistered ATS tenants",()=>{
   expect(applyDestinationLabel("https://boards.greenhouse.io/unknown-tenant/jobs/x")).toBe("Unverified apply link");
+  // Greenhouse's current host: a registry tenant is employer_board there too, an unknown tenant is not.
+  expect(applyDestinationLabel("https://job-boards.greenhouse.io/twilio/jobs/8406761")).toBe("Registered ATS link");
+  expect(applyDestinationLabel("https://job-boards.greenhouse.io/unknown-tenant/jobs/x")).toBe("Unverified apply link");
   expect(classifyApplyDestination("https://indeed.com.attacker.example/job").kind).toBe("unknown");
   expect(applyDestinationLabel("javascript:alert(1)")).toBe("Unverified apply link");
  });

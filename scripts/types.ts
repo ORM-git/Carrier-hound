@@ -18,6 +18,8 @@ export type SourceType =
   | 'eightfold'
   | 'oracle'
   | 'pinpoint'
+  | 'icims'
+  | 'successfactors'
   | 'adzuna'
   | 'remotive'
   | 'arbeitnow'

@@ -32,7 +32,7 @@ describe("PaywallModal copy", () => {
     planState.intro = undefined;
     render(<PaywallModal open onOpenChange={() => {}} user={user} />);
     expect(screen.getByText("Unlock Career Monke Pro")).toBeTruthy();
-    const sub = screen.getByText(/apply links that go straight to the company's own site/);
+    const sub = screen.getByText(/Jobs straight from company career pages that you won't find on job boards, with verified salary ranges and official apply links/);
     expect(sub.textContent).not.toContain("endpoint");
     expect(screen.getByText("Full job descriptions from the employer.")).toBeTruthy();
     expect(screen.getByText("Verified salary details where listed.")).toBeTruthy();

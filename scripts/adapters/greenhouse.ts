@@ -13,6 +13,7 @@ import {
   normalizeDate,
   parseSalary,
   formatSalary,
+  formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
 
 export interface GreenhousePayInputRange {
@@ -116,7 +117,7 @@ export class GreenhouseAdapter implements SourceAdapter {
           // Infer only when currency is USD and text explicitly says hour.
           // Otherwise leave period unset (undefined).
           const context = `${validRange.title || ''} ${validRange.blurb || ''}`;
-          if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context)) {
+          if (currency === 'USD' && /\b(hour|hourly|\/hr)\b/i.test(context) && plausibleHourlyUsd(salaryMin, salaryMax)) {
             salaryPeriod = 'hourly';
             salaryPeriodStated = true; // the pay range's own title/blurb says hour: source salary text
           } else {
@@ -124,7 +125,7 @@ export class GreenhouseAdapter implements SourceAdapter {
           }
 
           if (salaryMin != null || salaryMax != null) {
-            salaryText = formatSalary(salaryMin, salaryMax, currency || 'USD', salaryPeriod || 'yearly');
+            salaryText = formatSalaryUnlessUnknown(salaryMin, salaryMax, currency || 'USD', salaryPeriod);
           }
         }
 
@@ -180,4 +181,10 @@ export class GreenhouseAdapter implements SourceAdapter {
         };
       });
   }
+}
+
+// An hour word in free text is not enough: the amount itself must be plausible hourly pay (10..600), else a yearly range is mislabelled /hr.
+function plausibleHourlyUsd(min: number | null | undefined, max: number | null | undefined): boolean {
+  const v = [min, max].filter((n): n is number => typeof n === 'number');
+  return v.length > 0 && Math.min(...v) >= 10 && Math.max(...v) <= 600;
 }

@@ -10,6 +10,7 @@
  * (scanned) PDFs and encrypted PDFs yield no text and a reason; nothing here throws.
  */
 
+import { isValidDocxZip } from "./step2Resume";
 export type ResumeTextFailure = "no_text" | "scanned_pdf" | "parse_error";
 
 export interface ResumeTextResult {
@@ -1019,6 +1020,7 @@ export function docxXmlToText(xml: string): string {
 
 export async function extractDocxText(bytes: Uint8Array): Promise<ResumeTextResult> {
   try {
+    if (!isValidDocxZip(bytes)) return { text: "", failure: "parse_error" };
     const entry = await readZipEntry(bytes, "word/document.xml");
     if (!entry || entry.byteLength === 0) return { text: "", failure: "parse_error" };
     const xml = new TextDecoder("utf-8").decode(entry);
