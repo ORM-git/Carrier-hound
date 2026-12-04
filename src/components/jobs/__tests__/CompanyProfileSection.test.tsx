@@ -54,15 +54,16 @@ describe("Company section", () => {
   it("renders sourced facts, leadership, dated news, and company-scoped jobs", () => {
     renderDetail();
     expect(screen.getByText("Acme builds software for teams.")).toBeTruthy();
-    expect(screen.getAllByText("Boston, US")).toHaveLength(2);
+    // Owner, 4 Dec: other-jobs rows no longer show their location text; the one remaining "Boston, US" is the sourced HQ fact.
+    expect(screen.getAllByText("Boston, US")).toHaveLength(1);
     const website = screen.getByRole("link", { name: "acme.example" });
     expect(website.getAttribute("href")).toBe("https://acme.example/a/very/long/company/path");
     expect(website.className).toContain("break-words");
     expect(website.className).not.toContain("break-all");
     expect(screen.getByText(/Alex Example/)).toBeTruthy();
     expect(screen.getByText("Acme announces a product")).toBeTruthy();
-    // The job's own location is labelled as such inside the Company card; HQ only comes from the sourced fact.
-    expect(document.getElementById("company-section")!.textContent).toContain("Job location: Remote US");
+    // Owner, 4 Dec: the job's own location is hidden inside the Company card too; HQ only comes from the sourced fact.
+    expect(document.getElementById("company-section")!.textContent).not.toContain("Job location:");
     expect(screen.getByText("Headquarters")).toBeTruthy();
     expect(screen.getByText("Design Engineer")).toBeTruthy();
   });
@@ -98,7 +99,8 @@ describe("Company section", () => {
     job.companyProfile!.facts.headquarters!.conflict = { value: "Toronto, Canada", sourceUrl: "https://acme.example/locations", sourceKind: "official_site", retrievedAt: "2026-11-22T00:00:00Z" };
     renderDetail(job);
     expect(screen.getByText(/conflicting sources/)).toBeTruthy();
-    expect(screen.getAllByText("Boston, US")).toHaveLength(2);
+    // Owner, 4 Dec: other-jobs rows no longer show their location text; the one remaining "Boston, US" is the sourced HQ fact.
+    expect(screen.getAllByText("Boston, US")).toHaveLength(1);
     expect(screen.getByRole("link", { name: /Conflicting report/ })).toBeTruthy();
     cleanup();
     renderDetail({ ...baseJob(), companyProfile: { ...baseJob().companyProfile!, freshness: "stale" } });
