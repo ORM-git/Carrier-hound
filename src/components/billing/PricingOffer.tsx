@@ -60,7 +60,7 @@ const OFFER_CSS = `
     --cm-bar-btn:       #2540E8;
     --cm-bar-btn-text:  #FFFFFF;
 
-    --cm-font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --cm-font: Plus Jakarta Sans, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   }
 
   :where(#cm-offer, #cm-offer *) { box-sizing: border-box; margin: 0; padding: 0; }
