@@ -1,0 +1,238 @@
+diff --git a/src/app/jobs/__tests__/jobsBackRestore.test.tsx b/src/app/jobs/__tests__/jobsBackRestore.test.tsx
+new file mode 100644
+index 00000000..b782af73
+--- /dev/null
++++ b/src/app/jobs/__tests__/jobsBackRestore.test.tsx
+@@ -0,0 +1,94 @@
++// @vitest-environment jsdom
++// Row 69: a guest taps a card (goes to the starting page), presses Back: the same loaded list and scroll offset come back.
++// Back is simulated the way the browser does it: the /jobs history entry keeps its state, the page mounts again.
++import React from "react";
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { fixtureJob, flush, h, installBrowserStandIns, page, range, resetHarness } from "./jobsHarness";
++
++vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
++vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
++vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
++vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
++vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
++vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
++vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
++vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
++vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
++
++import JobsPage from "@/app/jobs/page";
++
++const jobs = (ids: number[]) => ids.map((i) => fixtureJob(i));
++const endless = async ({ page: p }: any) => page(jobs(range((p - 1) * 25 + 1, p * 25)), true);
++const cardTitles = () => screen.queryAllByRole("heading", { level: 2 }).map((el) => el.textContent?.trim()).filter((t) => t?.startsWith("Fixture Analyst"));
++const settle = () => waitFor(() => expect(screen.queryByText("Loading Positions...")).toBeNull(), { timeout: 10000 });
++
++async function visit() {
++  const view = render(<JobsPage />);
++  await flush();
++  await settle();
++  return view;
++}
++
++let scrollTo: ReturnType<typeof vi.fn>;
++beforeAll(installBrowserStandIns);
++beforeEach(() => {
++  resetHarness();
++  localStorage.clear();
++  sessionStorage.clear();
++  window.history.replaceState(null, "", "/jobs");
++  h.transport = endless;
++  scrollTo = vi.fn();
++  (window as any).scrollTo = scrollTo;
++  Object.defineProperty(window, "scrollY", { configurable: true, value: 4000 });
++  Object.defineProperty(window, "requestAnimationFrame", { configurable: true, value: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0) });
++});
++afterEach(() => cleanup());
++
++describe("guest Back from a card tap (row 69)", () => {
++  it("tap saves the list, Back remounts with the same rows, page and scroll offset and asks the server for nothing", async () => {
++    await visit();
++    const before = cardTitles();
++    expect(before.length).toBeGreaterThanOrEqual(50);
++    const callsBefore = h.calls.length;
++
++    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
++    await flush();
++    expect(h.router.push).toHaveBeenCalledWith("/");
++    expect(sessionStorage.getItem("cm_feed_back_v1")).toBeTruthy();
++    expect(window.history.state).toHaveProperty("cmFeedSnap");
++
++    cleanup(); // leaving /jobs
++    await visit(); // Back: same history entry, state intact
++    expect(h.calls.length).toBe(callsBefore); // no page-1 reload
++    expect(cardTitles()).toEqual(before);
++    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 4000));
++    // the feed still continues from where it was
++    expect(h.calls.every((c) => c.page <= 3)).toBe(true);
++  });
++
++  it("a fresh visit (new history entry, no tag) loads page 1 and does not restore an old list", async () => {
++    await visit();
++    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
++    await flush();
++    cleanup();
++    window.history.replaceState(null, "", "/jobs"); // a new navigation to /jobs: no tag on the entry
++    h.calls = [];
++    await visit();
++    expect(h.calls[0]?.page).toBe(1);
++    expect(scrollTo).not.toHaveBeenCalledWith(0, 4000);
++  });
++
++  it("a different query (filters changed) never restores the saved list", async () => {
++    await visit();
++    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
++    await flush();
++    cleanup();
++    const snap = JSON.parse(sessionStorage.getItem("cm_feed_back_v1")!);
++    snap.queryKey = "{\"other\":true}";
++    sessionStorage.setItem("cm_feed_back_v1", JSON.stringify(snap));
++    h.calls = [];
++    await visit();
++    expect(h.calls[0]?.page).toBe(1);
++  });
++});
+diff --git a/src/app/jobs/page.tsx b/src/app/jobs/page.tsx
+index 3d8b45f7..fd2e1c5a 100644
+--- a/src/app/jobs/page.tsx
++++ b/src/app/jobs/page.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+ import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
++import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
+ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
+ import dynamic from "next/dynamic";
+ import { useRouter } from "next/navigation";
+@@ -1000,6 +1001,16 @@ function JobsPageInner() {
+     lastQueryKeyRef.current = "";
+   }, []);
+ 
++  // Scroll offset to return to after a Back restore (row 69); applied once the restored rows are on screen.
++  const restoreScrollYRef = useRef<number | null>(null);
++  useEffect(() => {
++    const y = restoreScrollYRef.current;
++    if (y === null || liveJobs.length === 0) return;
++    restoreScrollYRef.current = null;
++    const id = requestAnimationFrame(() => window.scrollTo(0, y));
++    return () => cancelAnimationFrame(id);
++  }, [liveJobs]);
++
+   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
+   useEffect(() => {
+     if (user && !isPro && !isProDefinitive) {
+@@ -1043,6 +1054,34 @@ function JobsPageInner() {
+     }
+     lastQueryKeyRef.current = queryKey;
+ 
++    // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
++    const restored = readFeedSnapshot(queryKey);
++    if (restored) {
++      chainGenRef.current++;
++      pendingRefillRef.current = false;
++      autoLoadArmedRef.current = false;
++      reachedPageRef.current = restored.loadedPage;
++      loadedPageRef.current = restored.loadedPage;
++      refillTargetRef.current = restored.loadedPage;
++      hasNextPageRef.current = restored.hasNextPage;
++      cursorRef.current = null;
++      seenCursorsRef.current = new Set();
++      seenJobIdsRef.current = new Set();
++      scrollAnchorRef.current = null;
++      liveJobsRef.current = restored.rows;
++      restoreScrollYRef.current = restored.scrollY;
++      setLoadMoreError(false);
++      setAutoLoadPaused(false);
++      setLoadingMore(false);
++      setPage(restored.loadedPage);
++      setLiveJobs(restored.rows);
++      setTotalCount(restored.totalCount);
++      setTotalCountScope(restored.totalCountScope);
++      setHasNextPage(restored.hasNextPage);
++      setLoadingJobs(false);
++      return;
++    }
++
+     pageLoaderRef.current.reset();
+     firstPageAbortRef.current?.abort();
+     const firstPage = new AbortController();
+@@ -1909,6 +1948,16 @@ function JobsPageInner() {
+     // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
+     // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
+     if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
++      // Row 69: remember the loaded list and place for this history entry, so Back returns here instead of page 1.
++      saveFeedSnapshot({
++        queryKey: lastQueryKeyRef.current,
++        rows: liveJobsRef.current,
++        loadedPage: loadedPageRef.current,
++        hasNextPage: hasNextPageRef.current,
++        totalCount,
++        totalCountScope,
++        scrollY: window.scrollY,
++      });
+       router.push(NON_PRO_TAP_TARGET);
+       return;
+     }
+diff --git a/src/lib/jobs/feedBackRestore.ts b/src/lib/jobs/feedBackRestore.ts
+new file mode 100644
+index 00000000..f108b4a6
+--- /dev/null
++++ b/src/lib/jobs/feedBackRestore.ts
+@@ -0,0 +1,51 @@
++// Row 69: a guest or Free reader who taps a card leaves /jobs; Back must return to the same place, not page 1.
++// The loaded rows, the page reached and the scroll offset are kept in sessionStorage for that one history entry only
++// (the entry is tagged in history.state), so a fresh visit to /jobs never restores an old list.
++import type { LiveJob } from "@/lib/jobs/service";
++
++const KEY = "cm_feed_back_v1";
++const TAG = "cmFeedSnap";
++const MAX_AGE_MS = 30 * 60 * 1000;
++const MAX_ROWS = 600;
++
++export interface FeedSnapshot {
++  id: string;
++  queryKey: string;
++  savedAt: number;
++  rows: LiveJob[];
++  loadedPage: number;
++  hasNextPage: boolean;
++  totalCount: number;
++  totalCountScope: "matched" | "unfiltered_estimate";
++  scrollY: number;
++}
++
++export function saveFeedSnapshot(input: Omit<FeedSnapshot, "id" | "savedAt">, now: number = Date.now()): boolean {
++  try {
++    if (typeof window === "undefined" || input.rows.length === 0) return false;
++    const id = String(now);
++    const snap: FeedSnapshot = { ...input, rows: input.rows.slice(0, MAX_ROWS), id, savedAt: now };
++    window.sessionStorage.setItem(KEY, JSON.stringify(snap));
++    window.history.replaceState({ ...(window.history.state ?? {}), [TAG]: id }, "");
++    return true;
++  } catch {
++    return false; // storage full or blocked: Back just reloads the feed as before
++  }
++}
++
++export function readFeedSnapshot(queryKey: string, now: number = Date.now()): FeedSnapshot | null {
++  try {
++    if (typeof window === "undefined") return null;
++    const tag = (window.history.state ?? {})[TAG];
++    if (!tag) return null;
++    const raw = window.sessionStorage.getItem(KEY);
++    if (!raw) return null;
++    const snap = JSON.parse(raw) as FeedSnapshot;
++    if (snap.id !== tag || snap.queryKey !== queryKey) return null;
++    if (!Array.isArray(snap.rows) || snap.rows.length === 0) return null;
++    if (now - snap.savedAt > MAX_AGE_MS) return null;
++    return snap;
++  } catch {
++    return null;
++  }
++}

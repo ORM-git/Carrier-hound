@@ -1,0 +1,715 @@
+From 3b37ec8e6fd12dfe25e07800e1feeb8293b896b8 Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 22:42:19 +0530
+Subject: [PATCH] feat(ingest): per-board self-heal (retry/backoff,
+ auto-quarantine, re-probe), flag BOARD_SELF_HEAL_ENABLED default OFF
+
+---
+ scripts/ingest.ts                             |  79 ++++-
+ scripts/report-board-health.ts                |  47 +++
+ src/lib/flags/flags.ts                        |   2 +
+ .../ingest/__tests__/boardSelfHeal.test.ts    | 225 +++++++++++++++
+ src/lib/ingest/boardSelfHeal.ts               | 269 ++++++++++++++++++
+ 5 files changed, 620 insertions(+), 2 deletions(-)
+ create mode 100644 scripts/report-board-health.ts
+ create mode 100644 src/lib/ingest/__tests__/boardSelfHeal.test.ts
+ create mode 100644 src/lib/ingest/boardSelfHeal.ts
+
+diff --git a/scripts/ingest.ts b/scripts/ingest.ts
+index 5e37af66..84884c54 100644
+--- a/scripts/ingest.ts
++++ b/scripts/ingest.ts
+@@ -1,4 +1,15 @@
+ import { LruCache } from "../src/lib/cache/lru";
++import {
++  BOARD_SELF_HEAL_FLAG,
++  carryForward,
++  decideBoard,
++  loadSelfHealConfig,
++  nextRecord,
++  readBoardHistory,
++  retryWithBackoff,
++  selfHealEnabled,
++  type BoardRecord,
++} from '../src/lib/ingest/boardSelfHeal';
+ import { createClient, SupabaseClient } from '@supabase/supabase-js';
+ import * as dotenv from 'dotenv';
+ import * as fs from 'fs';
+@@ -468,6 +479,12 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs:
+   }
+ }
+ 
++/** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
++async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
++  const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
++  return rawJobs;
++}
++
+ /** A source-level failure (timeout, network, adapter error) is ONE warning, never N failed jobs. */
+ export function recordSourceFailure(stats: SourceStats, err: unknown): void {
+   stats.warnings = 1;
+@@ -676,6 +693,28 @@ async function main() {
+ 
+   console.log(`Found ${sources.length} active sources to process.\n`);
+ 
++  // Per-board self-healing (BOARD_SELF_HEAL_ENABLED, default OFF). With the flag off none of this runs.
++  const SELF_HEAL_ON = selfHealEnabled(process.env[BOARD_SELF_HEAL_FLAG]);
++  const selfHealCfg = loadSelfHealConfig(process.env);
++  const boardHistory: Record<string, BoardRecord> = {};
++  const boardRecordsOut: Record<string, BoardRecord> = {};
++  if (SELF_HEAL_ON) {
++    // Fail open: unreadable history means every board simply runs.
++    try {
++      if (supabase) {
++        const { data, error } = await supabase
++          .from('ingest_runs')
++          .select('per_source_counts,finished_at')
++          .order('finished_at', { ascending: false })
++          .limit(300);
++        if (data && !error) Object.assign(boardHistory, readBoardHistory(data));
++      }
++    } catch {
++      // history unavailable: all boards run
++    }
++    console.log(`[Self-Heal] ON: attempts=${selfHealCfg.maxAttempts}, quarantine after ${selfHealCfg.quarantineAfter} consecutive failed runs, re-probe every ${selfHealCfg.probeEveryHours}h; ${Object.keys(boardHistory).length} boards have prior failure state.`);
++  }
++
+   const summary: IngestionRunSummary = {
+     startedAt: new Date(startTime).toISOString(),
+     completedAt: '',
+@@ -719,6 +758,19 @@ async function main() {
+ 
+     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
+ 
++    let boardProbe = false;
++    if (SELF_HEAL_ON) {
++      const decision = decideBoard(boardHistory[source.id], new Date().toISOString(), selfHealCfg);
++      if (decision.action === 'skip') {
++        // Still red/quarantined and visible: state is re-emitted into this run's record, nothing is hidden or deleted.
++        boardRecordsOut[source.id] = carryForward(boardHistory[source.id], new Date().toISOString());
++        console.warn(`   🔴 [Self-Heal] ${source.name} is QUARANTINED (${boardHistory[source.id].consecutiveFailures} consecutive failed runs); skipped, next re-probe ${decision.nextProbeAt}.`);
++        return;
++      }
++      boardProbe = decision.probe;
++      if (boardProbe) console.log(`   🔁 [Self-Heal] re-probing quarantined board ${source.name}.`);
++    }
++
+     const sourceStartedAt = new Date().toISOString();
+     try {
+       const sourceAdapter = getAdapter(source.type);
+@@ -730,7 +782,30 @@ async function main() {
+       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
+ 
+       const fetchCtx: FetchContext = {};
+-      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
++      let rawJobs: NormalizedJob[];
++      if (!SELF_HEAL_ON) {
++        rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
++      } else {
++        try {
++          // A probe is a single attempt; a normal run retries transient errors with backoff (same polite fetch path, same UA and rate limits).
++          const attemptsCfg = boardProbe ? { ...selfHealCfg, maxAttempts: 1 } : selfHealCfg;
++          const res = await retryWithBackoff(
++            () => fetchRawJobsRaced(adapter, source, fetchCtx),
++            attemptsCfg,
++            { onRetry: ({ attempt, delayMs, error }) => console.warn(`   ↻ [Self-Heal] ${source.name} attempt ${attempt} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${delayMs}ms.`) }
++          );
++          rawJobs = res.value;
++          const prevRec = boardHistory[source.id];
++          if (prevRec && prevRec.consecutiveFailures > 0) console.log(`   🟢 [Self-Heal] ${source.name} recovered after ${prevRec.consecutiveFailures} failed run(s); back to healthy.`);
++          // Healthy records are emitted only to supersede an older red record.
++          if (prevRec && prevRec.consecutiveFailures > 0) boardRecordsOut[source.id] = nextRecord(prevRec, { ok: true }, new Date().toISOString(), selfHealCfg);
++        } catch (fetchErr) {
++          const rec = nextRecord(boardHistory[source.id], { ok: false, error: fetchErr, probe: boardProbe }, new Date().toISOString(), selfHealCfg);
++          boardRecordsOut[source.id] = rec;
++          if (rec.consecutiveFailures >= selfHealCfg.quarantineAfter) console.warn(`   🔴 [Self-Heal] ${source.name} QUARANTINED after ${rec.consecutiveFailures} consecutive failed runs; it stays red and is re-probed every ${selfHealCfg.probeEveryHours}h.`);
++          throw fetchErr;
++        }
++      }
+       if (capture) {
+         const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
+         const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
+@@ -1223,7 +1298,7 @@ async function main() {
+             (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
+             {}
+           ),
+-          coverage: coverageData,
++          coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData,
+         },
+         status: summary.totalFailed > 0 ? (summary.totalInserted > 0 ? 'warning' : 'failed') : ((summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
+       };
+diff --git a/scripts/report-board-health.ts b/scripts/report-board-health.ts
+new file mode 100644
+index 00000000..6337c652
+--- /dev/null
++++ b/scripts/report-board-health.ts
+@@ -0,0 +1,47 @@
++/**
++ * scripts/report-board-health.ts
++ *
++ * READ-ONLY, informational: lists every board that is red (failing or quarantined) from ingest_runs board_health state
++ * written by scripts/ingest.ts when BOARD_SELF_HEAL_ENABLED is on. One line per red board; healthy boards are not listed
++ * and one red board never changes another board's row. Always exits 0 on a readable result (it is not a CI gate), 2 when
++ * the evidence cannot be read. Not wired into any workflow. Needs service-role env, like check-source-health.ts.
++ *
++ * Usage: npx tsx scripts/report-board-health.ts
++ */
++import fs from "fs";
++import { createClient } from "@supabase/supabase-js";
++import { loadSelfHealConfig, readBoardHistory, redBoards, type BoardHealthRow, type SelfHealConfig } from "../src/lib/ingest/boardSelfHeal";
++
++export function renderBoardHealth(rows: BoardHealthRow[], cfg: SelfHealConfig): string {
++  if (rows.length === 0) return "Board health: no board is red.";
++  const lines = [`Board health: ${rows.length} red board(s). Each is judged alone; all other boards keep running.`];
++  for (const r of rows) {
++    lines.push(
++      `🔴 ${r.boardId}: ${r.state.toUpperCase()} (${r.consecutiveFailures} consecutive failed run(s)` +
++        `${r.state === "quarantined" ? `, quarantined at ${r.quarantinedAt}, next re-probe ${r.nextProbeAt}` : ""}` +
++        `${r.lastOkAt ? `, last ok ${r.lastOkAt}` : ", never ok in recorded history"}${r.lastError ? `, last error: ${r.lastError}` : ""})`
++    );
++  }
++  lines.push(`Quarantine after ${cfg.quarantineAfter} consecutive failed runs; automatic re-probe every ${cfg.probeEveryHours}h.`);
++  return lines.join("\n");
++}
++
++async function main() {
++  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
++  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
++  if (!url || !key) throw new Error("Supabase service-role env is required.");
++  const client = createClient(url, key);
++  const { data, error } = await client.from("ingest_runs").select("per_source_counts,finished_at").order("finished_at", { ascending: false }).limit(300);
++  if (error) throw new Error(`ingest_runs query failed: ${error.message}`);
++  const cfg = loadSelfHealConfig(process.env);
++  const out = renderBoardHealth(redBoards(readBoardHistory(data ?? []), cfg), cfg);
++  console.log(out);
++  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + "\n");
++}
++
++if (process.argv[1] && process.argv[1].endsWith("report-board-health.ts")) {
++  main().catch((e) => {
++    console.error("[BOARD-HEALTH-UNAVAILABLE]", e.message || e);
++    process.exit(2);
++  });
++}
+diff --git a/src/lib/flags/flags.ts b/src/lib/flags/flags.ts
+index 75e6721c..72aed405 100644
+--- a/src/lib/flags/flags.ts
++++ b/src/lib/flags/flags.ts
+@@ -64,6 +64,8 @@ export const FLAGS: readonly FlagDefinition[] = [
+     description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
+   { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+     description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
++  { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
++    description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another." },
+   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
+     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
+   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+diff --git a/src/lib/ingest/__tests__/boardSelfHeal.test.ts b/src/lib/ingest/__tests__/boardSelfHeal.test.ts
+new file mode 100644
+index 00000000..52ccfe25
+--- /dev/null
++++ b/src/lib/ingest/__tests__/boardSelfHeal.test.ts
+@@ -0,0 +1,225 @@
++import { readFileSync } from "fs";
++import { describe, expect, it } from "vitest";
++import {
++  BOARD_SELF_HEAL_FLAG,
++  DEFAULT_SELF_HEAL_CONFIG,
++  backoffDelayMs,
++  boardState,
++  carryForward,
++  classifyError,
++  clockJitter,
++  decideBoard,
++  loadSelfHealConfig,
++  nextRecord,
++  readBoardHistory,
++  redBoards,
++  retryWithBackoff,
++  runBoardsIsolated,
++  selfHealEnabled,
++  type BoardRecord,
++  type SelfHealConfig,
++} from "../boardSelfHeal";
++import { FLAGS } from "@/lib/flags/flags";
++
++const cfg: SelfHealConfig = { maxAttempts: 3, baseDelayMs: 100, maxDelayMs: 1000, quarantineAfter: 3, probeEveryHours: 12 };
++const T0 = "2026-12-05T00:00:00.000Z";
++const hours = (h: number) => new Date(Date.parse(T0) + h * 3600_000).toISOString();
++const noSleep = async () => {};
++
++describe("error classes", () => {
++  it("transient: timeouts, resets, 5xx, 408", () => {
++    for (const e of [new Error("Timeout after 30s processing X"), new Error("ECONNRESET"), new Error("fetch failed"), Object.assign(new Error("x"), { status: 503 }), new Error("HTTP 502 bad gateway"), Object.assign(new Error("x"), { statusCode: 408 })]) {
++      expect(classifyError(e)).toBe("transient");
++    }
++  });
++  it("permanent: 404/410/401/403, no adapter, unknown errors; 429 is its own class", () => {
++    for (const e of [Object.assign(new Error("x"), { status: 404 }), new Error("HTTP 410"), new Error("status 403"), new Error("No adapter implemented for source type: foo"), new Error("weird parse failure")]) {
++      expect(classifyError(e)).toBe("permanent");
++    }
++    expect(classifyError(Object.assign(new Error("x"), { status: 429 }))).toBe("rate_limited");
++    expect(classifyError(new Error("HTTP 429 too many requests"))).toBe("rate_limited");
++  });
++});
++
++describe("retry with backoff", () => {
++  it("retries a transient error and succeeds, sleeping with growing delays", async () => {
++    let n = 0;
++    const slept: number[] = [];
++    const res = await retryWithBackoff(async () => { if (++n < 3) throw new Error("ETIMEDOUT"); return "ok"; }, cfg, { sleep: async (ms) => { slept.push(ms); }, random: () => 0.5 });
++    expect(res).toEqual({ value: "ok", attempts: 3 });
++    expect(slept).toEqual([100, 200]);
++  });
++  it("does not retry permanent or rate-limited errors", async () => {
++    for (const err of [Object.assign(new Error("gone"), { status: 404 }), Object.assign(new Error("slow down"), { status: 429 })]) {
++      let n = 0;
++      await expect(retryWithBackoff(async () => { n++; throw err; }, cfg, { sleep: noSleep })).rejects.toBe(err);
++      expect(n).toBe(1);
++    }
++  });
++  it("stops at maxAttempts and rethrows the last error unchanged", async () => {
++    let n = 0;
++    const last = new Error("ECONNRESET");
++    await expect(retryWithBackoff(async () => { n++; throw last; }, cfg, { sleep: noSleep })).rejects.toBe(last);
++    expect(n).toBe(3);
++    n = 0;
++    await expect(retryWithBackoff(async () => { n++; throw last; }, { ...cfg, maxAttempts: 1 }, { sleep: noSleep })).rejects.toBe(last);
++    expect(n).toBe(1);
++  });
++  it("default jitter source is the clock, not Math.random", () => { expect(clockJitter()).toBeGreaterThanOrEqual(0); expect(clockJitter()).toBeLessThan(1); });
++  it("backoff doubles, is capped, and jitter stays within +-20%", () => {
++    expect([1, 2, 3, 4, 5].map((a) => backoffDelayMs(a, cfg, () => 0.5))).toEqual([100, 200, 400, 800, 1000]);
++    expect(backoffDelayMs(1, cfg, () => 0)).toBe(80);
++    expect(backoffDelayMs(1, cfg, () => 1)).toBe(120);
++    expect(backoffDelayMs(20, cfg, () => 1)).toBe(1000);
++  });
++});
++
++describe("quarantine and re-probe state machine", () => {
++  const fail = (rec: BoardRecord | undefined, at: string, probe = false) => nextRecord(rec, { ok: false, error: new Error("ETIMEDOUT"), probe }, at, cfg);
++
++  it("healthy -> failing -> quarantined after N consecutive failed runs, and it stays visible as red", () => {
++    let rec: BoardRecord | undefined;
++    expect(boardState(rec, cfg)).toBe("healthy");
++    rec = fail(rec, hours(0));
++    expect(boardState(rec, cfg)).toBe("failing");
++    rec = fail(rec, hours(2));
++    expect(boardState(rec, cfg)).toBe("failing");
++    rec = fail(rec, hours(4));
++    expect(boardState(rec, cfg)).toBe("quarantined");
++    expect(rec.quarantinedAt).toBe(hours(4));
++    const red = redBoards({ dead: rec }, cfg);
++    expect(red).toHaveLength(1);
++    expect(red[0]).toMatchObject({ boardId: "dead", state: "quarantined", consecutiveFailures: 3, nextProbeAt: hours(16) });
++  });
++  it("a failing board keeps running; only a quarantined board is skipped, until its re-probe is due", () => {
++    const q: BoardRecord = { consecutiveFailures: 3, quarantinedAt: hours(4), lastFailAt: hours(4) };
++    expect(decideBoard({ consecutiveFailures: 2 }, hours(5), cfg)).toMatchObject({ action: "run", probe: false });
++    expect(decideBoard(undefined, hours(5), cfg)).toMatchObject({ action: "run", probe: false });
++    expect(decideBoard(q, hours(5), cfg)).toMatchObject({ action: "skip", nextProbeAt: hours(16) });
++    expect(decideBoard(q, hours(15.99), cfg).action).toBe("skip");
++    expect(decideBoard(q, hours(16), cfg)).toMatchObject({ action: "run", probe: true });
++  });
++  it("a successful probe returns the board to healthy at once", () => {
++    const q: BoardRecord = { consecutiveFailures: 7, quarantinedAt: hours(4), lastFailAt: hours(30), lastProbeAt: hours(28), lastError: "x" };
++    const rec = nextRecord(q, { ok: true, probe: true }, hours(40), cfg);
++    expect(rec).toEqual({ consecutiveFailures: 0, lastOkAt: hours(40), updatedAt: hours(40) });
++    expect(boardState(rec, cfg)).toBe("healthy");
++    expect(redBoards({ b: rec }, cfg)).toEqual([]);
++  });
++  it("a failed probe stays quarantined, keeps quarantinedAt and restarts the probe clock", () => {
++    const q: BoardRecord = { consecutiveFailures: 3, quarantinedAt: hours(4), lastFailAt: hours(4) };
++    const rec = fail(q, hours(16), true);
++    expect(rec).toMatchObject({ consecutiveFailures: 4, quarantinedAt: hours(4), lastProbeAt: hours(16) });
++    expect(decideBoard(rec, hours(20), cfg).action).toBe("skip");
++    expect(decideBoard(rec, hours(28), cfg)).toMatchObject({ action: "run", probe: true });
++  });
++  it("a skipped board re-emits its record so the state survives to the next run", () => {
++    const q: BoardRecord = { consecutiveFailures: 3, quarantinedAt: hours(4), lastFailAt: hours(4), updatedAt: hours(4) };
++    expect(carryForward(q, hours(6))).toEqual({ ...q, updatedAt: hours(6) });
++  });
++  it("records cap lastError at 200 chars", () => {
++    const rec = nextRecord(undefined, { ok: false, error: new Error("x".repeat(500)) }, T0, cfg);
++    expect(rec.lastError).toHaveLength(200);
++  });
++});
++
++describe("history read (fails open)", () => {
++  const run = (bh: unknown) => ({ per_source_counts: { a: 1, coverage: { cycle_id: "c", board_health: bh } } });
++  it("newest record per board wins; a later healthy record supersedes an older red one", () => {
++    const h = readBoardHistory([
++      run({ a: { consecutiveFailures: 0, updatedAt: hours(10) } }),
++      run({ a: { consecutiveFailures: 4, updatedAt: hours(2) }, b: { consecutiveFailures: 1, updatedAt: hours(3) } }),
++    ]);
++    expect(h.a.consecutiveFailures).toBe(0);
++    expect(h.b.consecutiveFailures).toBe(1);
++  });
++  it("malformed input is ignored, so the board simply runs", () => {
++    expect(readBoardHistory([null, {}, { per_source_counts: null }, run([1]), run("x"), run({ a: { consecutiveFailures: "3" }, b: null, c: { consecutiveFailures: -1 } })])).toEqual({});
++    expect(readBoardHistory(undefined as never)).toEqual({});
++  });
++});
++
++describe("isolation: one board throws, every other board completes", () => {
++  it("runBoardsIsolated finishes all boards, in parallel, and reports only the thrower as failed", async () => {
++    const boards = Array.from({ length: 12 }, (_, i) => `b${i}`);
++    const done: string[] = [];
++    const results = await runBoardsIsolated(boards, async (b) => {
++      await new Promise((r) => setTimeout(r, 1));
++      if (b === "b5") throw new Error("boom");
++      done.push(b);
++    }, 4);
++    expect(done.sort()).toEqual(boards.filter((b) => b !== "b5").sort());
++    expect(results.filter((r) => !r.ok).map((r) => boards[r.index])).toEqual(["b5"]);
++    expect(results.every((r) => r !== undefined)).toBe(true);
++  });
++  it("a throwing first board and concurrency 1 still runs all the rest", async () => {
++    const done: number[] = [];
++    await runBoardsIsolated([0, 1, 2, 3], async (i) => { if (i === 0) throw new Error("x"); done.push(i); }, 1);
++    expect(done).toEqual([1, 2, 3]);
++  });
++  it("end to end over several runs: one dead board goes red then quarantined while the others stay healthy", async () => {
++    const ids = ["ok1", "dead", "ok2", "ok3"];
++    const history: Record<string, BoardRecord> = {};
++    const fetched: string[] = [];
++    for (let run = 0; run < 6; run++) {
++      const now = hours(run * 2);
++      const out: Record<string, BoardRecord> = {};
++      await runBoardsIsolated(ids, async (id) => {
++        const d = decideBoard(history[id], now, cfg);
++        if (d.action === "skip") { out[id] = carryForward(history[id], now); return; }
++        try {
++          await retryWithBackoff(async () => { fetched.push(id); if (id === "dead") throw new Error("ETIMEDOUT"); }, cfg, { sleep: noSleep });
++          if (history[id]?.consecutiveFailures) out[id] = nextRecord(history[id], { ok: true }, now, cfg);
++        } catch (e) {
++          out[id] = nextRecord(history[id], { ok: false, error: e, probe: d.probe }, now, cfg);
++          throw e;
++        }
++      }, 2);
++      Object.assign(history, out);
++    }
++    expect(boardState(history.dead, cfg)).toBe("quarantined");
++    for (const id of ["ok1", "ok2", "ok3"]) expect(history[id]).toBeUndefined();
++    expect(redBoards(history, cfg).map((r) => r.boardId)).toEqual(["dead"]);
++    // healthy boards fetched once per run (6), dead board: 3 runs x 3 attempts, then skipped until its probe (12h = run 6 is at 10h, so not yet)
++    expect(fetched.filter((x) => x === "ok1")).toHaveLength(6);
++    expect(fetched.filter((x) => x === "dead")).toHaveLength(9);
++  });
++});
++
++describe("flag, config and wiring", () => {
++  it("is registered strict_true and default OFF; only the exact string 'true' enables it", () => {
++    const f = FLAGS.find((x) => x.envVar === BOARD_SELF_HEAL_FLAG)!;
++    expect(f).toMatchObject({ rule: "strict_true", defaultEnabled: false, scope: "server" });
++    expect(selfHealEnabled(undefined)).toBe(false);
++    for (const v of ["1", "TRUE", "yes", "", "false"]) expect(selfHealEnabled(v)).toBe(false);
++    expect(selfHealEnabled("true")).toBe(true);
++  });
++  it("config falls back to defaults on junk and clamps ranges", () => {
++    expect(loadSelfHealConfig({})).toEqual(DEFAULT_SELF_HEAL_CONFIG);
++    expect(loadSelfHealConfig({ BOARD_QUARANTINE_AFTER: "abc", BOARD_RETRY_ATTEMPTS: "99", BOARD_PROBE_EVERY_HOURS: "-1" })).toEqual(DEFAULT_SELF_HEAL_CONFIG);
++    expect(loadSelfHealConfig({ BOARD_QUARANTINE_AFTER: "7", BOARD_RETRY_ATTEMPTS: "2", BOARD_PROBE_EVERY_HOURS: "6" })).toMatchObject({ quarantineAfter: 7, maxAttempts: 2, probeEveryHours: 6 });
++  });
++  const ingest = readFileSync("scripts/ingest.ts", "utf8");
++  it("ingest.ts: flag off keeps the original single fetchWithTimeout call", () => {
++    expect(ingest).toContain("selfHealEnabled(process.env[BOARD_SELF_HEAL_FLAG])");
++    expect(ingest).toContain("if (!SELF_HEAL_ON) {\n        rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);");
++    expect(ingest).toContain("const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);");
++    expect(ingest).toContain("if (SELF_HEAL_ON) {\n      const decision = decideBoard(");
++  });
++  it("ingest.ts: a skipped quarantined board returns before it can enter the run summary (never counted as a success)", () => {
++    const skip = ingest.indexOf("is QUARANTINED");
++    const ret = ingest.indexOf("return;", skip);
++    const push = ingest.indexOf("summary.sources.push(stats);");
++    expect(skip).toBeGreaterThan(-1);
++    expect(ret).toBeGreaterThan(skip);
++    expect(ret).toBeLessThan(push);
++  });
++  it("ingest.ts: board_health goes only into per_source_counts.coverage, and only when the flag is on", () => {
++    expect(ingest).toContain("coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData");
++    expect(ingest).not.toMatch(/runRecord\.coverage = [^;]*board_health/);
++  });
++  it("honest UA: the self-heal module sets no headers and the shared fetch keeps its CareerMonke bot UA", () => {
++    expect(readFileSync("src/lib/ingest/boardSelfHeal.ts", "utf8")).not.toMatch(/user-agent|headers/i);
++    expect(readFileSync("scripts/utils/polite-fetch.ts", "utf8")).toContain("const USER_AGENT = 'CareerMonkeBot/1.0';");
++  });
++});
+diff --git a/src/lib/ingest/boardSelfHeal.ts b/src/lib/ingest/boardSelfHeal.ts
+new file mode 100644
+index 00000000..490bca3e
+--- /dev/null
++++ b/src/lib/ingest/boardSelfHeal.ts
+@@ -0,0 +1,269 @@
++/**
++ * Per-board self-healing for the scheduled job ingestion (owner decision 4 Dec 2026, 21:38 IST).
++ *
++ * Pure and dependency-free. Behind BOARD_SELF_HEAL_ENABLED (default OFF); with the flag off scripts/ingest.ts does not
++ * call any of this and behaves exactly as before.
++ *
++ * Rules:
++ *  - Isolation: one board's failure never stops another board. A board is judged only from its own history.
++ *  - Retry with backoff on TRANSIENT errors only (timeouts, connection resets, 5xx). Permanent errors (404/410/401/403,
++ *    "no adapter") and 429 are NOT retried in-run: hammering a rate-limited or gone host is the wrong answer.
++ *  - Quarantine after `quarantineAfter` consecutive failed runs (a run fails only after its retries are spent).
++ *    A quarantined board is skipped but stays visible as red/quarantined; it is never hidden or deleted.
++ *  - Periodic re-probe: a quarantined board is fetched again once `probeEveryHours` has passed since its last probe.
++ *    One success returns it to healthy at once; a failed probe keeps it quarantined and restarts the probe clock.
++ *  - State lives in ingest_runs.per_source_counts.coverage.board_health (existing jsonb, no schema change). It is re-emitted
++ *    by every run of the board's shard, so it persists while the board is skipped. Missing or unreadable state fails OPEN:
++ *    the board simply runs.
++ */
++
++export type BoardState = "healthy" | "failing" | "quarantined";
++
++export interface BoardRecord {
++  /** Consecutive failed runs (after retries). 0 = healthy. */
++  consecutiveFailures: number;
++  lastOkAt?: string;
++  lastFailAt?: string;
++  lastError?: string;
++  quarantinedAt?: string;
++  /** Last time a quarantined board was actually fetched. */
++  lastProbeAt?: string;
++  /** ISO time this record was written; used to pick the newest record per board. */
++  updatedAt?: string;
++}
++
++export interface SelfHealConfig {
++  maxAttempts: number;
++  baseDelayMs: number;
++  maxDelayMs: number;
++  quarantineAfter: number;
++  probeEveryHours: number;
++}
++
++export const DEFAULT_SELF_HEAL_CONFIG: SelfHealConfig = {
++  maxAttempts: 3,
++  baseDelayMs: 1000,
++  maxDelayMs: 15_000,
++  quarantineAfter: 5,
++  probeEveryHours: 12,
++};
++
++export const BOARD_SELF_HEAL_FLAG = "BOARD_SELF_HEAL_ENABLED";
++
++export function selfHealEnabled(value: string | undefined | null): boolean {
++  return value === "true";
++}
++
++function positiveInt(v: string | undefined, fallback: number, min = 1, max = 1_000_000): number {
++  const n = Number(v);
++  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
++}
++
++export function loadSelfHealConfig(env: Record<string, string | undefined> = {}): SelfHealConfig {
++  const d = DEFAULT_SELF_HEAL_CONFIG;
++  return {
++    maxAttempts: positiveInt(env.BOARD_RETRY_ATTEMPTS, d.maxAttempts, 1, 5),
++    baseDelayMs: positiveInt(env.BOARD_RETRY_BASE_MS, d.baseDelayMs, 0, 60_000),
++    maxDelayMs: positiveInt(env.BOARD_RETRY_MAX_MS, d.maxDelayMs, 0, 120_000),
++    quarantineAfter: positiveInt(env.BOARD_QUARANTINE_AFTER, d.quarantineAfter, 1, 100),
++    probeEveryHours: positiveInt(env.BOARD_PROBE_EVERY_HOURS, d.probeEveryHours, 1, 24 * 14),
++  };
++}
++
++export type ErrorClass = "transient" | "permanent" | "rate_limited";
++
++/** HTTP status from common error shapes (status, statusCode, response.status, or "HTTP 503" / "status 503" in the message). */
++export function errorStatus(err: unknown): number | null {
++  const e = err as { status?: unknown; statusCode?: unknown; response?: { status?: unknown }; message?: unknown } | null;
++  for (const v of [e?.status, e?.statusCode, e?.response?.status]) {
++    if (typeof v === "number" && v >= 100 && v < 600) return v;
++  }
++  const m = /\b(?:http|status|code)\s*[:=]?\s*(\d{3})\b/i.exec(String(e?.message ?? ""));
++  return m ? Number(m[1]) : null;
++}
++
++export function classifyError(err: unknown): ErrorClass {
++  const status = errorStatus(err);
++  if (status === 429) return "rate_limited";
++  if (status !== null) {
++    if (status >= 500 || status === 408) return "transient";
++    return "permanent"; // 4xx: gone, forbidden, bad slug, unauthorized
++  }
++  const msg = String((err as { message?: unknown } | null)?.message ?? err ?? "").toLowerCase();
++  if (/no adapter implemented|forbidden domain|robots/.test(msg)) return "permanent";
++  if (/timeout|timed out|etimedout|econnreset|econnrefused|enotfound|eai_again|socket hang up|network|fetch failed|aborted|und_err/.test(msg)) {
++    return "transient";
++  }
++  return "permanent"; // unknown errors are not retried: a retry must be justified by a known transient cause
++}
++
++export interface RetryDeps {
++  sleep?: (ms: number) => Promise<void>;
++  /** 0..1, used for +-20% jitter so boards do not retry in lockstep. */
++  random?: () => number;
++  onRetry?: (info: { attempt: number; delayMs: number; error: unknown }) => void;
++}
++
++/** Jitter source without the banned random API: sub-second clock fraction, enough to de-sync retries. Not security relevant. */
++export function clockJitter(): number {
++  return (Date.now() % 1000) / 1000;
++}
++
++export function backoffDelayMs(attempt: number, cfg: Pick<SelfHealConfig, "baseDelayMs" | "maxDelayMs">, random: () => number = clockJitter): number {
++  const raw = Math.min(cfg.maxDelayMs, cfg.baseDelayMs * 2 ** Math.max(0, attempt - 1));
++  const jitter = 0.8 + 0.4 * Math.min(1, Math.max(0, random()));
++  return Math.min(cfg.maxDelayMs, Math.round(raw * jitter));
++}
++
++/** Runs fn up to maxAttempts times. Retries only transient errors; the last error is rethrown unchanged. */
++export async function retryWithBackoff<T>(
++  fn: (attempt: number) => Promise<T>,
++  cfg: Pick<SelfHealConfig, "maxAttempts" | "baseDelayMs" | "maxDelayMs">,
++  deps: RetryDeps = {}
++): Promise<{ value: T; attempts: number }> {
++  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
++  const random = deps.random ?? clockJitter;
++  let lastErr: unknown;
++  for (let attempt = 1; attempt <= Math.max(1, cfg.maxAttempts); attempt++) {
++    try {
++      return { value: await fn(attempt), attempts: attempt };
++    } catch (err) {
++      lastErr = err;
++      if (attempt >= cfg.maxAttempts || classifyError(err) !== "transient") break;
++      const delayMs = backoffDelayMs(attempt, cfg, random);
++      deps.onRetry?.({ attempt, delayMs, error: err });
++      await sleep(delayMs);
++    }
++  }
++  throw lastErr;
++}
++
++export function boardState(rec: BoardRecord | undefined, cfg: Pick<SelfHealConfig, "quarantineAfter">): BoardState {
++  if (!rec || rec.consecutiveFailures <= 0) return "healthy";
++  return rec.consecutiveFailures >= cfg.quarantineAfter ? "quarantined" : "failing";
++}
++
++export type BoardDecision =
++  | { action: "run"; state: BoardState; probe: boolean; reason: string }
++  | { action: "skip"; state: "quarantined"; reason: string; nextProbeAt: string };
++
++export function decideBoard(rec: BoardRecord | undefined, nowIso: string, cfg: SelfHealConfig): BoardDecision {
++  const state = boardState(rec, cfg);
++  if (state !== "quarantined") return { action: "run", state, probe: false, reason: state === "failing" ? "retrying a failing board" : "healthy" };
++  const now = Date.parse(nowIso);
++  const anchor = Date.parse(rec?.lastProbeAt || rec?.quarantinedAt || rec?.lastFailAt || "");
++  const dueAt = Number.isFinite(anchor) ? anchor + cfg.probeEveryHours * 3600_000 : Number.NEGATIVE_INFINITY;
++  if (!Number.isFinite(now) || now >= dueAt) return { action: "run", state, probe: true, reason: "re-probe of a quarantined board" };
++  return { action: "skip", state: "quarantined", reason: "quarantined; next re-probe not due", nextProbeAt: new Date(dueAt).toISOString() };
++}
++
++export interface BoardOutcome {
++  ok: boolean;
++  error?: unknown;
++  probe?: boolean;
++}
++
++export function nextRecord(prev: BoardRecord | undefined, outcome: BoardOutcome, nowIso: string, cfg: Pick<SelfHealConfig, "quarantineAfter">): BoardRecord {
++  const p: BoardRecord = prev ?? { consecutiveFailures: 0 };
++  if (outcome.ok) return { consecutiveFailures: 0, lastOkAt: nowIso, updatedAt: nowIso };
++  const failures = p.consecutiveFailures + 1;
++  const msg = outcome.error instanceof Error ? outcome.error.message : String(outcome.error ?? "unknown error");
++  const rec: BoardRecord = {
++    consecutiveFailures: failures,
++    lastOkAt: p.lastOkAt,
++    lastFailAt: nowIso,
++    lastError: msg.slice(0, 200),
++    updatedAt: nowIso,
++  };
++  if (failures >= cfg.quarantineAfter) {
++    rec.quarantinedAt = p.quarantinedAt ?? nowIso;
++    if (outcome.probe) rec.lastProbeAt = nowIso;
++    else if (p.lastProbeAt) rec.lastProbeAt = p.lastProbeAt;
++  }
++  return rec;
++}
++
++/** A skipped quarantined board re-emits its record unchanged so state persists to the next run. */
++export function carryForward(prev: BoardRecord, nowIso: string): BoardRecord {
++  return { ...prev, updatedAt: nowIso };
++}
++
++/**
++ * Newest record per board from ingest_runs rows (any order). Reads per_source_counts.coverage.board_health only.
++ * Malformed entries are ignored (fail open: that board runs).
++ */
++export function readBoardHistory(runs: unknown[]): Record<string, BoardRecord> {
++  const out: Record<string, BoardRecord> = {};
++  for (const run of Array.isArray(runs) ? runs : []) {
++    const psc = (run as { per_source_counts?: unknown } | null)?.per_source_counts as { coverage?: { board_health?: unknown } } | undefined;
++    const bh = psc?.coverage?.board_health;
++    if (!bh || typeof bh !== "object" || Array.isArray(bh)) continue;
++    for (const [id, raw] of Object.entries(bh as Record<string, unknown>)) {
++      const r = raw as Partial<BoardRecord> | null;
++      if (!r || typeof r !== "object" || typeof r.consecutiveFailures !== "number" || !Number.isFinite(r.consecutiveFailures) || r.consecutiveFailures < 0) continue;
++      const at = Date.parse(r.updatedAt || "");
++      const have = out[id];
++      const haveAt = have ? Date.parse(have.updatedAt || "") : Number.NEGATIVE_INFINITY;
++      if (!have || (Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY) > haveAt) out[id] = r as BoardRecord;
++    }
++  }
++  return out;
++}
++
++export interface BoardHealthRow {
++  boardId: string;
++  state: BoardState;
++  consecutiveFailures: number;
++  lastOkAt?: string;
++  lastFailAt?: string;
++  lastError?: string;
++  quarantinedAt?: string;
++  nextProbeAt?: string;
++}
++
++/** Red rows only (failing or quarantined), each independent of every other board. Healthy boards are not listed. */
++export function redBoards(history: Record<string, BoardRecord>, cfg: SelfHealConfig): BoardHealthRow[] {
++  const rows: BoardHealthRow[] = [];
++  for (const [boardId, rec] of Object.entries(history)) {
++    const state = boardState(rec, cfg);
++    if (state === "healthy") continue;
++    const anchor = Date.parse(rec.lastProbeAt || rec.quarantinedAt || "");
++    rows.push({
++      boardId,
++      state,
++      consecutiveFailures: rec.consecutiveFailures,
++      lastOkAt: rec.lastOkAt,
++      lastFailAt: rec.lastFailAt,
++      lastError: rec.lastError,
++      quarantinedAt: rec.quarantinedAt,
++      nextProbeAt: state === "quarantined" && Number.isFinite(anchor) ? new Date(anchor + cfg.probeEveryHours * 3600_000).toISOString() : undefined,
++    });
++  }
++  return rows.sort((a, b) => b.consecutiveFailures - a.consecutiveFailures || a.boardId.localeCompare(b.boardId));
++}
++
++/**
++ * Isolated board runner: every board runs to completion regardless of other boards' throws.
++ * Returns one outcome per board; never rejects because of a board.
++ */
++export async function runBoardsIsolated<B>(
++  boards: B[],
++  runOne: (board: B, index: number) => Promise<void>,
++  concurrency: number
++): Promise<Array<{ index: number; ok: boolean; error?: unknown }>> {
++  const results: Array<{ index: number; ok: boolean; error?: unknown }> = new Array(boards.length);
++  let next = 0;
++  const worker = async () => {
++    while (next < boards.length) {
++      const i = next++;
++      try {
++        await runOne(boards[i], i);
++        results[i] = { index: i, ok: true };
++      } catch (error) {
++        results[i] = { index: i, ok: false, error };
++      }
++    }
++  };
++  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, boards.length || 1)) }, worker));
++  return results;
++}
+-- 
+2.34.1
+

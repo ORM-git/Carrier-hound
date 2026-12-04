@@ -1,0 +1,63 @@
+From 00c3a71dcf58ba39627e5af534c38ab20ad94f8d Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 22:44:30 +0530
+Subject: [PATCH] fix(admin): count Pro in analytics from active subscriptions
+ only, never user_metadata.is_pro (user-writable)
+
+---
+ .../admin/__tests__/analyticsProSource.test.ts    | 15 +++++++++++++++
+ src/lib/admin/analytics.ts                        |  6 +++---
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+ create mode 100644 src/lib/admin/__tests__/analyticsProSource.test.ts
+
+diff --git a/src/lib/admin/__tests__/analyticsProSource.test.ts b/src/lib/admin/__tests__/analyticsProSource.test.ts
+new file mode 100644
+index 00000000..eb77ce36
+--- /dev/null
++++ b/src/lib/admin/__tests__/analyticsProSource.test.ts
+@@ -0,0 +1,15 @@
++import { readFileSync } from "fs";
++import { describe, expect, it } from "vitest";
++
++// user_metadata is writable by the signed-in user, so it must never feed a Pro count.
++describe("admin analytics Pro semantics", () => {
++  const src = readFileSync("src/lib/admin/analytics.ts", "utf8");
++  it("does not read user_metadata.is_pro", () => {
++    expect(src).not.toMatch(/is_pro/);
++  });
++  it("Pro means an active, unexpired subscription row", () => {
++    expect(src.match(/const isPro = activeSubs\.has\(u\.id\);/g)?.length).toBe(2);
++    expect(src).toContain("totalProUsers = sortedUsers.filter(");
++    expect(src).toContain('s.status === "active" && (!s.current_period_end || new Date(s.current_period_end) > now)');
++  });
++});
+diff --git a/src/lib/admin/analytics.ts b/src/lib/admin/analytics.ts
+index 7b67e167..d3c0ca84 100644
+--- a/src/lib/admin/analytics.ts
++++ b/src/lib/admin/analytics.ts
+@@ -385,11 +385,11 @@ export async function getAnalyticsStats(
+     );
+ 
+     totalProUsers = sortedUsers.filter(
+-      (u) => activeSubs.has(u.id) || u.user_metadata?.is_pro === true
++      (u) => activeSubs.has(u.id)
+     ).length;
+ 
+     recentSignups = sortedUsers.slice(0, 10).map((u) => {
+-      const isPro = activeSubs.has(u.id) || u.user_metadata?.is_pro === true;
++      const isPro = activeSubs.has(u.id);
+       const isBlocked =
+         Boolean(u.banned_until && new Date(u.banned_until) > now) ||
+         u.user_metadata?.is_blocked === true;
+@@ -516,7 +516,7 @@ export async function getUsersManagementList(
+       return (u.email || "").toLowerCase().includes(query);
+     })
+     .map((u) => {
+-      const isPro = activeSubs.has(u.id) || u.user_metadata?.is_pro === true;
++      const isPro = activeSubs.has(u.id);
+       const blockedRecord = blockedUsersMap.get(u.id);
+       const isBlocked =
+         Boolean(u.banned_until && new Date(u.banned_until) > now) ||
+-- 
+2.34.1
+

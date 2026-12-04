@@ -1,0 +1,205 @@
+From 7773878121291db8d68627e44fad8ec81024d8fe Mon Sep 17 00:00:00 2001
+From: w <w@x>
+Date: Fri, 4 Dec 2026 22:48:22 +0530
+Subject: [PATCH] perf(radar): shared edge cache for the aggregate and
+ stale-serve on rebuild failure (unauthenticated route, 29s cold build)
+
+---
+ src/app/api/radar/route.ts                    | 26 ++++++++
+ .../cache/__tests__/edgePayloadCache.test.ts  | 62 +++++++++++++++++++
+ src/lib/cache/edgePayloadCache.ts             | 56 +++++++++++++++++
+ 3 files changed, 144 insertions(+)
+ create mode 100644 src/lib/cache/__tests__/edgePayloadCache.test.ts
+ create mode 100644 src/lib/cache/edgePayloadCache.ts
+
+diff --git a/src/app/api/radar/route.ts b/src/app/api/radar/route.ts
+index 573fd149..5cc6f7a6 100644
+--- a/src/app/api/radar/route.ts
++++ b/src/app/api/radar/route.ts
+@@ -6,6 +6,7 @@ import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryErrorReporter
+ 
+ import { createLogger } from "@/lib/observability/logger";
+ import { singleFlight } from "@/lib/cache/singleFlight";
++import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
+ import { radarJsonResponse } from "@/lib/api/radarResponse";
+ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+ import { radarCompanyName } from "@/lib/jobs/radarCompanies";
+@@ -244,6 +245,22 @@ export async function GET(req: Request) {
+     });
+   }
+ 
++  // Shared edge cache (best effort): a cold isolate reuses a recent aggregate instead of re-reading ~78k rows.
++  let edgeKey: Request | null = null;
++  try {
++    edgeKey = edgeCacheKey(req.url, "radar:aggregate:v1");
++  } catch {}
++  if (edgeKey) {
++    const shared = await readEdgePayload<any>(edgeKey);
++    if (shared && typeof shared === "object" && shared.header) {
++      memoryCache = { payload: shared, cachedAt: now };
++      return radarJsonResponse(req, shared, {
++        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
++        'X-Cache': 'EDGE-HIT',
++      });
++    }
++  }
++
+   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+ 
+@@ -260,6 +277,8 @@ export async function GET(req: Request) {
+     // Supabase reads); every caller still builds its own response below.
+     const payload = await singleFlight("radar:aggregate", () => computeRadarPayload(supabase, now));
+ 
++    if (edgeKey) await writeEdgePayload(edgeKey, payload, CACHE_TTL_MS / 1000);
++
+     return radarJsonResponse(req, payload, {
+       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+       'X-Cache': 'MISS',
+@@ -267,6 +286,13 @@ export async function GET(req: Request) {
+   } catch (err: any) {
+     log.error("Radar Aggregation Error", { error: err?.message || String(err) });
+     reportRequestErrorToSentry(req, err);
++    // Stale-serve: an aggregation failure never replaces a usable (expired) in-isolate aggregate with a 500.
++    if (memoryCache) {
++      return radarJsonResponse(req, memoryCache.payload, {
++        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120',
++        'X-Cache': 'STALE',
++      });
++    }
+     return NextResponse.json({ error: err.message }, { status: 500 });
+   }
+ }
+diff --git a/src/lib/cache/__tests__/edgePayloadCache.test.ts b/src/lib/cache/__tests__/edgePayloadCache.test.ts
+new file mode 100644
+index 00000000..5699f601
+--- /dev/null
++++ b/src/lib/cache/__tests__/edgePayloadCache.test.ts
+@@ -0,0 +1,62 @@
++import { readFileSync } from "fs";
++import { describe, expect, it } from "vitest";
++import { edgeCacheKey, readEdgePayload, writeEdgePayload, type EdgeCacheLike } from "../edgePayloadCache";
++
++function memCache(): EdgeCacheLike & { store: Map<string, string>; headers: Map<string, string | null> } {
++  const store = new Map<string, string>();
++  const headers = new Map<string, string | null>();
++  return {
++    store,
++    headers,
++    async match(req) {
++      const v = store.get(req.url);
++      return v === undefined ? undefined : new Response(v, { headers: { "Content-Type": "application/json" } });
++    },
++    async put(req, res) {
++      headers.set(req.url, res.headers.get("Cache-Control"));
++      store.set(req.url, await res.text());
++    },
++  };
++}
++
++describe("edgePayloadCache", () => {
++  const key = edgeCacheKey("https://careermonke.com/api/radar?x=1", "radar:aggregate:v1");
++  it("keys on origin + name only, so query strings never fork the entry", () => {
++    expect(key.url).toBe("https://careermonke.com/__edge-cache/radar%3Aaggregate%3Av1");
++    expect(key.method).toBe("GET");
++  });
++  it("round trips a payload and stores a bounded TTL", async () => {
++    const c = memCache();
++    expect(await readEdgePayload(key, c)).toBeNull();
++    expect(await writeEdgePayload(key, { header: { totalActive: 5 } }, 300, c)).toBe(true);
++    expect(await readEdgePayload(key, c)).toEqual({ header: { totalActive: 5 } });
++    expect(c.headers.get(key.url)).toBe("public, max-age=300, s-maxage=300");
++  });
++  it("is a no-op without a Cache API (Node, tests, static export)", async () => {
++    expect(await readEdgePayload(key, null)).toBeNull();
++    expect(await writeEdgePayload(key, { a: 1 }, 300, null)).toBe(false);
++  });
++  it("swallows cache read and write failures so the caller just computes", async () => {
++    const bad: EdgeCacheLike = { match: async () => { throw new Error("boom"); }, put: async () => { throw new Error("boom"); } };
++    expect(await readEdgePayload(key, bad)).toBeNull();
++    expect(await writeEdgePayload(key, { a: 1 }, 300, bad)).toBe(false);
++    const garbage: EdgeCacheLike = { match: async () => new Response("not json"), put: async () => {} };
++    expect(await readEdgePayload(key, garbage)).toBeNull();
++  });
++});
++
++describe("radar route wiring", () => {
++  const src = readFileSync("src/app/api/radar/route.ts", "utf8");
++  it("reads the edge cache before building credentials/clients, and writes only after a successful aggregation", () => {
++    expect(src.indexOf("readEdgePayload")).toBeGreaterThan(-1);
++    expect(src.indexOf("readEdgePayload")).toBeLessThan(src.indexOf("createClient(supabaseUrl"));
++    expect(src.indexOf("writeEdgePayload(edgeKey")).toBeGreaterThan(src.indexOf("await singleFlight("));
++  });
++  it("serves the expired in-isolate aggregate instead of a 500 when the rebuild fails", () => {
++    expect(src).toContain("'X-Cache': 'STALE'");
++    expect(src.indexOf("'X-Cache': 'STALE'")).toBeLessThan(src.indexOf("status: 500", src.indexOf("Radar Aggregation Error")));
++  });
++  it("keeps the pinned public cache header", () => {
++    expect(src).toContain("'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600'");
++  });
++});
+diff --git a/src/lib/cache/edgePayloadCache.ts b/src/lib/cache/edgePayloadCache.ts
+new file mode 100644
+index 00000000..61397396
+--- /dev/null
++++ b/src/lib/cache/edgePayloadCache.ts
+@@ -0,0 +1,56 @@
++/**
++ * Optional shared edge cache for small JSON payloads built by expensive aggregations (used by /api/radar).
++ *
++ * The per-isolate memory cache does not help on Cloudflare: isolates are short lived and numerous, so an
++ * unauthenticated route that reads ~78k rows can be re-built by every cold isolate. This adds the Workers
++ * Cache API (`caches.default`) as a shared second layer. It is strictly best effort:
++ * - when the Cache API is absent (Node, tests, static export) every call is a no-op / miss;
++ * - any read or write error is swallowed, the caller then computes as before;
++ * - only the payload JSON is stored, never headers or per-request data, and the caller rebuilds its own response.
++ */
++export interface EdgeCacheLike {
++  match(req: Request): Promise<Response | undefined>;
++  put(req: Request, res: Response): Promise<void>;
++}
++
++function defaultCache(): EdgeCacheLike | null {
++  try {
++    const c = (globalThis as { caches?: { default?: EdgeCacheLike } }).caches?.default;
++    return c && typeof c.match === "function" && typeof c.put === "function" ? c : null;
++  } catch {
++    return null;
++  }
++}
++
++/** A synthetic same-host GET key; the path is never routed, it only names the cache entry. */
++export function edgeCacheKey(reqUrl: string, name: string): Request {
++  const u = new URL(reqUrl);
++  return new Request(`${u.origin}/__edge-cache/${encodeURIComponent(name)}`, { method: "GET" });
++}
++
++export async function readEdgePayload<T>(key: Request, cache: EdgeCacheLike | null = defaultCache()): Promise<T | null> {
++  if (!cache) return null;
++  try {
++    const hit = await cache.match(key);
++    if (!hit) return null;
++    const body = (await hit.json()) as T;
++    return body ?? null;
++  } catch {
++    return null;
++  }
++}
++
++export async function writeEdgePayload(key: Request, payload: unknown, ttlSeconds: number, cache: EdgeCacheLike | null = defaultCache()): Promise<boolean> {
++  if (!cache) return false;
++  try {
++    await cache.put(
++      key,
++      new Response(JSON.stringify(payload), {
++        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}` },
++      })
++    );
++    return true;
++  } catch {
++    return false;
++  }
++}
+-- 
+2.34.1
+
