@@ -1,2159 +1,260 @@
-/* eslint-disable @next/next/no-img-element, jsx-a11y/no-noninteractive-tabindex, react/no-unescaped-entities */
+/* eslint-disable @next/next/no-img-element, jsx-a11y/no-noninteractive-tabindex, jsx-a11y/no-noninteractive-element-interactions, react/no-unescaped-entities */
 "use client";
 
-// Home page: top fold = ORM-git/ssampe index.html @ f21504b (scoped .cm-top);
-// lower page = ORM-git/ssampe @ 3386250 stats row .. footer + sticky bar (scoped .landing-wrapper).
+// Home page: exact port of the owner's landing HTML (Dec 4 2026), scoped .cmv2.
+// Copy/layout/animations are his HTML verbatim; placeholder hrefs wire to real routes:
+// #jobs -> VIEW_JOBS_AUTH_HREF (auth-aware), #match -> /signup, #signup -> /signup,
+// #contact -> /contact, footer "#" -> existing routes/socials. Founder socials stay "#..." as in his HTML.
 import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
-import React, { useEffect, useRef } from "react";
-import LiveLandingTicker from "@/components/landing/LiveLandingTicker";
-import dynamic from "next/dynamic";
-const LandingJobsPreview = dynamic(() => import("@/components/landing/LandingJobsPreview"));
-import "@/styles/jakarta-local.css";
-import "@/styles/careermonke-landing.css";
-import "@/styles/careermonke-landing-lower.css";
-import "@/styles/careermonke-landing-fold.css";
-import "@/styles/mobile-ticker.css";
-import { initCareerMonkeLanding } from "@/components/landing/careermonke-landing-runtime";
-import { initCareerMonkeLandingLower } from "@/components/landing/careermonke-landing-lower-runtime";
-import { useDailyJobsCount } from "@/lib/api/stats";
+import React, { useEffect } from "react";
+import "@/styles/sora-local.css";
+import "@/styles/careermonke-landing-v2.css";
+import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landing-v2-runtime";
 
 export default function HomePage() {
-  const lowerRef = useRef<HTMLDivElement>(null);
-  const dailyCount = useDailyJobsCount();
+  useEffect(() => initCareerMonkeLandingV2(), []);
   useEffect(() => {
-    const stopTop = initCareerMonkeLanding();
-    const stopLower = lowerRef.current ? initCareerMonkeLandingLower(lowerRef.current) : () => {};
+    // Owner globe (his HTML): cobe is bundled inside this static module, no npm dependency or CDN.
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    const globeSrc: string = "/landing/cm-globe.js";
+    import(/* webpackIgnore: true */ globeSrc)
+      .then((m: unknown) => {
+        if (cancelled) return;
+        stop = (m as { initCmGlobe: () => () => void }).initCmGlobe();
+      })
+      .catch(() => {});
     return () => {
-      stopTop();
-      stopLower();
+      cancelled = true;
+      if (stop) stop();
     };
   }, []);
 
   return (
-    <>
-      <div className="cm-top cm-jakarta-font">
-        <link rel="preload" href="/fonts/plus-jakarta-sans/plus-jakarta-sans-2.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
-        <link rel="preload" href="/fonts/plus-jakarta-sans/plus-jakarta-sans-3.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
-        <main className="fold">
-          <header className="hero">
-            <div className="container">
-              <nav className="nav">
-                <a href="#" className="brand" aria-label="Career Monke home">
-                  <img
-                    className="brand-logo"
-                    src="/careermonke-logo-v2.png"
-                    alt=""
-                    width="534"
-                    height="232"
-                  />
-                </a>
-                <div className="nav-actions">
-                  <a href="/login" className="btn-ghost">
-                    Sign in
-                  </a>
-                  <a href="/signup" className="btn-dark">
-                    Sign up for free
-                  </a>
-                </div>
-              </nav>
+    <main className="min-h-screen cmv2">
+      <link rel="preload" href="/fonts/sora/sora-1.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
 
-              <div className="hero-inner">
-                {dailyCount && dailyCount > 0 ? (
-                  <span className="pill">
-                    <span className="pill-dot" aria-hidden="true"></span>
-                    <span>
-                      {dailyCount === 1
-                        ? "1 new job record added today"
-                        : `${dailyCount.toLocaleString()} new job records added today`}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="pill daily-count-pending" aria-hidden="true">
-                    <span className="pill-dot"></span>
-                    <span>Daily jobs count pending verification</span>
-                  </span>
-                )}
-                <p className="kicker">Skip LinkedIn competition</p>
-                <h1 aria-label="Start jobmaxxing with AI">
-                  Start{" "}
-                  <span className="nw">
-                    job
-                    <span className="mx">
-                      <span className="m1" aria-hidden="true">
-                        m
-                      </span>
-                      <span className="m2" aria-hidden="true">
-                        a
-                      </span>
-                      <span className="m3" aria-hidden="true">
-                        x
-                      </span>
-                      <span className="m4" aria-hidden="true">
-                        x
-                      </span>
-                    </span>
-                    ing
-                  </span>{" "}
-                  with&nbsp;AI
-                </h1>
-                <p className="subhead">
-                  Find verified employer jobs and tailor your resume to clear their ATS in seconds.
-                </p>
-              </div>
-            </div>
-          </header>
+<svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
+<symbol id="laurel" viewBox="0 0 14 34" fill="currentColor"><path d="M12 33C5 27 3 17 6 3" stroke="currentColor" strokeWidth="1.4" fill="none" /><ellipse cx="4" cy="8" rx="2.2" ry="4" transform="rotate(-25 4 8)" /><ellipse cx="3.4" cy="15.5" rx="2.2" ry="4" transform="rotate(-40 3.4 15.5)" /><ellipse cx="4.6" cy="23" rx="2.2" ry="4" transform="rotate(-58 4.6 23)" /><ellipse cx="9" cy="10" rx="1.8" ry="3.3" transform="rotate(25 9 10)" /><ellipse cx="9.6" cy="18" rx="1.8" ry="3.3" transform="rotate(35 9.6 18)" /><ellipse cx="10.4" cy="26" rx="1.8" ry="3.3" transform="rotate(45 10.4 26)" /></symbol>
+<symbol id="cm-logo" viewBox="0 0 1600 342"><path fill="currentColor" fillRule="evenodd" d="M1198.1 325.5C1179.7 320.3 1164.3 304.3 1161.0 287.0C1155.3 256.8 1172.2 230.6 1203.0 222.1C1215.1 218.7 1222.5 217.8 1240.0 217.9C1264.7 217.9 1285.2 221.1 1343.6 233.5C1398.5 245.3 1422.7 249.1 1454.1 251.2C1467.7 252.1 1474.4 252.1 1483.1 251.2C1508.2 248.6 1525.0 244.0 1536.7 236.7C1543.6 232.5 1551.9 223.8 1554.6 218.1C1557.0 213.2 1556.8 205.2 1554.2 199.8C1549.0 189.1 1536.0 188.4 1518.5 198.0C1507.4 204.1 1499.8 206.3 1490.0 206.3C1472.5 206.2 1456.8 199.8 1445.8 188.1C1442.3 184.4 1438.2 179.4 1436.8 176.9C1430.4 166.0 1426.1 144.7 1427.5 131.0C1429.5 111.4 1435.4 97.5 1446.4 86.6C1457.8 75.2 1470.9 70.0 1488.5 70.0C1514.7 70.0 1533.1 84.0 1541.1 110.0C1543.1 116.3 1543.4 119.7 1543.5 131.7C1543.5 144.0 1543.3 146.2 1541.7 147.7C1540.1 149.3 1536.7 149.5 1501.7 150.0L1463.5 150.5L1463.8 153.5C1464.7 161.3 1472.3 171.8 1479.5 175.1C1481.9 176.2 1485.9 177.0 1489.5 177.0C1494.9 177.0 1496.7 176.4 1507.5 171.0C1521.6 163.9 1528.5 162.0 1539.5 162.0C1564.8 162.0 1582.4 177.4 1586.0 202.8C1588.6 221.4 1581.9 238.4 1566.1 253.2C1554.3 264.3 1541.4 270.9 1521.4 276.0C1505.9 280.0 1496.3 281.0 1471.5 281.0C1437.9 281.0 1410.2 277.7 1362.5 267.8C1273.6 249.5 1258.6 247.0 1237.5 247.0C1217.1 247.0 1204.0 250.9 1196.2 259.4C1187.7 268.6 1187.8 282.8 1196.3 291.4C1202.7 297.7 1211.0 299.6 1219.0 296.4C1223.8 294.5 1224.5 293.3 1225.5 286.0C1226.4 279.0 1228.3 275.7 1233.0 273.1C1237.7 270.5 1242.0 270.4 1247.0 273.0C1257.2 278.2 1257.7 296.8 1248.0 310.3C1244.4 315.3 1235.9 321.7 1229.3 324.3C1222.8 327.0 1205.6 327.6 1198.1 325.5ZM83.3 205.6C55.0 200.2 32.5 182.4 21.8 156.9C15.9 142.9 14.6 134.5 14.6 112.5C14.6 95.2 14.9 91.3 16.8 83.7C22.5 61.0 34.8 41.8 50.8 30.8C74.8 14.3 111.4 10.9 140.0 22.6C157.3 29.6 171.2 43.7 178.0 61.0C180.4 67.0 180.9 71.5 179.3 73.1C177.8 74.6 151.8 81.1 149.4 80.6C148.0 80.2 146.4 78.0 144.5 73.4C138.7 59.8 127.1 51.4 110.7 48.8C95.1 46.4 78.6 51.6 68.2 62.1C61.2 69.1 54.6 82.4 52.4 93.9C50.4 104.3 50.9 126.3 53.5 135.5C56.1 144.9 60.6 153.4 66.2 159.5C72.0 165.9 77.6 169.5 85.8 172.0C110.0 179.6 134.7 170.7 143.5 151.2C147.3 142.8 147.5 142.5 150.2 142.2C154.2 141.7 177.3 147.8 179.4 150.0C181.3 151.8 181.3 152.0 178.6 159.2C170.5 181.5 152.5 197.0 126.5 204.2C117.2 206.8 93.5 207.5 83.3 205.6ZM226.6 205.9C220.1 205.0 211.4 201.3 206.2 197.4C201.6 193.8 196.5 185.6 194.4 178.6C193.2 174.1 192.9 170.3 193.2 163.3C193.7 155.3 194.2 153.0 197.0 147.5C202.5 136.7 212.4 129.4 227.1 125.4C234.8 123.3 253.6 123.0 262.3 124.9C265.5 125.6 268.4 125.9 268.8 125.6C269.1 125.2 269.3 121.7 269.2 117.7C268.9 108.8 266.1 102.5 261.0 99.5C258.2 97.9 255.7 97.5 248.5 97.5C238.0 97.5 234.3 99.1 229.5 105.7C227.9 108.0 225.9 110.1 225.2 110.4C222.9 111.4 200.6 106.2 199.2 104.3C197.7 102.2 197.7 101.4 199.5 95.3C201.3 89.3 207.3 82.1 213.6 78.4C223.0 72.9 231.4 70.8 246.5 70.3C267.4 69.6 279.5 72.7 289.9 81.6C295.2 86.2 298.3 91.0 301.1 99.2C303.2 105.1 303.4 107.8 303.9 139.1C304.4 165.4 304.8 173.1 305.9 174.3C306.7 175.4 308.8 176.0 311.4 176.0C313.7 176.0 316.1 176.5 316.8 177.2C317.6 178.0 318.0 182.1 318.0 189.0C318.0 198.0 317.7 199.9 316.2 201.3C313.5 203.8 304.6 205.3 295.9 204.8C285.0 204.2 279.6 201.3 275.1 193.7L271.7 187.9L266.8 193.4C261.1 199.9 252.4 204.6 243.5 206.0C236.7 207.1 234.9 207.1 226.6 205.9ZM471.5 205.6C456.5 202.6 446.5 197.3 437.1 187.5C425.3 175.0 420.3 162.1 419.3 141.5C417.7 107.6 431.2 83.7 457.9 73.2C463.9 70.8 465.7 70.6 479.0 70.6C491.9 70.6 494.2 70.9 499.5 72.9C523.2 82.2 535.0 102.2 535.0 132.7C535.0 144.5 534.9 145.2 532.5 147.5L530.1 150.0L492.5 150.0C450.1 150.0 453.5 149.2 456.6 158.3C458.7 164.6 465.0 171.3 471.7 174.7C476.4 176.9 479.1 177.5 486.7 177.8C498.1 178.3 505.8 176.9 516.8 172.4C521.4 170.5 525.6 169.2 526.1 169.6C528.1 170.8 528.9 175.0 529.1 184.4C529.4 195.6 529.0 196.2 520.5 200.0C507.6 205.9 485.5 208.3 471.5 205.6ZM604.8 206.0C589.3 203.2 579.2 198.2 569.4 188.5C556.6 175.9 550.4 158.7 550.6 136.5C550.8 122.6 552.9 112.7 558.0 102.3C564.9 88.3 575.6 78.5 589.8 73.2C598.8 69.9 615.4 69.1 625.4 71.4C650.3 77.3 665.2 97.6 666.7 128.0C667.4 141.8 666.2 147.6 662.4 149.0C661.0 149.6 644.2 150.0 623.5 150.0C603.5 150.0 586.9 150.3 586.6 150.8C585.8 152.1 589.5 161.7 592.4 165.9C602.2 179.9 624.7 182.2 649.8 171.8C656.1 169.2 657.4 168.9 658.6 170.2C660.5 172.1 661.7 191.7 660.1 194.7C658.7 197.5 649.9 201.6 640.2 204.1C631.5 206.3 612.1 207.4 604.8 206.0ZM1045.2 205.1C1026.0 200.9 1007.6 187.1 999.9 171.2C996.8 164.8 994.0 153.3 994.0 146.4C994.0 141.2 993.6 140.0 991.4 137.9C990.0 136.6 987.7 133.6 986.3 131.2C984.1 127.5 983.8 126.0 984.2 119.6C984.5 113.7 985.0 111.5 987.3 108.1C990.4 103.5 992.9 102.2 1000.7 101.1C1005.6 100.4 1006.5 99.8 1014.8 91.4C1025.0 81.0 1032.6 76.5 1046.7 72.6C1058.5 69.3 1067.0 69.2 1080.1 72.5C1094.8 76.1 1102.8 80.6 1113.2 91.1C1121.7 99.8 1122.0 99.9 1128.4 101.1C1140.4 103.1 1143.7 107.5 1143.9 121.3C1144.0 127.6 1142.5 131.5 1137.9 136.8C1136.1 138.8 1135.0 141.2 1135.0 142.9C1135.0 149.3 1131.7 162.9 1128.5 169.6C1124.1 178.7 1117.4 186.8 1109.1 192.9C1101.0 198.9 1098.2 200.3 1088.3 203.6C1077.6 207.1 1057.5 207.8 1045.2 205.1ZM337.3 203.0C336.1 202.5 334.8 201.1 334.5 199.8C334.2 198.5 334.1 169.9 334.2 136.2C334.5 83.0 334.7 74.8 336.0 74.0C337.8 72.8 360.0 72.7 361.7 73.8C362.4 74.3 363.7 78.4 364.6 83.1C365.5 87.7 366.6 91.9 367.0 92.3C367.4 92.8 368.9 91.2 370.3 88.8C373.7 83.0 382.0 75.4 387.8 72.7C391.5 71.0 394.4 70.5 401.2 70.5C413.9 70.5 413.8 70.4 411.7 87.7C410.6 96.8 409.5 101.9 408.5 102.9C407.4 104.1 405.3 104.4 400.5 104.2C390.7 103.7 383.8 106.1 378.1 111.8C369.8 120.1 369.7 121.0 369.0 163.7C368.6 192.3 368.2 201.2 367.2 202.2C365.6 203.8 340.7 204.5 337.3 203.0ZM689.7 202.5C688.9 201.8 688.0 199.2 687.6 196.8C687.3 194.4 687.2 166.3 687.4 134.3C687.7 89.6 688.0 75.7 689.0 74.5C690.0 73.3 692.8 73.0 702.6 73.0C716.9 73.0 716.3 72.5 718.1 84.1C718.8 88.2 719.6 91.9 720.0 92.4C720.5 92.8 722.3 90.8 724.2 87.9C732.8 74.5 748.6 67.3 761.8 70.9L766.0 72.1L766.0 77.3C765.9 86.5 763.3 102.3 761.5 103.6C760.5 104.3 757.6 104.6 753.6 104.3C740.3 103.2 729.7 109.6 724.9 121.6C722.6 127.3 722.5 128.5 722.0 164.5L721.5 201.4L719.0 202.7C715.3 204.6 691.6 204.5 689.7 202.5ZM786.0 202.7L783.5 201.4L783.2 111.5L783.0 21.5L785.1 19.7C786.9 18.3 789.3 18.0 800.6 18.0C818.2 18.0 819.8 18.6 824.3 27.7C827.3 33.6 843.9 70.7 864.2 116.9C867.7 124.8 870.9 131.3 871.5 131.4C872.0 131.4 882.4 108.8 894.6 81.0C906.8 53.2 918.0 28.3 919.4 25.7C923.3 18.6 926.0 17.8 943.2 18.2C955.7 18.5 957.3 18.7 958.6 20.4C960.7 23.3 960.7 198.7 958.6 201.6C957.3 203.3 955.7 203.5 943.0 203.8C927.4 204.2 924.7 203.4 923.7 198.4C923.2 195.7 924.2 141.6 925.6 101.5C926.0 87.4 925.9 80.8 925.2 81.5C924.7 82.0 919.5 94.0 913.7 108.0C894.8 153.7 884.9 176.5 883.6 177.8C882.0 179.5 868.9 180.4 863.5 179.3C859.8 178.6 859.2 177.9 856.3 172.0C853.1 165.8 826.4 102.3 820.5 87.3C819.0 83.3 817.2 80.0 816.7 80.0C816.1 80.0 816.0 82.3 816.3 85.8C816.6 88.9 817.4 116.0 818.1 145.9L819.4 200.3L817.1 202.1C815.1 203.7 813.0 204.0 801.6 204.0C793.1 204.0 787.6 203.5 786.0 202.7ZM1169.0 202.0C1167.0 200.0 1167.0 198.7 1167.0 138.4C1167.0 97.9 1167.4 76.2 1168.0 74.9C1169.0 73.2 1170.2 73.0 1181.5 73.0C1195.6 73.0 1196.1 73.3 1197.5 81.5C1198.6 88.9 1199.3 89.1 1205.2 83.4C1212.3 76.6 1215.4 74.5 1222.8 72.1C1230.3 69.5 1242.9 69.3 1251.5 71.5C1262.8 74.5 1272.1 82.4 1277.0 93.4C1282.4 105.3 1282.5 107.0 1282.5 155.2C1282.5 196.8 1282.4 200.1 1280.7 201.7C1279.2 203.3 1277.0 203.5 1265.0 203.5C1254.9 203.5 1250.7 203.1 1249.8 202.2C1248.8 201.2 1248.4 191.5 1248.0 158.7L1247.5 116.5L1244.7 110.8C1241.5 104.3 1237.5 101.3 1230.7 100.4C1220.0 98.9 1210.2 103.3 1205.2 111.9L1202.5 116.5L1202.0 158.8C1201.5 199.3 1201.4 201.2 1199.6 202.6C1198.1 203.6 1194.2 204.0 1184.3 204.0C1172.3 204.0 1170.8 203.8 1169.0 202.0ZM1310.7 203.3C1309.7 203.1 1308.5 201.7 1307.9 200.4C1307.4 198.9 1307.0 161.9 1307.0 108.2C1307.0 28.6 1307.2 18.2 1308.6 16.2C1310.0 14.1 1310.8 14.0 1324.5 14.0C1336.2 14.0 1339.1 14.3 1340.4 15.6C1341.8 17.0 1342.0 23.2 1342.0 68.6L1342.0 120.0L1345.5 120.0C1348.9 120.0 1349.5 119.4 1365.1 98.4C1373.9 86.5 1382.0 76.0 1383.1 74.9C1384.9 73.1 1386.4 73.0 1402.7 73.2C1415.1 73.4 1420.5 73.8 1420.7 74.7C1421.1 75.7 1409.5 91.5 1385.0 123.3C1379.2 130.8 1379.1 131.2 1380.4 133.8C1381.2 135.3 1390.9 150.2 1401.9 167.0C1413.1 184.1 1422.0 198.5 1422.0 199.8C1422.0 201.3 1421.2 202.4 1419.4 203.0C1415.6 204.5 1390.0 204.2 1387.1 202.7C1384.3 201.3 1383.5 200.1 1364.6 171.2L1350.1 149.0L1346.0 149.0L1342.0 149.0L1342.0 174.3C1342.0 194.6 1341.7 200.0 1340.6 201.6C1339.3 203.3 1337.8 203.5 1325.8 203.7C1318.5 203.8 1311.7 203.6 1310.7 203.3ZM1076.8 182.4C1089.9 179.8 1100.0 172.0 1101.6 163.4C1101.9 161.5 1101.7 157.9 1101.1 155.4C1100.0 151.0 1100.0 150.7 1103.9 144.9C1107.4 139.6 1110.0 132.1 1110.0 127.1C1110.0 121.8 1106.5 114.7 1101.8 110.5C1092.7 102.4 1079.5 102.2 1070.3 110.2C1067.9 112.3 1065.5 114.0 1065.1 114.0C1064.7 114.0 1062.0 112.2 1059.1 110.0C1052.5 105.2 1045.8 103.5 1038.2 105.0C1031.4 106.3 1030.0 107.1 1025.2 112.6C1022.2 115.9 1020.8 118.6 1020.0 122.6C1018.4 130.0 1019.4 135.1 1024.1 143.7C1027.4 149.8 1027.8 151.3 1027.0 153.5C1026.4 155.0 1026.0 158.3 1026.0 160.9C1026.0 176.9 1051.2 187.6 1076.8 182.4ZM252.3 178.6C258.5 176.8 262.7 173.6 266.1 168.2C268.6 164.2 269.0 162.6 269.0 156.4C269.0 152.1 268.5 148.8 267.9 148.4C267.3 148.1 262.0 147.5 256.1 147.2C238.3 146.4 229.2 150.7 227.5 160.8C225.2 174.6 237.2 183.2 252.3 178.6ZM1040.1 137.1C1035.5 132.5 1038.8 125.0 1045.5 125.0C1049.8 125.0 1053.0 127.9 1053.0 131.8C1053.0 135.9 1050.9 138.1 1046.3 138.7C1043.0 139.1 1041.8 138.8 1040.1 137.1ZM1078.5 136.5C1075.6 133.7 1075.4 132.0 1077.5 128.0C1078.8 125.4 1079.6 125.0 1083.0 125.0C1090.5 125.0 1093.9 132.6 1088.4 136.9C1084.9 139.7 1081.5 139.5 1078.5 136.5ZM500.7 122.3C501.8 119.5 499.2 109.7 496.2 105.5C491.7 99.0 486.9 96.9 477.9 97.2C471.6 97.5 469.7 98.0 466.2 100.3C463.9 101.8 460.9 104.7 459.5 106.8C456.9 110.7 453.9 120.7 454.7 122.8C455.1 123.7 460.6 124.0 477.6 124.0C497.7 124.0 500.1 123.8 500.7 122.3ZM632.2 118.5C631.9 111.5 627.9 103.9 622.9 100.4C617.6 96.8 608.2 95.9 601.5 98.4C596.6 100.3 590.8 106.2 588.6 111.5C586.6 116.1 585.6 121.6 586.5 123.0C586.9 123.7 594.3 124.0 609.8 123.8L632.5 123.5L632.2 118.5ZM1509.8 121.2C1510.9 113.4 1502.5 100.1 1495.1 98.0C1486.4 95.6 1477.3 97.5 1471.7 102.8C1466.6 107.6 1461.6 119.9 1463.5 123.0C1463.9 123.7 1471.3 124.0 1486.8 123.8C1509.5 123.5 1509.5 123.5 1509.8 121.2Z" /></symbol>
+<symbol id="monke" viewBox="-3 3 54 42"><g fill="#fff" stroke="#fff" strokeWidth="5" strokeLinejoin="round"><circle cx="7" cy="23" r="6.6" /><circle cx="41" cy="23" r="6.6" /><ellipse cx="24" cy="23" rx="17.5" ry="16.5" /></g>
+<g fill="#1C41BA"><circle cx="7" cy="23" r="6.6" /><circle cx="41" cy="23" r="6.6" /><ellipse cx="24" cy="23" rx="17.5" ry="16.5" /></g>
+<circle cx="7" cy="23" r="3.3" fill="#FFFFFF" /><circle cx="41" cy="23" r="3.3" fill="#FFFFFF" />
+<path d="M24 14.5c-2.2-2.6-5.4-3.4-8-2.4-3.8 1.4-5.2 5.8-4 9.6.5 1.6.2 3-.3 4.6-.9 3 .4 6.6 3.4 8.6 2.6 1.8 5.8 2.6 8.9 2.6s6.3-.8 8.9-2.6c3-2 4.3-5.6 3.4-8.6-.5-1.6-.8-3-.3-4.6 1.2-3.8-.2-8.2-4-9.6-2.6-1-5.8-.2-8 2.4z" fill="#FFFFFF" />
+<circle cx="18.6" cy="20.6" r="3.1" fill="#112873" /><circle cx="29.4" cy="20.6" r="3.1" fill="#112873" />
+<circle cx="19.7" cy="19.4" r="1.15" fill="#fff" /><circle cx="30.5" cy="19.4" r="1.15" fill="#fff" />
+<ellipse cx="14.8" cy="26.4" rx="2.4" ry="1.5" fill="#FF8FA8" opacity=".85" /><ellipse cx="33.2" cy="26.4" rx="2.4" ry="1.5" fill="#FF8FA8" opacity=".85" />
+<circle cx="22.7" cy="26" r=".85" fill="#112873" /><circle cx="25.3" cy="26" r=".85" fill="#112873" />
+<path d="M20.6 29.2q3.4 3.2 6.8 0" fill="none" stroke="#112873" strokeWidth="1.5" strokeLinecap="round" />
+</symbol>
+<symbol id="ic-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></symbol>
+<symbol id="ic-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></symbol>
+<symbol id="ic-heart" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.3-9.6C1.6 8.2 3.6 4.5 7.2 4.5c2 0 3.4 1.1 4.8 2.8 1.4-1.7 2.8-2.8 4.8-2.8 3.6 0 5.6 3.7 4.5 6.9C19.5 16.4 12 21 12 21z" /></symbol>
+<symbol id="lg-microsoft" viewBox="0 0 256 256"><path fill="#f1511b" d="M121.666 121.666H0V0h121.666z" /><path fill="#80cc28" d="M256 121.666H134.335V0H256z" /><path fill="#00adef" d="M121.663 256.002H0V134.336h121.663z" /><path fill="#fbbc09" d="M256 256.002H134.335V134.336H256z" /></symbol>
+<symbol id="lg-docker" viewBox="0 0 256 185"><path fill="#2396ed" d="M250.716 70.497c-5.765-4-18.976-5.5-29.304-3.5c-1.2-10-6.725-18.749-16.333-26.499l-5.524-4l-3.844 5.75c-4.803 7.5-7.205 18-6.485 28c.24 3.499 1.441 9.749 5.044 15.249c-3.362 2-10.328 4.5-19.455 4.5H1.155l-.48 2c-1.682 9.999-1.682 41.248 18.014 65.247c14.892 18.249 36.99 27.499 66.053 27.499c62.93 0 109.528-30.25 131.386-84.997c8.647.25 27.142 0 36.51-18.75c.24-.5.72-1.5 2.401-5.249l.961-2zM139.986 0h-26.42v24.999h26.42zm0 29.999h-26.42v24.999h26.42zm-31.225 0h-26.42v24.999h26.42zm-31.225 0H51.115v24.999h26.421zM46.311 59.998H19.89v24.999h26.42zm31.225 0H51.115v24.999h26.421zm31.225 0h-26.42v24.999h26.42zm31.226 0h-26.422v24.999h26.422zm31.225 0H144.79v24.999h26.422z" /></symbol>
+<symbol id="lg-planetscale" viewBox="0 0 256 256"><path d="M256 128.044c-.024 70.657-57.299 127.932-127.956 127.956ZM128 0c51.977 0 96.719 30.98 116.765 75.483L75.483 244.765a128 128 0 0 1-20.636-11.715L159.897 128H128l-90.51 90.51C14.327 195.345 0 163.345 0 128C0 57.308 57.308 0 128 0" /></symbol>
+<symbol id="ic-heart-o" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20s-7-4.3-8.7-9C2.3 8 4.2 5 7.3 5c1.9 0 3.3 1 4.7 2.7C13.4 6 14.8 5 16.7 5c3.1 0 5 3 4 6-1.7 4.7-8.7 9-8.7 9z" /></symbol>
+<symbol id="ic-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></symbol>
+<symbol id="ic-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></symbol>
+<symbol id="ic-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></symbol>
+</svg>
 
-          <section className="stage">
-            <div className="container">
-              <div className="listings">
-                <LandingJobsPreview />
-              </div>
-            </div>
-          </section>
+<header className="nav" id="nav">
+<div className="wrap nav-in">
+<a className="logo" href="#top" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
+<a className="nav-btn" href="/login">Sign in</a>
+</div>
+</header>
 
-          <section className="cta">
-            <a href={VIEW_JOBS_AUTH_HREF} className="btn-cta">
-              View Jobs <span aria-hidden="true">→</span>
-            </a>
-            <span className="cta-note">Free preview</span>
-          </section>
-        </main>{" "}
-      </div>
-      <div className="landing-wrapper" ref={lowerRef}>
-        <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
-          <symbol id="laurel" viewBox="0 0 20 48">
-            <path
-              d="M17 47C5 40 3 20 11 2"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-            <g fill="currentColor">
-              <ellipse cx="9.9" cy="44.4" rx="2.3" ry="4.6" transform="rotate(-78 9.9 44.4)" />
-              <ellipse cx="15.7" cy="42.4" rx="1.9" ry="3.8" transform="rotate(-8 15.7 42.4)" />
-              <ellipse cx="6.3" cy="39.3" rx="2.3" ry="4.6" transform="rotate(-62 6.3 39.3)" />
-              <ellipse cx="12.1" cy="37.3" rx="1.9" ry="3.8" transform="rotate(8 12.1 37.3)" />
-              <ellipse cx="4.0" cy="32.9" rx="2.3" ry="4.6" transform="rotate(-48 4.0 32.9)" />
-              <ellipse cx="9.8" cy="30.9" rx="1.9" ry="3.8" transform="rotate(22 9.8 30.9)" />
-              <ellipse cx="3.0" cy="25.6" rx="2.3" ry="4.6" transform="rotate(-37 3.0 25.6)" />
-              <ellipse cx="8.8" cy="23.6" rx="1.9" ry="3.8" transform="rotate(33 8.8 23.6)" />
-              <ellipse cx="3.4" cy="17.8" rx="2.3" ry="4.6" transform="rotate(-27 3.4 17.8)" />
-              <ellipse cx="9.2" cy="15.8" rx="1.9" ry="3.8" transform="rotate(43 9.2 15.8)" />
-              <ellipse cx="5.2" cy="9.6" rx="2.3" ry="4.6" transform="rotate(-18 5.2 9.6)" />
-            </g>
-          </symbol>
-        </svg>
-        <section className="wrap s stats-row" aria-label="Career Monke in numbers">
-          <dl className="stats" aria-describedby="stats-note">
-            <div>
-              <dd>
-                <span className="wr">
-                  <svg className="lf" aria-hidden="true">
-                    <use href="#laurel" />
-                  </svg>
-                  <b>3x</b>
-                  <svg className="lf r" aria-hidden="true">
-                    <use href="#laurel" />
-                  </svg>
-                </span>
-              </dd>
-              <dt>higher callback rate</dt>
-            </div>
-            <div>
-              <dd>
-                <span className="wr">
-                  <svg className="lf" aria-hidden="true">
-                    <use href="#laurel" />
-                  </svg>
-                  <b>94%</b>
-                  <svg className="lf r" aria-hidden="true">
-                    <use href="#laurel" />
-                  </svg>
-                </span>
-              </dd>
-              <dt>ATS keyword alignment</dt>
-            </div>
-            <div>
-              <dd>
-                <span className="wr">
-                  <svg className="lf" aria-hidden="true">
-                    <use href="#laurel" />
-                  </svg>
-                  <b>100k+</b>
-                  <svg className="lf r" aria-hidden="true">
-                    <use href="#laurel" />
-                  </svg>
-                </span>
-              </dd>
-              <dt>
-                fresh roles <span className="sbr">active</span>
-              </dt>
-            </div>
-          </dl>
-          <p className="stats-note" id="stats-note">
-            *Based on early access user surveys
-          </p>
-        </section>
+<main>
+<section className="hero" id="top">
+<div className="wrap hero-grid">
+<div className="hero-head">
+<p className="kicker">Skip LinkedIn competition</p>
+<h1 className="h1"><span className="w w1">Start</span> <span className="w w2">jobma<span className="xs">x</span><span className="xb" id="bigX">X</span>ing</span> <span className="w w3">with AI</span></h1>
+</div>
+<p className="sub">Find verified employer jobs and tailor your resume to clear their ATS in seconds.</p>
 
-        <section className="ls" aria-label="Companies hiring now">
-          <LiveLandingTicker />
-        </section>
+<div className="deck-zone">
+<div className="jobs">
+<article className="card"><div className="c-top"><span className="tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="c-co"><b>Microsoft</b><span>Engineering</span></span><span className="fit tnum">90<small>%</small></span></div>
+<h2 className="c-role">Software Engineer</h2><div className="c-tags"><span>Remote US</span><span>Remote</span><span>Staff / Lead</span></div>
+<div className="c-act"><button className="c-like" type="button" aria-pressed="false" aria-label="Save Software Engineer at Microsoft"><svg className="h-o" width="18" height="18"><use href="#ic-heart-o" /></svg><svg className="h-f" width="18" height="18"><use href="#ic-heart" /></svg></button><a className="c-apply" href={VIEW_JOBS_AUTH_HREF}>Apply <span className="ar">→</span></a></div></article>
+<article className="card"><div className="c-top"><span className="tile"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></span><span className="c-co"><b>Docker</b><span>Engineering</span></span><span className="fit tnum">95<small>%</small></span></div>
+<h2 className="c-role">Senior Principal Forward Deployed Engineer</h2><div className="c-tags"><span>Remote</span><span>Senior</span></div>
+<div className="c-act"><button className="c-like" type="button" aria-pressed="false" aria-label="Save Senior Principal Forward Deployed Engineer at Docker"><svg className="h-o" width="18" height="18"><use href="#ic-heart-o" /></svg><svg className="h-f" width="18" height="18"><use href="#ic-heart" /></svg></button><a className="c-apply" href={VIEW_JOBS_AUTH_HREF}>Apply <span className="ar">→</span></a></div></article>
+</div>
+</div>
 
-        <section className="wrap s" aria-labelledby="cmp-h">
-          <h2 className="h2" id="cmp-h">
-            The Usual Grind vs The Career Monke Way
-          </h2>
-          <table className="vs" id="vs">
-            <caption className="sr">The usual grind compared with the Career Monke way</caption>
-            <thead>
-              <tr>
-                <th scope="col">The Usual Grind</th>
-                <th scope="col">
-                  <img src="/mascot.png" alt="" width="22" height="22" />
-                  The Career Monke Way
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <g className="a-bob">
-                        <circle cx="8" cy="12" r="2.6" />
-                        <path d="M4 21a4 4 0 0 1 8 0" />
-                      </g>
-                      <g className="a-bob d2">
-                        <circle cx="16" cy="10" r="2.8" />
-                        <path d="M11.5 19.5a4.5 4.5 0 0 1 9 0" />
-                      </g>
-                      <g className="a-bob d3">
-                        <circle cx="24" cy="12" r="2.6" />
-                        <path d="M20 21a4 4 0 0 1 8 0" />
-                      </g>
-                      <path d="M5 27h22" opacity=".5" />
-                    </svg>
-                    <i className="vb no" aria-hidden="true">
-                      ✕
-                    </i>
-                  </span>
-                  <span className="vx">800+ applicants per listing</span>
-                </td>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="3" y="8" width="11" height="19" rx="1.5" />
-                      <path d="M6.5 12h1M10 12h1M6.5 16h1M10 16h1M6.5 20h1M10 20h1" />
-                      <path className="a-dash" d="M15 17.5h8" />
-                      <path d="M21 14.5l3 3-3 3" />
-                      <circle cx="28" cy="12" r="2.2" />
-                      <path d="M25 20a3 3 0 0 1 6 0" />
-                    </svg>
-                    <i className="vb ok" aria-hidden="true">
-                      ✓
-                    </i>
-                  </span>
-                  <span className="vx">Jobs matched to your resume</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="6" y="5" width="15" height="21" rx="2" />
-                      <path d="M9.5 10h8M9.5 14h8M9.5 18h5" />
-                      <g className="a-write">
-                        <path d="M21 23l6-9 2.5 1.6-6 9-3 1z" />
-                      </g>
-                    </svg>
-                    <i className="vb no" aria-hidden="true">
-                      ✕
-                    </i>
-                  </span>
-                  <span className="vx">Hours tailoring every bullet</span>
-                </td>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="5" y="6" width="15" height="21" rx="2" />
-                      <path d="M8.5 11h8M8.5 15h8M8.5 19h5" />
-                      <path
-                        className="a-twinkle"
-                        d="M25 4.5l1.3 3.2 3.2 1.3-3.2 1.3L25 13.5l-1.3-3.2L20.5 9l3.2-1.3z"
-                        fill="currentColor"
-                        stroke="none"
-                      />
-                    </svg>
-                    <i className="vb ok" aria-hidden="true">
-                      ✓
-                    </i>
-                  </span>
-                  <span className="vx">See your percentage match score</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <g className="a-spin">
-                        <circle cx="16" cy="16" r="11" strokeDasharray="3 3" />
-                      </g>
-                      <circle cx="16" cy="16" r="6" />
-                      <circle cx="16" cy="16" r="2.2" fill="currentColor" />
-                    </svg>
-                    <i className="vb no" aria-hidden="true">
-                      ✕
-                    </i>
-                  </span>
-                  <span className="vx">Resumes lost in black holes</span>
-                </td>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M5 22a11 11 0 0 1 22 0" />
-                      <path d="M8.5 14.5l1.4 1.2M16 11v2M23.5 14.5l-1.4 1.2" opacity=".6" />
-                      <g className="a-needle">
-                        <path d="M16 22l0-8.5" />
-                      </g>
-                      <circle cx="16" cy="22" r="2" fill="currentColor" />
-                    </svg>
-                    <i className="vb ok" aria-hidden="true">
-                      ✓
-                    </i>
-                  </span>
-                  <span className="vx">Verified employer job listings</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <g className="a-bob">
-                        <path d="M9 27V14a7 7 0 0 1 14 0v13l-2.4-2-2.3 2-2.3-2-2.3 2-2.3-2z" />
-                        <circle cx="13.5" cy="15" r="1" fill="currentColor" />
-                        <circle cx="18.5" cy="15" r="1" fill="currentColor" />
-                      </g>
-                    </svg>
-                    <i className="vb no" aria-hidden="true">
-                      ✕
-                    </i>
-                  </span>
-                  <span className="vx">Ghost and expired reposts</span>
-                </td>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M20 27V17h7v10M22.5 20.5h2M22.5 23.5h2" opacity=".55" />
-                      <g className="a-seek">
-                        <circle cx="12" cy="12" r="6.5" />
-                        <path d="M16.8 16.8L21 21" />
-                      </g>
-                    </svg>
-                    <i className="vb ok" aria-hidden="true">
-                      ✓
-                    </i>
-                  </span>
-                  <span className="vx">Filter jobs by role, location and work mode</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <rect x="4" y="8" width="20" height="15" rx="2" />
-                      <path d="M4.5 9l9.5 7 9.5-7" />
-                      <g className="a-bob">
-                        <circle cx="25" cy="22" r="5" fill="#fff" />
-                        <path d="M23 20l4 4M27 20l-4 4" />
-                      </g>
-                    </svg>
-                    <i className="vb no" aria-hidden="true">
-                      ✕
-                    </i>
-                  </span>
-                  <span className="vx">Auto-rejected in 10 minutes</span>
-                </td>
-                <td>
-                  <span className="vt">
-                    <svg
-                      className="vi"
-                      viewBox="0 0 32 32"
-                      width="28"
-                      height="28"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <g className="a-blink">
-                        <path d="M3 16s4.5-8 13-8 13 8 13 8-4.5 8-13 8S3 16 3 16z" />
-                        <circle cx="16" cy="16" r="3.6" />
-                      </g>
-                    </svg>
-                    <i className="vb ok" aria-hidden="true">
-                      ✓
-                    </i>
-                  </span>
-                  <span className="vx">Apply on the employer's careers page</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </section>
+<div className="hero-cta">
+<a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
 
-        <section className="wrap s" aria-labelledby="feat-h">
-          <h2 className="h2" id="feat-h">
-            The whole hunt, in one place
-          </h2>
-          <ol className="fx">
-            <li className="fxi">
-              <div className="fx-copy">
-                <h3>
-                  <span className="fnum" aria-hidden="true">
-                    1
-                  </span>
-                  <span>Explore jobs by city</span>
-                </h3>
-                <p>Work setup and eligibility, checked.</p>
-              </div>
-              <figure className="fc gl" data-run="city">
-                <div className="gl-stage">
-                  <canvas
-                    className="globe"
-                    id="globe"
-                    width="248"
-                    height="248"
-                    role="img"
-                    aria-label="Interactive globe with six sample cities. Drag to spin, or pick a city below."
-                  ></canvas>
-                  <span className="gl-hint" id="gl-hint" aria-hidden="true">
-                    Drag to spin · tap a city
-                  </span>
-                </div>
-                <div className="gl-detail" aria-live="polite">
-                  <div className="gl-row1">
-                    <p className="gl-city">
-                      <span id="cy-name">London</span>
-                      <small>Sample</small>
-                    </p>
-                    <p className="gl-stats">
-                      <b id="cy-jobs">37</b> jobs · <b id="cy-new">5</b> new today
-                    </p>
-                  </div>
-                  <p className="gl-role" id="cy-role">
-                    Data Engineer · Hybrid
-                  </p>
-                  <p className="gl-elig yes" id="cy-elig">
-                    ✓ Visa sponsorship offered
-                  </p>
-                </div>
-                <div className="gl-cities" role="group" aria-label="Choose a city"></div>
-                <figcaption className="fc-foot">Illustrative preview · sample data</figcaption>
-              </figure>
-              <a className="btn btn-ghost fbtn" href="/radar">
-                Open the map
-              </a>
-            </li>
-            <li className="fxi">
-              <div className="fx-copy">
-                <h3>
-                  <span className="fnum" aria-hidden="true">
-                    2
-                  </span>
-                  <span>Verified employer jobs</span>
-                </h3>
-                <p>Reposts and expired ads dropped.</p>
-              </div>
-              <figure className="fc" data-run="pages">
-                <div className="fc-head">
-                  <p className="fc-title">Frontend Developer · Bengaluru</p>
-                  <div className="fc-track">
-                    <i></i>
-                  </div>
-                  <div className="fc-status">
-                    <span className="fc-phase">
-                      <span className="ph on">
-                        Scanning career sites <b>4,200</b>
-                      </span>
-                      <span className="ph">
-                        Dropping reposts <b>2 hidden</b>
-                      </span>
-                    </span>
-                    <span className="fc-count">
-                      <b data-to="126">126</b>found
-                    </span>
-                  </div>
-                </div>
-                <ul className="fc-rows">
-                  <li className="fr">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#0B1026" }}>
-                        L
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">Lumen Labs</span>
-                        <span className="fr-meta">lumenlabs.com/careers · 2h ago</span>
-                      </span>
-                      <span className="sp q" data-ok="1" aria-hidden="true"></span>
-                    </div>
-                  </li>
-                  <li className="fr">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#8A93AE" }}>
-                        J
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">JobHub</span>
-                        <span className="fr-meta">Repost · listing 34 days old</span>
-                      </span>
-                      <span className="sp q" data-ok="0" aria-hidden="true"></span>
-                    </div>
-                  </li>
-                  <li className="fr">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#2563EB" }}>
-                        N
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">Northwind</span>
-                        <span className="fr-meta">northwind.com/jobs · open now</span>
-                      </span>
-                      <span className="sp q" data-ok="1" aria-hidden="true"></span>
-                    </div>
-                  </li>
-                  <li className="fr">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#8A93AE" }}>
-                        ?
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">Unknown agency</span>
-                        <span className="fr-meta">No employer link · unverified</span>
-                      </span>
-                      <span className="sp q" data-ok="0" aria-hidden="true"></span>
-                    </div>
-                  </li>
-                </ul>
-                <figcaption className="fc-foot">Illustration · sample data</figcaption>
-              </figure>
-              <a className="btn btn-ghost fbtn" href={VIEW_JOBS_AUTH_HREF}>
-                Explore jobs
-              </a>
-            </li>
-            <li className="fxi">
-              <div className="fx-copy">
-                <h3>
-                  <span className="fnum" aria-hidden="true">
-                    3
-                  </span>
-                  <span>Personalized matches</span>
-                </h3>
-                <p>Know your fit before applying.</p>
-              </div>
-              <figure className="fc" data-run="match">
-                <div className="fc-head">
-                  <p className="fc-title">You: Data Analyst · 3 yrs · SQL, Python</p>
-                  <div className="fc-track">
-                    <i></i>
-                  </div>
-                  <div className="fc-status">
-                    <span className="fc-phase">
-                      <span className="ph on">
-                        Matching open roles <b>1,860</b>
-                      </span>
-                      <span className="ph">
-                        Ranking by fit <b>top 4</b>
-                      </span>
-                    </span>
-                    <span className="fc-count">
-                      <b data-to="38">38</b>strong fits
-                    </span>
-                  </div>
-                </div>
-                <ul className="fc-rows fc-rank">
-                  <li className="fr" data-s="18">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#8A93AE" }}>
-                        Z
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">
-                          Sales Lead<small>@ZentroCRM</small>
-                        </span>
-                        <span className="chips">
-                          <span className="ch" data-ok="0">
-                            Sales exp
-                          </span>
-                          <span className="ch" data-ok="0">
-                            CRM
-                          </span>
-                          <span className="ch" data-ok="1">
-                            Excel
-                          </span>
-                        </span>
-                      </span>
-                      <span className="sc" aria-hidden="true">
-                        <svg width="44" height="44" viewBox="0 0 44 44">
-                          <circle
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            stroke="#EEF0F5"
-                            strokeWidth="3.5"
-                            fill="none"
-                          />
-                          <circle
-                            className="rg"
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            fill="none"
-                            strokeWidth="3.5"
-                            strokeLinecap="round"
-                            strokeDasharray="119.4"
-                            strokeDashoffset="119.4"
-                          />
-                        </svg>
-                        <b>0</b>
-                      </span>
-                    </div>
-                  </li>
-                  <li className="fr" data-s="92">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#2563EB" }}>
-                        B
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">
-                          Data Analyst<small>@Brightline</small>
-                        </span>
-                        <span className="chips">
-                          <span className="ch" data-ok="1">
-                            SQL
-                          </span>
-                          <span className="ch" data-ok="1">
-                            Python
-                          </span>
-                          <span className="ch" data-ok="1">
-                            3 yrs
-                          </span>
-                        </span>
-                      </span>
-                      <span className="sc" aria-hidden="true">
-                        <svg width="44" height="44" viewBox="0 0 44 44">
-                          <circle
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            stroke="#EEF0F5"
-                            strokeWidth="3.5"
-                            fill="none"
-                          />
-                          <circle
-                            className="rg"
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            fill="none"
-                            strokeWidth="3.5"
-                            strokeLinecap="round"
-                            strokeDasharray="119.4"
-                            strokeDashoffset="119.4"
-                          />
-                        </svg>
-                        <b>0</b>
-                      </span>
-                    </div>
-                  </li>
-                  <li className="fr" data-s="41">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#8A93AE" }}>
-                        O
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">
-                          Data Scientist<small>@Orbit</small>
-                        </span>
-                        <span className="chips">
-                          <span className="ch" data-ok="1">
-                            Python
-                          </span>
-                          <span className="ch" data-ok="0">
-                            ML models
-                          </span>
-                          <span className="ch" data-ok="0">
-                            PhD
-                          </span>
-                        </span>
-                      </span>
-                      <span className="sc" aria-hidden="true">
-                        <svg width="44" height="44" viewBox="0 0 44 44">
-                          <circle
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            stroke="#EEF0F5"
-                            strokeWidth="3.5"
-                            fill="none"
-                          />
-                          <circle
-                            className="rg"
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            fill="none"
-                            strokeWidth="3.5"
-                            strokeLinecap="round"
-                            strokeDasharray="119.4"
-                            strokeDashoffset="119.4"
-                          />
-                        </svg>
-                        <b>0</b>
-                      </span>
-                    </div>
-                  </li>
-                  <li className="fr" data-s="78">
-                    <div className="fr-in">
-                      <span className="lg" style={{ background: "#0B1026" }}>
-                        N
-                      </span>
-                      <span className="fr-txt">
-                        <span className="fr-name">
-                          BI Analyst<small>@Northwind</small>
-                        </span>
-                        <span className="chips">
-                          <span className="ch" data-ok="1">
-                            SQL
-                          </span>
-                          <span className="ch" data-ok="1">
-                            Excel
-                          </span>
-                          <span className="ch" data-ok="0">
-                            Tableau
-                          </span>
-                        </span>
-                      </span>
-                      <span className="sc" aria-hidden="true">
-                        <svg width="44" height="44" viewBox="0 0 44 44">
-                          <circle
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            stroke="#EEF0F5"
-                            strokeWidth="3.5"
-                            fill="none"
-                          />
-                          <circle
-                            className="rg"
-                            cx="22"
-                            cy="22"
-                            r="19"
-                            fill="none"
-                            strokeWidth="3.5"
-                            strokeLinecap="round"
-                            strokeDasharray="119.4"
-                            strokeDashoffset="119.4"
-                          />
-                        </svg>
-                        <b>0</b>
-                      </span>
-                    </div>
-                  </li>
-                </ul>
-                <figcaption className="fc-foot">Illustration · sample data</figcaption>
-              </figure>
-              <a className="btn btn-ghost fbtn" href="/signup">
-                Find my matches
-              </a>
-            </li>
-          </ol>
-        </section>
+</div>
+<div className="stats-wrap">
+<div className="stats">
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="3" data-suf="x">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="94" data-suf="%">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="100" data-suf="k+">100k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
+</div>
+<p className="foot-note">*Based on early access user surveys</p>
+</div>
+</div>
+</section>
 
-        <section className="s rv" aria-labelledby="rv-h">
-          <div className="wrap">
-            <h2 className="h2" id="rv-h">
-              From early&#8209;access users
-            </h2>
-          </div>
-          <ul className="rv-track" tabIndex={0} aria-label="Reviews, scroll sideways for more">
-            <li className="rv-card">
-              <blockquote>
-                “Honestly didn't expect much but found an early-stage startup role here that wasn't
-                on Naukri at all. Resume score feature is quite strict though!”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-1.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>RS</i>
-                </span>
-                <span>
-                  <b>Rohan S.</b>
-                  <small>Bengaluru</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “The AI editor caught so many formatting flaws in my CV. Got two interview callbacks
-                within 10 days of fixing my score.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-1.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>PV</i>
-                </span>
-                <span>
-                  <b>Pooja Verma</b>
-                  <small>Pune</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Job market is brutal right now, applying on LinkedIn felt useless. Found my current
-                role listed here in the first week itself.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-2.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>AK</i>
-                </span>
-                <span>
-                  <b>Aditya K.</b>
-                  <small>Gurgaon</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Resume scanner is super helpful, pointed out missing action verbs immediately. Site
-                took a few seconds to load the jobs list once, but good tool overall.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-2.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>SM</i>
-                </span>
-                <span>
-                  <b>Sneha M.</b>
-                  <small>Hyderabad</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Loved that it cuts through the usual sponsored listings garbage. Re-wrote my
-                project points using the suggestions and my profile looks way sharper.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-3.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>TD</i>
-                </span>
-                <span>
-                  <b>Tanmay Das</b>
-                  <small>Kolkata</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Such a clean concept. Most platforms just repost the same 50 corporate openings,
-                but here I actually saw genuine hidden vacancies.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-3.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>KR</i>
-                </span>
-                <span>
-                  <b>Kavita R.</b>
-                  <small>Mumbai</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Tired of competing with 800 applicants on every single posting. Found a niche
-                seed-round role listed here that fit my background cleanly.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-4.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>BH</i>
-                </span>
-                <span>
-                  <b>Brett H.</b>
-                  <small>Austin, TX</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “UI has a few rough edges, but the verified job feed is legit. Easily saved me 10+
-                hours of doomscrolling this week.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-4.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>EC</i>
-                </span>
-                <span>
-                  <b>Elena C.</b>
-                  <small>Seattle, WA</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Resume review pointed out my bullets were way too wordy and gave me concrete fixes.
-                Landed an interview 4 days later.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-5.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>MT</i>
-                </span>
-                <span>
-                  <b>Marcus T.</b>
-                  <small>Chicago, IL</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Applying for remote global roles from China is usually painful. This helped me find
-                open global positions that never show up locally.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-5.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>LW</i>
-                </span>
-                <span>
-                  <b>Lin Wei</b>
-                  <small>Shanghai</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “English resume scoring gave very practical suggestions for Western ATS systems.
-                Fixed my grammar issues and boosted my score to 88.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-6.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>CH</i>
-                </span>
-                <span>
-                  <b>Chen Hao</b>
-                  <small>Beijing</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card">
-              <blockquote>
-                “Very useful for discovering stealth and cross-border startups. Good tool, already
-                recommended it to two college friends.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-6.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>YZ</i>
-                </span>
-                <span>
-                  <b>Yifei Z.</b>
-                  <small>Shenzhen</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Honestly didn't expect much but found an early-stage startup role here that wasn't
-                on Naukri at all. Resume score feature is quite strict though!”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-1.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>RS</i>
-                </span>
-                <span>
-                  <b>Rohan S.</b>
-                  <small>Bengaluru</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “The AI editor caught so many formatting flaws in my CV. Got two interview callbacks
-                within 10 days of fixing my score.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-1.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>PV</i>
-                </span>
-                <span>
-                  <b>Pooja Verma</b>
-                  <small>Pune</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Job market is brutal right now, applying on LinkedIn felt useless. Found my current
-                role listed here in the first week itself.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-2.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>AK</i>
-                </span>
-                <span>
-                  <b>Aditya K.</b>
-                  <small>Gurgaon</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Resume scanner is super helpful, pointed out missing action verbs immediately. Site
-                took a few seconds to load the jobs list once, but good tool overall.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-2.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>SM</i>
-                </span>
-                <span>
-                  <b>Sneha M.</b>
-                  <small>Hyderabad</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Loved that it cuts through the usual sponsored listings garbage. Re-wrote my
-                project points using the suggestions and my profile looks way sharper.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-3.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>TD</i>
-                </span>
-                <span>
-                  <b>Tanmay Das</b>
-                  <small>Kolkata</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Such a clean concept. Most platforms just repost the same 50 corporate openings,
-                but here I actually saw genuine hidden vacancies.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-3.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>KR</i>
-                </span>
-                <span>
-                  <b>Kavita R.</b>
-                  <small>Mumbai</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Tired of competing with 800 applicants on every single posting. Found a niche
-                seed-round role listed here that fit my background cleanly.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-4.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>BH</i>
-                </span>
-                <span>
-                  <b>Brett H.</b>
-                  <small>Austin, TX</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “UI has a few rough edges, but the verified job feed is legit. Easily saved me 10+
-                hours of doomscrolling this week.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-4.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>EC</i>
-                </span>
-                <span>
-                  <b>Elena C.</b>
-                  <small>Seattle, WA</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Resume review pointed out my bullets were way too wordy and gave me concrete fixes.
-                Landed an interview 4 days later.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-5.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>MT</i>
-                </span>
-                <span>
-                  <b>Marcus T.</b>
-                  <small>Chicago, IL</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Applying for remote global roles from China is usually painful. This helped me find
-                open global positions that never show up locally.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-5.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>LW</i>
-                </span>
-                <span>
-                  <b>Lin Wei</b>
-                  <small>Shanghai</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “English resume scoring gave very practical suggestions for Western ATS systems.
-                Fixed my grammar issues and boosted my score to 88.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/male-6.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>CH</i>
-                </span>
-                <span>
-                  <b>Chen Hao</b>
-                  <small>Beijing</small>
-                </span>
-              </div>
-            </li>
-            <li className="rv-card" aria-hidden="true">
-              <blockquote>
-                “Very useful for discovering stealth and cross-border startups. Good tool, already
-                recommended it to two college friends.”
-              </blockquote>
-              <div className="rv-by">
-                <span className="mq-av">
-                  <img
-                    src="/images/avatars/female-6.webp"
-                    alt=""
-                    width="36"
-                    height="36"
-                    loading="lazy"
-                  />
-                  <i>YZ</i>
-                </span>
-                <span>
-                  <b>Yifei Z.</b>
-                  <small>Shenzhen</small>
-                </span>
-              </div>
-            </li>
-          </ul>
-          <p className="rv-hint">Swipe for more</p>
-        </section>
+<div className="tapes" aria-hidden="true">
+<div className="tape t1"><div className="tape-track"><span className="ti">Skip LinkedIn competition</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Skip LinkedIn competition</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Skip LinkedIn competition</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Skip LinkedIn competition</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span></div></div>
+<div className="tape t2"><div className="tape-track"><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Software Engineer <span className="tj-c">· Microsoft</span><em className="tnum">90%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Senior Principal Forward Deployed Engineer <span className="tj-c">· Docker</span><em className="tnum">95%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Backend Engineer <span className="tj-c">· PlanetScale</span><em className="tnum">84%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Data Analyst <span className="tj-c">· Microsoft</span><em className="tnum">92%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>ML Engineer <span className="tj-c">· Docker</span><em className="tnum">88%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Product Analyst <span className="tj-c">· PlanetScale</span><em className="tnum">74%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Platform Engineer <span className="tj-c">· Docker</span><em className="tnum">77%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Software Engineer <span className="tj-c">· Microsoft</span><em className="tnum">90%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Senior Principal Forward Deployed Engineer <span className="tj-c">· Docker</span><em className="tnum">95%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Backend Engineer <span className="tj-c">· PlanetScale</span><em className="tnum">84%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Data Analyst <span className="tj-c">· Microsoft</span><em className="tnum">92%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>ML Engineer <span className="tj-c">· Docker</span><em className="tnum">88%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Product Analyst <span className="tj-c">· PlanetScale</span><em className="tnum">74%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Platform Engineer <span className="tj-c">· Docker</span><em className="tnum">77%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Software Engineer <span className="tj-c">· Microsoft</span><em className="tnum">90%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Senior Principal Forward Deployed Engineer <span className="tj-c">· Docker</span><em className="tnum">95%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Backend Engineer <span className="tj-c">· PlanetScale</span><em className="tnum">84%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Data Analyst <span className="tj-c">· Microsoft</span><em className="tnum">92%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>ML Engineer <span className="tj-c">· Docker</span><em className="tnum">88%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Product Analyst <span className="tj-c">· PlanetScale</span><em className="tnum">74%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Platform Engineer <span className="tj-c">· Docker</span><em className="tnum">77%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Software Engineer <span className="tj-c">· Microsoft</span><em className="tnum">90%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Senior Principal Forward Deployed Engineer <span className="tj-c">· Docker</span><em className="tnum">95%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Backend Engineer <span className="tj-c">· PlanetScale</span><em className="tnum">84%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></b>Data Analyst <span className="tj-c">· Microsoft</span><em className="tnum">92%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>ML Engineer <span className="tj-c">· Docker</span><em className="tnum">88%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></b>Product Analyst <span className="tj-c">· PlanetScale</span><em className="tnum">74%</em></span><span className="ti tj"><b className="tj-t"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></b>Platform Engineer <span className="tj-c">· Docker</span><em className="tnum">77%</em></span></div></div>
+</div>
 
-        <section className="wrap s fd" aria-labelledby="fd-h">
-          <div className="founder">
-            <img
-              src="/owner.jpg"
-              alt="Orissa Lee Patnaik, founder of Career Monke"
-              width="112"
-              height="112"
-              loading="lazy"
-            />
-            <div className="founder-body">
-              <h2 id="fd-h">Orissa here!</h2>
-              <p className="role">Creator of Career Monke</p>
-              <p className="bio">
-                Growing up in the US and living in India showed me the friction of job hunting is
-                universal. Broken software discards qualified people, and legacy sites make every
-                role a cattle call.
-              </p>
-              <p className="bio">
-                I built Career Monke to cut through the noise, give candidates leverage back, and
-                land your story directly with real people without the unnecessary hollow hustle
-                rhetoric.
-              </p>
-              <div className="socials">
-                <a
-                  href="https://www.instagram.com/orissa.patnaik"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Instagram"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
-                    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                    <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
-                  </svg>
-                </a>
-                <a
-                  href="https://www.linkedin.com/in/orissa-patnaik-85071a1aa/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="LinkedIn"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z" />
-                    <rect x="2" y="9" width="4" height="12" />
-                    <circle cx="4" cy="4" r="2" />
-                  </svg>
-                </a>
-                <a href="mailto:support@careermonke.com" aria-label="Email">
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                  </svg>
-                </a>
-              </div>
-            </div>
-          </div>
-        </section>
+<section className="grind" id="compare">
+<div className="wrap">
+<h2 className="h2 vs-h2" data-in><span className="g-old">Usual Grind</span> <span className="g-vs">vs</span> <span className="g-new">Career Monke</span></h2>
+<div className="vs" data-in>
+<div className="vs-card old" aria-hidden="true"></div><div className="vs-card new" aria-hidden="true"></div>
+<div className="vs-face old" role="img" aria-label="Sad monkey"><svg className="mk-face" viewBox="0 0 120 96" aria-hidden="true"><g className="m-sad"><circle cx="18" cy="48" r="13" fill="#A7AFC2" /><circle cx="102" cy="48" r="13" fill="#A7AFC2" /><circle cx="60" cy="50" r="38" fill="#A7AFC2" /><ellipse cx="45" cy="45" rx="4.6" ry="6.8" fill="#39414F" /><ellipse cx="75" cy="45" rx="4.6" ry="6.8" fill="#39414F" /><path d="M45 68Q60 59 75 68" stroke="#39414F" strokeWidth="4.6" strokeLinecap="round" fill="none" /><path className="m-tear" d="M36 52c0 0-4.2 5.2-4.2 7.8a4.2 4.2 0 0 0 8.4 0c0-2.6-4.2-7.8-4.2-7.8z" fill="#8FB0FF" /></g></svg></div>
+<div className="vs-face new" role="img" aria-label="Happy monkey"><svg className="mk-face" viewBox="0 0 120 96" aria-hidden="true"><g className="m-happy"><circle cx="18" cy="48" r="13" fill="#1C41BA" /><circle cx="102" cy="48" r="13" fill="#1C41BA" /><circle cx="60" cy="50" r="38" fill="#1C41BA" /><g className="m-heart"><path d="M0 3.5C0 1.6 1.5 0 3.4 0c1.1 0 2 .5 2.6 1.3C6.6.5 7.5 0 8.6 0 10.5 0 12 1.6 12 3.5 12 7 6 11 6 11S0 7 0 3.5z" fill="#fff" transform="translate(38.6 36) scale(1.5)" /></g><g className="m-heart"><path d="M0 3.5C0 1.6 1.5 0 3.4 0c1.1 0 2 .5 2.6 1.3C6.6.5 7.5 0 8.6 0 10.5 0 12 1.6 12 3.5 12 7 6 11 6 11S0 7 0 3.5z" fill="#fff" transform="translate(64.6 36) scale(1.5)" /></g><path d="M44 62Q60 78 76 62" stroke="#fff" strokeWidth="5" strokeLinecap="round" fill="none" /></g></svg></div>
+<h3 className="vs-h old">Usual Grind</h3><h3 className="vs-h new">Career Monke</h3>
+<p className="vs-c old" style={{ gridRow: '3', '--r': '0' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>800+ applicants per listing</span></p>
+<p className="vs-c new" style={{ gridRow: '3', '--r': '0' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>Jobs matched to your resume</span></p>
+<p className="vs-c old" style={{ gridRow: '4', '--r': '1' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Hours spent tailoring bullets</span></p>
+<p className="vs-c new" style={{ gridRow: '4', '--r': '1' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>A match score for every role</span></p>
+<p className="vs-c old" style={{ gridRow: '5', '--r': '2' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Resumes lost in the void</span></p>
+<p className="vs-c new" style={{ gridRow: '5', '--r': '2' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>Verified listings only</span></p>
+<p className="vs-c old" style={{ gridRow: '6', '--r': '3' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Ghost and expired reposts</span></p>
+<p className="vs-c new" style={{ gridRow: '6', '--r': '3' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>Filter by role, location, work mode</span></p>
+<p className="vs-c old end" style={{ gridRow: '7', '--r': '4' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="9" height="9"><use href="#ic-x" /></svg></span><span>Auto-rejected by the ATS</span></p>
+<p className="vs-c new end" style={{ gridRow: '7', '--r': '4' } as React.CSSProperties}><span className="vs-i" aria-hidden="true"><svg width="11" height="11"><use href="#ic-ok" /></svg></span><span>Apply on the employer’s careers page</span></p>
+</div>
+</div>
+</section>
 
-        <section className="wrap s band" aria-labelledby="q-h">
-          <h2 className="h2" id="q-h">
-            Frequently asked questions
-          </h2>
-          <div className="faq">
-            <details>
-              <summary>How is Career Monke different from LinkedIn or Indeed?</summary>
-              <p>
-                Conventional job boards rely on sponsored placements, which creates huge applicant
-                backlogs and ghost listings. Career Monke focuses on verified, active openings so you
-                spend your time on roles that are actually hiring.
-              </p>
-            </details>
-            <details>
-              <summary>Do you take a percentage of my compensation if I get hired?</summary>
-              <p>
-                Never. We are not a staffing agency, headhunter, or contingency recruiter. 100% of
-                your compensation, equity offer, and signing bonus stays with you. We simply give
-                you direct, unmediated access to open employer requisitions.
-              </p>
-            </details>
-            <details>
-              <summary>How often are the job feeds and ATS links updated?</summary>
-              <p>
-                Our job listings are refreshed regularly, and expired or closed positions are
-                removed so you don't waste time applying to roles that are no longer open.
-              </p>
-            </details>
-            <details>
-              <summary>Can I filter jobs by remote status, country, and tech stack?</summary>
-              <p>
-                Yes! You can filter requisitions by global worldwide eligibility, timezone
-                requirements, specific tech stacks (e.g., React, Node, Python, AI/ML), and seniority
-                levels to find matches that fit your exact background.
-              </p>
-            </details>
-            <details>
-              <summary>Do I apply directly on the company website?</summary>
-              <p>
-                Yes, 100% of the time. Every job on Career Monke links directly to the official
-                company careers page or official ATS application form. There are no middleman forms,
-                third-party redirects, or spam filters between you and the hiring team.
-              </p>
-            </details>
-          </div>
-        </section>
+<svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true"><defs>
+<filter id="cmSticker" x="-30%" y="-30%" width="160%" height="160%"><feMorphology in="SourceAlpha" operator="dilate" radius="2.4" result="d" /><feFlood floodColor="#fff" /><feComposite in2="d" operator="in" result="o" /><feMerge><feMergeNode in="o" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+<linearGradient id="cmg-tech" gradientUnits="userSpaceOnUse" x1="2" y1="4" x2="22" y2="20"><stop offset="0" stopColor="#38BDF8" /><stop offset=".5" stopColor="#4F6BFF" /><stop offset="1" stopColor="#8B5CF6" /></linearGradient>
+<linearGradient id="cmg-marketing" gradientUnits="userSpaceOnUse" x1="3" y1="6" x2="21" y2="18"><stop offset="0" stopColor="#FFB020" /><stop offset=".5" stopColor="#FF6A3D" /><stop offset="1" stopColor="#F43F8E" /></linearGradient>
+<linearGradient id="cmg-hr" gradientUnits="userSpaceOnUse" x1="2" y1="3" x2="22" y2="21"><stop offset="0" stopColor="#34D399" /><stop offset=".55" stopColor="#10B981" /><stop offset="1" stopColor="#06B6D4" /></linearGradient>
+<linearGradient id="cmg-analysis" gradientUnits="userSpaceOnUse" x1="3" y1="21" x2="21" y2="3"><stop offset="0" stopColor="#F97316" /><stop offset=".5" stopColor="#F59E0B" /><stop offset="1" stopColor="#FACC15" /></linearGradient>
+</defs></svg>
+<section className="hunt" id="features">
+<div className="wrap">
+<h2 className="h2">The whole hunt, in one place</h2>
+<div className="demos" id="demos"><div className="stage"><i className="bg" /><i className="bg" /><i className="bg" />
+<article className="demo" id="matchDemo" data-in>
+<h3 className="h3">Personalized AI job matches</h3>
+<p className="d-p">Get matched to roles you&apos;re actually qualified for, with early alerts and zero fake listings.</p>
+<div className="slot"><div className="slot-in"><div className="seg" role="tablist" aria-label="Sample profile">
+<button type="button" role="tab" aria-selected="true" data-p="da">Data Analyst</button>
+<button type="button" role="tab" aria-selected="false" data-p="se">Software Engineer</button>
+</div>
+<ul className="ranks" id="ranks" aria-live="polite"><li className="rk"><span><span className="rk-t">Data Analyst</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg>Microsoft</span></span><b className="rk-p tnum">92%</b><span className="rk-bar"><i data-w="92" style={{ width: '92%' }} /></span></li><li className="rk"><span><span className="rk-t">BI Developer</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg>Docker</span></span><b className="rk-p tnum">81%</b><span className="rk-bar"><i data-w="81" style={{ width: '81%' }} /></span></li><li className="rk"><span><span className="rk-t">Product Analyst</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg>PlanetScale</span></span><b className="rk-p tnum">74%</b><span className="rk-bar"><i data-w="74" style={{ width: '74%' }} /></span></li><li className="rk"><span><span className="rk-t">Analytics Engineer</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg>Microsoft</span></span><b className="rk-p tnum">68%</b><span className="rk-bar"><i data-w="68" style={{ width: '68%' }} /></span></li></ul>
 
-        <section className="wrap s" aria-labelledby="w-h">
-          <h2 className="h2" id="w-h">
-            What job seekers are saying
-          </h2>
-          <div className="wl" tabIndex={0} aria-label="Wall of reviews. Hover or focus to pause.">
-            <ul className="wl-col wl-down">
-              <li className="wl-card">
-                <blockquote>
-                  “Honestly didn't expect much but found an early-stage startup role here that
-                  wasn't on Naukri at all. Resume score feature is quite strict though!”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-1.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>RS</i>
-                  </span>
-                  <span>
-                    <b>Rohan S.</b>
-                    <small>Bengaluru</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Resume scanner is super helpful, pointed out missing action verbs immediately.
-                  Site took a few seconds to load the jobs list once, but good tool overall.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-2.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>SM</i>
-                  </span>
-                  <span>
-                    <b>Sneha M.</b>
-                    <small>Hyderabad</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Tired of competing with 800 applicants on every single posting. Found a niche
-                  seed-round role listed here that fit my background cleanly.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-4.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>BH</i>
-                  </span>
-                  <span>
-                    <b>Brett H.</b>
-                    <small>Austin, TX</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Applying for remote global roles from China is usually painful. This helped me
-                  find open global positions that never show up locally.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-5.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>LW</i>
-                  </span>
-                  <span>
-                    <b>Lin Wei</b>
-                    <small>Shanghai</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Honestly didn't expect much but found an early-stage startup role here that
-                  wasn't on Naukri at all. Resume score feature is quite strict though!”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-1.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>RS</i>
-                  </span>
-                  <span>
-                    <b>Rohan S.</b>
-                    <small>Bengaluru</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Resume scanner is super helpful, pointed out missing action verbs immediately.
-                  Site took a few seconds to load the jobs list once, but good tool overall.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-2.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>SM</i>
-                  </span>
-                  <span>
-                    <b>Sneha M.</b>
-                    <small>Hyderabad</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Tired of competing with 800 applicants on every single posting. Found a niche
-                  seed-round role listed here that fit my background cleanly.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-4.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>BH</i>
-                  </span>
-                  <span>
-                    <b>Brett H.</b>
-                    <small>Austin, TX</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Applying for remote global roles from China is usually painful. This helped me
-                  find open global positions that never show up locally.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-5.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>LW</i>
-                  </span>
-                  <span>
-                    <b>Lin Wei</b>
-                    <small>Shanghai</small>
-                  </span>
-                </p>
-              </li>
-            </ul>
-            <ul className="wl-col wl-up">
-              <li className="wl-card">
-                <blockquote>
-                  “The AI editor caught so many formatting flaws in my CV. Got two interview
-                  callbacks within 10 days of fixing my score.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-1.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>PV</i>
-                  </span>
-                  <span>
-                    <b>Pooja Verma</b>
-                    <small>Pune</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Loved that it cuts through the usual sponsored listings garbage. Re-wrote my
-                  project points using the suggestions and my profile looks way sharper.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-3.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>TD</i>
-                  </span>
-                  <span>
-                    <b>Tanmay Das</b>
-                    <small>Kolkata</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “UI has a few rough edges, but the verified job feed is legit. Easily saved me 10+
-                  hours of doomscrolling this week.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-4.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>EC</i>
-                  </span>
-                  <span>
-                    <b>Elena C.</b>
-                    <small>Seattle, WA</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “English resume scoring gave very practical suggestions for Western ATS systems.
-                  Fixed my grammar issues and boosted my score to 88.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-6.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>CH</i>
-                  </span>
-                  <span>
-                    <b>Chen Hao</b>
-                    <small>Beijing</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “The AI editor caught so many formatting flaws in my CV. Got two interview
-                  callbacks within 10 days of fixing my score.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-1.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>PV</i>
-                  </span>
-                  <span>
-                    <b>Pooja Verma</b>
-                    <small>Pune</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Loved that it cuts through the usual sponsored listings garbage. Re-wrote my
-                  project points using the suggestions and my profile looks way sharper.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-3.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>TD</i>
-                  </span>
-                  <span>
-                    <b>Tanmay Das</b>
-                    <small>Kolkata</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “UI has a few rough edges, but the verified job feed is legit. Easily saved me 10+
-                  hours of doomscrolling this week.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-4.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>EC</i>
-                  </span>
-                  <span>
-                    <b>Elena C.</b>
-                    <small>Seattle, WA</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “English resume scoring gave very practical suggestions for Western ATS systems.
-                  Fixed my grammar issues and boosted my score to 88.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-6.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>CH</i>
-                  </span>
-                  <span>
-                    <b>Chen Hao</b>
-                    <small>Beijing</small>
-                  </span>
-                </p>
-              </li>
-            </ul>
-            <ul className="wl-col wl-down">
-              <li className="wl-card">
-                <blockquote>
-                  “Job market is brutal right now, applying on LinkedIn felt useless. Found my
-                  current role listed here in the first week itself.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-2.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>AK</i>
-                  </span>
-                  <span>
-                    <b>Aditya K.</b>
-                    <small>Gurgaon</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Such a clean concept. Most platforms just repost the same 50 corporate openings,
-                  but here I actually saw genuine hidden vacancies.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-3.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>KR</i>
-                  </span>
-                  <span>
-                    <b>Kavita R.</b>
-                    <small>Mumbai</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Resume review pointed out my bullets were way too wordy and gave me concrete
-                  fixes. Landed an interview 4 days later.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-5.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>MT</i>
-                  </span>
-                  <span>
-                    <b>Marcus T.</b>
-                    <small>Chicago, IL</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card">
-                <blockquote>
-                  “Very useful for discovering stealth and cross-border startups. Good tool, already
-                  recommended it to two college friends.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-6.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>YZ</i>
-                  </span>
-                  <span>
-                    <b>Yifei Z.</b>
-                    <small>Shenzhen</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Job market is brutal right now, applying on LinkedIn felt useless. Found my
-                  current role listed here in the first week itself.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-2.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>AK</i>
-                  </span>
-                  <span>
-                    <b>Aditya K.</b>
-                    <small>Gurgaon</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Such a clean concept. Most platforms just repost the same 50 corporate openings,
-                  but here I actually saw genuine hidden vacancies.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-3.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>KR</i>
-                  </span>
-                  <span>
-                    <b>Kavita R.</b>
-                    <small>Mumbai</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Resume review pointed out my bullets were way too wordy and gave me concrete
-                  fixes. Landed an interview 4 days later.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/male-5.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>MT</i>
-                  </span>
-                  <span>
-                    <b>Marcus T.</b>
-                    <small>Chicago, IL</small>
-                  </span>
-                </p>
-              </li>
-              <li className="wl-card" aria-hidden="true">
-                <blockquote>
-                  “Very useful for discovering stealth and cross-border startups. Good tool, already
-                  recommended it to two college friends.”
-                </blockquote>
-                <p className="wl-by">
-                  <span className="mq-av">
-                    <img
-                      src="/images/avatars/female-6.webp"
-                      alt=""
-                      width="28"
-                      height="28"
-                      loading="lazy"
-                    />
-                    <i>YZ</i>
-                  </span>
-                  <span>
-                    <b>Yifei Z.</b>
-                    <small>Shenzhen</small>
-                  </span>
-                </p>
-              </li>
-            </ul>
-          </div>
-        </section>
+</div></div><a className="btn btn-ghost d-cta" href="/signup">Find my matches <span className="ar">→</span></a>
+</article>
 
-        <section className="free-preview-band" aria-labelledby="cta-h">
-          <div className="wrap free-preview">
-            <h2 className="fp-title" id="cta-h">
-              Free preview
-            </h2>
-            <p className="fp-sub">
-              No commitment. Just window shopping for your dream job. Job maxxing starts here.
-            </p>
-            <div className="fp-row">
-              <a className="fp-btn fp-btn-white" href={VIEW_JOBS_AUTH_HREF}>
-                View Jobs <span aria-hidden="true">→</span>
-              </a>
-              <a className="fp-btn fp-btn-outline" href="/signup">
-                See my Ideal Match <span aria-hidden="true">→</span>
-              </a>
-            </div>
-          </div>
-        </section>
-        <footer>
-          <div className="wrap">
-            <div className="f-top">
-              <a href="/" aria-label="Career Monke home">
-                <img
-                  src="/careermonke-logo-v2.png"
-                  alt="Career Monke"
-                  width="66"
-                  height="80"
-                  loading="lazy"
-                />
-              </a>
-            </div>
-            <nav className="f-grid" aria-label="Footer">
-              <div className="f-group">
-                <h3>Product</h3>
-                <a href="/jobs">Live Job Search</a>
-                <a href="/worldwide">Companies Hiring</a>
-                <a href="/pricing">Pricing &amp; Plans</a>
-                <a href="/login">Member Sign In</a>
-                <a href="/worldwide">Worldwide Directory</a>
-                <a href="mailto:support@careermonke.com">Support</a>
-              </div>
-              <div className="f-group">
-                <h3>Company</h3>
-                <a href="/about">About Us</a>
-                <a href="/contact">Contact Us</a>
-                <a href="/privacy-policy">Privacy Policy</a>
-                <a href="/terms-and-conditions">Terms &amp; Conditions</a>
-                <a href="/refund-policy">Refund Policy</a>
-                <a href="https://x.com/careermonke">X (Twitter)</a>
-                <a href="https://linkedin.com/company/careermonke">LinkedIn</a>
-              </div>
-            </nav>
-            <p className="copy">© 2026 Olive Ridley Media Private Limited. All rights reserved.</p>
-          </div>
-        </footer>
+<article className="demo demo-globe" id="globeDemo">
+<h3 className="h3">Find jobs globally &amp; locally</h3>
+<p className="d-p">Spin the globe, zoom into any city, and tap to see every live open role there.</p>
+<div className="slot"><div className="slot-in cm-gl"><div className="cm-globe" id="cmGlobe"><canvas id="cmCv" tabIndex={0} role="img" aria-label="Globe with job hubs in tech, marketing, HR and analysis. Drag or use the arrow keys to spin."></canvas><div className="cm-pins" id="cmPins" aria-hidden="true"></div></div></div></div>
+</article>
 
-        <aside className="sb" aria-label="View jobs">
-          <img src="/careermonke-logo-v2.png" alt="Career Monke logo" width="56" height="56" />
-          <p>
-            <b>Career Monke</b>
-            <span>Verified jobs, direct from employers</span>
-          </p>
-          <a href={VIEW_JOBS_AUTH_HREF}>
-            View Jobs <span aria-hidden="true">→</span>
-          </a>
-        </aside>
-      </div>
-    </>
+<article className="demo" id="scanDemo" data-in>
+<h3 className="h3">Verified jobs only</h3>
+<p className="d-p">Verified employers and live listings, loaded fresh so you get hired faster.</p>
+<div className="slot"><div className="slot-in"><div className="scan" id="scan">
+<div className="scan-h"><img className="scan-logo" src="/careermonke-logo-final.png" alt="" aria-hidden="true" /><span className="tnum">5 jobs checked</span></div>
+<div className="beam"></div>
+<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="s-main"><span className="s-role">Data Analyst</span><span className="s-meta">Microsoft, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Data Lead</span><span className="s-meta">Reposted 9 times</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></span><span className="s-main"><span className="s-role">ML Engineer</span><span className="s-meta">Docker, direct from employer</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Analyst</span><span className="s-meta">Expired 3 weeks ago</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+<div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></span><span className="s-main"><span className="s-role">Backend Engineer</span><span className="s-meta">PlanetScale, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
+</div>
+
+</div></div><a className="btn btn-ghost d-cta" href={VIEW_JOBS_AUTH_HREF}>Explore jobs <span className="ar">→</span></a>
+</article>
+</div>
+</div>
+</div>
+</section>
+
+<section className="proof" id="reviews">
+<div className="wrap">
+<h2 className="h2">From early‑access users</h2>
+<div className="tl" id="tl" tabIndex={0} role="region" aria-label="Reviews from early-access users">
+<div className="tset">
+<figure className="tcard feat"><span className="tq" aria-hidden="true">“</span><blockquote>The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>PV</span><img src="/images/avatars/female-1.webp" alt="" width={160} height={160} onError={(e) => { e.currentTarget.style.display = "none"; }} /></span><span><span className="t-name">Pooja Verma</span><span className="t-city">Pune</span></span></figcaption></figure>
+<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>RS</span><img src="/images/avatars/male-1.webp" alt="" width={160} height={160} onError={(e) => { e.currentTarget.style.display = "none"; }} /></span><span><span className="t-name">Rohan S.</span><span className="t-city">Bengaluru</span></span></figcaption></figure>
+<figure className="tcard"><span className="tq" aria-hidden="true">“</span><blockquote>Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.</blockquote><figcaption><span className="t-av ring" aria-hidden="true"><span>MT</span><img src="/images/avatars/male-5.webp" alt="" width={160} height={160} onError={(e) => { e.currentTarget.style.display = "none"; }} /></span><span><span className="t-name">Marcus T.</span><span className="t-city">Chicago, IL</span></span></figcaption></figure>
+</div>
+</div>
+</div>
+</section>
+
+<section className="founder" id="founder">
+<div className="wrap f-in">
+<div className="f-photo ring" role="img" aria-label="Photo of Orissa Lee Patnaik"><img src="/owner.jpg" alt="" width={800} height={800} /></div>
+<h2 className="h2 f-h">Orissa here!</h2>
+<p className="f-note">Growing up in the US and living in India showed me the friction of job hunting is universal. Broken software discards qualified people, and legacy sites make every role a cattle call. I built Career Monke to cut through the noise, give candidates leverage back, and land your story directly with real people without the unnecessary hollow hustle rhetoric.</p>
+<p className="f-sig"><b>Orissa Lee Patnaik</b><span>Creator of Career Monke</span></p>
+<div className="f-soc">
+<a href="#instagram" aria-label="Instagram"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r=".8" fill="currentColor" /></svg></a>
+<a href="#linkedin" aria-label="LinkedIn"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7" /></svg></a>
+<a href="#email" aria-label="Email"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg></a>
+</div>
+</div>
+</section>
+
+<section className="wall" aria-labelledby="w-h"><div className="wrap"><h2 className="h2" id="w-h">What job seekers are saying</h2><div className="wl"><ul className="wl-col wl-down"><li className="wl-card"><blockquote>“Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all. Resume score feature is quite strict though!”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-1.webp" alt="" width={28} height={28} /><i>RS</i></span><span><b>Rohan S.</b><small>Bengaluru</small></span></p></li><li className="wl-card"><blockquote>“Resume scanner is super helpful, pointed out missing action verbs immediately. Site took a few seconds to load the jobs list once, but good tool overall.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-2.webp" alt="" width={28} height={28} /><i>SM</i></span><span><b>Sneha M.</b><small>Hyderabad</small></span></p></li><li className="wl-card"><blockquote>“Tired of competing with 800 applicants on every single posting. Found a niche seed-round role listed here that fit my background cleanly.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-4.webp" alt="" width={28} height={28} /><i>BH</i></span><span><b>Brett H.</b><small>Austin, TX</small></span></p></li><li className="wl-card"><blockquote>“Applying for remote global roles from China is usually painful. This helped me find open global positions that never show up locally.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-5.webp" alt="" width={28} height={28} /><i>LW</i></span><span><b>Lin Wei</b><small>Shanghai</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Honestly didn't expect much but found an early-stage startup role here that wasn't on Naukri at all. Resume score feature is quite strict though!”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-1.webp" alt="" width={28} height={28} /><i>RS</i></span><span><b>Rohan S.</b><small>Bengaluru</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Resume scanner is super helpful, pointed out missing action verbs immediately. Site took a few seconds to load the jobs list once, but good tool overall.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-2.webp" alt="" width={28} height={28} /><i>SM</i></span><span><b>Sneha M.</b><small>Hyderabad</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Tired of competing with 800 applicants on every single posting. Found a niche seed-round role listed here that fit my background cleanly.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-4.webp" alt="" width={28} height={28} /><i>BH</i></span><span><b>Brett H.</b><small>Austin, TX</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Applying for remote global roles from China is usually painful. This helped me find open global positions that never show up locally.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-5.webp" alt="" width={28} height={28} /><i>LW</i></span><span><b>Lin Wei</b><small>Shanghai</small></span></p></li></ul><ul className="wl-col wl-up"><li className="wl-card"><blockquote>“The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-1.webp" alt="" width={28} height={28} /><i>PV</i></span><span><b>Pooja Verma</b><small>Pune</small></span></p></li><li className="wl-card"><blockquote>“Loved that it cuts through the usual sponsored listings garbage. Re-wrote my project points using the suggestions and my profile looks way sharper.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-3.webp" alt="" width={28} height={28} /><i>TD</i></span><span><b>Tanmay Das</b><small>Kolkata</small></span></p></li><li className="wl-card"><blockquote>“UI has a few rough edges, but the verified job feed is legit. Easily saved me 10+ hours of doomscrolling this week.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-4.webp" alt="" width={28} height={28} /><i>EC</i></span><span><b>Elena C.</b><small>Seattle, WA</small></span></p></li><li className="wl-card"><blockquote>“English resume scoring gave very practical suggestions for Western ATS systems. Fixed my grammar issues and boosted my score to 88.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-6.webp" alt="" width={28} height={28} /><i>CH</i></span><span><b>Chen Hao</b><small>Beijing</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“The AI editor caught so many formatting flaws in my CV. Got two interview callbacks within 10 days of fixing my score.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-1.webp" alt="" width={28} height={28} /><i>PV</i></span><span><b>Pooja Verma</b><small>Pune</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Loved that it cuts through the usual sponsored listings garbage. Re-wrote my project points using the suggestions and my profile looks way sharper.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-3.webp" alt="" width={28} height={28} /><i>TD</i></span><span><b>Tanmay Das</b><small>Kolkata</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“UI has a few rough edges, but the verified job feed is legit. Easily saved me 10+ hours of doomscrolling this week.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-4.webp" alt="" width={28} height={28} /><i>EC</i></span><span><b>Elena C.</b><small>Seattle, WA</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“English resume scoring gave very practical suggestions for Western ATS systems. Fixed my grammar issues and boosted my score to 88.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-6.webp" alt="" width={28} height={28} /><i>CH</i></span><span><b>Chen Hao</b><small>Beijing</small></span></p></li></ul><ul className="wl-col wl-down"><li className="wl-card"><blockquote>“Job market is brutal right now, applying on LinkedIn felt useless. Found my current role listed here in the first week itself.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-2.webp" alt="" width={28} height={28} /><i>AK</i></span><span><b>Aditya K.</b><small>Gurgaon</small></span></p></li><li className="wl-card"><blockquote>“Such a clean concept. Most platforms just repost the same 50 corporate openings, but here I actually saw genuine hidden vacancies.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-3.webp" alt="" width={28} height={28} /><i>KR</i></span><span><b>Kavita R.</b><small>Mumbai</small></span></p></li><li className="wl-card"><blockquote>“Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-5.webp" alt="" width={28} height={28} /><i>MT</i></span><span><b>Marcus T.</b><small>Chicago, IL</small></span></p></li><li className="wl-card"><blockquote>“Very useful for discovering stealth and cross-border startups. Good tool, already recommended it to two college friends.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-6.webp" alt="" width={28} height={28} /><i>YZ</i></span><span><b>Yifei Z.</b><small>Shenzhen</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Job market is brutal right now, applying on LinkedIn felt useless. Found my current role listed here in the first week itself.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-2.webp" alt="" width={28} height={28} /><i>AK</i></span><span><b>Aditya K.</b><small>Gurgaon</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Such a clean concept. Most platforms just repost the same 50 corporate openings, but here I actually saw genuine hidden vacancies.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-3.webp" alt="" width={28} height={28} /><i>KR</i></span><span><b>Kavita R.</b><small>Mumbai</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Resume review pointed out my bullets were way too wordy and gave me concrete fixes. Landed an interview 4 days later.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/male-5.webp" alt="" width={28} height={28} /><i>MT</i></span><span><b>Marcus T.</b><small>Chicago, IL</small></span></p></li><li className="wl-card" aria-hidden="true"><blockquote>“Very useful for discovering stealth and cross-border startups. Good tool, already recommended it to two college friends.”</blockquote><p className="wl-by"><span className="mq-av"><img src="/images/avatars/female-6.webp" alt="" width={28} height={28} /><i>YZ</i></span><span><b>Yifei Z.</b><small>Shenzhen</small></span></p></li></ul></div></div></section>
+<section className="faq" id="faq">
+<div className="wrap faq-in">
+<div className="faq-head">
+<h2 className="h2">Frequently asked questions</h2>
+<p className="faq-more">Still have questions? <a href="/contact">Contact Us</a></p>
+</div>
+<div>
+<div className="qa open"><button className="qa-b" type="button" aria-expanded="true" aria-controls="qa0"><span>How is Career Monke different from LinkedIn or Indeed?</span><span className="qa-i"><svg width="16" height="16"><use href="#ic-plus" /></svg></span></button><div className="qa-a" id="qa0"><div><p>We focus on verified, active openings straight from employers, not sponsored placements.</p></div></div></div>
+<div className="qa"><button className="qa-b" type="button" aria-expanded="false" aria-controls="qa1"><span>Do you take a percentage of my compensation if I get hired?</span><span className="qa-i"><svg width="16" height="16"><use href="#ic-plus" /></svg></span></button><div className="qa-a" id="qa1"><div><p>No. Career Monke is not a staffing agency, headhunter or contingency recruiter.</p></div></div></div>
+<div className="qa"><button className="qa-b" type="button" aria-expanded="false" aria-controls="qa2"><span>How often are the job feeds and ATS links updated?</span><span className="qa-i"><svg width="16" height="16"><use href="#ic-plus" /></svg></span></button><div className="qa-a" id="qa2"><div><p>Feeds are refreshed regularly and closed roles are removed.</p></div></div></div>
+<div className="qa"><button className="qa-b" type="button" aria-expanded="false" aria-controls="qa3"><span>Can I filter jobs by remote status, country, and tech stack?</span><span className="qa-i"><svg width="16" height="16"><use href="#ic-plus" /></svg></span></button><div className="qa-a" id="qa3"><div><p>Yes, plus timezone and seniority.</p></div></div></div>
+<div className="qa"><button className="qa-b" type="button" aria-expanded="false" aria-controls="qa4"><span>Do I apply directly on the company website?</span><span className="qa-i"><svg width="16" height="16"><use href="#ic-plus" /></svg></span></button><div className="qa-a" id="qa4"><div><p>Yes. Listings link to official careers pages or ATS forms. No middleman forms.</p></div></div></div>
+</div>
+</div>
+</section>
+
+<section className="cta" id="preview">
+<div className="cta-x" id="ctaX" aria-hidden="true">X</div>
+<div className="wrap cta-in">
+<h2 className="cta-h">Free preview</h2>
+<p>No commitment. Just window shopping for your dream job. Job maxxing starts here.</p>
+<div className="cta-btns">
+<a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
+<a className="btn btn-ghost" href="/signup">See my Ideal Match <span className="ar">→</span></a>
+</div>
+</div>
+</section>
+</main>
+
+<footer className="foot">
+<div className="wrap">
+<div className="ft-top">
+<div><p className="ft-tag">Verified jobs, direct from employers</p><a className="btn btn-accent" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a></div>
+<div className="ft-cols">
+<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/jobs">Companies Hiring</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
+<div><h4>Company</h4><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/privacy-policy">Privacy Policy</a><a href="/terms-and-conditions">Terms &amp; Conditions</a><a href="/refund-policy">Refund Policy</a><a href="https://x.com/careermonke">X (Twitter)</a><a href="https://linkedin.com/company/careermonke">LinkedIn</a></div>
+</div>
+</div>
+</div>
+<div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.png" alt="Career Monke" /></div>
+<div className="wrap"><p className="ft-bot">© 2026 Olive Ridley Media Private Limited. All rights reserved.</p></div>
+</footer>
+
+
+<aside className="sb" aria-label="View jobs">
+<img src="/careermonke-logo-final.png" alt="Career Monke logo" width={56} height={12} />
+<p><b>Career Monke</b><span>Verified jobs, direct from employers</span></p>
+<a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
+</aside>
+
+    </main>
   );
 }

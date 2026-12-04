@@ -220,19 +220,20 @@ function run() {
   }
 
   // 8b. Mobile overview restyle details: 64px logo action row, posted/category pills, grey summary card with
-  // company name, salary always listed ("Not disclosed" when empty, never masked on mobile)
+  // company name. Owner, 4 Dec: location and salary rows are hidden on the detail page too.
   const mobileFacts = detailCode.slice(detailCode.indexOf('data-testid="mobile-job-facts"'), detailCode.indexOf('data-testid="overview-chips"'));
   const hasMobileOverviewRestyle =
     detailCode.includes("w-16 h-16 rounded-2xl") &&
     detailCode.includes("{/* Mobile pills: posted time + category (real data only) */}") &&
     detailCode.includes("max-md:bg-[#F1F5F9]") &&
-    mobileFacts.includes("Not disclosed") &&
-    !mobileFacts.includes("\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022");
+    !mobileFacts.includes("Not disclosed") &&
+    !mobileFacts.includes("Location locked") &&
+    !mobileFacts.includes("mobile-job-salary");
 
   if (!hasMobileOverviewRestyle) {
-    failures.push("MOBILE OVERVIEW FAIL: Mobile overview must have the 64px-logo action row, posted/category pills, the grey summary card, and an always-visible salary row (never masked).");
+    failures.push("MOBILE OVERVIEW FAIL: Mobile overview must have the 64px-logo action row, posted/category pills, the grey summary card, and no location/salary rows.");
   } else {
-    console.log("  [PASS] mobile overview: action row, pills, grey summary card, always-visible salary row");
+    console.log("  [PASS] mobile overview: action row, pills, grey summary card, location/salary hidden");
   }
 
   // 9. Sanitized Company Website URL

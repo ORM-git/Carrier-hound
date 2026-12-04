@@ -6,6 +6,7 @@ import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryErrorReporter
 
 import { createLogger } from "@/lib/observability/logger";
 import { singleFlight } from "@/lib/cache/singleFlight";
+import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { radarCompanyName } from "@/lib/jobs/radarCompanies";
@@ -244,6 +245,22 @@ export async function GET(req: Request) {
     });
   }
 
+  // Shared edge cache (best effort): a cold isolate reuses a recent aggregate instead of re-reading ~78k rows.
+  let edgeKey: Request | null = null;
+  try {
+    edgeKey = edgeCacheKey(req.url, "radar:aggregate:v1");
+  } catch {}
+  if (edgeKey) {
+    const shared = await readEdgePayload<any>(edgeKey);
+    if (shared && typeof shared === "object" && shared.header) {
+      memoryCache = { payload: shared, cachedAt: now };
+      return radarJsonResponse(req, shared, {
+        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        'X-Cache': 'EDGE-HIT',
+      });
+    }
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -260,6 +277,8 @@ export async function GET(req: Request) {
     // Supabase reads); every caller still builds its own response below.
     const payload = await singleFlight("radar:aggregate", () => computeRadarPayload(supabase, now));
 
+    if (edgeKey) await writeEdgePayload(edgeKey, payload, CACHE_TTL_MS / 1000);
+
     return radarJsonResponse(req, payload, {
       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
       'X-Cache': 'MISS',
@@ -267,6 +286,13 @@ export async function GET(req: Request) {
   } catch (err: any) {
     log.error("Radar Aggregation Error", { error: err?.message || String(err) });
     reportRequestErrorToSentry(req, err);
+    // Stale-serve: an aggregation failure never replaces a usable (expired) in-isolate aggregate with a 500.
+    if (memoryCache) {
+      return radarJsonResponse(req, memoryCache.payload, {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120',
+        'X-Cache': 'STALE',
+      });
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

@@ -122,7 +122,7 @@ async function runSuite() {
       const pMonthly = resolveOrderPricing({ planCode: "monthly" });
       assert.strictEqual(pMonthly?.type, "plan");
       assert.strictEqual(pMonthly?.code, "monthly");
-      assert.strictEqual(pMonthly?.amount_paise, 49900);
+      assert.strictEqual(pMonthly?.amount_paise, 79900);
 
       const pWeekly = resolveOrderPricing({ planCode: "weekly" });
       assert.strictEqual(pWeekly?.type, "plan");
@@ -216,7 +216,7 @@ async function runSuite() {
                   maybeSingle: async () => ({
                     data: {
                       duration_days: PLAN_DEFINITIONS[code as keyof typeof PLAN_DEFINITIONS]?.duration_days || 30,
-                      price_paise: PLAN_DEFINITIONS[code as keyof typeof PLAN_DEFINITIONS]?.price_paise || 49900,
+                      price_paise: PLAN_DEFINITIONS[code as keyof typeof PLAN_DEFINITIONS]?.price_paise || 79900,
                     },
                     error: null,
                   }),

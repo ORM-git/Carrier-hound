@@ -1,4 +1,15 @@
 import { LruCache } from "../src/lib/cache/lru";
+import {
+  BOARD_SELF_HEAL_FLAG,
+  carryForward,
+  decideBoard,
+  loadSelfHealConfig,
+  nextRecord,
+  readBoardHistory,
+  retryWithBackoff,
+  selfHealEnabled,
+  type BoardRecord,
+} from '../src/lib/ingest/boardSelfHeal';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -64,6 +75,10 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
+import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
+import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
+import { titleWinsCategory } from './utils/categoryPrecedence';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
 import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
@@ -250,6 +265,9 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
+let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
+let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
+let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
 
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
@@ -319,6 +337,22 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       .select('salary_annual_min, salary_annual_max, salary_period_inferred, salary_conversion_assumed, skill_requirements, skill_requirements_version')
       .limit(1);
     hasNormalizationColumns = !normErr;
+
+    if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
+      const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
+      hasSupplementalColumns = !supErr;
+      if (supErr) console.warn('[Supplemental] flag is on but the 20261204g columns are missing; nothing extra is written.');
+    }
+    if (process.env[OCCUPATION_FLAG] === 'true') {
+      const { error: occErr } = await supabase.from('jobs').select('normalized_title, occupation_code, occupation_reason, occupation_evidence').limit(1);
+      hasOccupationColumns = !occErr;
+      if (occErr) console.warn('[Occupation] flag is on but 20261204f columns are missing; occupation is not written.');
+    }
+    if (process.env[WORK_AUTH_REQUIREMENTS_FLAG] === 'true') {
+      const { error: waErr } = await supabase.from('jobs').select('work_authorization_requirements').limit(1);
+      hasWorkAuthColumn = !waErr;
+      if (waErr) console.warn('[WorkAuth] flag is on but the 20261204e column is missing; nothing extra is written.');
+    }
   } catch (err: any) {
     console.warn(`[Schema Detection Warning]: ${err.message}`);
   }
@@ -443,6 +477,12 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
+}
+
+/** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
+async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
+  const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+  return rawJobs;
 }
 
 /** A source-level failure (timeout, network, adapter error) is ONE warning, never N failed jobs. */
@@ -653,6 +693,28 @@ async function main() {
 
   console.log(`Found ${sources.length} active sources to process.\n`);
 
+  // Per-board self-healing (BOARD_SELF_HEAL_ENABLED, default OFF). With the flag off none of this runs.
+  const SELF_HEAL_ON = selfHealEnabled(process.env[BOARD_SELF_HEAL_FLAG]);
+  const selfHealCfg = loadSelfHealConfig(process.env);
+  const boardHistory: Record<string, BoardRecord> = {};
+  const boardRecordsOut: Record<string, BoardRecord> = {};
+  if (SELF_HEAL_ON) {
+    // Fail open: unreadable history means every board simply runs.
+    try {
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('ingest_runs')
+          .select('per_source_counts,finished_at')
+          .order('finished_at', { ascending: false })
+          .limit(300);
+        if (data && !error) Object.assign(boardHistory, readBoardHistory(data));
+      }
+    } catch {
+      // history unavailable: all boards run
+    }
+    console.log(`[Self-Heal] ON: attempts=${selfHealCfg.maxAttempts}, quarantine after ${selfHealCfg.quarantineAfter} consecutive failed runs, re-probe every ${selfHealCfg.probeEveryHours}h; ${Object.keys(boardHistory).length} boards have prior failure state.`);
+  }
+
   const summary: IngestionRunSummary = {
     startedAt: new Date(startTime).toISOString(),
     completedAt: '',
@@ -696,6 +758,19 @@ async function main() {
 
     console.log(`[${sourceIndex + 1}/${sources.length}] ▶ Processing [${source.type.toUpperCase()}] ${source.name}...`);
 
+    let boardProbe = false;
+    if (SELF_HEAL_ON) {
+      const decision = decideBoard(boardHistory[source.id], new Date().toISOString(), selfHealCfg);
+      if (decision.action === 'skip') {
+        // Still red/quarantined and visible: state is re-emitted into this run's record, nothing is hidden or deleted.
+        boardRecordsOut[source.id] = carryForward(boardHistory[source.id], new Date().toISOString());
+        console.warn(`   🔴 [Self-Heal] ${source.name} is QUARANTINED (${boardHistory[source.id].consecutiveFailures} consecutive failed runs); skipped, next re-probe ${decision.nextProbeAt}.`);
+        return;
+      }
+      boardProbe = decision.probe;
+      if (boardProbe) console.log(`   🔁 [Self-Heal] re-probing quarantined board ${source.name}.`);
+    }
+
     const sourceStartedAt = new Date().toISOString();
     try {
       const sourceAdapter = getAdapter(source.type);
@@ -707,7 +782,30 @@ async function main() {
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
       const fetchCtx: FetchContext = {};
-      const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+      let rawJobs: NormalizedJob[];
+      if (!SELF_HEAL_ON) {
+        rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
+      } else {
+        try {
+          // A probe is a single attempt; a normal run retries transient errors with backoff (same polite fetch path, same UA and rate limits).
+          const attemptsCfg = boardProbe ? { ...selfHealCfg, maxAttempts: 1 } : selfHealCfg;
+          const res = await retryWithBackoff(
+            () => fetchRawJobsRaced(adapter, source, fetchCtx),
+            attemptsCfg,
+            { onRetry: ({ attempt, delayMs, error }) => console.warn(`   ↻ [Self-Heal] ${source.name} attempt ${attempt} failed (${error instanceof Error ? error.message : String(error)}); retrying in ${delayMs}ms.`) }
+          );
+          rawJobs = res.value;
+          const prevRec = boardHistory[source.id];
+          if (prevRec && prevRec.consecutiveFailures > 0) console.log(`   🟢 [Self-Heal] ${source.name} recovered after ${prevRec.consecutiveFailures} failed run(s); back to healthy.`);
+          // Healthy records are emitted only to supersede an older red record.
+          if (prevRec && prevRec.consecutiveFailures > 0) boardRecordsOut[source.id] = nextRecord(prevRec, { ok: true }, new Date().toISOString(), selfHealCfg);
+        } catch (fetchErr) {
+          const rec = nextRecord(boardHistory[source.id], { ok: false, error: fetchErr, probe: boardProbe }, new Date().toISOString(), selfHealCfg);
+          boardRecordsOut[source.id] = rec;
+          if (rec.consecutiveFailures >= selfHealCfg.quarantineAfter) console.warn(`   🔴 [Self-Heal] ${source.name} QUARANTINED after ${rec.consecutiveFailures} consecutive failed runs; it stays red and is re-probed every ${selfHealCfg.probeEveryHours}h.`);
+          throw fetchErr;
+        }
+      }
       if (capture) {
         const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
         const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
@@ -822,7 +920,7 @@ async function main() {
                 salary_min: j.salary_min,
                 salary_max: j.salary_max,
                 currency: j.currency || 'USD',
-                category: j.category || detectCategory(j.title),
+                category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
                 last_seen_at: new Date().toISOString(),
                 is_active: true,
@@ -863,6 +961,9 @@ async function main() {
               }
 
               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+              if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
+              if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
+              if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));
 
               return row;
             });
@@ -1197,7 +1298,7 @@ async function main() {
             (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
             {}
           ),
-          coverage: coverageData,
+          coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData,
         },
         status: summary.totalFailed > 0 ? (summary.totalInserted > 0 ? 'warning' : 'failed') : ((summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
       };

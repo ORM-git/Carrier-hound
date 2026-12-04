@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { countRetainedJobsToday } from "@/lib/api/retainedJobsToday";
+import { newTodayField } from "@/lib/api/newTodayFirstSeen";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
@@ -139,6 +140,7 @@ async function getHandler(req: Request) {
       const publicStats = {
         jobsToday: recentJobs,
         updatedAt: isoNow,
+        ...(await newTodayField(supabase)),
       };
       // Edge-cacheable ONLY when the request carries no Authorization header at
       // all: any Authorization header, valid or invalid, keeps the response
@@ -203,6 +205,7 @@ async function getHandler(req: Request) {
         totalJobs: totalActive ?? 0,
         companiesScanned: companyCount ?? 0,
         updatedAt: isoNow,
+        ...(await newTodayField(supabase)),
       },
       {
         headers: {

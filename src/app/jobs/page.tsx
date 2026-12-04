@@ -1,5 +1,7 @@
 "use client";
 
+import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
+import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -43,6 +45,8 @@ const MAX_AUTO_HIDDEN_FETCHES = 3;
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
+// Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
+const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
 import type { User } from "@supabase/supabase-js";
 import {
   Search,
@@ -449,6 +453,7 @@ function JobsPageInner() {
 
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  const [accessContextReady, setAccessContextReady] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
@@ -872,6 +877,7 @@ function JobsPageInner() {
         setUser(u);
         setIsPro(Boolean(proRes?.isPro));
         setIsProDefinitive(Boolean(proRes?.isDefinitive));
+        setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
         setTrackedApplications(apps);
@@ -995,6 +1001,16 @@ function JobsPageInner() {
     lastQueryKeyRef.current = "";
   }, []);
 
+  // Scroll offset to return to after a Back restore (row 69); applied once the restored rows are on screen.
+  const restoreScrollYRef = useRef<number | null>(null);
+  useEffect(() => {
+    const y = restoreScrollYRef.current;
+    if (y === null || liveJobs.length === 0) return;
+    restoreScrollYRef.current = null;
+    const id = requestAnimationFrame(() => window.scrollTo(0, y));
+    return () => cancelAnimationFrame(id);
+  }, [liveJobs]);
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     if (user && !isPro && !isProDefinitive) {
@@ -1037,6 +1053,34 @@ function JobsPageInner() {
       return;
     }
     lastQueryKeyRef.current = queryKey;
+
+    // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
+    const restored = readFeedSnapshot(queryKey);
+    if (restored) {
+      chainGenRef.current++;
+      pendingRefillRef.current = false;
+      autoLoadArmedRef.current = false;
+      reachedPageRef.current = restored.loadedPage;
+      loadedPageRef.current = restored.loadedPage;
+      refillTargetRef.current = restored.loadedPage;
+      hasNextPageRef.current = restored.hasNextPage;
+      cursorRef.current = null;
+      seenCursorsRef.current = new Set();
+      seenJobIdsRef.current = new Set();
+      scrollAnchorRef.current = null;
+      liveJobsRef.current = restored.rows;
+      restoreScrollYRef.current = restored.scrollY;
+      setLoadMoreError(false);
+      setAutoLoadPaused(false);
+      setLoadingMore(false);
+      setPage(restored.loadedPage);
+      setLiveJobs(restored.rows);
+      setTotalCount(restored.totalCount);
+      setTotalCountScope(restored.totalCountScope);
+      setHasNextPage(restored.hasNextPage);
+      setLoadingJobs(false);
+      return;
+    }
 
     pageLoaderRef.current.reset();
     firstPageAbortRef.current?.abort();
@@ -1901,6 +1945,22 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
+    // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
+    // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
+    if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
+      // Row 69: remember the loaded list and place for this history entry, so Back returns here instead of page 1.
+      saveFeedSnapshot({
+        queryKey: lastQueryKeyRef.current,
+        rows: liveJobsRef.current,
+        loadedPage: loadedPageRef.current,
+        hasNextPage: hasNextPageRef.current,
+        totalCount,
+        totalCountScope,
+        scrollY: window.scrollY,
+      });
+      router.push(NON_PRO_TAP_TARGET);
+      return;
+    }
     const selectionToken = jobSelectionGateRef.current!.begin();
     pendingJobIdRef.current = null;
     // Only a LIST offset is worth restoring on Back. Opening another job (Similar jobs) from inside a detail page
@@ -2042,7 +2102,7 @@ function JobsPageInner() {
   }, [scoreSnap, liveJobs]);
   // A detail fetch with a newer score-input revision makes that card's feed score stale: invalidate it there too.
   useEffect(() => {
-    if (selectedJob) setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob));
+    if (selectedJob) setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED));
   }, [selectedJob]);
   // Paid-only score: entitlement is applied before any feed/remembered score reaches the detail (see detailJobForEntitlement).
   const detailJob = useMemo(() => detailJobForEntitlement(selectedJob, liveJobs, isPro, scoreSnap), [selectedJob, liveJobs, scoreSnap, isPro]);
