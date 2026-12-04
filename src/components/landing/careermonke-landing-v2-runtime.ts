@@ -101,8 +101,11 @@ export function initCareerMonkeLandingV2(): () => void {
     })
   );
 
-  /* map pins */
-  const map = D.getElementById("map")!;
+  /* map pins (the city-map demo block is optional: owner removed it from the page on 4 Dec) */
+  const mapRoot = D.getElementById("map");
+  let mapObs: { observe(e: Element): void; disconnect(): void } = noopObs;
+  const initMap = () => {
+  const map = mapRoot as HTMLElement;
   /* map pins sit on dry land, placed in map coordinates so phones and desktops agree */
   const mapSvg = map.querySelector("svg.base") as SVGSVGElement;
   const thames = mapSvg.querySelector("#thames") as unknown as SVGPathElement;
@@ -278,7 +281,7 @@ export function initCareerMonkeLandingV2(): () => void {
   }
   let mapW = 0,
     mapH = 0;
-  const mapObs = RO ? new ResizeObserver((es) => {
+  mapObs = RO ? new ResizeObserver((es) => {
     const r = es[0].contentRect;
     if (Math.abs(r.width - mapW) > 0.5 || Math.abs(r.height - mapH) > 0.5) {
       mapW = r.width;
@@ -301,6 +304,8 @@ export function initCareerMonkeLandingV2(): () => void {
     })
   );
 
+  };
+  if (mapRoot) initMap();
   /* in-view */
   const demos = D.getElementById("demos")!,
     feats = Array.from(demos.querySelectorAll(".demo")) as HTMLElement[];
