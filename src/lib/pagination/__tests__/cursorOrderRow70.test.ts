@@ -15,7 +15,7 @@ type Sort = "match" | "newest";
 const micros = (ts: string): bigint => {
   const m = ts.match(/^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}(?::?\d{2})?)$/);
   if (!m) throw new Error(`not ISO: ${ts}`);
-  return BigInt(Date.parse(`${m[1]}${m[3]}`)) * 1000n + BigInt((m[2] ?? "").padEnd(6, "0").slice(0, 6) || "0");
+  return BigInt(Date.parse(`${m[1]}${m[3]}`)) * BigInt(1000) + BigInt((m[2] ?? "").padEnd(6, "0").slice(0, 6) || "0");
 };
 const cmp = (a: bigint | string, b: bigint | string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -128,7 +128,7 @@ describe("row 70: ties and equal timestamps", () => {
     expect(walk(rows, "newest", 1).seen).toEqual([uuid(9), uuid(8)]);
   });
   it("NULL posted_at rows come last and are still paged by id", () => {
-    const rows: Row[] = [1, 2, 3].map((n) => ({ id: uuid(n), posted_at: null, verified: true })).concat([{ id: uuid(4), posted_at: T(1), verified: true }]);
+    const rows: Row[] = [...[1, 2, 3].map((n): Row => ({ id: uuid(n), posted_at: null, verified: true })), { id: uuid(4), posted_at: T(1), verified: true }];
     expect(walk(rows, "newest", 1).seen).toEqual([uuid(4), uuid(3), uuid(2), uuid(1)]);
   });
 });
