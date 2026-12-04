@@ -58,6 +58,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/ai/stream/route.ts` | POST | User Auth (`Bearer`) / Quota | `"no-cache, no-transform"` (200 SSE) / `none set` (errors) | Target: `private/no-store` (Current: `no-cache, no-transform`) | ⚠️ **Directive Distinction**: Sends `no-cache, no-transform` for SSE framing (prevents proxy buffering/transform), which is **not** `private/no-store`. Should add `private, no-store` on SSE and `no-store` on JSON errors. |
 | `src/app/api/auth/security-event/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Security telemetry ingest returning `204`. |
 | `src/app/api/billing/razorpay/order/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation lacks explicit `no-store`. |
+| `src/app/api/billing/offer/route.ts` | GET, POST | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user pricing offer state sends `no-store` on every response. |
 | `src/app/api/billing/razorpay/receipt/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Read-only payment receipt for the caller's own paid order sends `no-store` on success and on every error response. |
 | `src/app/api/billing/razorpay/subscription/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation lacks explicit `no-store`. |
 | `src/app/api/billing/razorpay/verify/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification mutation (`Bearer`-authed) lacks explicit `no-store`. |
@@ -118,7 +119,7 @@ Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, bil
 - **Compliant (`no-store` already set)**:
   - `src/app/api/health/route.ts`, `src/app/api/health/ready/route.ts`, `netlify/functions/health.ts` (`"no-store, no-cache, must-revalidate"`)
   - `src/app/api/me/quota/route.ts`, `src/app/api/onboarding/route.ts`, `src/app/api/onboarding/linkedin/route.ts`, `src/app/api/onboarding/resume/route.ts`, `src/app/api/account/status/route.ts` (`"private, no-cache, no-store, must-revalidate"`)
-  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
+  - `src/app/api/account/export/route.ts`, `src/app/api/billing/razorpay/receipt/route.ts`, `src/app/api/billing/offer/route.ts`, `netlify/functions/billing-razorpay-receipt.ts` (`"no-store"`)
   - `src/app/api/jobs/capabilities/route.ts` (`"no-store"`)
   - `src/app/api/stats/route.ts` (**authenticated / any `Authorization` header branch**: `"no-store"` + `Vary: Authorization`)
 - **Non-`no-store` / Missing `no-store` Remediation Targets**:
