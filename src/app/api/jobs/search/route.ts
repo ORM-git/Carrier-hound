@@ -32,6 +32,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -133,6 +134,7 @@ async function getHandler(req: Request) {
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    const sponsorshipFilterOn = sponsorshipFilterActive(searchParams, process.env, targetTable);
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
@@ -554,6 +556,8 @@ async function getHandler(req: Request) {
       }
     }
 
+
+    if (sponsorshipFilterOn) query = query.or(SPONSORSHIP_NOT_NO_FILTER);
 
     // Search query matching: company and description guarded when jobs_public is used
     if (cleanQuery) {

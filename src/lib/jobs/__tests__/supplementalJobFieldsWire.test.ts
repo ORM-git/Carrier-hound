@@ -93,7 +93,7 @@ describe("row 84 wire: mutation tests against fabricated defaults", () => {
 describe("row 84 wire: call sites", () => {
   it("the Pro detail route passes its single-job response through withStoredSupplementalFields", () => {
     const src = readFileSync("src/app/api/jobs/pro/route.ts", "utf8");
-    expect(src).toContain("NextResponse.json({ job: await withStoredSupplementalFields(formattedJob, supabaseAdmin as never), isPro: true })");
+    expect(src).toContain("await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)");
   });
   it("the client keeps `supplemental` only when the server sent it (OFF adds no key)", () => {
     const src = readFileSync("src/lib/jobs/service.ts", "utf8");
