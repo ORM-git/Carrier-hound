@@ -1,4 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
+import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
@@ -92,6 +93,8 @@ export interface LiveJob {
   scoreRevisionStaleFrom?: string | null;
   matchReasons?: string[];
   companyProfile?: CompanyProfile | null;
+  /** Row 84, Pro detail only, present only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on server-side. No UI reads it. */
+  supplemental?: SupplementalJobFieldsWire;
 }
 
 export function mapCompanyProfilePayload(value: unknown, companyId?: string | null): CompanyProfile | null {
@@ -1227,6 +1230,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 skills: job.skills || [],
                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
                 firstSeenAt: job.first_seen_at ?? null,
+                ...(job.supplemental ? { supplemental: job.supplemental as SupplementalJobFieldsWire } : {}),
                 isExpired: isInactive,
                 status: isInactive ? "expired" : (job.status || "active"),
                 // Same employer logo / domain resolution as the Pro listing (search route): job logo, then companies.*.

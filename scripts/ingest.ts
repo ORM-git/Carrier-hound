@@ -64,6 +64,7 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
 import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
@@ -250,6 +251,7 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
+let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
@@ -319,6 +321,12 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       .select('salary_annual_min, salary_annual_max, salary_period_inferred, salary_conversion_assumed, skill_requirements, skill_requirements_version')
       .limit(1);
     hasNormalizationColumns = !normErr;
+
+    if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
+      const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
+      hasSupplementalColumns = !supErr;
+      if (supErr) console.warn('[Supplemental] flag is on but the 20261204g columns are missing; nothing extra is written.');
+    }
   } catch (err: any) {
     console.warn(`[Schema Detection Warning]: ${err.message}`);
   }
@@ -863,6 +871,7 @@ async function main() {
               }
 
               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+              if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
 
               return row;
             });
