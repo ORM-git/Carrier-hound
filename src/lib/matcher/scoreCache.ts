@@ -84,12 +84,31 @@ export function recallMatchScore(snap: string | null, job: JobLike): number | nu
  * otherwise drop the old score so every surface falls back from the same data.
  * Returns the same array when nothing is stale.
  */
-export function reconcileFeedWithDetail<T extends JobLike & { matchScore?: number | null }>(feed: T[], detail: T): T[] {
+export function reconcileFeedWithDetail<T extends JobLike & { matchScore?: number | null }>(feed: T[], detail: T, markStale = false): T[] {
   const i = feed.findIndex((j) => j.id === detail.id);
   if (i < 0 || !detail.scoreRevision || feed[i].scoreRevision === detail.scoreRevision) return feed;
   const next = [...feed];
   next[i] = { ...detail, matchScore: typeof detail.matchScore === "number" && Number.isFinite(detail.matchScore) ? detail.matchScore : null };
+  // Rows 12/43, behind NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the replaced row records the stale revision it superseded.
+  if (markStale) next[i] = { ...next[i], scoreRevisionStaleFrom: feed[i].scoreRevision ?? null };
   return next;
+}
+
+export type ScoreRevisionCheck =
+  | { status: "same"; revision: string }
+  | { status: "stale"; cardRevision: string | null; detailRevision: string }
+  | { status: "unknown"; reason: string };
+
+/**
+ * Rows 12/43: does the card's score belong to the same score-input revision as the detail? "stale" means the card
+ * number was computed from older inputs and must not be shown as the detail's score. Never guesses: a missing
+ * detail revision or a different job is "unknown".
+ */
+export function scoreRevisionCheck(card: JobLike | null | undefined, detail: JobLike | null | undefined): ScoreRevisionCheck {
+  if (!card || !detail || card.id !== detail.id) return { status: "unknown", reason: "card and detail are not the same job" };
+  if (!detail.scoreRevision) return { status: "unknown", reason: "detail has no score revision" };
+  if (card.scoreRevision === detail.scoreRevision) return { status: "same", revision: detail.scoreRevision };
+  return { status: "stale", cardRevision: card.scoreRevision ?? null, detailRevision: detail.scoreRevision };
 }
 
 /**

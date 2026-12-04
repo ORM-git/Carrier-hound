@@ -3,7 +3,7 @@
  *
  * Pre-flight validation of Razorpay Auto-Renew Subscription Plan.
  * Before creating a subscription, fetches the plan from Razorpay API and asserts it matches
- * the expected auto-renew spec (amount, INR, period, interval). Defaults to the ₹499 monthly plan.
+ * the expected auto-renew spec (amount, INR, period, interval). Defaults to the ₹799 monthly plan.
  *
  * Refuses subscription creation if any attribute fails to match.
  */

@@ -22,7 +22,7 @@ import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
 import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
-import { workModelDetailLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
+import { workModelDetailLabel } from "@/lib/jobs/workModel";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import type { CompanyFactKey } from "@/lib/company-profile/types";
@@ -43,8 +43,6 @@ import {
   AlertCircle,
   Clock,
   Briefcase,
-  DollarSign,
-  MapPin,
   Share2,
   Flag,
   X,
@@ -241,9 +239,7 @@ export default function JobDetailView({
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
-  const canSeeLocation = isUnlocked || Boolean(user);
   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
-  const canSeeSalary = isUnlocked || Boolean(user);
   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
   const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
   const cookieNoticeHeight = useCookieNoticeHeight();
@@ -374,7 +370,6 @@ export default function JobDetailView({
   const languagesList = isUnlocked ? sections.languages : [];
 
   const detailWorkModel = workModelDetailLabel(job);
-  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel);
   const jobLevel = inferJobLevel(job.title);
   // "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" only counts when "experience" follows.
   const expMatch = job.description?.match(/(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of\s*experience|\s*experience|\s*exp\b)?)/i);
@@ -546,7 +541,7 @@ export default function JobDetailView({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={onApply}
-                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
               >
                 <span>Apply</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -555,7 +550,7 @@ export default function JobDetailView({
               <button
                 type="button"
                 onClick={onApply}
-                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
               >
                 {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
                 <span>Apply</span>
@@ -766,7 +761,7 @@ export default function JobDetailView({
               target="_blank"
               rel="noopener noreferrer"
               onClick={onApply}
-              className="inline-flex items-center gap-1 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold transition shadow-none cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-sm font-bold transition shadow-none cursor-pointer shrink-0"
             >
               <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
             </a>
@@ -774,7 +769,7 @@ export default function JobDetailView({
             <button
               type="button"
               onClick={onApply}
-              className="inline-flex items-center gap-1.5 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold transition shadow-none cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-sm font-bold transition shadow-none cursor-pointer shrink-0"
             >
               {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
               <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
@@ -839,13 +834,8 @@ export default function JobDetailView({
               </p>
             )}
 
-            {/* Mobile fact list: one icon row per fact (location, job type, work model, level, salary). Salary row is
-                always listed ("Not disclosed" when empty); a salary value only shows when unlocked. Desktop chips/grid unchanged. */}
+            {/* Mobile fact list: one icon row per fact (job type, work model, level). Location and salary are hidden (owner, 4 Dec). Desktop chips/grid unchanged. */}
             <ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden flex flex-col gap-2.5">
-              {showLocation && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
-                <MapPin className="w-4 h-4 text-[#64748B] shrink-0" />
-                <span className="truncate">{canSeeLocation ? (job.location?.trim() || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}</span>
-              </li>}
               {formatJobType(job.type) && (
                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                   <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
@@ -870,12 +860,6 @@ export default function JobDetailView({
                   <span className="truncate">{expText}</span>
                 </li>
               )}
-              <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
-                <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
-                <span className="whitespace-normal break-words min-w-0">
-                  {Boolean(job.salary && String(job.salary).trim()) ? (canSeeSalary ? job.salary : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "Not disclosed"}
-                </span>
-              </li>
             </ul>
 
             <div data-testid="overview-chips" className="max-md:hidden lg:hidden flex flex-wrap items-center gap-2 pt-1 pb-1">
@@ -905,15 +889,8 @@ export default function JobDetailView({
 
             {/* Metadata in 2 columns x 3 rows with small icons (only the ones that exist!) */}
             <div className="max-md:hidden grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-2 pt-1 text-[14px]">
-              {/* Col 1: location, job type, work model */}
+              {/* Col 1: job type, work model */}
               <div className="space-y-2">
-                {showLocation && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
-                  <MapPin className="w-4 h-4 text-[#0F172A] shrink-0" />
-                  <span className="min-w-0 break-words">
-                    {canSeeLocation ? (job.location?.trim() || "Location unlisted") : <span className="text-[#64748B]">Location locked</span>}
-                  </span>
-                </div>}
-
                 {formatJobType(job.type) && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
@@ -927,27 +904,12 @@ export default function JobDetailView({
                 </div>
               </div>
 
-              {/* Col 2: level, salary, experience */}
+              {/* Col 2: level, experience */}
               <div className="space-y-2">
                 {jobLevel && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <TrendingUp className="w-4 h-4 text-[#0F172A] shrink-0" />
                     <span className="min-w-0 break-words">{jobLevel}</span>
-                  </div>
-                )}
-
-                {Boolean(job.salary && String(job.salary).trim()) && (
-                  <div
-                    className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
-                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
-                  >
-                    <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
-                    <span className="min-w-0 break-words">
-                      {canSeeSalary ? job.salary : "••••••••"}
-                    </span>
-                    {canSeeSalary && job.salary_original && job.salary_original !== job.salary && (
-                      <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
-                    )}
                   </div>
                 )}
 
@@ -1225,13 +1187,6 @@ export default function JobDetailView({
                     {displayCompany(isUnlocked, job.company)}
                   </span>
                 </div>
-                {job.location && (
-                  <div className="text-xs text-[#475569] flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-[#64748B]" aria-hidden="true" />
-                    {/* This is the job's location, not the company's headquarters (that is the sourced HQ fact below). */}
-                    <span><span className="text-[#64748B]">Job location: </span>{canSeeLocation ? job.location : <span className="text-[#64748B]">Location locked</span>}</span>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -1262,7 +1217,7 @@ export default function JobDetailView({
 
             <div className="hidden sm:block pt-3 border-t border-[#E2E8F0] space-y-2" data-testid="company-other-jobs">
               <h3 className="text-sm font-bold text-[#0F172A]">Other open jobs at {isUnlocked ? job.company : "this employer"}</h3>
-              {companyProfileLoading ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div><div className="text-[11px] text-[#475569] break-words">{companyJob.location}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
+              {companyProfileLoading ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
             </div>
 
             {/* Secondary report issue link */}

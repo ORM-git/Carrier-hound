@@ -127,7 +127,7 @@
   },
   {
     "id": "ashby-brightwheel",
-    "name": "brightwheel",
+    "name": "Brightwheel",
     "type": "ashby",
     "target": "brightwheel",
     "enabled": true
@@ -256,13 +256,6 @@
     "name": "Cube",
     "type": "ashby",
     "target": "cube",
-    "enabled": true
-  },
-  {
-    "id": "ashby-cursor",
-    "name": "Cursor",
-    "type": "ashby",
-    "target": "cursor",
     "enabled": true
   },
   {
@@ -1100,7 +1093,7 @@
   },
   {
     "id": "ashby-uberall",
-    "name": "uberall",
+    "name": "Uberall",
     "type": "ashby",
     "target": "uberall",
     "enabled": true
@@ -1523,13 +1516,6 @@
     "name": "Coinbase",
     "type": "greenhouse",
     "target": "coinbase",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-comet",
-    "name": "Comet",
-    "type": "greenhouse",
-    "target": "comet",
     "enabled": true
   },
   {
@@ -2562,13 +2548,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-thoughtworks",
-    "name": "ThoughtWorks",
-    "type": "greenhouse",
-    "target": "thoughtworks",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-tide",
     "name": "Tide",
     "type": "greenhouse",
@@ -2629,13 +2608,6 @@
     "name": "Udacity",
     "type": "greenhouse",
     "target": "udacity",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-udemy",
-    "name": "Udemy",
-    "type": "greenhouse",
-    "target": "udemy",
     "enabled": true
   },
   {
@@ -2962,7 +2934,7 @@
   },
   {
     "id": "lever-porter",
-    "name": "Porter",
+    "name": "Porter Cares",
     "type": "lever",
     "target": "porter",
     "enabled": true
@@ -3207,7 +3179,7 @@
   },
   {
     "id": "gem-theburntapp-com",
-    "name": "burnt",
+    "name": "Burnt",
     "type": "gem",
     "target": "theburntapp-com",
     "enabled": true
@@ -3522,7 +3494,7 @@
   },
   {
     "id": "keka-rapidflowapps",
-    "name": "Rapidflow Inc",
+    "name": "Rapidflow",
     "type": "keka",
     "target": "rapidflowapps",
     "enabled": true
@@ -3613,7 +3585,7 @@
   },
   {
     "id": "keka-taazaa",
-    "name": "Taazaa Inc",
+    "name": "Taazaa",
     "type": "keka",
     "target": "taazaa",
     "enabled": true
@@ -3760,7 +3732,7 @@
   },
   {
     "id": "zoho_recruit-barakandbrazos",
-    "name": "Barak & Brazos Engineering PVT LTD",
+    "name": "Barak & Brazos Engineering",
     "type": "zoho_recruit",
     "target": "barakandbrazos.zohorecruit.in",
     "enabled": true
@@ -3914,7 +3886,7 @@
   },
   {
     "id": "zoho_recruit-suffescom",
-    "name": "Suffescom Solutions Inc",
+    "name": "Suffescom Solutions",
     "type": "zoho_recruit",
     "target": "suffescom.zohorecruit.in",
     "enabled": true
@@ -3970,7 +3942,7 @@
   },
   {
     "id": "zoho_recruit-webindiainc",
-    "name": "Webindia INC",
+    "name": "Webindia",
     "type": "zoho_recruit",
     "target": "webindiainc.zohorecruit.in",
     "enabled": true
@@ -4278,7 +4250,7 @@
   },
   {
     "id": "ashby-authzed",
-    "name": "authzed",
+    "name": "Authzed",
     "type": "ashby",
     "target": "authzed",
     "enabled": true
@@ -4614,7 +4586,7 @@
   },
   {
     "id": "ashby-diode",
-    "name": "Diode Computers, Inc.",
+    "name": "Diode Computers",
     "type": "ashby",
     "target": "diode",
     "enabled": true
@@ -4971,7 +4943,7 @@
   },
   {
     "id": "ashby-hillclimb",
-    "name": "hillclimb",
+    "name": "Hillclimb",
     "type": "ashby",
     "target": "hillclimb",
     "enabled": true
@@ -5013,7 +4985,7 @@
   },
   {
     "id": "ashby-idler",
-    "name": "idler",
+    "name": "Idler",
     "type": "ashby",
     "target": "idler",
     "enabled": true
@@ -5160,7 +5132,7 @@
   },
   {
     "id": "ashby-liveramp-inc",
-    "name": "LiveRamp, Inc.",
+    "name": "LiveRamp",
     "type": "ashby",
     "target": "liveramp-inc",
     "enabled": true
@@ -5433,7 +5405,7 @@
   },
   {
     "id": "ashby-openobserve-careers",
-    "name": "OpenObserve Inc.",
+    "name": "OpenObserve",
     "type": "ashby",
     "target": "openobserve-careers",
     "enabled": true
@@ -5608,7 +5580,7 @@
   },
   {
     "id": "ashby-quadric",
-    "name": "quadric",
+    "name": "Quadric",
     "type": "ashby",
     "target": "quadric",
     "enabled": true
@@ -5755,7 +5727,7 @@
   },
   {
     "id": "ashby-rwazi",
-    "name": "Rwazi, Inc.",
+    "name": "Rwazi",
     "type": "ashby",
     "target": "rwazi",
     "enabled": true
@@ -6798,7 +6770,7 @@
   },
   {
     "id": "greenhouse-xohealthinc",
-    "name": "XO Health Inc.",
+    "name": "XO Health",
     "type": "greenhouse",
     "target": "xohealthinc",
     "enabled": true
@@ -7358,7 +7330,7 @@
   },
   {
     "id": "lever-voltalabs",
-    "name": "Volta Labs, Inc.",
+    "name": "Volta Labs",
     "type": "lever",
     "target": "voltalabs",
     "enabled": true
@@ -8191,7 +8163,7 @@
   },
   {
     "id": "rippling-vynedental",
-    "name": "onederful",
+    "name": "Onederful",
     "type": "rippling",
     "target": "vynedental",
     "enabled": true
@@ -8225,13 +8197,6 @@
     "enabled": true
   },
   {
-    "id": "recruitee-outboundoperators",
-    "name": "OffDeal",
-    "type": "recruitee",
-    "target": "outboundoperators",
-    "enabled": true
-  },
-  {
     "id": "recruitee-qualifyzegmbh",
     "name": "Qualifyze",
     "type": "recruitee",
@@ -8250,28 +8215,32 @@
     "name": "Bristol Myers Squibb",
     "type": "eightfold",
     "target": "bms.eightfold.ai:bms.com",
-    "enabled": true
+    "enabled": true,
+    "timeoutMs": 180000
   },
   {
     "id": "eightfold-bostonscientific",
     "name": "Boston Scientific",
     "type": "eightfold",
     "target": "bostonscientific.eightfold.ai:bostonscientific.com",
-    "enabled": true
+    "enabled": true,
+    "timeoutMs": 180000
   },
   {
     "id": "eightfold-lamresearch",
     "name": "Lam Research",
     "type": "eightfold",
     "target": "lamresearch.eightfold.ai:lamresearch.com",
-    "enabled": true
+    "enabled": true,
+    "timeoutMs": 180000
   },
   {
     "id": "eightfold-micron",
     "name": "Micron Technology",
     "type": "eightfold",
     "target": "micron.eightfold.ai:micron.com",
-    "enabled": true
+    "enabled": true,
+    "timeoutMs": 180000
   },
   {
     "id": "greenhouse-agilerobotsse",
@@ -8408,7 +8377,7 @@
   },
   {
     "id": "breezy-vagaro",
-    "name": "Vagaro Inc",
+    "name": "Vagaro",
     "type": "breezy",
     "target": "vagaro",
     "enabled": true
@@ -8429,7 +8398,7 @@
   },
   {
     "id": "personio-autarcenergy",
-    "name": "autarc",
+    "name": "Autarc",
     "type": "personio",
     "target": "autarcenergy",
     "enabled": true
@@ -8652,6 +8621,4108 @@
     "name": "Xsolla",
     "type": "lever",
     "target": "xsolla",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-jobs-commscope-com",
+    "name": "CommScope",
+    "type": "successfactors",
+    "target": "jobs.commscope.com",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-jobs-zalaris-com",
+    "name": "Zalaris",
+    "type": "successfactors",
+    "target": "jobs.zalaris.com",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-tatapower-com",
+    "name": "Tata Power",
+    "type": "successfactors",
+    "target": "careers.tatapower.com",
+    "enabled": true
+  },
+  {
+    "id": "ashby-spur",
+    "name": "Spur",
+    "type": "ashby",
+    "target": "spur",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sierra-jp",
+    "name": "Sierra Japan",
+    "type": "ashby",
+    "target": "sierra-jp",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-swissre-com",
+    "name": "Swiss Re",
+    "type": "successfactors",
+    "target": "careers.swissre.com",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mirendil",
+    "name": "Mirendil",
+    "type": "ashby",
+    "target": "mirendil",
+    "enabled": true
+  },
+  {
+    "id": "personio-reflex-aerospace-gmbh",
+    "name": "Reflex Aerospace",
+    "type": "personio",
+    "target": "reflex-aerospace-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-formic",
+    "name": "Formic Technologies",
+    "type": "greenhouse",
+    "target": "formic",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-tamara",
+    "name": "Tamara",
+    "type": "greenhouse",
+    "target": "tamara",
+    "enabled": true
+  },
+  {
+    "id": "ashby-3y-health",
+    "name": "3Y Health",
+    "type": "ashby",
+    "target": "3y-health",
+    "enabled": true
+  },
+  {
+    "id": "ashby-agave",
+    "name": "Agave",
+    "type": "ashby",
+    "target": "Agave",
+    "enabled": true
+  },
+  {
+    "id": "ashby-apollo",
+    "name": "Apollo.io",
+    "type": "ashby",
+    "target": "apollo",
+    "enabled": true
+  },
+  {
+    "id": "lever-aventra-defense-systems",
+    "name": "Aventra",
+    "type": "lever",
+    "target": "aventra-defense-systems",
+    "enabled": true
+  },
+  {
+    "id": "keka-exploringinfinities",
+    "name": "Bhanzu",
+    "type": "keka",
+    "target": "exploringinfinities",
+    "enabled": true
+  },
+  {
+    "id": "lever-beghouconsulting",
+    "name": "Beghou Consulting",
+    "type": "lever",
+    "target": "beghouconsulting",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-agilityrobotics",
+    "name": "Agility Robotics",
+    "type": "greenhouse",
+    "target": "agilityrobotics",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-billiontoone",
+    "name": "BillionToOne",
+    "type": "greenhouse",
+    "target": "billiontoone",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-blinkhealth",
+    "name": "Blink Health",
+    "type": "greenhouse",
+    "target": "blinkhealth",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-boku",
+    "name": "Boku",
+    "type": "greenhouse",
+    "target": "boku",
+    "enabled": true
+  },
+  {
+    "id": "ashby-circuithub",
+    "name": "CircuitHub",
+    "type": "ashby",
+    "target": "circuithub",
+    "enabled": true
+  },
+  {
+    "id": "ashby-clarion",
+    "name": "Clarion",
+    "type": "ashby",
+    "target": "clarion",
+    "enabled": true
+  },
+  {
+    "id": "ashby-clueso",
+    "name": "Clueso",
+    "type": "ashby",
+    "target": "clueso",
+    "enabled": true
+  },
+  {
+    "id": "ashby-compute-desk",
+    "name": "Compute Desk",
+    "type": "ashby",
+    "target": "compute-desk",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-leah",
+    "name": "ContractPodAi",
+    "type": "bamboohr",
+    "target": "leah",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-crossriverbank",
+    "name": "Cross River",
+    "type": "greenhouse",
+    "target": "crossriverbank",
+    "enabled": true
+  },
+  {
+    "id": "keka-ctruh",
+    "name": "Ctruh",
+    "type": "keka",
+    "target": "ctruh",
+    "enabled": true
+  },
+  {
+    "id": "ashby-curri",
+    "name": "Curri",
+    "type": "ashby",
+    "target": "curri",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-daylightsecurity",
+    "name": "Daylight Security",
+    "type": "greenhouse",
+    "target": "daylightsecurity",
+    "enabled": true
+  },
+  {
+    "id": "lever-easol",
+    "name": "Easol",
+    "type": "lever",
+    "target": "easol",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-eudia",
+    "name": "Eudia",
+    "type": "greenhouse",
+    "target": "eudia",
+    "enabled": true
+  },
+  {
+    "id": "ashby-fleek",
+    "name": "Fleek",
+    "type": "ashby",
+    "target": "fleek",
+    "enabled": true
+  },
+  {
+    "id": "ashby-foxglove",
+    "name": "Foxglove",
+    "type": "ashby",
+    "target": "foxglove",
+    "enabled": true
+  },
+  {
+    "id": "ashby-gallatin",
+    "name": "Gallatin AI",
+    "type": "ashby",
+    "target": "gallatin",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-generalproximity",
+    "name": "General Proximity",
+    "type": "greenhouse",
+    "target": "generalproximity",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-glance",
+    "name": "Glance",
+    "type": "greenhouse",
+    "target": "glance",
+    "enabled": true
+  },
+  {
+    "id": "ashby-gradera",
+    "name": "Gradera",
+    "type": "ashby",
+    "target": "gradera",
+    "enabled": true
+  },
+  {
+    "id": "breezy-heo",
+    "name": "HEO Robotics",
+    "type": "breezy",
+    "target": "heo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-humaans",
+    "name": "Humaans",
+    "type": "ashby",
+    "target": "humaans",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-idplans1",
+    "name": "ID Plans",
+    "type": "bamboohr",
+    "target": "idplans1",
+    "enabled": true
+  },
+  {
+    "id": "keka-iglobalservices",
+    "name": "iGlobal KPO Services",
+    "type": "keka",
+    "target": "iglobalservices",
+    "enabled": true
+  },
+  {
+    "id": "keka-inspiredge",
+    "name": "Inspiredge IT Solutions",
+    "type": "keka",
+    "target": "inspiredge",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-ionq",
+    "name": "IonQ",
+    "type": "greenhouse",
+    "target": "ionq",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-isomorphiclabs",
+    "name": "Isomorphic Labs",
+    "type": "greenhouse",
+    "target": "isomorphiclabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-tryjeeves",
+    "name": "Jeeves",
+    "type": "lever",
+    "target": "tryjeeves",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-kernalbio",
+    "name": "Kernal Biologics",
+    "type": "greenhouse",
+    "target": "kernalbio",
+    "enabled": true
+  },
+  {
+    "id": "ashby-lilt-corporate",
+    "name": "LILT (Production)",
+    "type": "ashby",
+    "target": "lilt-corporate",
+    "enabled": true
+  },
+  {
+    "id": "workable-lokal-app",
+    "name": "Lokal",
+    "type": "workable",
+    "target": "lokal-app",
+    "enabled": true
+  },
+  {
+    "id": "ashby-lumbra",
+    "name": "Lumbra",
+    "type": "ashby",
+    "target": "lumbra",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-globalhealthcareexchangeinc",
+    "name": "GHX",
+    "type": "greenhouse",
+    "target": "globalhealthcareexchangeinc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-metacognitionai",
+    "name": "Metacognition",
+    "type": "ashby",
+    "target": "metacognitionai",
+    "enabled": true
+  },
+  {
+    "id": "keka-mihup",
+    "name": "Mihup",
+    "type": "keka",
+    "target": "mihup",
+    "enabled": true
+  },
+  {
+    "id": "ashby-modern-industrials",
+    "name": "Modern Industrials",
+    "type": "ashby",
+    "target": "modern-industrials",
+    "enabled": true
+  },
+  {
+    "id": "ashby-moxfive",
+    "name": "MOXFIVE",
+    "type": "ashby",
+    "target": "moxfive",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-narvar",
+    "name": "Narvar",
+    "type": "greenhouse",
+    "target": "narvar",
+    "enabled": true
+  },
+  {
+    "id": "ashby-neofinancial",
+    "name": "Neo Financial",
+    "type": "ashby",
+    "target": "neofinancial",
+    "enabled": true
+  },
+  {
+    "id": "ashby-netspend-careers-page",
+    "name": "Netspend",
+    "type": "ashby",
+    "target": "netspend-careers-page",
+    "enabled": true
+  },
+  {
+    "id": "ashby-orakloncology",
+    "name": "Orakl Oncology",
+    "type": "ashby",
+    "target": "orakloncology",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-otterai",
+    "name": "Otter.ai",
+    "type": "greenhouse",
+    "target": "otterai",
+    "enabled": true
+  },
+  {
+    "id": "workable-platzi",
+    "name": "Platzi",
+    "type": "workable",
+    "target": "platzi",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-prevail",
+    "name": "Prevail",
+    "type": "greenhouse",
+    "target": "prevail",
+    "enabled": true
+  },
+  {
+    "id": "ashby-quindar",
+    "name": "Quindar",
+    "type": "ashby",
+    "target": "quindar",
+    "enabled": true
+  },
+  {
+    "id": "ashby-rasa",
+    "name": "Rasa",
+    "type": "ashby",
+    "target": "rasa",
+    "enabled": true
+  },
+  {
+    "id": "ashby-reducto",
+    "name": "Reducto",
+    "type": "ashby",
+    "target": "reducto",
+    "enabled": true
+  },
+  {
+    "id": "ashby-regent",
+    "name": "REGENT",
+    "type": "ashby",
+    "target": "regent",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-roofr",
+    "name": "Roofr",
+    "type": "greenhouse",
+    "target": "roofr",
+    "enabled": true
+  },
+  {
+    "id": "ashby-runpod",
+    "name": "Runpod",
+    "type": "ashby",
+    "target": "runpod",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sarvam",
+    "name": "Sarvam AI",
+    "type": "ashby",
+    "target": "sarvam",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-scoutmotors",
+    "name": "Scout Motors",
+    "type": "greenhouse",
+    "target": "scoutmotors",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-sirum",
+    "name": "SIRUM",
+    "type": "greenhouse",
+    "target": "sirum",
+    "enabled": true
+  },
+  {
+    "id": "ashby-skylo",
+    "name": "Skylo Technologies",
+    "type": "ashby",
+    "target": "skylo",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-slite",
+    "name": "Slite",
+    "type": "bamboohr",
+    "target": "slite",
+    "enabled": true
+  },
+  {
+    "id": "lever-smarsh",
+    "name": "Smarsh",
+    "type": "lever",
+    "target": "smarsh",
+    "enabled": true
+  },
+  {
+    "id": "ashby-spellbrush",
+    "name": "Spellbrush",
+    "type": "ashby",
+    "target": "spellbrush",
+    "enabled": true
+  },
+  {
+    "id": "ashby-telli",
+    "name": "Telli",
+    "type": "ashby",
+    "target": "telli",
+    "enabled": true
+  },
+  {
+    "id": "lever-thunkable",
+    "name": "Thunkable",
+    "type": "lever",
+    "target": "thunkable",
+    "enabled": true
+  },
+  {
+    "id": "ashby-verge-labs",
+    "name": "Verge Genomics",
+    "type": "ashby",
+    "target": "verge-labs",
+    "enabled": true
+  },
+  {
+    "id": "ashby-vinylequity",
+    "name": "Vinyl Equity",
+    "type": "ashby",
+    "target": "vinylequity",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ygo",
+    "name": "YGO Trips",
+    "type": "ashby",
+    "target": "ygo",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-anz-com",
+    "name": "Australia and New Zealand Banking Group",
+    "type": "successfactors",
+    "target": "careers.anz.com",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-lupin-com",
+    "name": "Lupin",
+    "type": "successfactors",
+    "target": "careers.lupin.com",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-tataelectronics-com",
+    "name": "Tata Electronics",
+    "type": "successfactors",
+    "target": "careers.tataelectronics.com",
+    "enabled": true
+  },
+  {
+    "id": "successfactors-careers-vodafoneidea-com",
+    "name": "Vodafone Idea",
+    "type": "successfactors",
+    "target": "careers.vodafoneidea.com",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ensto",
+    "name": "Ensto",
+    "type": "teamtailor",
+    "target": "ensto",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-safewill",
+    "name": "Safewill",
+    "type": "teamtailor",
+    "target": "safewill",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-airditsoftware",
+    "name": "Airdit Software Services",
+    "type": "zoho_recruit",
+    "target": "airditsoftware.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-anchanto",
+    "name": "Anchanto",
+    "type": "zoho_recruit",
+    "target": "anchanto.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-crestechsoftware",
+    "name": "Crestech Software",
+    "type": "zoho_recruit",
+    "target": "crestechsoftware.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-harvestedlabs",
+    "name": "Harvested Robotics",
+    "type": "zoho_recruit",
+    "target": "harvestedlabs.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-magnasoft",
+    "name": "Magnasoft",
+    "type": "zoho_recruit",
+    "target": "magnasoft.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-mobisoftinfotech",
+    "name": "Mobisoft Infotech",
+    "type": "zoho_recruit",
+    "target": "mobisoftinfotech.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-pratititech",
+    "name": "Pratiti Technologies",
+    "type": "zoho_recruit",
+    "target": "pratititech.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-sidgs",
+    "name": "Sidgs",
+    "type": "zoho_recruit",
+    "target": "sidgs.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-xtglobal",
+    "name": "XTGlobal",
+    "type": "zoho_recruit",
+    "target": "xtglobal.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-4basecare-com-careers",
+    "name": "4baseCare",
+    "type": "jsonld",
+    "target": "www.4basecare.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-adenhq-com-careers",
+    "name": "Aden",
+    "type": "jsonld",
+    "target": "adenhq.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-aiqod-com-careers",
+    "name": "AIQoD",
+    "type": "jsonld",
+    "target": "aiqod.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-aparsoft-com-careers",
+    "name": "Aparsoft",
+    "type": "jsonld",
+    "target": "aparsoft.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-avaanindia-com-careers",
+    "name": "avaan India",
+    "type": "jsonld",
+    "target": "avaanindia.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-brainvire-com-careers",
+    "name": "Brainvire Infotech",
+    "type": "jsonld",
+    "target": "www.brainvire.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-botspot-app-careers",
+    "name": "Botspot AI",
+    "type": "jsonld",
+    "target": "botspot.app/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-codeailabs-com-careers",
+    "name": "CodeAI Labs",
+    "type": "jsonld",
+    "target": "www.codeailabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-contrivya-com-careers",
+    "name": "Contrivya",
+    "type": "jsonld",
+    "target": "contrivya.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-covectorai-in-careers",
+    "name": "CoVector AI",
+    "type": "jsonld",
+    "target": "covectorai.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-cybercyko-com-careers",
+    "name": "CyberCyko",
+    "type": "jsonld",
+    "target": "www.cybercyko.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-decipherzone-com-career",
+    "name": "Decipher Zone",
+    "type": "jsonld",
+    "target": "www.decipherzone.com/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-edgerun-com-careers",
+    "name": "Edgerun",
+    "type": "jsonld",
+    "target": "www.edgerun.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-enkept-com-careers",
+    "name": "Enkept",
+    "type": "jsonld",
+    "target": "www.enkept.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-finaldose-ai-careers",
+    "name": "FinalDose",
+    "type": "jsonld",
+    "target": "www.finaldose.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-fluid-ai-careers",
+    "name": "Fluid AI",
+    "type": "jsonld",
+    "target": "fluid.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-freestyle-sh-careers",
+    "name": "Freestyle",
+    "type": "jsonld",
+    "target": "www.freestyle.sh/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-gappeo-ai-careers",
+    "name": "Gappeo",
+    "type": "jsonld",
+    "target": "gappeo.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-gamixlabs-com-career-html",
+    "name": "Gamix Labs",
+    "type": "jsonld",
+    "target": "gamixlabs.com/career.html",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-video-golpoai-com-careers",
+    "name": "Golpo",
+    "type": "jsonld",
+    "target": "video.golpoai.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-gothi-in-career",
+    "name": "Gothi Tech",
+    "type": "jsonld",
+    "target": "gothi.in/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-happenstance-ai-careers",
+    "name": "Happenstance",
+    "type": "jsonld",
+    "target": "happenstance.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-gunadhyasoft-com-career",
+    "name": "Gunadhya Software Solutions",
+    "type": "jsonld",
+    "target": "www.gunadhyasoft.com/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-i2b-in-careers",
+    "name": "I2B Technologies",
+    "type": "jsonld",
+    "target": "i2b.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-insuremile-in-careers",
+    "name": "Insuremile",
+    "type": "jsonld",
+    "target": "insuremile.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-interfaze-ai-careers",
+    "name": "Interfaze",
+    "type": "jsonld",
+    "target": "interfaze.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-jdaas-com-career",
+    "name": "JDAAS",
+    "type": "jsonld",
+    "target": "jdaas.com/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-lezzoo-com-careers",
+    "name": "Lezzoo",
+    "type": "jsonld",
+    "target": "www.lezzoo.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-merchant247-in-careers",
+    "name": "Merchant247",
+    "type": "jsonld",
+    "target": "merchant247.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-octobotics-tech-careers",
+    "name": "Octobotics",
+    "type": "jsonld",
+    "target": "octobotics.tech/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-careers-payoneer-com",
+    "name": "Payoneer",
+    "type": "jsonld",
+    "target": "careers.payoneer.com",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-periyasamyindustriess-com-careers-html",
+    "name": "Periyasamy Industriess",
+    "type": "jsonld",
+    "target": "periyasamyindustriess.com/careers.html",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-pixalotlabs-com-careers",
+    "name": "Pixalot Labs",
+    "type": "jsonld",
+    "target": "www.pixalotlabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-promptless-ai-jobs",
+    "name": "Promptless",
+    "type": "jsonld",
+    "target": "promptless.ai/jobs",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-queuefreehealth-com-careers",
+    "name": "QueueFree",
+    "type": "jsonld",
+    "target": "www.queuefreehealth.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-quasiintelligence-ai-careers",
+    "name": "Quasi Intelligence",
+    "type": "jsonld",
+    "target": "www.quasiintelligence.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-qurocare-com-careers",
+    "name": "Qurocare",
+    "type": "jsonld",
+    "target": "qurocare.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-reliable-ai-careers",
+    "name": "Reliable Software",
+    "type": "jsonld",
+    "target": "www.reliable.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-rivet-dev-careers",
+    "name": "Rivet",
+    "type": "jsonld",
+    "target": "rivet.dev/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-rudra-io-careers",
+    "name": "RUDRA",
+    "type": "jsonld",
+    "target": "rudra.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-sourceforge-in-career",
+    "name": "SourceForge Software Services",
+    "type": "jsonld",
+    "target": "sourceforge.in/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-steinmetzmotors-com-careers",
+    "name": "Steinmetz",
+    "type": "jsonld",
+    "target": "steinmetzmotors.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-stockk-trade-join-us",
+    "name": "Stockk",
+    "type": "jsonld",
+    "target": "stockk.trade/join-us",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-techennia-com-careers",
+    "name": "Techennia",
+    "type": "jsonld",
+    "target": "techennia.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-techmavenit-com-careers-digital-marketing-specialist-html",
+    "name": "TechMaven IT Solutions",
+    "type": "jsonld",
+    "target": "www.techmavenit.com/careers-digital-marketing-specialist.html",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-tryterra-co-careers",
+    "name": "Terra API",
+    "type": "jsonld",
+    "target": "tryterra.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-technoinfonet-com-careers",
+    "name": "Techno Infonet Gujarat",
+    "type": "jsonld",
+    "target": "www.technoinfonet.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-tsbi-in-careers",
+    "name": "Thesmallbigidea",
+    "type": "jsonld",
+    "target": "tsbi.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-throughouttechnologies-com-careers",
+    "name": "Throughout Technologies",
+    "type": "jsonld",
+    "target": "www.throughouttechnologies.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-turningredmedia-com-careers",
+    "name": "Turning Red Media",
+    "type": "jsonld",
+    "target": "www.turningredmedia.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-uacc-in-careers-html",
+    "name": "UACC",
+    "type": "jsonld",
+    "target": "uacc.in/careers.html",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-transneuron-com-career",
+    "name": "Trans Neuron Technologies",
+    "type": "jsonld",
+    "target": "transneuron.com/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-unveilrai-com-careers",
+    "name": "Unveilr AI",
+    "type": "jsonld",
+    "target": "unveilrai.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-unpay-co-careers",
+    "name": "UnPay",
+    "type": "jsonld",
+    "target": "www.unpay.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-vectortechnics-com-careers",
+    "name": "Vector Technics",
+    "type": "jsonld",
+    "target": "www.vectortechnics.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-virtualcaim-com-careers",
+    "name": "Virtual Caim",
+    "type": "jsonld",
+    "target": "virtualcaim.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-webbeez-com-careers",
+    "name": "Webbeez",
+    "type": "jsonld",
+    "target": "www.webbeez.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-wowtruck-in-careers",
+    "name": "WowTruck",
+    "type": "jsonld",
+    "target": "wowtruck.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-zenquip-com-careers",
+    "name": "ZenQuip",
+    "type": "jsonld",
+    "target": "zenquip.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "ashby-airbound",
+    "name": "Airbound",
+    "type": "ashby",
+    "target": "airbound",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-array",
+    "name": "Array",
+    "type": "greenhouse",
+    "target": "array",
+    "enabled": true
+  },
+  {
+    "id": "keka-aggne",
+    "name": "Aggne",
+    "type": "keka",
+    "target": "aggne",
+    "enabled": true
+  },
+  {
+    "id": "ashby-coprod",
+    "name": "Coprod",
+    "type": "ashby",
+    "target": "coprod",
+    "enabled": true
+  },
+  {
+    "id": "keka-onsitego",
+    "name": "Onsitego",
+    "type": "keka",
+    "target": "onsitego",
+    "enabled": true
+  },
+  {
+    "id": "ashby-outschool",
+    "name": "Outschool",
+    "type": "ashby",
+    "target": "outschool",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-p2i",
+    "name": "P2i",
+    "type": "bamboohr",
+    "target": "p2i",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pilot-fiber",
+    "name": "Pilot Fiber",
+    "type": "ashby",
+    "target": "pilot-fiber",
+    "enabled": true
+  },
+  {
+    "id": "lever-propelsoftware",
+    "name": "Propel Software Solutions",
+    "type": "lever",
+    "target": "propelsoftware",
+    "enabled": true
+  },
+  {
+    "id": "ashby-revion",
+    "name": "Revion",
+    "type": "ashby",
+    "target": "revion",
+    "enabled": true
+  },
+  {
+    "id": "ashby-special",
+    "name": "Special",
+    "type": "ashby",
+    "target": "special",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-talkdesk2",
+    "name": "Talkdesk",
+    "type": "greenhouse",
+    "target": "talkdesk2",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-tempo",
+    "name": "Tempo",
+    "type": "greenhouse",
+    "target": "tempo",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-audentiaresearch-com-careers",
+    "name": "Audentia Research Private Limited",
+    "type": "jsonld",
+    "target": "audentiaresearch.com/Careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-blisslers-com-careers",
+    "name": "Blisslers Technolabs",
+    "type": "jsonld",
+    "target": "blisslers.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-brainerhub-com-careers",
+    "name": "BrainerHub Solutions",
+    "type": "jsonld",
+    "target": "www.brainerhub.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-moneykarma-com-careers",
+    "name": "MoneyKarma",
+    "type": "jsonld",
+    "target": "moneykarma.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-vizaiengineering-com-careers",
+    "name": "Vizai Engineering",
+    "type": "jsonld",
+    "target": "vizaiengineering.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-4x4advisory-com",
+    "name": "4X4 Advisory",
+    "type": "wpjobs",
+    "target": "4x4advisory.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-acuverconsulting-com",
+    "name": "Acuver Consulting",
+    "type": "wpjobs",
+    "target": "acuverconsulting.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-alphacom-in",
+    "name": "Alphacom",
+    "type": "wpjobs",
+    "target": "alphacom.in/job-listings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-altilium-tech",
+    "name": "Altilium Clean Technology",
+    "type": "wpjobs",
+    "target": "altilium.tech/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-aquapuretechnologies-in",
+    "name": "AQUA PURE TECHNOLOGIES",
+    "type": "wpjobs",
+    "target": "aquapuretechnologies.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-bridgestonetec-com",
+    "name": "Bridgestone Technologies",
+    "type": "wpjobs",
+    "target": "bridgestonetec.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-careers-trinetrawireless-com",
+    "name": "Trinetra Wireless",
+    "type": "wpjobs",
+    "target": "careers.trinetrawireless.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-dodladairy-com",
+    "name": "Dodla Dairy",
+    "type": "wpjobs",
+    "target": "dodladairy.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-easyship-co-in",
+    "name": "Easyship",
+    "type": "wpjobs",
+    "target": "easyship.co.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-eleusis-co-in",
+    "name": "Eleusis",
+    "type": "wpjobs",
+    "target": "eleusis.co.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-enliva-co-in",
+    "name": "Enliva",
+    "type": "wpjobs",
+    "target": "enliva.co.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-floridaconsulting-in",
+    "name": "Florida Consulting",
+    "type": "wpjobs",
+    "target": "floridaconsulting.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-fortressenvira-co-in",
+    "name": "Fortress Envira",
+    "type": "wpjobs",
+    "target": "fortressenvira.co.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-hemitonglobal-com",
+    "name": "Hemiton Global",
+    "type": "wpjobs",
+    "target": "hemitonglobal.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-innaccel-com",
+    "name": "InnAccel Technologies",
+    "type": "wpjobs",
+    "target": "innaccel.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-iprimeserv-com",
+    "name": "iPrime Services",
+    "type": "wpjobs",
+    "target": "iprimeserv.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-kritikalsolutions-com",
+    "name": "Kritikal Solutions",
+    "type": "wpjobs",
+    "target": "kritikalsolutions.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-learningspiral-co-in",
+    "name": "Learning Spiral",
+    "type": "wpjobs",
+    "target": "learningspiral.co.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-lexplosion-in",
+    "name": "Lexplosion Solutions",
+    "type": "wpjobs",
+    "target": "lexplosion.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-logisofttechinc-com",
+    "name": "Logisoft Technologies",
+    "type": "wpjobs",
+    "target": "logisofttechinc.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-lonartech-com",
+    "name": "Lonar Technologies",
+    "type": "wpjobs",
+    "target": "lonartech.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-lsarecruit-co-uk",
+    "name": "LSA Recruit",
+    "type": "wpjobs",
+    "target": "lsarecruit.co.uk/job_listing",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-maintec-com",
+    "name": "Maintec Technologies",
+    "type": "wpjobs",
+    "target": "maintec.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-mannara-tech-com",
+    "name": "Mannara Technologies",
+    "type": "wpjobs",
+    "target": "mannara-tech.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-ottonomy-io",
+    "name": "Ottonomy",
+    "type": "wpjobs",
+    "target": "ottonomy.io/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-palni-com",
+    "name": "Palni",
+    "type": "wpjobs",
+    "target": "palni.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-pgbhagwatca-com",
+    "name": "P G Bhagwat",
+    "type": "wpjobs",
+    "target": "pgbhagwatca.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-proprealtysolutions-in",
+    "name": "PropRealty Solutions",
+    "type": "wpjobs",
+    "target": "proprealtysolutions.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-rivvun-ai",
+    "name": "Rivvun AI",
+    "type": "wpjobs",
+    "target": "rivvun.ai/job-listings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-saranshinc-com",
+    "name": "Saransh",
+    "type": "wpjobs",
+    "target": "saranshinc.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-seertechsystems-com",
+    "name": "SeerTech Systems",
+    "type": "wpjobs",
+    "target": "seertechsystems.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-sigosoft-com",
+    "name": "Sigosoft",
+    "type": "wpjobs",
+    "target": "sigosoft.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-skvindia-com",
+    "name": "SKV Studiokon Ventures",
+    "type": "wpjobs",
+    "target": "skvindia.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-solarsmart-co-in",
+    "name": "Solarsmart",
+    "type": "wpjobs",
+    "target": "solarsmart.co.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-spinetechnologies-com",
+    "name": "Spine Technologies",
+    "type": "wpjobs",
+    "target": "spinetechnologies.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-talentshape-in",
+    "name": "TalentShape",
+    "type": "wpjobs",
+    "target": "talentshape.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-techversantinfotech-com",
+    "name": "Techversant",
+    "type": "wpjobs",
+    "target": "techversantinfotech.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-thereformdesign-com",
+    "name": "TRD Studios",
+    "type": "wpjobs",
+    "target": "thereformdesign.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-thetechclouds-com",
+    "name": "The Tech Clouds",
+    "type": "wpjobs",
+    "target": "thetechclouds.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-trackso-in",
+    "name": "TrackSo",
+    "type": "wpjobs",
+    "target": "trackso.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-trois-in",
+    "name": "Trois",
+    "type": "wpjobs",
+    "target": "trois.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-urclogistics-com",
+    "name": "URC Logistics",
+    "type": "wpjobs",
+    "target": "urclogistics.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-vayanafinserv-com",
+    "name": "Vayana Finserv",
+    "type": "wpjobs",
+    "target": "vayanafinserv.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-vgenomics-in",
+    "name": "Vgenomics",
+    "type": "wpjobs",
+    "target": "vgenomics.in/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-vyomikdrones-com",
+    "name": "Vyomik Drones",
+    "type": "wpjobs",
+    "target": "vyomikdrones.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-absyz-com",
+    "name": "ABSYZ",
+    "type": "wpjobs",
+    "target": "www.absyz.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-ahomtech-com",
+    "name": "Ahom Technologies",
+    "type": "wpjobs",
+    "target": "www.ahomtech.com/job-listings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-amrutsoftware-com",
+    "name": "Amrut Software",
+    "type": "wpjobs",
+    "target": "www.amrutsoftware.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-cadsindia-com",
+    "name": "Cads Software India",
+    "type": "wpjobs",
+    "target": "www.cadsindia.com/job-listings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-digitalpopeye-com",
+    "name": "DigitalPopeye",
+    "type": "wpjobs",
+    "target": "www.digitalpopeye.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-eglogics-com",
+    "name": "EGlogics Softech",
+    "type": "wpjobs",
+    "target": "www.eglogics.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-freshgravity-com",
+    "name": "Fresh Gravity",
+    "type": "wpjobs",
+    "target": "www.freshgravity.com/job-listings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-galaxyfreight-com",
+    "name": "Galaxy Freight",
+    "type": "wpjobs",
+    "target": "www.galaxyfreight.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-geminisoftware-com",
+    "name": "Gemini Software Solutions",
+    "type": "wpjobs",
+    "target": "www.geminisoftware.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-inavan-com",
+    "name": "Inavan India Technologies",
+    "type": "wpjobs",
+    "target": "www.inavan.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-indusnovateur-com",
+    "name": "Indus Novateur",
+    "type": "wpjobs",
+    "target": "www.indusnovateur.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-inubesolutions-com",
+    "name": "iNube",
+    "type": "wpjobs",
+    "target": "www.inubesolutions.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-kovaion-com",
+    "name": "Kovaion Consulting",
+    "type": "wpjobs",
+    "target": "www.kovaion.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-lntechnosoft-com",
+    "name": "LN Technosoft",
+    "type": "wpjobs",
+    "target": "www.lntechnosoft.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-techtreeit-com",
+    "name": "TechTree IT Systems",
+    "type": "wpjobs",
+    "target": "www.techtreeit.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-voxelgrids-com",
+    "name": "Voxelgrids",
+    "type": "wpjobs",
+    "target": "www.voxelgrids.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-waisldigital-com",
+    "name": "WAISL",
+    "type": "wpjobs",
+    "target": "www.waisldigital.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-wati-com",
+    "name": "WATI",
+    "type": "wpjobs",
+    "target": "www.wati.com/job-listings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-abjayon-com",
+    "name": "Abjayon",
+    "type": "wpjobs",
+    "target": "abjayon.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-agneypolysoft-com",
+    "name": "Agney Polysoft",
+    "type": "wpjobs",
+    "target": "agneypolysoft.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-aitrich-com",
+    "name": "Aitrich Technologies",
+    "type": "wpjobs",
+    "target": "aitrich.com/job-posting",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-amperehourenergy-com",
+    "name": "Amperehour Solar Technology",
+    "type": "wpjobs",
+    "target": "amperehourenergy.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-atidiv-com",
+    "name": "Atidiv",
+    "type": "wpjobs",
+    "target": "atidiv.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-avihealthcare-com",
+    "name": "AVI Healthcare",
+    "type": "wpjobs",
+    "target": "avihealthcare.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-boharr-com",
+    "name": "Boharr",
+    "type": "wpjobs",
+    "target": "boharr.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-bolsterlegal-com",
+    "name": "Bolster Legal",
+    "type": "wpjobs",
+    "target": "bolsterlegal.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-brainyneurals-com",
+    "name": "Brainy Neurals",
+    "type": "wpjobs",
+    "target": "brainyneurals.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-bridgegapconsultants-com",
+    "name": "Bridgegap Management Consultant",
+    "type": "wpjobs",
+    "target": "bridgegapconsultants.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-careers-voltanova-in",
+    "name": "Voltanova",
+    "type": "wpjobs",
+    "target": "careers.voltanova.in/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-clean-water-co-in",
+    "name": "Clean Water",
+    "type": "wpjobs",
+    "target": "clean-water.co.in/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-codeboardtech-com",
+    "name": "Codeboard Technology",
+    "type": "wpjobs",
+    "target": "codeboardtech.com/cbt_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-dashamlabs-com",
+    "name": "DashamLabs",
+    "type": "wpjobs",
+    "target": "dashamlabs.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-eternalrobotics-com",
+    "name": "Eternal Robotics",
+    "type": "wpjobs",
+    "target": "eternalrobotics.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-etrio-in",
+    "name": "Etrio",
+    "type": "wpjobs",
+    "target": "etrio.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-firmway-in",
+    "name": "Firmway",
+    "type": "wpjobs",
+    "target": "firmway.in/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-fusion-consulting-com",
+    "name": "Fusion Consulting",
+    "type": "wpjobs",
+    "target": "fusion-consulting.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-gimo-vn",
+    "name": "GIMO",
+    "type": "wpjobs",
+    "target": "gimo.vn/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-hodusoft-com",
+    "name": "HoduSoft",
+    "type": "wpjobs",
+    "target": "hodusoft.com/hs_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-howrahferrous-com",
+    "name": "Howrah Ferrous",
+    "type": "wpjobs",
+    "target": "howrahferrous.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-iaastha-com",
+    "name": "iAastha Research & Consulting",
+    "type": "wpjobs",
+    "target": "iaastha.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-impelsys-com",
+    "name": "Impelsys",
+    "type": "wpjobs",
+    "target": "impelsys.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-infobeans-ai",
+    "name": "InfoBeans",
+    "type": "wpjobs",
+    "target": "infobeans.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-infosparkles-com",
+    "name": "InfoSparkles",
+    "type": "wpjobs",
+    "target": "infosparkles.com/job-opening",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-intersolarsystems-com",
+    "name": "Inter Solar Systems",
+    "type": "wpjobs",
+    "target": "intersolarsystems.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-itorizon-com",
+    "name": "ITOrizon",
+    "type": "wpjobs",
+    "target": "itorizon.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-ixsight-com",
+    "name": "Ixsight Technologies",
+    "type": "wpjobs",
+    "target": "ixsight.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-k2technologies-in",
+    "name": "K2 Technologies",
+    "type": "wpjobs",
+    "target": "k2technologies.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-kairostech-com",
+    "name": "Kairos Technologies",
+    "type": "wpjobs",
+    "target": "kairostech.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-kambala-co-in",
+    "name": "Kambala Solutions",
+    "type": "wpjobs",
+    "target": "kambala.co.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-kappal-co",
+    "name": "Kappal Digifreight Solutions",
+    "type": "wpjobs",
+    "target": "kappal.co/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-kifiya-com",
+    "name": "Kifiya",
+    "type": "wpjobs",
+    "target": "kifiya.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-klearnow-ai",
+    "name": "KlearNow",
+    "type": "wpjobs",
+    "target": "klearnow.ai/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-mangalaminfotech-com",
+    "name": "Mangalam Information Technologies",
+    "type": "wpjobs",
+    "target": "mangalaminfotech.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-meduzzen-com",
+    "name": "Meduzzen",
+    "type": "wpjobs",
+    "target": "meduzzen.com/vacancies",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-metley-in",
+    "name": "Metley Human Capital Solutions",
+    "type": "wpjobs",
+    "target": "metley.in/metley_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-motionmatics-in",
+    "name": "Motionmatics",
+    "type": "wpjobs",
+    "target": "motionmatics.in/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-msglobal-co-in",
+    "name": "Manubhai & Shah",
+    "type": "wpjobs",
+    "target": "msglobal.co.in/vacancy",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-neoquant-com",
+    "name": "Neoquant Solutions",
+    "type": "wpjobs",
+    "target": "neoquant.com/royal_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-nians-com",
+    "name": "Technians",
+    "type": "wpjobs",
+    "target": "nians.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-niramai-com",
+    "name": "Niramai",
+    "type": "wpjobs",
+    "target": "niramai.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-notus-co-in",
+    "name": "NOTUS",
+    "type": "wpjobs",
+    "target": "notus.co.in/notus_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-nuware-com",
+    "name": "NuWare",
+    "type": "wpjobs",
+    "target": "nuware.com/position",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-optimizedelectrotech-com",
+    "name": "Optimized Electrotech",
+    "type": "wpjobs",
+    "target": "optimizedelectrotech.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-point2tech-com",
+    "name": "Point2 Technology",
+    "type": "wpjobs",
+    "target": "point2tech.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-polymator-com",
+    "name": "Polymator Interactive",
+    "type": "wpjobs",
+    "target": "polymator.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-pricol-com",
+    "name": "Pricol Limited",
+    "type": "wpjobs",
+    "target": "pricol.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-prizor-in",
+    "name": "Prizor",
+    "type": "wpjobs",
+    "target": "prizor.in/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-qbadvisory-com",
+    "name": "QBA Worldwide",
+    "type": "wpjobs",
+    "target": "qbadvisory.com/job_opening",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-qluster-co",
+    "name": "Qluster",
+    "type": "wpjobs",
+    "target": "qluster.co/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-quanfluence-com",
+    "name": "Quanfluence",
+    "type": "wpjobs",
+    "target": "quanfluence.com/qfc_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-rakeshmasala-com",
+    "name": "Rakesh Masala",
+    "type": "wpjobs",
+    "target": "rakeshmasala.com/career_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-responsivemts-com",
+    "name": "Responsive Media Tech Services",
+    "type": "wpjobs",
+    "target": "responsivemts.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-sacumen-com",
+    "name": "Sacumen",
+    "type": "wpjobs",
+    "target": "sacumen.com/job-opning",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-salary-hero-com",
+    "name": "Salary Hero",
+    "type": "wpjobs",
+    "target": "salary-hero.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-securiumsolutions-com",
+    "name": "Securium Solutions",
+    "type": "wpjobs",
+    "target": "securiumsolutions.com/talentora_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-senrysa-com",
+    "name": "Senrysa Technologies",
+    "type": "wpjobs",
+    "target": "senrysa.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-shreekatariya-com",
+    "name": "Shree Katariya & Associates",
+    "type": "wpjobs",
+    "target": "shreekatariya.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-singhi-com",
+    "name": "Singhi Advisors",
+    "type": "wpjobs",
+    "target": "singhi.com/current_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-solarsure-in",
+    "name": "Solarsure",
+    "type": "wpjobs",
+    "target": "solarsure.in/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-solversindia-net",
+    "name": "Solversindia",
+    "type": "wpjobs",
+    "target": "solversindia.net/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-spacewood-in",
+    "name": "Spacewood",
+    "type": "wpjobs",
+    "target": "spacewood.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-ssfmgroup-com",
+    "name": "SSFM",
+    "type": "wpjobs",
+    "target": "ssfmgroup.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-sweken-com",
+    "name": "Sweken IT Solutions",
+    "type": "wpjobs",
+    "target": "sweken.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-todtechnologies-in",
+    "name": "TOD Technologies",
+    "type": "wpjobs",
+    "target": "todtechnologies.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-trchadha-com",
+    "name": "T R Chadha & CO",
+    "type": "wpjobs",
+    "target": "trchadha.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-truglobal-com",
+    "name": "TRUGlobal",
+    "type": "wpjobs",
+    "target": "truglobal.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-uncia-ai",
+    "name": "Uncia",
+    "type": "wpjobs",
+    "target": "uncia.ai/job-openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-upsidelearning-com",
+    "name": "Upside Learning",
+    "type": "wpjobs",
+    "target": "upsidelearning.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-vitara-ag",
+    "name": "Vitara",
+    "type": "wpjobs",
+    "target": "vitara.ag/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-accordion-com",
+    "name": "Accordion India",
+    "type": "wpjobs",
+    "target": "www.accordion.com/current-openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-acsenagriscience-com",
+    "name": "ACSEN Agriscience",
+    "type": "wpjobs",
+    "target": "www.acsenagriscience.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-aparnaenterprisesltd-com",
+    "name": "Aparna Enterprises",
+    "type": "wpjobs",
+    "target": "www.aparnaenterprisesltd.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-atinatechnology-in",
+    "name": "Atina Technology",
+    "type": "wpjobs",
+    "target": "www.atinatechnology.in/job-management",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-catalydd-com",
+    "name": "Catalydd consulting",
+    "type": "wpjobs",
+    "target": "www.catalydd.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-clari5-com",
+    "name": "Clari5",
+    "type": "wpjobs",
+    "target": "www.clari5.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-francismedical-com",
+    "name": "Francis Medical",
+    "type": "wpjobs",
+    "target": "www.francismedical.com/fm_job-openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-germin8-com",
+    "name": "Germin8",
+    "type": "wpjobs",
+    "target": "www.germin8.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-global-csg-com",
+    "name": "Creative Synergies Group",
+    "type": "wpjobs",
+    "target": "www.global-csg.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-graycelltech-com",
+    "name": "GrayCell Technologies",
+    "type": "wpjobs",
+    "target": "www.graycelltech.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-impigertech-com",
+    "name": "Impiger Technologies",
+    "type": "wpjobs",
+    "target": "www.impigertech.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-introlligent-com",
+    "name": "Introlligent",
+    "type": "wpjobs",
+    "target": "www.introlligent.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-irbureau-com",
+    "name": "Internet Research Bureau",
+    "type": "wpjobs",
+    "target": "www.irbureau.com/career-post",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-krishtechnolabs-com",
+    "name": "Krish TechnoLabs",
+    "type": "wpjobs",
+    "target": "www.krishtechnolabs.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-matrixbsindia-com",
+    "name": "Matrix Business Services India",
+    "type": "wpjobs",
+    "target": "www.matrixbsindia.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-meron-com",
+    "name": "Meron",
+    "type": "wpjobs",
+    "target": "www.meron.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-micromitti-com",
+    "name": "Micro Mitti",
+    "type": "wpjobs",
+    "target": "www.micromitti.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-nordquantique-com",
+    "name": "Nord Quantique",
+    "type": "wpjobs",
+    "target": "www.nordquantique.com/folks_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-omniscient-co-in",
+    "name": "Omniscient",
+    "type": "wpjobs",
+    "target": "www.omniscient.co.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-pinnacle-in",
+    "name": "Pinnacle/Wd1/Pinnacle",
+    "type": "wpjobs",
+    "target": "www.pinnacle.in/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-prowesssoft-com",
+    "name": "Prowess Software Services",
+    "type": "wpjobs",
+    "target": "www.prowesssoft.com/quiety_job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-scisafetyalliance-com",
+    "name": "Scientific Safety Alliance",
+    "type": "wpjobs",
+    "target": "www.scisafetyalliance.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-servosys-com",
+    "name": "Servosys Solutions",
+    "type": "wpjobs",
+    "target": "www.servosys.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-simpplr-com",
+    "name": "Simpplr",
+    "type": "wpjobs",
+    "target": "www.simpplr.com/open_position",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-symphonycorp-com",
+    "name": "Symphony Corporation",
+    "type": "wpjobs",
+    "target": "www.symphonycorp.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-taaltech-com",
+    "name": "TAAL Tech",
+    "type": "wpjobs",
+    "target": "www.taaltech.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-teqdiligent-com",
+    "name": "Teq Diligent",
+    "type": "wpjobs",
+    "target": "www.teqdiligent.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-teralumensolutions-com",
+    "name": "TeraLumen Solutions",
+    "type": "wpjobs",
+    "target": "www.teralumensolutions.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-vensum-com",
+    "name": "Vensum Power",
+    "type": "wpjobs",
+    "target": "www.vensum.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-verolt-com",
+    "name": "Verolt",
+    "type": "wpjobs",
+    "target": "www.verolt.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-vtnetzwelt-com",
+    "name": "VT Netzwelt",
+    "type": "wpjobs",
+    "target": "www.vtnetzwelt.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-wattlecorp-com",
+    "name": "Wattlecorp",
+    "type": "wpjobs",
+    "target": "www.wattlecorp.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-winwire-com",
+    "name": "WinWire Technologies",
+    "type": "wpjobs",
+    "target": "www.winwire.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-xinthe-com",
+    "name": "Xinthe",
+    "type": "wpjobs",
+    "target": "www.xinthe.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-www-zoondia-com",
+    "name": "Zoondia",
+    "type": "wpjobs",
+    "target": "www.zoondia.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-xceptionallearning-com",
+    "name": "Xceptional Learning",
+    "type": "wpjobs",
+    "target": "xceptionallearning.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-xtranetindia-com",
+    "name": "XtraNet Technologies",
+    "type": "wpjobs",
+    "target": "xtranetindia.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-zimetrics-com",
+    "name": "ZiMetrics Technologies",
+    "type": "wpjobs",
+    "target": "zimetrics.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-blackstraw-ai",
+    "name": "Blackstraw",
+    "type": "wpjobs",
+    "target": "blackstraw.ai/career",
+    "enabled": true
+  },
+  {
+    "id": "lever-valgenesis",
+    "name": "ValGenesis",
+    "type": "lever",
+    "target": "valgenesis",
+    "enabled": true
+  },
+  {
+    "id": "lever-cprime",
+    "name": "Cprime",
+    "type": "lever",
+    "target": "cprime",
+    "enabled": true
+  },
+  {
+    "id": "lever-outreach",
+    "name": "Outreach",
+    "type": "lever",
+    "target": "outreach",
+    "enabled": true
+  },
+  {
+    "id": "lever-finch",
+    "name": "Finch",
+    "type": "lever",
+    "target": "finch",
+    "enabled": true
+  },
+  {
+    "id": "lever-q-ctrl",
+    "name": "Q-CTRL",
+    "type": "lever",
+    "target": "q-ctrl",
+    "enabled": true
+  },
+  {
+    "id": "lever-nuvacore",
+    "name": "Nuvacore",
+    "type": "lever",
+    "target": "nuvacore",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pandektes",
+    "name": "Pandektes",
+    "type": "ashby",
+    "target": "pandektes",
+    "enabled": true
+  },
+  {
+    "id": "ashby-capy",
+    "name": "Capy",
+    "type": "ashby",
+    "target": "capy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-collective",
+    "name": "Collective",
+    "type": "ashby",
+    "target": "collective",
+    "enabled": true
+  },
+  {
+    "id": "ashby-gigs",
+    "name": "Gigs",
+    "type": "ashby",
+    "target": "gigs",
+    "enabled": true
+  },
+  {
+    "id": "ashby-retell-ai",
+    "name": "Retell",
+    "type": "ashby",
+    "target": "retell-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-retool",
+    "name": "Retool",
+    "type": "gem",
+    "target": "retool",
+    "enabled": true
+  },
+  {
+    "id": "gem-questdb-com",
+    "name": "QuestDB",
+    "type": "gem",
+    "target": "questdb-com",
+    "enabled": true
+  },
+  {
+    "id": "gem-synthio-labs",
+    "name": "Synthio Labs",
+    "type": "gem",
+    "target": "synthio-labs",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-pairteam",
+    "name": "Pair Team",
+    "type": "greenhouse",
+    "target": "pairteam",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-maropost",
+    "name": "Maropost",
+    "type": "bamboohr",
+    "target": "maropost",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-quantanite",
+    "name": "Quantanite",
+    "type": "bamboohr",
+    "target": "quantanite",
+    "enabled": true
+  },
+  {
+    "id": "ashby-yaas",
+    "name": "YAAS Media",
+    "type": "ashby",
+    "target": "yaas",
+    "enabled": true
+  },
+  {
+    "id": "ashby-apollo-graphql",
+    "name": "Apollo",
+    "type": "ashby",
+    "target": "apollo-graphql",
+    "enabled": true
+  },
+  {
+    "id": "ashby-firefly-co",
+    "name": "Firefly",
+    "type": "ashby",
+    "target": "firefly-co",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-iristechnology",
+    "name": "Iris Technology",
+    "type": "bamboohr",
+    "target": "iristechnology",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-incture",
+    "name": "Incture",
+    "type": "zoho_recruit",
+    "target": "incture.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-immunitynetworks",
+    "name": "Immunity Networks",
+    "type": "zoho_recruit",
+    "target": "immunitynetworks.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-tricog",
+    "name": "Tricog Health",
+    "type": "zoho_recruit",
+    "target": "tricog.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-nickelfox",
+    "name": "Nickelfox Technologies",
+    "type": "zoho_recruit",
+    "target": "nickelfox.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-stutzen",
+    "name": "Stutzen",
+    "type": "zoho_recruit",
+    "target": "stutzen.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "lever-captivateiq",
+    "name": "CaptivateIQ",
+    "type": "lever",
+    "target": "captivateiq",
+    "enabled": true
+  },
+  {
+    "id": "keka-zuddl",
+    "name": "Zuddl",
+    "type": "keka",
+    "target": "zuddl",
+    "enabled": true
+  },
+  {
+    "id": "keka-admaren",
+    "name": "Admaren",
+    "type": "keka",
+    "target": "admaren",
+    "enabled": true
+  },
+  {
+    "id": "keka-algoscale",
+    "name": "Algoscale",
+    "type": "keka",
+    "target": "algoscale",
+    "enabled": true
+  },
+  {
+    "id": "keka-wisdmlabs",
+    "name": "WisdmLabs",
+    "type": "keka",
+    "target": "wisdmlabs",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sa-global",
+    "name": "SA Global",
+    "type": "breezy",
+    "target": "sa-global",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-convera",
+    "name": "Convera",
+    "type": "greenhouse",
+    "target": "convera",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-truebill",
+    "name": "Truebill",
+    "type": "greenhouse",
+    "target": "truebill",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ornnova-com",
+    "name": "ORNNOVA PLM & Cloud Solutions",
+    "type": "htmllist",
+    "target": "ornnova.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ozonetel-com",
+    "name": "Ozonetel",
+    "type": "htmllist",
+    "target": "ozonetel.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-e-pspl-com",
+    "name": "PC Solutions",
+    "type": "htmllist",
+    "target": "www.e-pspl.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tryperdiem-com",
+    "name": "Per Diem",
+    "type": "htmllist",
+    "target": "tryperdiem.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-proximity-tech",
+    "name": "Proximity Works",
+    "type": "htmllist",
+    "target": "proximity.tech/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ravical-com",
+    "name": "Ravical",
+    "type": "htmllist",
+    "target": "ravical.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-societies-ai",
+    "name": "Artificial Societies",
+    "type": "htmllist",
+    "target": "societies.ai/company",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-runable-com",
+    "name": "Runable",
+    "type": "htmllist",
+    "target": "runable.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-safcurl-com",
+    "name": "Safcurl",
+    "type": "htmllist",
+    "target": "www.safcurl.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-scikey-ai",
+    "name": "SCIKEY",
+    "type": "htmllist",
+    "target": "www.scikey.ai/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-serole-com",
+    "name": "Serole Technologies",
+    "type": "htmllist",
+    "target": "www.serole.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-solaraceenergy-com",
+    "name": "Solar Ace Energy",
+    "type": "htmllist",
+    "target": "solaraceenergy.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-jobs-solarwinds-com",
+    "name": "SolarWinds",
+    "type": "htmllist",
+    "target": "jobs.solarwinds.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-updoertechnology-com",
+    "name": "Updoer Technology",
+    "type": "htmllist",
+    "target": "www.updoertechnology.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-volantissemi-ai",
+    "name": "Volantis",
+    "type": "htmllist",
+    "target": "volantissemi.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-websenor-com",
+    "name": "WebSenor",
+    "type": "htmllist",
+    "target": "websenor.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xdlinx-space",
+    "name": "XDLINX",
+    "type": "htmllist",
+    "target": "xdlinx.space/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nanoforgeai-com",
+    "name": "나노포지에이아이 - NanoForge AI",
+    "type": "htmllist",
+    "target": "nanoforgeai.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bucketlistt-com",
+    "name": "Bucketlistt",
+    "type": "htmllist",
+    "target": "www.bucketlistt.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-calliora-com",
+    "name": "calliora",
+    "type": "htmllist",
+    "target": "calliora.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-adharai-com",
+    "name": "AdharAI Technologies",
+    "type": "htmllist",
+    "target": "adharai.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cerebraix-com",
+    "name": "Cerebraix Technologies",
+    "type": "htmllist",
+    "target": "cerebraix.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-codex-xyz",
+    "name": "Codex",
+    "type": "htmllist",
+    "target": "codex.xyz/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-completeproductionresources-com",
+    "name": "Complete Production Resources",
+    "type": "htmllist",
+    "target": "www.completeproductionresources.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-aeva-com",
+    "name": "Aeva",
+    "type": "htmllist",
+    "target": "www.aeva.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-controlhub-com",
+    "name": "ControlHub",
+    "type": "htmllist",
+    "target": "www.controlhub.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-embitel-com",
+    "name": "Embitel Technologies",
+    "type": "htmllist",
+    "target": "www.embitel.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-equiwiz-com",
+    "name": "Equiwiz",
+    "type": "htmllist",
+    "target": "equiwiz.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-estuate-com",
+    "name": "Estuate",
+    "type": "htmllist",
+    "target": "www.estuate.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-etleap-com",
+    "name": "Etleap",
+    "type": "htmllist",
+    "target": "etleap.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-4iapps-com",
+    "name": "4i Apps Solutions Cloud Solutions Provider",
+    "type": "htmllist",
+    "target": "4iapps.com/en/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-grafito-in",
+    "name": "Grafito Innovations",
+    "type": "htmllist",
+    "target": "grafito.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-granter-ai",
+    "name": "Granter",
+    "type": "htmllist",
+    "target": "granter.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hud-ai",
+    "name": "HUD",
+    "type": "htmllist",
+    "target": "www.hud.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-alpha10x-com",
+    "name": "ALPHA10X",
+    "type": "htmllist",
+    "target": "alpha10x.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-inpharmd-com",
+    "name": "InpharmD",
+    "type": "htmllist",
+    "target": "inpharmd.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-klarent-ai",
+    "name": "Klarent",
+    "type": "htmllist",
+    "target": "klarent.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-amionyx-com",
+    "name": "Amionyx",
+    "type": "htmllist",
+    "target": "amionyx.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-masycoda-com",
+    "name": "Masycoda Solutions",
+    "type": "htmllist",
+    "target": "www.masycoda.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-mojo-vision",
+    "name": "Mojo Vision",
+    "type": "htmllist",
+    "target": "www.mojo.vision/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-newsreach-in",
+    "name": "NewsReach",
+    "type": "htmllist",
+    "target": "newsreach.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nousresearch-com",
+    "name": "Nous Research",
+    "type": "htmllist",
+    "target": "nousresearch.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nuacem-com",
+    "name": "Nuacem",
+    "type": "htmllist",
+    "target": "nuacem.com/about-us/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-omp-com",
+    "name": "OMP Careers",
+    "type": "htmllist",
+    "target": "careers.omp.com",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-onespan-com",
+    "name": "OneSpan",
+    "type": "htmllist",
+    "target": "www.onespan.com/about/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-onething-design",
+    "name": "Onething Design",
+    "type": "htmllist",
+    "target": "www.onething.design/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-opsinsecurity-com",
+    "name": "Opsin",
+    "type": "htmllist",
+    "target": "www.opsinsecurity.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-oraipl-com",
+    "name": "ORAIPL",
+    "type": "htmllist",
+    "target": "www.oraipl.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-osavul-cloud",
+    "name": "Osavul",
+    "type": "htmllist",
+    "target": "www.osavul.cloud/careers-osavul",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-oscp-com",
+    "name": "OSCP",
+    "type": "htmllist",
+    "target": "www.oscp.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-oway-io",
+    "name": "Oway",
+    "type": "htmllist",
+    "target": "www.oway.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-pally-com",
+    "name": "Pally",
+    "type": "htmllist",
+    "target": "pally.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-perit-ai",
+    "name": "Perit.AI",
+    "type": "htmllist",
+    "target": "perit.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-useperry-com",
+    "name": "Perry AI",
+    "type": "htmllist",
+    "target": "useperry.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-filevine-com",
+    "name": "Pincites",
+    "type": "htmllist",
+    "target": "www.filevine.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-plutomobility-in",
+    "name": "Pluto",
+    "type": "htmllist",
+    "target": "careers.plutomobility.in",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-arkinfo-in",
+    "name": "ARK Infosolutions",
+    "type": "htmllist",
+    "target": "www.arkinfo.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-arkenlabs-de",
+    "name": "Arken Labs",
+    "type": "htmllist",
+    "target": "arkenlabs.de/de/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-prismdata-com",
+    "name": "Prism Data",
+    "type": "htmllist",
+    "target": "www.prismdata.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-profinch-com",
+    "name": "Profinch",
+    "type": "htmllist",
+    "target": "www.profinch.com/careers-at-profinch",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-prospectatech-com",
+    "name": "prospectatech.com",
+    "type": "htmllist",
+    "target": "prospectatech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-quabyt-com",
+    "name": "Quabyt",
+    "type": "htmllist",
+    "target": "quabyt.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-quippyapp-com",
+    "name": "Quippy",
+    "type": "htmllist",
+    "target": "quippyapp.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ars-traffic-com",
+    "name": "ARS Traffic & Transport Technology",
+    "type": "htmllist",
+    "target": "ars-traffic.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-randstadusa-com",
+    "name": "Randstad",
+    "type": "htmllist",
+    "target": "www.randstadusa.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-artie-com",
+    "name": "Artie",
+    "type": "htmllist",
+    "target": "www.artie.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-raven-trading-com",
+    "name": "Raven",
+    "type": "htmllist",
+    "target": "raven-trading.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-reactor-inc",
+    "name": "Reactor",
+    "type": "htmllist",
+    "target": "www.reactor.inc/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ascent-hr-com",
+    "name": "Ascent HR Technologies Private Limited",
+    "type": "htmllist",
+    "target": "ascent-hr.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-retrievant-com",
+    "name": "Retrievant",
+    "type": "htmllist",
+    "target": "retrievant.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-rhinexa-ai",
+    "name": "Rhinexa",
+    "type": "htmllist",
+    "target": "rhinexa.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-riaadvisory-com",
+    "name": "RIA Advisory",
+    "type": "htmllist",
+    "target": "riaadvisory.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-seotechexperts-com",
+    "name": "SEO TECH EXPERTS LLC",
+    "type": "htmllist",
+    "target": "www.seotechexperts.com/career.html",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-siyanee-com",
+    "name": "Siyanee Analytics",
+    "type": "htmllist",
+    "target": "siyanee.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-skvindia-com",
+    "name": "SKV Studiokon Ventures Private Limited",
+    "type": "htmllist",
+    "target": "skvindia.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-softoasistech-com",
+    "name": "Softoasis Technologies",
+    "type": "htmllist",
+    "target": "softoasistech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-atmosphericai-com",
+    "name": "Atmospheric AI",
+    "type": "htmllist",
+    "target": "atmosphericai.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-soket-ai",
+    "name": "Soket AI",
+    "type": "htmllist",
+    "target": "soket.ai/careers/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-spectrumft-com",
+    "name": "Spectrum Future Technology",
+    "type": "htmllist",
+    "target": "spectrumft.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-spotable-com",
+    "name": "Spotable",
+    "type": "htmllist",
+    "target": "spotable.com/resources/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-squaredcircle-in",
+    "name": "Squaredcircle Ecom",
+    "type": "htmllist",
+    "target": "squaredcircle.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-usestable-com",
+    "name": "Stable",
+    "type": "htmllist",
+    "target": "www.usestable.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-stand8-io",
+    "name": "STAND 8 Technology Services",
+    "type": "htmllist",
+    "target": "stand8.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-startale-com",
+    "name": "Startale Group",
+    "type": "htmllist",
+    "target": "startale.com/en/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-stellarinfo-com",
+    "name": "Stellar Information Technology",
+    "type": "htmllist",
+    "target": "www.stellarinfo.com/career/job",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-strattek-in",
+    "name": "StratTek Consulting",
+    "type": "htmllist",
+    "target": "strattek.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-aufaittechnologies-com",
+    "name": "Aufait Technologies",
+    "type": "htmllist",
+    "target": "aufaittechnologies.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-augur-ml",
+    "name": "Augur",
+    "type": "htmllist",
+    "target": "augur.ml/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-superbar-ai",
+    "name": "Superbar",
+    "type": "htmllist",
+    "target": "superbar.ai/careers/vp-of-marketing",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-sygnext-com",
+    "name": "Sygnext",
+    "type": "htmllist",
+    "target": "www.sygnext.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-syos-aerospace-com",
+    "name": "SYOS Aerospace",
+    "type": "htmllist",
+    "target": "syos-aerospace.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-talus-bio",
+    "name": "Talus Bio",
+    "type": "htmllist",
+    "target": "www.talus.bio/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tasklet-ai",
+    "name": "Tasklet",
+    "type": "htmllist",
+    "target": "tasklet.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tata-com",
+    "name": "Tata Group",
+    "type": "htmllist",
+    "target": "www.tata.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-techiedoods-in",
+    "name": "Techiedoods",
+    "type": "htmllist",
+    "target": "techiedoods.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-temporal-io",
+    "name": "Temporal Technologies",
+    "type": "htmllist",
+    "target": "temporal.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-thescalers-com",
+    "name": "The Scalers",
+    "type": "htmllist",
+    "target": "careers.thescalers.com",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-thirdlayer-inc",
+    "name": "Thirdlayer",
+    "type": "htmllist",
+    "target": "www.thirdlayer.inc/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-trantorinc-com",
+    "name": "Trantor",
+    "type": "htmllist",
+    "target": "www.trantorinc.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-trcconsulting-org",
+    "name": "TRC Corporate Consulting Private Limited",
+    "type": "htmllist",
+    "target": "www.trcconsulting.org/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-thereformdesign-com",
+    "name": "TRD Studios Business Life Cycle Management Company",
+    "type": "htmllist",
+    "target": "thereformdesign.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-trmlabs-com",
+    "name": "TRM Labs",
+    "type": "htmllist",
+    "target": "www.trmlabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tulip-co",
+    "name": "Tulip Interfaces",
+    "type": "htmllist",
+    "target": "tulip.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-unicoconnect-com",
+    "name": "Unico Connect",
+    "type": "htmllist",
+    "target": "unicoconnect.com/careers/project-manager",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-usergems-com",
+    "name": "UserGems",
+    "type": "htmllist",
+    "target": "www.usergems.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-absurd-com",
+    "name": "Absurd",
+    "type": "htmllist",
+    "target": "absurd.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-veracyte-com",
+    "name": "Veracyte",
+    "type": "htmllist",
+    "target": "www.veracyte.com/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-wave-com",
+    "name": "Wave",
+    "type": "htmllist",
+    "target": "www.wave.com/en/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-weaverobotics-com",
+    "name": "Weave Robotics",
+    "type": "htmllist",
+    "target": "www.weaverobotics.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-wishfin-com",
+    "name": "Wishfin",
+    "type": "htmllist",
+    "target": "www.wishfin.com/career-list",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xicom-biz",
+    "name": "Xicom Technologies",
+    "type": "htmllist",
+    "target": "www.xicom.biz/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zeitview-hire-trakstar-com",
+    "name": "Zeitview",
+    "type": "htmllist",
+    "target": "zeitview.hire.trakstar.com",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zemosolabs-com",
+    "name": "Zemoso Technologies",
+    "type": "htmllist",
+    "target": "www.zemosolabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zentekinfosoft-com",
+    "name": "Zentek Infosoft",
+    "type": "htmllist",
+    "target": "zentekinfosoft.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zeromatter-com",
+    "name": "Zeromatter",
+    "type": "htmllist",
+    "target": "zeromatter.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zipher-ai",
+    "name": "Zipher",
+    "type": "htmllist",
+    "target": "zipher.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-belvedir-ai",
+    "name": "Belvedir",
+    "type": "htmllist",
+    "target": "careers.belvedir.ai",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bisedge-careers-flair-hr",
+    "name": "Bisedge",
+    "type": "htmllist",
+    "target": "bisedge.careers.flair.hr",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-acentecom-com",
+    "name": "Acentecom",
+    "type": "htmllist",
+    "target": "acentecom.com/careers/lead-meta-media-buyer",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bitrixinfotech-com",
+    "name": "Bitrix Infotech PVT LTD",
+    "type": "htmllist",
+    "target": "bitrixinfotech.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bizeebuy-com",
+    "name": "BizeeBuy",
+    "type": "htmllist",
+    "target": "www.bizeebuy.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bold-com",
+    "name": "BOLD",
+    "type": "htmllist",
+    "target": "www.bold.com/bold-jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-booko-com",
+    "name": "Booko",
+    "type": "htmllist",
+    "target": "booko.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-boomsupersonic-com",
+    "name": "Boom",
+    "type": "htmllist",
+    "target": "boomsupersonic.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-buildbuddy-io",
+    "name": "BuildBuddy",
+    "type": "htmllist",
+    "target": "www.buildbuddy.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cannondesign-com",
+    "name": "CannonDesign",
+    "type": "htmllist",
+    "target": "www.cannondesign.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-casco-com",
+    "name": "Casco",
+    "type": "htmllist",
+    "target": "casco.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cast-ai",
+    "name": "Cast AI",
+    "type": "htmllist",
+    "target": "cast.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cedcoss-com",
+    "name": "CEDCOSS Technologies",
+    "type": "htmllist",
+    "target": "cedcoss.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cepialabs-com",
+    "name": "CepiaLabs",
+    "type": "htmllist",
+    "target": "cepialabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-circuitmind-io",
+    "name": "Circuit Mind",
+    "type": "htmllist",
+    "target": "careers.circuitmind.io",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-clinicsoncloud-com",
+    "name": "Clinics On Cloud",
+    "type": "htmllist",
+    "target": "clinicsoncloud.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-code1-dev",
+    "name": "Code",
+    "type": "htmllist",
+    "target": "www.code1.dev/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-aerchain-io",
+    "name": "Aerchain",
+    "type": "htmllist",
+    "target": "aerchain.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-controlcase-com",
+    "name": "ControlCase",
+    "type": "htmllist",
+    "target": "www.controlcase.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-corgi-com",
+    "name": "Corgi",
+    "type": "htmllist",
+    "target": "corgi.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cortexrobot-ai",
+    "name": "Cortex AI",
+    "type": "htmllist",
+    "target": "cortexrobot.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cosinerobots-com",
+    "name": "Cosine Robots",
+    "type": "htmllist",
+    "target": "cosinerobots.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-datautechnologies-ai",
+    "name": "DataU Technologies",
+    "type": "htmllist",
+    "target": "datautechnologies.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-devoxsoftware-com",
+    "name": "Devox Software",
+    "type": "htmllist",
+    "target": "devoxsoftware.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-dipole-com",
+    "name": "Dipole Labs",
+    "type": "htmllist",
+    "target": "dipole.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-dodo-ai",
+    "name": "Dodo",
+    "type": "htmllist",
+    "target": "dodo.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-dognosis-tech",
+    "name": "Dognosis",
+    "type": "htmllist",
+    "target": "www.dognosis.tech/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-donracks-com",
+    "name": "Donracks",
+    "type": "htmllist",
+    "target": "www.donracks.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-drafted-ai",
+    "name": "Drafted",
+    "type": "htmllist",
+    "target": "www.drafted.ai/learn/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-drenbio-com",
+    "name": "Dren Bio",
+    "type": "htmllist",
+    "target": "drenbio.com/careers.html",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-drone-port-in",
+    "name": "Drone Port",
+    "type": "htmllist",
+    "target": "drone-port.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ecsfin-com",
+    "name": "ECS Fin",
+    "type": "htmllist",
+    "target": "www.ecsfin.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-efference-ai",
+    "name": "Efference",
+    "type": "htmllist",
+    "target": "efference.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-ellow-io",
+    "name": "ellowtech",
+    "type": "htmllist",
+    "target": "careers.ellow.io/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-endureair-com",
+    "name": "EndureAir Systems",
+    "type": "htmllist",
+    "target": "endureair.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-enso-bot",
+    "name": "enso",
+    "type": "htmllist",
+    "target": "www.enso.bot/careers/forward-deployed-marketeer",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-epyr-co",
+    "name": "EPYR",
+    "type": "htmllist",
+    "target": "careers.epyr.co/en/apply",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-fieldwire-com",
+    "name": "Fieldwire",
+    "type": "htmllist",
+    "target": "www.fieldwire.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-flexsin-com",
+    "name": "Flexsin",
+    "type": "htmllist",
+    "target": "www.flexsin.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-galaxysolarenergy-com",
+    "name": "Galaxy Solar",
+    "type": "htmllist",
+    "target": "www.galaxysolarenergy.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-alfaapanels-com",
+    "name": "Alfaa PEB LTD",
+    "type": "htmllist",
+    "target": "www.alfaapanels.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-gramener-com",
+    "name": "Gramener",
+    "type": "htmllist",
+    "target": "gramener.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-opentalent-in",
+    "name": "Gravity Engineering Services",
+    "type": "htmllist",
+    "target": "www.opentalent.in/gravityer/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-growthware-com",
+    "name": "Growthware",
+    "type": "htmllist",
+    "target": "growthware.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-handoff-ai",
+    "name": "Handoff",
+    "type": "htmllist",
+    "target": "www.handoff.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hawkvision-ai",
+    "name": "HawkVision AI",
+    "type": "htmllist",
+    "target": "www.hawkvision.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-heaptrace-com",
+    "name": "HeapTrace Technology",
+    "type": "htmllist",
+    "target": "www.heaptrace.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hexaagents-com",
+    "name": "Hexa",
+    "type": "htmllist",
+    "target": "www.hexaagents.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-heylist-com",
+    "name": "Heylist",
+    "type": "htmllist",
+    "target": "www.heylist.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hycosys-in",
+    "name": "Hycosys",
+    "type": "htmllist",
+    "target": "hycosys.in",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-alpha-grep-com",
+    "name": "AlphaGrep",
+    "type": "htmllist",
+    "target": "alpha-grep.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ibsfulcro-com",
+    "name": "Ibsfulcro",
+    "type": "htmllist",
+    "target": "www.ibsfulcro.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-imposglobal-com",
+    "name": "imposglobal",
+    "type": "htmllist",
+    "target": "imposglobal.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-infaisystems-com",
+    "name": "InfAI",
+    "type": "htmllist",
+    "target": "www.infaisystems.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-inflowtechnologies-com",
+    "name": "Inflow Technologies",
+    "type": "htmllist",
+    "target": "inflowtechnologies.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-initiatefirst-is-com",
+    "name": "Initiatefirst Is",
+    "type": "htmllist",
+    "target": "www.initiatefirst-is.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-intelegencia-com",
+    "name": "Intelegencia",
+    "type": "htmllist",
+    "target": "www.intelegencia.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-intellentech-com",
+    "name": "Intellentech",
+    "type": "htmllist",
+    "target": "intellentech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-interfere-com",
+    "name": "Interfere",
+    "type": "htmllist",
+    "target": "interfere.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-irvxsoftlabs-com",
+    "name": "IRVx Softlabs",
+    "type": "htmllist",
+    "target": "www.irvxsoftlabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-kalepa-com",
+    "name": "Kalepa",
+    "type": "htmllist",
+    "target": "kalepa.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-kilowott-com",
+    "name": "Kilowott",
+    "type": "htmllist",
+    "target": "kilowott.com/we-are-hiring",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-konrad-com",
+    "name": "Konrad",
+    "type": "htmllist",
+    "target": "www.konrad.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-kovai-co",
+    "name": "Kovai.co",
+    "type": "htmllist",
+    "target": "careers.kovai.co",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-lightberry-com",
+    "name": "Lightberry",
+    "type": "htmllist",
+    "target": "lightberry.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-linewise-io",
+    "name": "Linewise",
+    "type": "htmllist",
+    "target": "linewise.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-madrasengineering-in",
+    "name": "Madras",
+    "type": "htmllist",
+    "target": "madrasengineering.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-angelandgenie-com",
+    "name": "Angel And Genie",
+    "type": "htmllist",
+    "target": "angelandgenie.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-meleys-ai",
+    "name": "Meleys AI",
+    "type": "htmllist",
+    "target": "meleys.ai/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-mindrops-com",
+    "name": "Mindrops",
+    "type": "htmllist",
+    "target": "www.mindrops.com/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-anuvaya-com",
+    "name": "Anuvaya Labs",
+    "type": "htmllist",
+    "target": "anuvaya.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-movingatoms-ai",
+    "name": "Moving Atoms",
+    "type": "htmllist",
+    "target": "movingatoms.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-neoquant-com",
+    "name": "Neoquant Solutions PVT LTD",
+    "type": "htmllist",
+    "target": "neoquant.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nexorityinfotech-com",
+    "name": "Nexority",
+    "type": "htmllist",
+    "target": "nexorityinfotech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-nodus-compute-ai",
+    "name": "Nodus Compute",
+    "type": "htmllist",
+    "target": "careers.nodus-compute.ai",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nuraltech-com",
+    "name": "Nural",
+    "type": "htmllist",
+    "target": "nuraltech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "kula-cashfree",
+    "name": "Cashfree",
+    "type": "kula",
+    "target": "cashfree",
+    "enabled": true
+  },
+  {
+    "id": "kula-infeedo-ai",
+    "name": "inFeedo AI",
+    "type": "kula",
+    "target": "infeedo-ai",
+    "enabled": true
+  },
+  {
+    "id": "kula-plumhq",
+    "name": "Plum",
+    "type": "kula",
+    "target": "plumhq",
+    "enabled": true
+  },
+  {
+    "id": "kula-aramya",
+    "name": "Aramya",
+    "type": "kula",
+    "target": "aramya",
+    "enabled": true
+  },
+  {
+    "id": "kula-useready",
+    "name": "USEReady",
+    "type": "kula",
+    "target": "useready",
+    "enabled": true
+  },
+  {
+    "id": "kula-dreamteam",
+    "name": "Dreamteam",
+    "type": "kula",
+    "target": "dreamteam",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-satlyt-ai",
+    "name": "Satlyt",
+    "type": "embeddedjson",
+    "target": "satlyt.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-sciplay-com",
+    "name": "SciPlay",
+    "type": "embeddedjson",
+    "target": "www.sciplay.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-trukky-com",
+    "name": "Trukky",
+    "type": "embeddedjson",
+    "target": "www.trukky.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-bizkonnect-com",
+    "name": "Bizkonnect",
+    "type": "embeddedjson",
+    "target": "www.bizkonnect.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-hoomanely-com",
+    "name": "Hoomanely",
+    "type": "embeddedjson",
+    "target": "hoomanely.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-mphatek-com",
+    "name": "mPHATEK",
+    "type": "embeddedjson",
+    "target": "mphatek.com/careers.html",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-netnxt-com",
+    "name": "NetNXT",
+    "type": "embeddedjson",
+    "target": "netnxt.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-appsflyer",
+    "name": "AppsFlyer",
+    "type": "greenhouse",
+    "target": "appsflyer",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-geekyants-com",
+    "name": "GeekyAnts",
+    "type": "jsonld",
+    "target": "geekyants.com/join-geekyants",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-infevo-ai",
+    "name": "INFevo",
+    "type": "jsonld",
+    "target": "infevo.ai/jobs",
     "enabled": true
   }
 ]

@@ -26,6 +26,11 @@ import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
 import { WeWorkRemotelyAdapter } from './weworkremotely';
 import { AdzunaAdapter } from './adzuna';
+import { JsonLdAdapter } from './jsonld';
+import { HtmlListAdapter } from './htmllist';
+import { KulaAdapter } from './kula';
+import { EmbeddedJsonAdapter } from './embeddedjson';
+import { WpJobsAdapter } from './wpjobs';
 
 const adapterRegistry: Record<string, SourceAdapter> = {
   greenhouse: new GreenhouseAdapter(),
@@ -49,6 +54,11 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   pinpoint: new PinpointAdapter(),
   icims: new IcimsAdapter(),
   successfactors: new SuccessFactorsAdapter(),
+  jsonld: new JsonLdAdapter(),
+  htmllist: new HtmlListAdapter(),
+  kula: new KulaAdapter(),
+  embeddedjson: new EmbeddedJsonAdapter(),
+  wpjobs: new WpJobsAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
@@ -61,6 +71,11 @@ export function getAdapter(type: SourceType): SourceAdapter | null {
 }
 
 export {
+  JsonLdAdapter,
+  HtmlListAdapter,
+  KulaAdapter,
+  EmbeddedJsonAdapter,
+  WpJobsAdapter,
   GreenhouseAdapter,
   LeverAdapter,
   AshbyAdapter,
