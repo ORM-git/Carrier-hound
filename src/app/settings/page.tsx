@@ -634,7 +634,7 @@ function SettingsPageInner() {
                       <>
                         <div>
                           <span className="text-slate-600 block">
-                            Auto-renews on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (₹499/month)
+                            Auto-renews on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (₹799/month)
                           </span>
                           <span className="text-slate-400 text-[11px]">
                             Renews monthly for up to 12 cycles unless cancelled. Cancel anytime before your renewal date.

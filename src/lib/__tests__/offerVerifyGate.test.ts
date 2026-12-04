@@ -1,0 +1,48 @@
+import { describe, it, expect } from "vitest";
+import { checkOfferOrderStillPayable, findOpenOfferOrder, reusableOfferOrder, OFFER_VERIFY_GRACE_MINUTES } from "@/lib/billing/offers";
+
+const ID = "11111111-1111-4111-8111-111111111111";
+const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id = ID) => ({
+  rpc: async () => ({
+    data: [{ id, plan_code: "monthly", percent: 40, issued_at: "2026-12-04T00:00:00Z", expires_at: expIso, server_now: nowIso, expired: true, consumed: false }],
+    error: err,
+  }),
+});
+
+describe("checkOfferOrderStillPayable", () => {
+  it("grace is 15 minutes", () => expect(OFFER_VERIFY_GRACE_MINUTES).toBe(15));
+  it("before expiry and inside the grace: payable", async () => {
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:09:59Z"), "u1", ID)).toEqual({ ok: true });
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:00Z"), "u1", ID)).toEqual({ ok: true });
+  });
+  it("past expiry + grace: OFFER_EXPIRED 409", async () => {
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:01Z"), "u1", ID)).toEqual({ ok: false, code: "OFFER_EXPIRED", status: 409 });
+  });
+  it("lookup error, different offer, bad dates: fail closed 503", async () => {
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, { message: "x" }), "u1", ID)).toMatchObject({ ok: false, status: 503 });
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, null, "22222222-2222-4222-8222-222222222222"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
+    expect(await checkOfferOrderStillPayable(mk("garbage"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
+  });
+});
+
+describe("findOpenOfferOrder", () => {
+  const db = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ eq: () => ({ in: () => ({ limit: async () => ({ data, error }) }) }) }) }) });
+  it("reports exists (with the row) / none / error", async () => {
+    const row = { provider_order_id: "o1", amount_paise: 49900, currency: "INR", mode: "test", status: "created" };
+    expect(await findOpenOfferOrder(db([row]), ID)).toEqual({ ok: true, exists: true, order: row });
+    expect(await findOpenOfferOrder(db([]), ID)).toEqual({ ok: true, exists: false, order: null });
+    expect(await findOpenOfferOrder(db(null, { message: "x" }), ID)).toEqual({ ok: false });
+  });
+});
+
+describe("reusableOfferOrder", () => {
+  const o = { provider_order_id: "o1", amount_paise: 49900, currency: "INR", mode: "test", status: "created" };
+  it("only an unpaid, same-amount, same-mode order with a provider id", () => {
+    expect(reusableOfferOrder(o, 49900, "test")).toBe(o);
+    expect(reusableOfferOrder({ ...o, status: "paid" }, 49900, "test")).toBeNull();
+    expect(reusableOfferOrder(o, 47900, "test")).toBeNull();
+    expect(reusableOfferOrder(o, 49900, "live")).toBeNull();
+    expect(reusableOfferOrder({ ...o, provider_order_id: null }, 49900, "test")).toBeNull();
+    expect(reusableOfferOrder(null, 49900, "test")).toBeNull();
+  });
+});

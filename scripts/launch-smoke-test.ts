@@ -8,8 +8,8 @@
  *  (2) The www host redirects to the apex with a 301.
  *  (3) The security headers are present (HSTS, X-Content-Type-Options, a frame protection header, CSP).
  *  (4) The jobs API returns JSON with a non-empty list, and returns 401 or 403 without auth where it should.
- *  (5) The VISIBLE text of /pricing (scripts, styles and hidden elements stripped) contains ₹399, ₹499 and ₹2,199
- *      as whole numbers, does NOT contain 692 or 799 as whole numbers or "first month", and every auto-renew
+ *  (5) The VISIBLE text of /pricing (scripts, styles and hidden elements stripped) contains ₹399, ₹799 and ₹2,199
+ *      as whole numbers, does NOT contain 692 as a whole number or "first month", and every auto-renew
  *      mention is a denial ("do not auto-renew").
  *  (6) The robots.txt and sitemap.xml respond.
  *  (7) The Razorpay order endpoint rejects an unauthenticated request.
@@ -165,14 +165,14 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Whole-number match: "799" must not match inside "1799", "7990", "2,799" or "799.5". */
+/** Whole-number match: "499" must not match inside "1499", "4990", "2,499" or "499.5". */
 function wholeNumberPattern(value: string, requireRupee: boolean): RegExp {
   const prefix = requireRupee ? "₹\\s?" : "(?<![\\d.,])";
   return new RegExp(`${prefix}${escapeRegExp(value)}(?![\\d]|[.,]\\d)`);
 }
 
-export const REQUIRED_PRICES = ["399", "499", "2,199"] as const;
-export const FORBIDDEN_PRICES = ["692", "799"] as const;
+export const REQUIRED_PRICES = ["399", "799", "2,199"] as const;
+export const FORBIDDEN_PRICES = ["692"] as const;
 
 export interface PricingEvaluation {
   passed: boolean;
@@ -472,8 +472,8 @@ async function checkJobsApi(apexOrigin: string): Promise<CheckResult> {
 }
 
 /**
- * Check (5): The VISIBLE text of /pricing contains ₹399, ₹499 and ₹2,199 as whole numbers and does NOT
- * contain 692, 799 (whole numbers), "first month" or an affirmative auto-renew claim.
+ * Check (5): The VISIBLE text of /pricing contains ₹399, ₹799 and ₹2,199 as whole numbers and does NOT
+ * contain 692 (whole number), "first month" or an affirmative auto-renew claim.
  * Scripts, styles and hidden elements are stripped first, so asset URLs such as /_next/692-abcd.js
  * cannot fail a correct page and hidden copy cannot pass a wrong one.
  * Note: Sentences explicitly stating plans do not auto-renew (denials) are valid and expected.
@@ -509,7 +509,7 @@ export async function checkPricingCopy(
 
     const passed = missing.length === 0 && foundForbidden.length === 0;
     const summary = passed
-      ? 'Visible pricing text shows ₹399, ₹499, ₹2,199, excludes 692, 799 and "first month", and only denies auto-renewal'
+      ? 'Visible pricing text shows ₹399, ₹799, ₹2,199, excludes 692 and "first month", and only denies auto-renewal'
       : details.join(" | ");
 
     return {

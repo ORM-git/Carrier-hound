@@ -190,6 +190,55 @@ describe("Billing Checkout & Razorpay (Browser/JSDOM Environment)", () => {
       );
     });
 
+    it("sends offerId to /api/billing/razorpay/order for the monthly offer path", async () => {
+      const mockFetch = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ orderId: "order_offer_1", amount: 49900, currency: "INR" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+      vi.stubGlobal("fetch", mockFetch);
+      (window as any).Razorpay = class MockRazorpay {
+        constructor(public opts: any) {}
+        on() {}
+        open() {}
+      };
+
+      await openRazorpayCheckout({ authToken: "custom_token", planCode: "monthly", offerId: "off_1" });
+      const [, init] = mockFetch.mock.calls[0];
+      expect(JSON.parse(init.body)).toEqual({ planCode: "monthly", offerId: "off_1" });
+    });
+
+    it("409 OFFER_EXPIRED routes to onOfferRejected, not onError", async () => {
+      const mockFetch = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "Offer expired", code: "OFFER_EXPIRED" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      vi.stubGlobal("fetch", mockFetch);
+
+      const onError = vi.fn();
+      const onOfferRejected = vi.fn();
+      await openRazorpayCheckout({ authToken: "custom_token", planCode: "monthly", offerId: "off_1", onError, onOfferRejected });
+      expect(onOfferRejected).toHaveBeenCalledWith("OFFER_EXPIRED");
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it("409 offer rejection falls back to onError without an onOfferRejected handler", async () => {
+      const mockFetch = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "Offer already used", code: "OFFER_USED" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      vi.stubGlobal("fetch", mockFetch);
+
+      const onError = vi.fn();
+      await openRazorpayCheckout({ authToken: "custom_token", planCode: "monthly", offerId: "off_1", onError });
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "Offer already used" }));
+    });
+
     it("handles order creation API errors (!res.ok with non-JSON)", async () => {
       const mockFetch = vi.fn().mockResolvedValue(
         new Response("Bad Gateway", { status: 502 })

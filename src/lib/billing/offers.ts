@@ -1,0 +1,199 @@
+// Server-issued pricing-page offer: a percentage off the FIRST payment only (the Monthly one-time order).
+// The server owns the percent and the expiry; the client only displays them. Later payments and renewals are
+// always the regular catalog price. DB access goes through service-role rpc functions (migration 20261204a).
+
+import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
+
+/** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
+export const OFFER_PERCENT = 40;
+/**
+ * Exact first-payment amount in paise, pinned by the owner (4 Dec 2026): Rs 499 against the Rs 799 regular
+ * Monthly price. null = derive from OFFER_PERCENT with whole-rupee rounding instead.
+ * It must stay below the regular price; the Razorpay-side offer (subscription path) must be set to the same amount.
+ */
+export const OFFER_FIRST_PAYMENT_PAISE: number | null = 49900;
+export const OFFER_MINUTES = 10;
+export const OFFER_PLAN_CODE = "monthly" as const;
+export const ALLOWED_OFFER_PERCENTS = [10, 15, 20, 30, 40, 50] as const;
+
+export type OfferStatus = "active" | "expired" | "used";
+
+export interface OfferRow {
+  id: string;
+  plan_code: string;
+  percent: number;
+  issued_at: string;
+  expires_at: string;
+  server_now: string;
+  expired: boolean;
+  consumed: boolean;
+}
+
+export interface OfferView {
+  id: string;
+  status: OfferStatus;
+  plan: typeof OFFER_PLAN_CODE;
+  issuedAt: string;
+  expiresAt: string;
+  serverNow: string;
+  regularPaise: number;
+  discountedPaise: number;
+}
+
+/** Whole-rupee discount (same rounding as the pricing page: round(799 * 0.6) = 479). Integer paise out. */
+export function discountedPaise(
+  regularPaise: number,
+  percent: number,
+  firstPaymentPaise: number | null = OFFER_FIRST_PAYMENT_PAISE,
+): number {
+  if (!Number.isInteger(regularPaise) || regularPaise <= 0) throw new Error("invalid regular price");
+  if (!(ALLOWED_OFFER_PERCENTS as readonly number[]).includes(percent)) throw new Error("invalid offer percent");
+  if (firstPaymentPaise !== null) {
+    if (!Number.isInteger(firstPaymentPaise) || firstPaymentPaise < 100 || firstPaymentPaise >= regularPaise) {
+      throw new Error("invalid first payment amount");
+    }
+    return firstPaymentPaise;
+  }
+  const rupees = Math.round((regularPaise / 100) * (100 - percent) / 100);
+  return Math.max(100, rupees * 100);
+}
+
+export function offerStatus(row: Pick<OfferRow, "expired" | "consumed">): OfferStatus {
+  if (row.consumed) return "used";
+  if (row.expired) return "expired";
+  return "active";
+}
+
+function normalizeRow(data: unknown): OfferRow | null {
+  const r = Array.isArray(data) ? data[0] : data;
+  if (!r || typeof r !== "object") return null;
+  const o = r as Record<string, unknown>;
+  if (typeof o.id !== "string" || typeof o.percent !== "number") return null;
+  return {
+    id: o.id,
+    plan_code: String(o.plan_code ?? ""),
+    percent: o.percent,
+    issued_at: String(o.issued_at ?? ""),
+    expires_at: String(o.expires_at ?? ""),
+    server_now: String(o.server_now ?? ""),
+    expired: o.expired === true,
+    consumed: o.consumed === true,
+  };
+}
+
+export function toOfferView(row: OfferRow): OfferView {
+  const regular = PLAN_DEFINITIONS[OFFER_PLAN_CODE].price_paise;
+  return {
+    id: row.id,
+    status: offerStatus(row),
+    plan: OFFER_PLAN_CODE,
+    issuedAt: row.issued_at,
+    expiresAt: row.expires_at,
+    serverNow: row.server_now,
+    regularPaise: regular,
+    discountedPaise: discountedPaise(regular, row.percent),
+  };
+}
+
+export type OfferLookup = { ok: true; row: OfferRow | null } | { ok: false };
+
+export async function getOffer(supabaseAdmin: any, userId: string): Promise<OfferLookup> {
+  const { data, error } = await supabaseAdmin.rpc("get_pricing_offer", { p_user_id: userId });
+  if (error) return { ok: false };
+  return { ok: true, row: normalizeRow(data) };
+}
+
+export async function issueOffer(supabaseAdmin: any, userId: string): Promise<OfferLookup> {
+  const { data, error } = await supabaseAdmin.rpc("issue_pricing_offer", {
+    p_user_id: userId,
+    p_percent: OFFER_PERCENT,
+    p_minutes: OFFER_MINUTES,
+  });
+  if (error) return { ok: false };
+  return { ok: true, row: normalizeRow(data) };
+}
+
+export type OfferCheck =
+  | { ok: true; offerId: string; percent: number; regularPaise: number; amountPaise: number }
+  | { ok: false; code: "OFFER_UNAVAILABLE" | "OFFER_INVALID" | "OFFER_EXPIRED" | "OFFER_USED" | "OFFER_PLAN_MISMATCH"; status: number };
+
+/**
+ * Validate an offer for an order. Fail closed: any doubt refuses the order instead of charging the full price
+ * for an offer the user was shown.
+ */
+export async function validateOfferForOrder(
+  supabaseAdmin: any,
+  userId: string,
+  offerId: unknown,
+  pricing: { type: string; code: string; amount_paise: number },
+): Promise<OfferCheck> {
+  if (typeof offerId !== "string" || !/^[0-9a-f-]{36}$/i.test(offerId)) return { ok: false, code: "OFFER_INVALID", status: 409 };
+  if (pricing.type !== "plan" || pricing.code !== OFFER_PLAN_CODE) return { ok: false, code: "OFFER_PLAN_MISMATCH", status: 409 };
+  const lookup = await getOffer(supabaseAdmin, userId);
+  if (!lookup.ok) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
+  const row = lookup.row;
+  if (!row || row.id.toLowerCase() !== offerId.toLowerCase() || row.plan_code !== OFFER_PLAN_CODE) {
+    return { ok: false, code: "OFFER_INVALID", status: 409 };
+  }
+  if (row.consumed) return { ok: false, code: "OFFER_USED", status: 409 };
+  if (row.expired) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
+  let amountPaise: number;
+  try {
+    amountPaise = discountedPaise(pricing.amount_paise, row.percent);
+  } catch {
+    return { ok: false, code: "OFFER_INVALID", status: 409 };
+  }
+  return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
+}
+
+/** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */
+export const OFFER_VERIFY_GRACE_MINUTES = 15;
+
+export interface OpenOfferOrderRow {
+  provider_order_id: string | null;
+  amount_paise: number | null;
+  currency: string | null;
+  mode: string | null;
+  status: string;
+}
+export type OpenOfferOrder = { ok: true; exists: boolean; order: OpenOfferOrderRow | null } | { ok: false };
+
+/**
+ * The created or paid order already linked to this offer, if any. One non-failed order per offer; the partial unique
+ * index (migration 20261204c) is the hard guarantee. The routes REUSE an unpaid created order (same Razorpay order,
+ * same amount) instead of refusing, so an abandoned checkout never locks the offer and a checkout the user is still
+ * paying is never invalidated. A read error (for example the offer_id column is not applied yet) fails closed.
+ */
+export async function findOpenOfferOrder(supabaseAdmin: any, offerId: string): Promise<OpenOfferOrder> {
+  const { data, error } = await supabaseAdmin
+    .from("payment_orders")
+    .select("provider_order_id, amount_paise, currency, mode, status")
+    .eq("offer_id", offerId)
+    .in("status", ["created", "paid"])
+    .limit(1);
+  if (error) return { ok: false };
+  const row = Array.isArray(data) ? data[0] : data;
+  return { ok: true, exists: Boolean(row), order: row ? (row as OpenOfferOrderRow) : null };
+}
+
+/** Reusable = still unpaid, same mode, same server-computed amount, has a provider order id. */
+export function reusableOfferOrder(order: OpenOfferOrderRow | null, amountPaise: number, mode: string): OpenOfferOrderRow | null {
+  if (!order || order.status !== "created" || !order.provider_order_id) return null;
+  if (order.amount_paise !== amountPaise || order.mode !== mode) return null;
+  return order;
+}
+
+export type OfferVerifyCheck = { ok: true } | { ok: false; code: "OFFER_EXPIRED" | "OFFER_UNAVAILABLE"; status: number };
+
+/** Verify gate for an order that carries an offer: refuse once server time is past expires_at plus the grace. */
+export async function checkOfferOrderStillPayable(supabaseAdmin: any, userId: string, offerId: string): Promise<OfferVerifyCheck> {
+  const lookup = await getOffer(supabaseAdmin, userId);
+  if (!lookup.ok || !lookup.row || lookup.row.id.toLowerCase() !== offerId.toLowerCase()) {
+    return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
+  }
+  const exp = Date.parse(lookup.row.expires_at);
+  const now = Date.parse(lookup.row.server_now);
+  if (!Number.isFinite(exp) || !Number.isFinite(now)) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
+  if (now > exp + OFFER_VERIFY_GRACE_MINUTES * 60_000) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
+  return { ok: true };
+}
