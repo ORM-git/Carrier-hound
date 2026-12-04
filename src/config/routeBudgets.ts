@@ -12,7 +12,7 @@ export const ROUTE_BUDGETS: Record<string, RouteBudget> = {
   "/api/jobs/recommended": { budgetMs: 3000, source: "#957 PROPOSED (search class + matching/scoring)" },
   "/api/stats": { budgetMs: 1000, source: "audit BE #64 starting budget (cheap public read class)" },
   "/api/ticker": { budgetMs: 1000, source: "audit BE #64 starting budget (cheap public read class)" },
-  "/api/jobs/pro": { budgetMs: 2000, source: "row 45 PROPOSED: same class as /api/jobs/search (jobs read + company profile); unmeasured" },
-  "/api/onboarding": { budgetMs: 3000, source: "row 45 PROPOSED: same class as /api/early-access (authenticated write); unmeasured" },
-  "/api/account/status": { budgetMs: 1000, source: "row 45 PROPOSED: same class as /api/stats (one small authenticated read); unmeasured" },
+  "/api/jobs/pro": { budgetMs: 2000, source: "row 45 FINAL (owner, 4 Dec): same class as /api/jobs/search (jobs read + company profile)" },
+  "/api/onboarding": { budgetMs: 3000, source: "row 45 FINAL (owner, 4 Dec): same class as /api/early-access (authenticated write)" },
+  "/api/account/status": { budgetMs: 1000, source: "row 45 FINAL (owner, 4 Dec): same class as /api/stats (one small authenticated read)" },
 };

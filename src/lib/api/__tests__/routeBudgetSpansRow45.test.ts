@@ -86,10 +86,37 @@ describe("row 45: wiring", () => {
     pin("src/app/api/onboarding/route.ts", 'return measureRouteBudgetWhenEnabled("/api/onboarding", () => postHandler(req));');
     pin("src/app/api/account/status/route.ts", 'return measureRouteBudgetWhenEnabled("/api/account/status", () => getHandler(req));');
   });
-  it("search, stats and ticker keep their existing (unflagged) wrapper", () => {
+  it("search, stats and ticker now use the same flagged wrapper (owner, 4 Dec); no route keeps the unflagged one", () => {
     const pin = (f: string, s: string) => expect(readFileSync(f, "utf8")).toContain(s);
-    pin("src/app/api/jobs/search/route.ts", 'measureRouteBudget("/api/jobs/search", () => getHandler(req))');
-    pin("src/app/api/stats/route.ts", 'measureRouteBudget("/api/stats", () => getHandler(req))');
-    pin("src/app/api/ticker/route.ts", 'measureRouteBudget("/api/ticker", () => getHandler(req))');
+    pin("src/app/api/jobs/search/route.ts", 'measureRouteBudgetWhenEnabled("/api/jobs/search", () => getHandler(req))');
+    pin("src/app/api/stats/route.ts", 'measureRouteBudgetWhenEnabled("/api/stats", () => getHandler(req))');
+    pin("src/app/api/ticker/route.ts", 'return measureRouteBudgetWhenEnabled("/api/ticker", () => getHandler(req));');
+    for (const f of ["src/app/api/jobs/search/route.ts", "src/app/api/stats/route.ts", "src/app/api/ticker/route.ts"])
+      expect(readFileSync(f, "utf8")).not.toMatch(/measureRouteBudget\(/);
+  });
+  for (const route of ["/api/jobs/search", "/api/stats", "/api/ticker"]) {
+    it(`${route}: OFF returns the handler's own response (no clock, no log); ON returns the same body and logs only over budget`, async () => {
+      const w = warns();
+      const body = JSON.stringify({ route, jobs: [1, 2] });
+      const now = vi.spyOn(Date, "now");
+      const off = measureRouteBudgetWhenEnabled(route, async () => new Response(body), {});
+      expect(await (await off).text()).toBe(body);
+      expect(now).not.toHaveBeenCalled();
+      let t = 0;
+      now.mockImplementation(() => t);
+      const on = await measureRouteBudgetWhenEnabled(route, async () => { t += ROUTE_BUDGETS[route].budgetMs + 1; return new Response(body); }, ON);
+      expect(await on.text()).toBe(body);
+      expect(w).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(w.mock.calls[0][0]))).toMatchObject({ event: "ROUTE_BUDGET_EXCEEDED", route, budgetMs: ROUTE_BUDGETS[route].budgetMs });
+      const err = new Error(`${route} failed`);
+      for (const env of [{}, ON]) await expect(measureRouteBudgetWhenEnabled(route, async () => { throw err; }, env)).rejects.toBe(err);
+    });
+  }
+  it("the three task budgets are final, not proposed", () => {
+    for (const r of ["/api/jobs/pro", "/api/onboarding", "/api/account/status"]) {
+      expect(ROUTE_BUDGETS[r].source).toMatch(/^row 45 FINAL/);
+      expect(ROUTE_BUDGETS[r].source).not.toMatch(/PROPOSED/);
+    }
+    expect([ROUTE_BUDGETS["/api/jobs/pro"].budgetMs, ROUTE_BUDGETS["/api/onboarding"].budgetMs, ROUTE_BUDGETS["/api/account/status"].budgetMs]).toEqual([2000, 3000, 1000]);
   });
 });

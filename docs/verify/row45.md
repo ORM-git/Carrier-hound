@@ -9,9 +9,9 @@ header, never adds an error and re-throws the same error object.
 | `/api/jobs/search` (also `?id=` detail) | `measureRouteBudget`, already on main (unflagged) | 2000 ms | audit BE #64 |
 | `/api/stats` | already on main (unflagged) | 1000 ms | audit BE #64 |
 | `/api/ticker` | already on main (unflagged) | 1000 ms | audit BE #64 |
-| `/api/jobs/pro` GET (job detail) | new, flagged | 2000 ms | row 45 PROPOSED, unmeasured |
-| `/api/onboarding` POST (onboarding save) | new, flagged | 3000 ms | row 45 PROPOSED, unmeasured |
-| `/api/account/status` GET | new, flagged | 1000 ms | row 45 PROPOSED, unmeasured |
+| `/api/jobs/pro` GET (job detail) | new, flagged | 2000 ms | row 45 FINAL (owner, 4 Dec) |
+| `/api/onboarding` POST (onboarding save) | new, flagged | 3000 ms | row 45 FINAL (owner, 4 Dec) |
+| `/api/account/status` GET | new, flagged | 1000 ms | row 45 FINAL (owner, 4 Dec) |
 
 ## What needs a deploy
 Everything new: the three wrappers only run in a deployed build with `ROUTE_BUDGET_SPANS_ENABLED=true` on the web host.
@@ -30,3 +30,15 @@ jq:     select(.logs[]?.message[]? | tostring | test("ROUTE_BUDGET_EXCEEDED")) |
   temporarily lowering a budget is an owner choice (code change, not done here).
 
 Live GET check: needs deploy (logs are not visible from a public page).
+
+## Update 4 Dec: owner decisions for #1154 (YES to both)
+- **Final budgets:** Pro detail is 2000 ms, onboarding save 3000 ms and account status 1000 ms. The PROPOSED wording
+  is removed. `src/config/routeBudgets.ts` stays the one config source; a test pins it.
+- **Old timers behind the flag:** `/api/jobs/search`, `/api/stats` and `/api/ticker` now use
+  `measureRouteBudgetWhenEnabled`, the same flag as the new three.
+  **With `ROUTE_BUDGET_SPANS_ENABLED` OFF, those three stop logging `ROUTE_BUDGET_EXCEEDED`** (today they always log).
+  Set the flag ON **together with the deploy** that ships this PR, or that timing goes dark. Their Sentry route spans
+  (`withRouteSpan`) are unchanged. Response bodies and thrown errors are unchanged ON or OFF (tested per route).
+- **Owner step:** set `ROUTE_BUDGET_SPANS_ENABLED=true` on the Cloudflare Pages env in the same release. Check by
+  grepping logs for `ROUTE_BUDGET_EXCEEDED` with `route` in {/api/jobs/search, /api/stats, /api/ticker}: the lines
+  must still appear at the old rate. Rollback: unset the flag. The six routes then stop timing; responses do not change.

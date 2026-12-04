@@ -58,7 +58,9 @@ export async function measureRouteBudget<T>(route: string, fn: () => Promise<T>)
 export const ROUTE_BUDGET_SPANS_FLAG = "ROUTE_BUDGET_SPANS_ENABLED";
 
 /**
- * Row 45: the same wrapper for routes added after search/stats/ticker, behind ROUTE_BUDGET_SPANS_ENABLED (OFF).
+ * Row 45: every route budget wrapper for job detail, onboarding save, account status AND (owner, 4 Dec) the earlier
+ * search, stats and ticker wrappers, behind ROUTE_BUDGET_SPANS_ENABLED (OFF). With the flag OFF those three no longer
+ * report ROUTE_BUDGET_EXCEEDED: the owner sets the flag ON together with the deploy.
  * OFF: returns fn() itself (no timing, no log). ON: measureRouteBudget. Either way the result or the thrown error
  * is passed through unchanged.
  */
