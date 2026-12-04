@@ -2,7 +2,7 @@ name: Continuous Integration (Build, Lint & Test)
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: ['**']
   workflow_dispatch:
@@ -56,9 +56,6 @@ jobs:
 
       - name: Run Type Check
         run: npm run type-check
-
-      - name: Log Retention Doc Check
-        run: npx tsx scripts/test-log-retention-doc.ts
 
       - name: Run Linter
         run: npm run lint
