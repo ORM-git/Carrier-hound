@@ -1,7 +1,7 @@
 /**
  * scripts/test-autorenew-plans-postgres.ts
  *
- * REAL PostgreSQL check of auto-renew for the Rs 399 weekly, Rs 499 monthly and Rs 2,199 quarterly plans:
+ * REAL PostgreSQL check of auto-renew for the Rs 399 weekly, Rs 799 monthly and Rs 2,199 quarterly plans:
  * applies 20261115a_autorenew.sql + 20261120b_autorenew_paused_resumed.sql to a disposable local cluster and
  * drives the two webhook RPCs the way the webhook does.
  *
@@ -66,7 +66,7 @@ const BASELINE = `
     sets_total int, sets_remaining int, expires_at timestamptz, order_id uuid UNIQUE, created_at timestamptz);
   CREATE TABLE public.addon_packs (code text PRIMARY KEY, sets int, validity_days int);
   CREATE TABLE public.webhook_events (event_id text PRIMARY KEY, provider text, event_type text);
-  INSERT INTO public.plans (code, price_paise, duration_days) VALUES ('weekly', 39900, 7), ('monthly', 49900, 30), ('quarterly', 219900, 90);
+  INSERT INTO public.plans (code, price_paise, duration_days) VALUES ('weekly', 39900, 7), ('monthly', 79900, 30), ('quarterly', 219900, 90);
 `;
 
 const freePort = () => new Promise<number>((resolve, reject) => {
@@ -153,7 +153,7 @@ async function main() {
     const t0 = 1_800_000_000; // Razorpay created_at, seconds
     for (const plan of [
       { code: "weekly", amount: 39900, days: 7 },
-      { code: "monthly", amount: 49900, days: 30 },
+      { code: "monthly", amount: 79900, days: 30 },
       { code: "quarterly", amount: 219900, days: 90 },
     ]) {
       await check(`${plan.code}: activated grants ${plan.days} days, charged adds ${plan.days} more, replays add nothing`, async () => {
@@ -182,7 +182,7 @@ async function main() {
       await check(`${plan.code}: a charge for another plan's price is refused`, async () => {
         const subId = `sub_${plan.code}_wrong_amount`;
         const user = await newUser(subId, plan.code, plan.amount);
-        const res = await renew(subId, `pay_${plan.code}_wrong`, plan.amount === 49900 ? 39900 : 49900, t0);
+        const res = await renew(subId, `pay_${plan.code}_wrong`, plan.amount === 79900 ? 39900 : 79900, t0);
         assert.strictEqual(res.code, "PLAN_AMOUNT_MISMATCH");
         assert.strictEqual(await subRow(user), undefined);
       });

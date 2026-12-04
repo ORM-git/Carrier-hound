@@ -5,6 +5,9 @@ import {
 } from "../../src/lib/billing/quota";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
+import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "../../src/lib/billing/offers";
+import { getOwnedPlan, planRefusal } from "../../src/lib/billing/planEligibility";
+import type { PlanCode } from "../../src/lib/billing/quota";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
@@ -302,6 +305,29 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         };
       }
 
+      // A plan purchase must be an upgrade: same plan or a lower one is refused while a plan is active (fail closed).
+      if (pricing.type === "plan") {
+        const owned = await getOwnedPlan(supabaseAdmin, user.id);
+        if (!owned.ok) {
+          return {
+            statusCode: 503,
+            headers,
+            body: JSON.stringify({ error: "Could not verify your current plan. Please try again shortly.", code: "PLAN_CHECK_UNAVAILABLE" }),
+          };
+        }
+        const refusal = planRefusal(owned.plan, pricing.code as PlanCode);
+        if (refusal) {
+          return {
+            statusCode: 409,
+            headers,
+            body: JSON.stringify({
+              error: refusal === "PLAN_ALREADY_OWNED" ? "You already have this plan" : "You already have a higher plan",
+              code: refusal,
+            }),
+          };
+        }
+      }
+
       // Add-ons require active Pro subscription (aligned with fulfillment SQL)
       if (pricing.type === "addon") {
         // Pre-charge eligibility check: status active/trialing AND current_period_end not null and in future
@@ -405,7 +431,49 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         };
       }
 
-      const amountInPaise = pricing.amount_paise;
+      // First-payment offer: same server-side validation as the Next route; any failure refuses the order.
+      let amountInPaise = pricing.amount_paise;
+      let appliedOffer: { offerId: string; percent: number } | null = null;
+      if (body.offerId !== undefined && body.offerId !== null && body.offerId !== "") {
+        const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing);
+        if (!offerCheck.ok) {
+          return {
+            statusCode: offerCheck.status,
+            headers,
+            body: JSON.stringify({ error: "This offer cannot be applied to this order", code: offerCheck.code }),
+          };
+        }
+        const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId);
+        if (!open.ok) {
+          return {
+            statusCode: 503,
+            headers,
+            body: JSON.stringify({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }),
+          };
+        }
+        if (open.exists) {
+          const reuse = reusableOfferOrder(open.order, offerCheck.amountPaise, resolvedMode);
+          if (reuse) {
+            return {
+              statusCode: 200,
+              headers,
+              body: JSON.stringify({
+                orderId: reuse.provider_order_id,
+                amount: reuse.amount_paise,
+                currency: reuse.currency || pricing.currency,
+                keyId,
+              }),
+            };
+          }
+          return {
+            statusCode: 409,
+            headers,
+            body: JSON.stringify({ error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" }),
+          };
+        }
+        amountInPaise = offerCheck.amountPaise;
+        appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
+      }
       const currency = pricing.currency;
       const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now()}`;
 
@@ -425,6 +493,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
             email: user.email || "",
             type: pricing.type,
             code: pricing.code,
+            ...(appliedOffer ? { offer_id: appliedOffer.offerId, offer_percent: String(appliedOffer.percent) } : {}),
           },
         }),
       });
@@ -453,6 +522,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         currency,
         status: "created",
         mode: resolvedMode,
+        ...(appliedOffer ? { offer_id: appliedOffer.offerId } : {}),
       });
 
       let orderRow: any = null;
@@ -467,6 +537,13 @@ export function createHandler(deps: BillingOrderDeps = {}) {
         insertErr = res?.error;
       }
 
+      if (insertErr && appliedOffer && (insertErr as any).code === "23505") {
+        return {
+          statusCode: 409,
+          headers,
+          body: JSON.stringify({ error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" }),
+        };
+      }
       if (insertErr) {
         safeLog.error("[Netlify /billing-razorpay-order] payment_orders insert failed:", insertErr);
         return {

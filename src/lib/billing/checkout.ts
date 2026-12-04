@@ -21,23 +21,27 @@ export async function handleProCheckout(
   options: {
     planCode?: string;
     addonCode?: string;
+    offerId?: string;
     redirectTarget?: string;
     onStart?: () => void;
     onError?: (errorMsg: string) => void;
     onSuccess?: () => void;
     onPending?: (payment: PendingPaymentConfirmation) => void;
     onDismiss?: () => void;
+    onOfferRejected?: (code: string) => void;
   } = {}
 ) {
   const {
     planCode = options.addonCode ? undefined : "monthly",
     addonCode,
+    offerId,
     redirectTarget,
     onStart,
     onError,
     onSuccess,
     onPending,
     onDismiss,
+    onOfferRejected,
   } = options;
 
   const supabase = createClient();
@@ -65,6 +69,8 @@ export async function handleProCheckout(
     userId: user.id,
     planCode,
     addonCode,
+    offerId,
+    onOfferRejected,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,

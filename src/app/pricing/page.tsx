@@ -20,6 +20,8 @@ import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/check
 import { phCapture } from "@/lib/analytics/posthog";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
+import PricingOffer from "@/components/billing/PricingOffer";
+import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan } from "@/lib/billing/ownedPlan";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -37,10 +39,23 @@ const policyLinks = [
   { href: "/contact", label: "Contact Us" },
 ];
 
+// Owner's mobile pricing design (4 Dec): per-day framing and billed line on the card.
+// Prices always come from the plan config; only the framing is mobile-only.
+const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short: string }> = {
+  weekly: { unit: "/week", billed: "billed weekly", short: "/wk" },
+  monthly: { unit: "/month", billed: "billed monthly", short: "/mo" },
+  quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo" },
+};
+const perDayINR = (priceInr: number, days: number) =>
+  `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
+
 export default function PricingPage() {
   const [user, setUser] = useState<User | null>(null);
   const [isPro, setIsPro] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  // Plan-lock UI (owner decision 4 Dec): the plan the user owns, from the typed stub until the backend shape lands.
+  const [ownedPlan, setOwnedPlan] = useState<OwnedPlan>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -55,6 +70,7 @@ export default function PricingPage() {
         if (!mounted || version !== authVersion) return;
 
         setUser(session?.user || null);
+        setAccessToken(session?.access_token ?? null);
         setAuthReady(true);
         if (!session?.user) setIsPro(false);
         if (session?.user) {
@@ -78,6 +94,7 @@ export default function PricingPage() {
       ++authVersion;
       setAuthReady(false);
       setUser(session?.user || null);
+      setAccessToken(session?.access_token ?? null);
       setIsPro(false);
       // Do not await Supabase calls inside its auth callback.
       if (authRefreshTimer !== undefined) clearTimeout(authRefreshTimer);
@@ -107,6 +124,46 @@ export default function PricingPage() {
   const [autoRenewConsent, setAutoRenewConsent] = useState(false);
   // Mobile plan picker: Monthly (middle tier) preselected; selecting never starts checkout.
   const [selectedPlan, setSelectedPlan] = useState<string>("monthly");
+
+  // Spin-to-unlock offer (owner's design): claimed discount is UI/state only.
+  // It never changes what the payment server charges.
+  type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
+  const [offer, setOffer] = useState<ClaimedOffer | null>(null);
+  useEffect(() => {
+    const onClaimed = (e: Event) => {
+      setOffer((e as CustomEvent<ClaimedOffer>).detail);
+      setSelectedPlan("monthly");
+    };
+    const onExpired = () => setOffer(null);
+    const onReset = () => {
+      setOffer(null);
+      setSelectedPlan("monthly");
+    };
+    const onGetPlan = () => {
+      const checked = document.querySelector<HTMLInputElement>(
+        '[data-testid="mobile-plan-picker"] input[type="radio"]:checked'
+      );
+      const id = checked?.value || "monthly";
+      document.querySelector(`[data-plan-card="${id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    let ownedPlanLive = true;
+    if (authReady) {
+      void getOwnedPlan(accessToken).then((plan) => {
+        if (ownedPlanLive) setOwnedPlan(plan);
+      });
+    }
+    document.addEventListener("cm:offer-claimed", onClaimed);
+    document.addEventListener("cm:offer-expired", onExpired);
+    document.addEventListener("cm:offer-reset", onReset);
+    document.addEventListener("cm:get-plan", onGetPlan);
+    return () => {
+      ownedPlanLive = false;
+      document.removeEventListener("cm:offer-claimed", onClaimed);
+      document.removeEventListener("cm:offer-expired", onExpired);
+      document.removeEventListener("cm:offer-reset", onReset);
+      document.removeEventListener("cm:get-plan", onGetPlan);
+    };
+  }, [authReady, accessToken]);
 
   // Single synchronous purchase lock shared by all plan buttons
   const checkoutLockRef = useRef<boolean>(false);
@@ -213,7 +270,7 @@ export default function PricingPage() {
       return;
     }
 
-    if (planCode === "monthly" && isAutoRenewEnabled) {
+    if (planCode === "monthly" && isAutoRenewEnabled && !offer) {
       if (!autoRenewConsent) {
         resetLock();
         toast.error("Please authorize auto-renewal before subscribing.");
@@ -257,6 +314,19 @@ export default function PricingPage() {
       phCapture("payment_started", { plan: planCode, mode: "one_time" });
       await handleProCheckout({
         planCode,
+        offerId: planCode === "monthly" && offer ? offer.offerId || undefined : undefined,
+        onOfferRejected: (code) => {
+          if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
+          // Server rejected the offer at order creation: drop the local offer state.
+          setOffer(null);
+          document.dispatchEvent(new CustomEvent("cm:offer-revoked"));
+          resetLock();
+          toast.error(
+            code === "OFFER_USED"
+              ? "Your offer was already used. The regular price applies."
+              : "Your offer is no longer valid. The regular price applies."
+          );
+        },
         onPending: (payment) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
           setPendingPayment(payment);
@@ -299,7 +369,7 @@ export default function PricingPage() {
       q: "Does my plan renew automatically?",
       a: isAutoRenewEnabled ? (
         <>
-          The Monthly plan auto-renews at flat ₹499/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
+          The Monthly plan auto-renews at flat {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.
         </>
       ) : (
         <>
@@ -327,7 +397,7 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-20 flex flex-col gap-16 sm:gap-20">
+    <div className="w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 pt-12 max-md:pt-[49px] pb-8 md:py-20 flex flex-col gap-12 md:gap-20 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
         <h1 className="text-3xl sm:text-5xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
@@ -335,8 +405,8 @@ export default function PricingPage() {
         </h1>
         <p className="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
           <span className="sm:block">Full access to verified unindexed remote job listings.</span>{" "}
-          <span className="block whitespace-normal break-words sm:whitespace-nowrap">
-            {isAutoRenewEnabled ? "Flat ₹499/mo monthly auto-renew, cancel anytime." : "One-time payment, no auto-renewal."}
+          <span className="hidden md:block whitespace-normal break-words sm:whitespace-nowrap">
+            {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
           </span>
         </p>
       </header>
@@ -345,38 +415,53 @@ export default function PricingPage() {
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
           md+: the three cards side by side, unchanged. */}
-      <fieldset data-testid="mobile-plan-picker" className="md:hidden -mb-10 sm:-mb-14">
+      <fieldset data-testid="mobile-plan-picker" className="md:hidden -mb-6 max-w-[520px] mx-auto w-full">
         <legend className="sr-only">Choose a plan</legend>
-        <div className="grid grid-cols-3 gap-2">
-          {paidPlansToDisplay.map((plan) => (
-            <label
-              key={plan.id}
-              className={cnTokens(
-                "min-h-[64px] rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
-                selectedPlan === plan.id
-                  ? "border-2 border-[#2563EB] bg-blue-50 text-[#090E34] dark:bg-slate-900 dark:text-white"
-                  : "border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
-              )}
-            >
-              <input
-                type="radio"
-                name="mobile-plan"
-                value={plan.id}
-                checked={selectedPlan === plan.id}
-                onChange={() => setSelectedPlan(plan.id)}
-                className="sr-only"
-              />
-              <span className="text-sm font-semibold">{plan.name}</span>
-              <span className="text-xs">{formatPriceINR(plan.price)}</span>
-            </label>
-          ))}
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
+          {paidPlansToDisplay.map((plan) => {
+            const durationDays = PLAN_PRICING[plan.id].duration_days;
+            const discounted = plan.id === "monthly" && offer;
+            const tabPrice = discounted ? offer.firstMonth : plan.price;
+            return (
+              <label
+                key={plan.id}
+                className={cnTokens(
+                  "rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
+                  selectedPlan === plan.id
+                    ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
+                    : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                )}
+              >
+                <input
+                  type="radio"
+                  name="mobile-plan"
+                  value={plan.id}
+                  checked={selectedPlan === plan.id}
+                  onChange={() => setSelectedPlan(plan.id)}
+                  className="sr-only"
+                />
+                <span className={cnTokens("text-sm leading-[normal] font-semibold", selectedPlan === plan.id ? "text-[#090E34] dark:text-white" : "text-[#334155] dark:text-slate-300")}>{plan.name}</span>
+                <span className="text-[13px] leading-[normal] font-semibold text-[#090E34] dark:text-white">
+                  {perDayINR(tabPrice, durationDays)}/day
+                </span>
+                <span className="text-xs leading-[normal] text-[#64748B] dark:text-slate-400">
+                  {formatPriceINR(tabPrice)}{MOBILE_PLAN_DISPLAY[plan.id].short}
+                </span>
+              </label>
+            );
+          })}
         </div>
       </fieldset>
 
-      <section aria-label="Plans" className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 items-stretch">
+      <section aria-label="Plans" className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 items-stretch max-md:max-w-[520px] max-md:mx-auto max-md:w-full">
         {paidPlansToDisplay.map((plan) => {
           const isPopular = plan.id === "monthly";
           const durationDays = PLAN_PRICING[plan.id].duration_days;
+          const planRank = (OWNED_PLAN_RANK as Record<string, number>)[plan.id] ?? 0;
+          const ownedRank = ownedPlan ? OWNED_PLAN_RANK[ownedPlan] : 0;
+          // Plan-lock UI (owner decision 4 Dec): owned or lower plans disabled, higher plans show "Upgrade".
+          const planLocked = ownedRank > 0 && planRank <= ownedRank;
+          const planUpgrade = ownedRank > 0 && planRank > ownedRank;
 
           return (
             <article
@@ -386,12 +471,12 @@ export default function PricingPage() {
                 "flex flex-col rounded-2xl p-6 sm:p-8 bg-white dark:bg-slate-950 min-w-0",
                 selectedPlan !== plan.id && "max-md:hidden",
                 isPopular
-                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10"
-                  : "border border-slate-200 dark:border-slate-800"
+                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 max-md:shadow-none"
+                  : "border border-slate-200 dark:border-slate-800 max-md:border-2 max-md:border-[#2563EB]"
               )}
             >
-              <div className="flex items-center justify-between gap-2 min-h-[28px]">
-                <h2 className="text-xl font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
+              <div className="flex items-center justify-between gap-2 min-h-[28px] max-md:min-h-0">
+                <h2 className="text-xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
                 {isPopular && (
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
                     Most popular
@@ -399,7 +484,37 @@ export default function PricingPage() {
                 )}
               </div>
 
-              <div className="mt-6 flex items-baseline gap-2">
+              {/* Mobile (<md): owner's per-day framing. The discount shown here is display only; checkout charges the configured price. */}
+              {(() => {
+                const discounted = plan.id === "monthly" && offer;
+                const shownPrice = discounted ? offer.firstMonth : plan.price;
+                return (
+                  <div className="md:hidden mt-4">
+                    <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] border-b border-[#E2E8F0] dark:border-slate-800">
+                      {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
+                      <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
+                      <span className="text-sm text-[#64748B] dark:text-slate-400">
+                        {discounted ? "first month" : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
+                      </span>
+                    </div>
+                    <div className="mt-[14px] flex items-baseline gap-2.5 flex-wrap">
+                      <strong className="text-[44px] leading-none font-bold tracking-[-0.02em] text-[#090E34] dark:text-white whitespace-nowrap">
+                        {perDayINR(shownPrice, durationDays)}
+                        <span className="text-base font-medium tracking-normal text-[#64748B] dark:text-slate-400 ml-1">/day</span>
+                      </strong>
+                      {discounted && <s className="text-[15px] text-[#64748B]">{perDayINR(plan.price, durationDays)}/day</s>}
+                    </div>
+                    {discounted && (
+                      <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
+                        <span className="text-[#2563EB] font-semibold">Offer applied</span>
+                        {` \u00B7 then ${formatPriceINR(offer.regular)}/month`}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="max-md:hidden mt-6 flex items-baseline gap-2">
                 <span className="text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight">
                   {formatPriceINR(plan.price)}
                 </span>
@@ -407,17 +522,27 @@ export default function PricingPage() {
                   {isPopular && isAutoRenewEnabled ? "/month" : "one-time"}
                 </span>
               </div>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="max-md:hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
               </p>
 
-              <ul className="mt-8 space-y-3 text-sm text-slate-700 dark:text-slate-300 flex-1">
+              <ul className="mt-8 max-md:mt-[23px] space-y-3 text-sm max-md:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
-                  <li key={feature} className="flex items-start gap-2.5">
+                  <li key={feature} className="flex items-start gap-2.5 max-md:gap-3">
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 16 20"
+                      className="md:hidden h-5 w-4 shrink-0 text-[#2563EB]"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M2 10.5l4 4 8-9" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 20 20"
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]"
+                      className="max-md:hidden mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]"
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="2.25"
@@ -429,8 +554,8 @@ export default function PricingPage() {
                 ))}
               </ul>
 
-              <div className="mt-8">
-                {isPopular && isAutoRenewEnabled && isBillingEnabled && (
+              <div className="mt-8 max-md:mt-7">
+                {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
                       <input
@@ -442,7 +567,7 @@ export default function PricingPage() {
                         className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                       />
                       <span>
-                        I authorize Career Monke to charge ₹499/month until cancelled. I can cancel anytime from Settings.
+                        I authorize Career Monke to charge {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. I can cancel anytime from Settings.
                       </span>
                     </label>
                   </div>
@@ -451,16 +576,24 @@ export default function PricingPage() {
                   <button
                     type="button"
                     data-plan-code={plan.id}
-                    disabled={isCheckoutLocked || (isPopular && isAutoRenewEnabled && !autoRenewConsent)}
+                    disabled={isCheckoutLocked || planLocked || (isPopular && isAutoRenewEnabled && !offer && !autoRenewConsent)}
                     onClick={() => handleBuyPlan(plan.id)}
                     className={cnTokens(
-                      "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed",
+                      "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed max-md:bg-[#2563EB] max-md:text-white max-md:hover:bg-[#1D4ED8] max-md:dark:bg-[#2563EB] max-md:dark:text-white",
                       isPopular
                         ? "bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
                         : "bg-[#090E34] text-white hover:bg-slate-800 dark:bg-white dark:text-[#090E34] dark:hover:bg-slate-200"
                     )}
                   >
-                    Buy {plan.name}
+                    {planLocked ? (
+                      <>Buy {plan.name}</>
+                    ) : plan.id === "monthly" && offer && !planUpgrade ? (
+                      `Buy Monthly \u00B7 ${formatPriceINR(offer.firstMonth)}`
+                    ) : planUpgrade ? (
+                      "Upgrade"
+                    ) : (
+                      <>Buy {plan.name}</>
+                    )}
                   </button>
                 ) : (
                   <>
@@ -484,16 +617,16 @@ export default function PricingPage() {
       </section>
 
       {/* FAQ */}
-      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl mx-auto">
-        <h2 id="pricing-faq-heading" className="text-xl sm:text-2xl font-semibold text-[#090E34] dark:text-white text-center">
+      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl max-md:max-w-[520px] mx-auto">
+        <h2 id="pricing-faq-heading" className="text-xl md:text-2xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white text-center max-md:text-left">
           Frequently asked questions
         </h2>
-        <div className="mt-8 divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
+        <div className="mt-8 max-md:mt-2 divide-y divide-slate-200 dark:divide-slate-800 border-y max-md:border-t-0 border-slate-200 dark:border-slate-800">
           {faqItems.map((item) => (
-            <details key={item.q} className="group py-5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm sm:text-base font-medium text-[#090E34] dark:text-white [&::-webkit-details-marker]:hidden">
+            <details key={item.q} className="group py-5 max-md:py-4">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm max-md:leading-[normal] md:text-base font-medium text-[#0F172A] md:text-[#090E34] dark:text-white [&::-webkit-details-marker]:hidden">
                 <span className="min-w-0">{item.q}</span>
-                <span aria-hidden="true" className="shrink-0 text-slate-400 transition-transform group-open:rotate-45 text-xl leading-none">
+                <span aria-hidden="true" className="shrink-0 text-[#64748B] md:text-slate-400 transition-transform group-open:rotate-45 text-sm max-md:leading-[normal] md:text-xl md:leading-none">
                   +
                 </span>
               </summary>
@@ -504,19 +637,20 @@ export default function PricingPage() {
       </section>
 
       {/* Final-sale note and policy links */}
-      <div className="w-full max-w-3xl mx-auto text-center space-y-3 text-xs text-slate-500 dark:text-slate-400">
-        <p className="font-semibold text-[#090E34] dark:text-white">All sales final · no refunds</p>
-        <p>
+      <div className="w-full max-w-3xl max-md:max-w-[520px] mx-auto text-center space-y-3 max-md:space-y-0 text-xs leading-[18px] text-[#64748B] md:text-slate-500 dark:text-slate-400">
+        <p className="font-semibold max-md:font-bold text-[13px] max-md:text-[#0F172A] text-[#090E34] dark:text-white max-md:mb-2">All sales final · no refunds</p>
+        <p className="max-md:hidden">
           {isAutoRenewEnabled
-            ? "Monthly plan auto-renews at flat ₹499/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration."
+            ? `Monthly plan auto-renews at flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.`
             : `Plans are prepaid for a fixed duration and do not auto-renew. (${PREPAID_PRICE_SUMMARY}). Access ends automatically when the plan period expires.`}
         </p>
-        <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+        <p className="md:hidden">Payments in INR via Razorpay: UPI, NetBanking and cards.</p>
+        <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 max-md:gap-y-1 max-md:mt-3 max-md:text-[#2563EB]">
           {policyLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
-              className="hover:text-[#2563EB] dark:hover:text-blue-400 underline underline-offset-2 transition-colors"
+              className="hover:text-[#2563EB] dark:hover:text-blue-400 underline max-md:no-underline underline-offset-2 transition-colors"
             >
               {link.label}
             </Link>
@@ -530,6 +664,7 @@ export default function PricingPage() {
     <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro}>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
+      <PricingOffer authReady={authReady} accessToken={accessToken} />
       <Footer />
     </LoggedInAppShell>
   );

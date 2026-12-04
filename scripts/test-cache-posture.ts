@@ -218,6 +218,24 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/billing/offer/route.ts": {
+    filePath: "src/app/api/billing/offer/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
+  "src/app/api/billing/plan-eligibility/route.ts": {
+    filePath: "src/app/api/billing/plan-eligibility/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
   "src/app/api/billing/razorpay/receipt/route.ts": {
     filePath: "src/app/api/billing/razorpay/receipt/route.ts",
     authRequirement: "User Auth (Bearer)",
@@ -693,8 +711,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 57 total files (54 endpoints + 3 helpers)", entries.length === 57 && routableEndpoints.length === 54);
-check("catalog records exact header presence counts (22 with Cache-Control, 32 none set)", sendingCacheControl.length === 22 && sendingNoneSet.length === 32);
+check("catalog contains 59 total files (56 endpoints + 3 helpers)", entries.length === 59 && routableEndpoints.length === 56);
+check("catalog records exact header presence counts (24 with Cache-Control, 32 none set)", sendingCacheControl.length === 24 && sendingNoneSet.length === 32);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
