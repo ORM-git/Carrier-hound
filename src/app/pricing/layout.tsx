@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import "@/styles/jakarta-local.css";
+import "@/styles/pricing-mobile-font.css";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {

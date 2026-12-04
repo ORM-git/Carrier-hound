@@ -1,0 +1,10 @@
+/* Owner's mobile pricing design (4 Dec): his design file's body font stack and antialiasing,
+   scoped to mobile (<md, matching Tailwind max-md) so desktop rendering stays untouched.
+   The stack names the SAME variable Inter the site already self-hosts, so both loaded and
+   pending/fallback states render exactly like his HTML preview. */
+@media (width < 48rem) {
+  .cm-pricing-font {
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}

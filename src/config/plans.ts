@@ -7,7 +7,7 @@
  *
  * APPROVED PRICES & QUOTAS:
  * - Weekly: ₹399, access 7 days: 15 sets/week.
- * - Monthly: ₹499 for everyone, access 30 days: 60 sets/month. Badge: "Recommended". Default selected.
+ * - Monthly: ₹799 for everyone, access 30 days: 60 sets/month. Badge: "Recommended". Default selected.
  * - Quarterly: ₹2,199, access 90 days: 60 sets each month, resetting monthly. Badge: "Best value".
  * - Separate usage pools per feature: Weekly = 15 resume tailorings + 15 cover letters per 7 days; Monthly (30 days) & Quarterly (90 days) = 60 resume tailorings + 60 cover letters per 30 days.
  * - Add-ons: ₹149 / ₹399 / ₹699 for 10 / 30 / 60 extra generations (checkout catalog only; not shown on /pricing).
@@ -43,8 +43,8 @@ export const PLAN_PRICING: Record<"weekly" | "monthly" | "quarterly", PlanPricin
     code: "monthly",
     name: "Monthly",
     duration_days: 30,
-    price_paise: 49900,
-    price_inr: 499,
+    price_paise: 79900,
+    price_inr: 799,
   },
   quarterly: {
     code: "quarterly",
@@ -69,7 +69,7 @@ export function getPlanPriceINR(
 
 /**
  * Flat prepaid price summary built from PLAN_PRICING, used by Pricing, Terms and Refund copy.
- * e.g. "Weekly: ₹399 for 7 days, Monthly: ₹499 for 30 days, Quarterly: ₹2,199 for 90 days"
+ * e.g. "Weekly: ₹399 for 7 days, Monthly: ₹799 for 30 days, Quarterly: ₹2,199 for 90 days"
  */
 export const PREPAID_PRICE_SUMMARY: string = (["weekly", "monthly", "quarterly"] as const)
   .map((code) => {
