@@ -1,17 +1,39 @@
 /**
- * Row 75: score distribution vs a saved baseline. Offline; no network, no DB (the owner runs the SELECT-only SQL in
+ * Row 75: score distribution vs a committed baseline. Offline; no network, no DB (the owner runs the SELECT-only SQL in
  * docs/proposed/row75_score_distribution.READONLY.sql and saves its JSON cell).
- *   npx tsx scripts/score-distribution-check.ts --sample s.json --save-baseline base.json
- *   npx tsx scripts/score-distribution-check.ts --sample s.json --baseline base.json --mean-tol 3 --share-tol 5 --p50-tol 5
+ *   npx tsx scripts/score-distribution-check.ts --sample s.json --save-baseline docs/baselines/score-drift-live.json
+ *   npx tsx scripts/score-distribution-check.ts --sample s.json            (compares with the committed live baseline)
+ *   npx tsx scripts/score-distribution-check.ts --check-baseline           (exit 1 with a clear message while missing)
+ *   npx tsx scripts/score-distribution-check.ts --write-golden-baseline    (regenerates docs/baselines/score-drift-golden.json)
  * Scores every sampled job for each golden profile with the real scorer at the sample's captured_at.
- * PASS rule (per profile): |mean delta| <= mean-tol AND |p50 delta| <= p50-tol AND every label share within share-tol
- * percentage points. Tolerances are required: no defaults. Exit 0 PASS, 1 FAIL, 2 bad usage/input.
+ * PASS rule (per profile): |mean delta| <= 3 AND |p50 delta| <= 5 AND every label share within 5 percentage points
+ * (DRIFT_TOLERANCES, final: owner decision for #1151, 4 Dec). Exit 0 PASS, 1 FAIL or baseline missing, 2 bad input.
  * Note: a FAIL can be inventory change OR scorer change; the golden corpus test isolates the scorer.
  */
 import * as fs from "node:fs";
 import corpus from "../src/lib/eval/__fixtures__/golden-score-corpus.json";
 import { scoreJobRecommendation } from "../src/lib/jobs/recommendations";
 import { gradeForScore, MATCH_SCORE_VERSION } from "../src/lib/matcher/scoring";
+
+/** Final (owner, 4 Dec): mean +-3, median (p50) +-5, each label share +-5 percentage points, sample 2000. */
+export const DRIFT_TOLERANCES = Object.freeze({ mean: 3, p50: 5, share: 5 });
+export const DRIFT_SAMPLE_SIZE = 2000;
+/** Committed baselines: distributions only (counts and percentiles per golden profile), no job or personal data. */
+export const LIVE_BASELINE_PATH = "docs/baselines/score-drift-live.json";
+export const GOLDEN_BASELINE_PATH = "docs/baselines/score-drift-golden.json";
+
+/** The live baseline, or a message saying exactly how the owner creates it. */
+export function readLiveBaseline(path: string = LIVE_BASELINE_PATH): { ok: true; base: { scoreVersion: number; captured_at: string; dists: Record<string, Dist> } } | { ok: false; message: string } {
+  const how = `run docs/proposed/row75_score_distribution.READONLY.sql, save its JSON cell as sample.json, then: npx tsx scripts/score-distribution-check.ts --sample sample.json --save-baseline ${LIVE_BASELINE_PATH}`;
+  if (!fs.existsSync(path)) return { ok: false, message: `FAIL: live score baseline is missing at ${path}. Owner: ${how}` };
+  try {
+    const base = JSON.parse(fs.readFileSync(path, "utf8"));
+    if (!base || typeof base.dists !== "object" || !Object.keys(base.dists).length) return { ok: false, message: `FAIL: live score baseline at ${path} has no distributions. Owner: ${how}` };
+    return { ok: true, base };
+  } catch {
+    return { ok: false, message: `FAIL: live score baseline at ${path} is not valid JSON. Owner: ${how}` };
+  }
+}
 
 export type Dist = { n: number; mean: number; p10: number; p50: number; p90: number; labels: Record<string, number> };
 const LABELS = ["high", "good", "moderate", "low"];
@@ -44,10 +66,22 @@ export function profileDistributions(sample: { captured_at: string; jobs: any[] 
 function main(argv: string[]) {
   const arg = (n: string) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
   const bad = (m: string): never => { console.error(m); process.exit(2); };
+  if (argv.includes("--check-baseline")) {
+    const r = readLiveBaseline(arg("--baseline"));
+    console.log(r.ok ? `live baseline present (${Object.keys(r.base.dists).length} profiles, captured ${r.base.captured_at})` : r.message);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (argv.includes("--write-golden-baseline")) {
+    fs.writeFileSync(GOLDEN_BASELINE_PATH, JSON.stringify(goldenBaseline(), null, 2) + "\n");
+    console.log(`golden baseline written -> ${GOLDEN_BASELINE_PATH}`);
+    return;
+  }
   const samplePath = arg("--sample") ?? bad("--sample required");
   const raw = JSON.parse(fs.readFileSync(samplePath, "utf8"));
   const sample = raw.sample ?? raw;
   if (!sample?.captured_at || !Array.isArray(sample.jobs) || !sample.jobs.length) bad("sample needs captured_at and a non-empty jobs array");
+  if (sample.jobs.length > DRIFT_SAMPLE_SIZE) bad(`sample has ${sample.jobs.length} jobs; the owner SQL caps it at ${DRIFT_SAMPLE_SIZE}`);
+  if (sample.jobs.length < DRIFT_SAMPLE_SIZE) console.log(`note: sample has ${sample.jobs.length} jobs (< ${DRIFT_SAMPLE_SIZE}: fewer active jobs than the cap)`);
   const dists = profileDistributions(sample);
   const save = arg("--save-baseline");
   if (save) {
@@ -55,10 +89,10 @@ function main(argv: string[]) {
     console.log(`baseline saved (${sample.jobs.length} jobs, MATCH_SCORE_VERSION ${MATCH_SCORE_VERSION}) -> ${save}`);
     return;
   }
-  const basePath = arg("--baseline") ?? bad("--baseline or --save-baseline required");
-  const t = { mean: Number(arg("--mean-tol")), share: Number(arg("--share-tol")), p50: Number(arg("--p50-tol")) };
-  if (![t.mean, t.share, t.p50].every((x) => Number.isFinite(x) && x >= 0)) bad("--mean-tol --share-tol --p50-tol required (no defaults)");
-  const base = JSON.parse(fs.readFileSync(basePath, "utf8"));
+  const live = readLiveBaseline(arg("--baseline"));
+  if (!live.ok) { console.error(live.message); process.exit(1); }
+  const base = live.base;
+  const t = DRIFT_TOLERANCES;
   if (base.scoreVersion !== MATCH_SCORE_VERSION) console.log(`note: baseline is MATCH_SCORE_VERSION ${base.scoreVersion}, code is ${MATCH_SCORE_VERSION}: expect drift, save a new baseline`);
   let failed = 0;
   console.log("profile | n | mean | p10/p50/p90 | high/good/moderate/low | result");
@@ -68,6 +102,11 @@ function main(argv: string[]) {
     console.log(`${k} | ${cur.n} | ${cur.mean} | ${cur.p10}/${cur.p50}/${cur.p90} | ${LABELS.map((l) => cur.labels[l]).join("/")} | ${f.length ? `FAIL: ${f.join("; ")}` : "PASS"}`);
   }
   process.exit(failed ? 1 : 0);
+}
+
+/** The committed golden baseline: the golden corpus jobs scored per profile at the corpus instant (fixtures only). */
+export function goldenBaseline() {
+  return { scoreVersion: MATCH_SCORE_VERSION, captured_at: corpus.now, dists: profileDistributions({ captured_at: corpus.now, jobs: corpus.jobs }) };
 }
 
 if (process.argv[1] && /score-distribution-check\.ts$/.test(process.argv[1])) main(process.argv);
