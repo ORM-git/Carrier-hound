@@ -64,6 +64,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 84: adds sourced benefits/why-join/recruiter/easy-apply fields to the Pro job detail response (no UI reads them)." },
+  { envVar: "SEARCH_SPONSORSHIP_FILTER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Task 11: lets /api/jobs/search?excludeSponsorshipNo=true drop jobs whose posting states no visa sponsorship (unstated kept). Needs migration 20261204e (#1150) first." },
 ];
 
 export function getFlagDefinition(envVar: string): FlagDefinition | undefined {
