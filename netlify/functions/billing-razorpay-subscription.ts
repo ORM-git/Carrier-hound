@@ -596,8 +596,13 @@ export function createHandler(deps: BillingSubscriptionDeps = {}) {
           };
         }
 
-        // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed)
-        if (isActiveAndValid && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
+        // No same-plan or lower-plan purchase while a higher or equal plan is live (upgrades stay allowed).
+        // "Live" = active or trialing and the period end is in the future, the same rule as the order route.
+        const isLiveOrTrialing =
+          (existingSub?.status === "active" || existingSub?.status === "trialing") &&
+          periodEnd &&
+          periodEnd.getTime() > Date.now();
+        if (isLiveOrTrialing && typeof existingSub?.plan_id === "string" && existingSub.plan_id) {
           const refusal = planRefusal(
             { code: mapPlanIdToCode(existingSub.plan_id), expiresAt: periodEnd!.toISOString() },
             planCode as PlanCode

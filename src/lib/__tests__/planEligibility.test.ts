@@ -80,7 +80,8 @@ describe("subscription route guard (Next + Netlify)", () => {
     for (const f of ["src/app/api/billing/razorpay/subscription/route.ts", "netlify/functions/billing-razorpay-subscription.ts"]) {
       const src = fs.readFileSync(f, "utf8");
       expect(src).toContain("planRefusal(");
-      expect(src).toContain("isActiveAndValid && typeof existingSub?.plan_id");
+      expect(src).toContain("isLiveOrTrialing && typeof existingSub?.plan_id");
+      expect(src).toContain('existingSub?.status === "trialing"');
       expect(src).toContain("plan_id")
       expect(src.indexOf("planRefusal(")).toBeLessThan(src.indexOf("reuseResponse = async"));
     }
