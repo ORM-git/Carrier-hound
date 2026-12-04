@@ -42,6 +42,9 @@ export function parseSfDate(raw: string): string | null {
   return new Date(Date.UTC(year, mon, day)).toISOString();
 }
 
+// Obvious source-side placeholder postings ("EWS Dummy Position-Testing"). Deliberately narrow: only title phrases that name a dummy/test position.
+export const SF_DUMMY_TITLE = /\bdummy\s+(?:position|job|requisition|req)\b|\btest(?:ing)?[\s-]+(?:position|job|requisition)\b|\b(?:position|job)[\s-]+testing\b/i;
+
 export interface SfRow {
   id: string;
   title: string;
@@ -69,8 +72,29 @@ export function parseSfRows(html: string): SfRow[] {
   return rows;
 }
 
+// Second Career Site Builder template (commscope, zalaris): <li class="job-tile ..." data-url="/job/.../{id}/"> tiles whose values sit in
+// <div id="job-{id}-desktop-section-{location|date|dept|facility}-value">. Used only when the table template yields no rows.
+export function parseSfTiles(html: string): SfRow[] {
+  const rows: SfRow[] = [];
+  const seen = new Set<string>();
+  for (const raw of html.split(/<li\s+class="job-tile\b/).slice(1)) {
+    const block = raw.split('</li>')[0];
+    const a = block.match(/<a[^>]*class="[^"]*jobTitle-link[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) || block.match(/<a[^>]*href="([^"]+)"[^>]*class="[^"]*jobTitle-link[^"]*"[^>]*>([\s\S]*?)<\/a>/);
+    if (!a) continue;
+    const id = a[1].match(/\/(\d+)\/?(?:[?#].*)?$/);
+    if (!id || seen.has(id[1])) continue;
+    seen.add(id[1]);
+    const val = (name: string) => {
+      const m = block.match(new RegExp(`id="job-${id[1]}-desktop-section-${name}-value"[^>]*>([\\s\\S]*?)</div>`));
+      return m ? text(m[1]) : '';
+    };
+    rows.push({ id: id[1], title: text(a[2]), href: decode(a[1]), location: val('location'), date: val('date'), department: val('dept'), facility: val('facility') });
+  }
+  return rows;
+}
+
 export function parseSfTotal(html: string): number | null {
-  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/);
+  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/) || html.match(/\bof\s+([\d,]+)\s+Jobs\b/);
   return m ? Number(m[1].replace(/,/g, '')) : null;
 }
 
@@ -86,7 +110,8 @@ export class SuccessFactorsAdapter implements SourceAdapter {
     let startrow = 0;
     for (let page = 0; page < MAX_PAGES; page++) {
       const html = await politeFetchText(`https://${host}/search/?q=&startrow=${startrow}`);
-      const rows = parseSfRows(html);
+      let rows = parseSfRows(html);
+      if (rows.length === 0) rows = parseSfTiles(html);
       if (page === 0) {
         total = parseSfTotal(html);
         // No rows and no stated total on the first page: client-side render, blocked page or markup change. Not "0 jobs".
@@ -106,7 +131,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
     const companyName = source.name.replace(/\s*\(SuccessFactors\)$/i, '').trim();
     const slug = host.replace(/\./g, '-');
     const nowIso = new Date().toISOString();
-    return all.map((j): NormalizedJob => {
+    return all.filter((j) => !SF_DUMMY_TITLE.test(j.title)).map((j): NormalizedJob => {
       const location = cleanText(j.location || 'Unspecified');
       const remote = detectRemote(j.title, location);
       const url = new URL(j.href, `https://${host}`).toString();
