@@ -1,0 +1,159 @@
+{
+  "contractVersion": "alerts-sources-input-v1",
+  "_note": "Synthetic fixture for scripts/analysis/alerts_sources.py; not production evidence. now=2026-12-03T06:00:00Z",
+  "runs": [
+    {
+      "run_id": "r1",
+      "finished_at": "2026-11-28T05:00:00Z",
+      "sources": [
+        {
+          "source": "greenhouse:acme",
+          "fetched": 100,
+          "duplicate_skipped": 2
+        },
+        {
+          "source": "greenhouse:beta",
+          "fetched": 50,
+          "duplicate_skipped": 1
+        },
+        {
+          "source": "lever:gamma",
+          "fetched": 30,
+          "duplicate_skipped": 0
+        }
+      ]
+    },
+    {
+      "run_id": "r2",
+      "finished_at": "2026-11-29T05:00:00Z",
+      "sources": [
+        {
+          "source": "greenhouse:acme",
+          "fetched": 101,
+          "duplicate_skipped": 2
+        },
+        {
+          "source": "greenhouse:beta",
+          "fetched": 49,
+          "duplicate_skipped": 1
+        },
+        {
+          "source": "lever:gamma",
+          "fetched": 30,
+          "duplicate_skipped": 0
+        }
+      ]
+    },
+    {
+      "run_id": "r3",
+      "finished_at": "2026-11-30T05:00:00Z",
+      "sources": [
+        {
+          "source": "greenhouse:acme",
+          "fetched": 102,
+          "duplicate_skipped": 2
+        },
+        {
+          "source": "greenhouse:beta",
+          "fetched": 48,
+          "duplicate_skipped": 1
+        },
+        {
+          "source": "lever:gamma",
+          "fetched": 30,
+          "duplicate_skipped": 0
+        }
+      ]
+    },
+    {
+      "run_id": "r4",
+      "finished_at": "2026-12-01T05:00:00Z",
+      "sources": [
+        {
+          "source": "greenhouse:acme",
+          "fetched": 103,
+          "duplicate_skipped": 2
+        },
+        {
+          "source": "greenhouse:beta",
+          "fetched": 47,
+          "duplicate_skipped": 1
+        },
+        {
+          "source": "lever:gamma",
+          "fetched": 30,
+          "duplicate_skipped": 0
+        }
+      ]
+    },
+    {
+      "run_id": "r5",
+      "finished_at": "2026-12-02T05:00:00Z",
+      "sources": [
+        {
+          "source": "greenhouse:acme",
+          "fetched": 104,
+          "duplicate_skipped": 2
+        },
+        {
+          "source": "greenhouse:beta",
+          "fetched": 46,
+          "duplicate_skipped": 1
+        },
+        {
+          "source": "lever:gamma",
+          "fetched": 30,
+          "duplicate_skipped": 0
+        }
+      ]
+    },
+    {
+      "run_id": "r6",
+      "finished_at": "2026-12-03T05:00:00Z",
+      "sources": [
+        {
+          "source": "greenhouse:acme",
+          "fetched": 100,
+          "duplicate_skipped": 2
+        },
+        {
+          "source": "greenhouse:beta",
+          "fetched": 50,
+          "duplicate_skipped": 1
+        },
+        {
+          "source": "lever:gamma",
+          "fetched": 30,
+          "duplicate_skipped": 0
+        }
+      ]
+    }
+  ],
+  "expected_boards": [
+    "greenhouse:acme",
+    "greenhouse:beta",
+    "lever:gamma"
+  ],
+  "listed_jobs": [
+    {
+      "id": "j1",
+      "source": "greenhouse:acme",
+      "last_seen_at": "2026-12-03T05:00:00Z"
+    },
+    {
+      "id": "j2",
+      "source": "greenhouse:beta",
+      "last_seen_at": "2026-12-02T05:00:00Z"
+    },
+    {
+      "id": "j3",
+      "source": "lever:gamma",
+      "last_seen_at": "2026-12-01T05:00:00Z"
+    },
+    {
+      "id": "j4",
+      "source": "lever:gamma",
+      "last_seen_at": "2026-11-29T00:00:00Z"
+    }
+  ]
+}
