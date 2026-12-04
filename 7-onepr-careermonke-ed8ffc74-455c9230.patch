@@ -1,0 +1,6060 @@
+diff --git a/scripts/adapters/embeddedjson.ts b/scripts/adapters/embeddedjson.ts
+new file mode 100644
+index 00000000..c4967d46
+--- /dev/null
++++ b/scripts/adapters/embeddedjson.ts
+@@ -0,0 +1,131 @@
++import { createHash } from 'crypto';
++import { SourceAdapter, FetchContext } from './types';
++import { NormalizedJob, SourceConfig } from '../types';
++import { politeFetchText } from '../utils/polite-fetch';
++import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
++
++// Job list embedded as JSON in an employer's own careers page (server-rendered app state), e.g. "jobs":[{"id":..,"title":..}].
++// target = "host/path" (same narrow shape as jsonld). One GET per run. Only title, id, location and an own-host link are read;
++// when the item has no own-host link the apply link is the careers page itself. Nothing else is invented. Fewer than 3 usable
++// items throws, so a changed page is a failed board, never "0 jobs".
++export const EMBEDDEDJSON_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
++const LIST_KEY_RE = /"(jobs|openings|positions|vacancies|postings|jobPostings|requisitions|jobList|careers)"\s*:\s*\[/gi;
++const TITLE_KEYS = ['title', 'jobTitle', 'job_title', 'role', 'designation', 'position', 'candidate_title', 'name'];
++const ID_KEYS = ['id', '_id', 'jobId', 'job_id', 'slug', 'reference', 'uuid', 'requisitionID'];
++const LOC_KEYS = ['location', 'city', 'locations', 'office'];
++const URL_KEYS = ['url', 'absolute_url', 'apply_url', 'applyUrl', 'link', 'href'];
++
++// Returns the JSON text of the array starting at html[start] === '[' (string and escape aware), or null.
++export function sliceArray(html: string, start: number): string | null {
++  let depth = 0, inStr = false, esc = false;
++  for (let i = start; i < html.length && i < start + 600000; i++) {
++    const c = html[i];
++    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
++    if (c === '"') inStr = true;
++    else if (c === '[') depth++;
++    else if (c === ']') { depth--; if (depth === 0) return html.slice(start, i + 1); }
++  }
++  return null;
++}
++
++function pickStr(o: any, keys: string[]): string {
++  for (const k of keys) {
++    const v = o?.[k];
++    if (typeof v === 'string' && v.trim()) return v.trim();
++    if (typeof v === 'number') return String(v);
++    if (Array.isArray(v) && typeof v[0] === 'string') return v.filter((x) => typeof x === 'string').join('; ');
++  }
++  return '';
++}
++
++export interface EmbeddedItem { id: string; title: string; location: string; url: string }
++
++export function extractEmbeddedJobs(html: string, pageUrl: string): EmbeddedItem[] {
++  const host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, '');
++  let best: EmbeddedItem[] = [];
++  LIST_KEY_RE.lastIndex = 0;
++  let m: RegExpExecArray | null;
++  while ((m = LIST_KEY_RE.exec(html)) !== null) {
++    const raw = sliceArray(html, m.index + m[0].length - 1);
++    if (!raw) continue;
++    let arr: any;
++    try { arr = JSON.parse(raw); } catch { continue; }
++    if (!Array.isArray(arr)) continue;
++    const items: EmbeddedItem[] = [];
++    const seen = new Set<string>();
++    for (const o of arr) {
++      if (!o || typeof o !== 'object') continue;
++      const a = o.attributes && typeof o.attributes === 'object' ? { ...o.attributes, id: o.id } : o;
++      const title = pickStr(a, TITLE_KEYS);
++      const id = pickStr(a, ID_KEYS) || title;
++      if (!title || title.length > 140 || seen.has(id)) continue;
++      seen.add(id);
++      let url = pageUrl;
++      const u = pickStr(a, URL_KEYS);
++      if (u) {
++        try {
++          const p = new URL(u, pageUrl);
++          if (/^https?:$/.test(p.protocol) && p.hostname.toLowerCase().replace(/^www\./, '') === host) url = p.toString();
++        } catch { /* keep the page */ }
++      }
++      items.push({ id, title, location: pickStr(a, LOC_KEYS), url });
++    }
++    if (items.length > best.length) best = items;
++  }
++  return best;
++}
++
++export class EmbeddedJsonAdapter implements SourceAdapter {
++  readonly type = 'embeddedjson';
++
++  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
++    const target = source.target.trim().toLowerCase();
++    if (!EMBEDDEDJSON_TARGET_RE.test(target) || target.includes('..')) throw new Error('embeddedjson: bad target');
++    const pageUrl = `https://${target}`;
++    const pageHost = target.split('/')[0];
++    const html = await politeFetchText(pageUrl);
++    const items = extractEmbeddedJobs(html || '', pageUrl);
++    if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: items.length });
++    if (items.length < 3) throw new Error('embeddedjson: fewer than 3 jobs found in the page data');
++
++    const companyName = source.name.trim();
++    const nowIso = new Date().toISOString();
++    const slug = pageHost.replace(/[^a-z0-9]+/g, '-');
++    return items.map((it) => {
++      const title = cleanText(it.title);
++      const location = cleanText(it.location || 'Unspecified');
++      const remote = detectRemote(title, location);
++      const jobId = createHash('sha1').update(`${pageHost}|${it.id}`).digest('hex').slice(0, 16);
++      return {
++        source: 'embeddedjson',
++        source_type: 'direct',
++        source_job_id: `${slug}-${jobId}`,
++        title,
++        company: companyName,
++        company_slug: slug,
++        location,
++        country_code: detectCountryCode(location),
++        remote,
++        remote_scope: remote ? 'remote' : 'onsite',
++        remote_eligibility: detectRemoteEligibility(location, remote),
++        job_type: detectJobType(title, ''),
++        seniority: detectSeniority(title),
++        description: '',
++        apply_url: it.url,
++        source_url: it.url,
++        salary_text: null,
++        salary_min: null,
++        salary_max: null,
++        currency: 'USD',
++        salary_period: 'yearly',
++        category: source.category || detectCategory(title, []),
++        posted_at: null as any,
++        discovered_at: nowIso,
++        last_seen_at: nowIso,
++        verified: true,
++        verified_at: nowIso,
++        is_active: true,
++      } as NormalizedJob;
++    });
++  }
++}
+diff --git a/scripts/adapters/htmllist.ts b/scripts/adapters/htmllist.ts
+new file mode 100644
+index 00000000..f27d13ce
+--- /dev/null
++++ b/scripts/adapters/htmllist.ts
+@@ -0,0 +1,146 @@
++import { createHash } from 'crypto';
++import { SourceAdapter, FetchContext } from './types';
++import { NormalizedJob, SourceConfig } from '../types';
++import { politeFetchText } from '../utils/polite-fetch';
++import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
++
++// Plain HTML job list on an employer's own careers page: one anchor per job, same host. target = "host/path" (no scheme,
++// no query). One GET per run. Only the title and the job link are read; location, salary, date and description are never
++// invented (location is "Unspecified"). A page with fewer than 3 job links throws, so a changed page is a failed board.
++export const HTMLLIST_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
++
++const NAV_RE = /^(home|about( us)?|contact( us)?|careers?|jobs?|apply( now| here)?|learn more|read more|view( all)? (jobs|openings|positions|roles?)|see all|login|sign ?in|blog|privacy|terms|team|culture|benefits|back|next|previous|open (positions|roles)|current openings|join us|more|details|view details?|view job|know more)$/i;
++const JOBPATH_RE = /(job|career|position|opening|vacanc|opportunit|requisition|role|apply|recruit|hiring)/i;
++const TITLE_RE = /(engineer|developer|manager|analyst|designer|executive|intern|lead|director|officer|specialist|associate|consultant|architect|scientist|head|sales|marketing|support|administrator|coordinator|assistant|recruiter|writer|tester|qa|devops|product|data|hr|accountant|technician|trainee|representative|founding|staff|partner|researcher|operator|programmer|advisor|strategist|producer|editor|counsel|controller|supervisor)/i;
++// Call-to-action and tag debris that some pages glue onto the anchor text.
++// Guards against text that looks like jobs but is not: department/nav headings, ad copy, level labels, repeated text.
++const DEPT_RE = /^(product management|data science|customer success|customer support|human resources|business development( (&|and) sales)?|software engineering|solutions by role|sales (&|and) marketing|engineering (&|and) product|research (&|and) development|talent acquisition|people (&|and) culture|growth marketing|account management|information technology|quality assurance|project management|content marketing)$/i;
++const AD_RE = /\$\s?\d|\/\s?(hr|hour)\b|per hour|earn up to/i;
++const LEVEL_LABEL_RE = /\s·\s.*\b(L\d|mid-?level|senior-?level|junior-?level|entry-?level)\b/i;
++function repeatedText(t: string): boolean {
++  const w = t.split(' ');
++  return w.length >= 4 && w.length % 2 === 0 && w.slice(0, w.length / 2).join(' ').toLowerCase() === w.slice(w.length / 2).join(' ').toLowerCase();
++}
++const CTA_RE = /\s*(view role|view job|view details?|more details?|apply now|apply|learn more|read more|know more)\s*(→|›|»|>)?\s*$/i;
++
++function decodeEntities(s: string): string {
++  return s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&middot;/g, '·').replace(/&ndash;/g, '–').replace(/&mdash;/g, '—').replace(/&rsquo;|&lsquo;/g, "'").replace(/&ldquo;|&rdquo;/g, '"')
++    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)));
++}
++
++export interface HtmlListItem { title: string; url: string }
++
++export function cleanTitle(raw: string): string {
++  // The first text segment of the anchor is the title; later segments are location/team/CTA tags and are dropped.
++  const segs = raw.split('\n').map((s) => decodeEntities(s).replace(/\s+/g, ' ').trim()).filter(Boolean);
++  let t = segs[0] || '';
++  t = t.replace(/^[\p{Extended_Pictographic}\p{S}+•·\-–\s]+/u, '').replace(CTA_RE, '').trim();
++  t = t.replace(/^view\s+(.+?)\s+(role|job|position)$/i, '$1').trim();
++  return t;
++}
++
++export function extractHtmlList(html: string, pageUrl: string): HtmlListItem[] {
++  const pageHost = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, '');
++  // Everything after a "Closed jobs/positions" heading is not open: cut it off.
++  const closedAt = html.search(/closed\s+(jobs|positions|roles|openings)/i);
++  const body = (closedAt > 0 ? html.slice(0, closedAt) : html).slice(0, 600000).replace(/<(script|style|nav|footer|header)\b[\s\S]*?<\/\1>/gi, ' ');
++  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
++  const byUrl = new Map<string, string>();
++  const seen = new Set<string>();
++  let m: RegExpExecArray | null;
++  while ((m = re.exec(body)) !== null) {
++    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1];
++    if (!href || /^(#|mailto:|tel:|javascript:)/i.test(href)) continue;
++    const text = m[2].replace(/<(br|\/p|\/div|\/span|\/h\d|\/li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '\n');
++    const title = cleanTitle(text);
++    if (!title || NAV_RE.test(title) || title.length > 120) continue;
++    const words = title.split(' ').length;
++    if (words < 2) continue;
++    if (DEPT_RE.test(title) || AD_RE.test(title) || LEVEL_LABEL_RE.test(title) || repeatedText(title)) continue;
++    if (words > 14 || !TITLE_RE.test(title) || /\.(pdf|docx?|xlsx?|png|jpe?g)$/i.test(title) || /\bjobs?$/i.test(title) || /resume|completion letter/i.test(title)) continue;
++    let u: URL;
++    try { u = new URL(decodeEntities(href), pageUrl); } catch { continue; }
++    if (!/^https?:$/.test(u.protocol) || u.hostname.toLowerCase().replace(/^www\./, '') !== pageHost) continue;
++    u.hash = '';
++    if (!JOBPATH_RE.test(u.pathname) || u.pathname.replace(/\/$/, '') === new URL(pageUrl).pathname.replace(/\/$/, '')) continue;
++    const key = `${u.origin}${u.pathname.replace(/\/$/, '')}${u.search}`;
++    if (!seen.has(key)) { seen.add(key); byUrl.set(u.toString(), title); }
++  }
++  // Real job lists share one URL directory (/careers/<slug>) or one script (?job=<id>); links scattered over a site are nav.
++  const dirOf = (url: string) => { const u = new URL(url); return u.pathname.replace(/\/[^/]*\/?$/, '') + (u.search ? '?' : ''); };
++  const groups = new Map<string, [string, string][]>();
++  for (const [url, title] of byUrl) {
++    const k = dirOf(url);
++    if (!groups.has(k)) groups.set(k, []);
++    groups.get(k)!.push([url, title]);
++  }
++  let best: [string, string][] = [];
++  for (const g of groups.values()) if (g.length > best.length) best = g;
++  const titles = new Set<string>();
++  const out: HtmlListItem[] = [];
++  for (const [url, title] of best) {
++    const tk = title.toLowerCase();
++    if (titles.has(tk)) continue; // same title twice on one page is more likely a nav duplicate than two jobs
++    titles.add(tk);
++    out.push({ url, title });
++  }
++  return out;
++}
++
++export class HtmlListAdapter implements SourceAdapter {
++  readonly type = 'htmllist';
++
++  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
++    const target = source.target.trim().toLowerCase();
++    if (!HTMLLIST_TARGET_RE.test(target) || target.includes('..')) throw new Error('htmllist: bad target');
++    const pageUrl = `https://${target}`;
++    const pageHost = target.split('/')[0];
++    const html = await politeFetchText(pageUrl);
++    if (!html || !/<a\b/i.test(html)) throw new Error('htmllist: response is not an HTML page');
++    const items = extractHtmlList(html, pageUrl);
++    if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: items.length });
++    if (items.length < 3) throw new Error('htmllist: fewer than 3 job links found on the page');
++
++    const companyName = source.name.trim();
++    const nowIso = new Date().toISOString();
++    const slug = pageHost.replace(/[^a-z0-9]+/g, '-');
++    const out: NormalizedJob[] = [];
++    for (const it of items) {
++      const title = cleanText(it.title);
++      const location = 'Unspecified';
++      const remote = detectRemote(title, location);
++      const jobId = createHash('sha1').update(`${pageHost}|${it.url}`).digest('hex').slice(0, 16);
++      out.push({
++        source: 'htmllist',
++        source_type: 'direct',
++        source_job_id: `${slug}-${jobId}`,
++        title,
++        company: companyName,
++        company_slug: slug,
++        location,
++        country_code: null as any,
++        remote,
++        remote_scope: remote ? 'remote' : 'onsite',
++        remote_eligibility: detectRemoteEligibility(location, remote),
++        job_type: detectJobType(title, ''),
++        seniority: detectSeniority(title),
++        description: '',
++        apply_url: it.url,
++        source_url: it.url,
++        salary_text: null,
++        salary_min: null,
++        salary_max: null,
++        currency: 'USD',
++        salary_period: 'yearly',
++        category: source.category || detectCategory(title, []),
++        posted_at: null as any,
++        discovered_at: nowIso,
++        last_seen_at: nowIso,
++        verified: true,
++        verified_at: nowIso,
++        is_active: true,
++      });
++    }
++    return out;
++  }
++}
+diff --git a/scripts/adapters/index.ts b/scripts/adapters/index.ts
+index 1d011f01..c27a01a8 100644
+--- a/scripts/adapters/index.ts
++++ b/scripts/adapters/index.ts
+@@ -26,6 +26,11 @@ import { ArbeitnowAdapter } from './arbeitnow';
+ import { RemoteOKAdapter } from './remoteok';
+ import { WeWorkRemotelyAdapter } from './weworkremotely';
+ import { AdzunaAdapter } from './adzuna';
++import { JsonLdAdapter } from './jsonld';
++import { HtmlListAdapter } from './htmllist';
++import { KulaAdapter } from './kula';
++import { EmbeddedJsonAdapter } from './embeddedjson';
++import { WpJobsAdapter } from './wpjobs';
+ 
+ const adapterRegistry: Record<string, SourceAdapter> = {
+   greenhouse: new GreenhouseAdapter(),
+@@ -49,6 +54,11 @@ const adapterRegistry: Record<string, SourceAdapter> = {
+   pinpoint: new PinpointAdapter(),
+   icims: new IcimsAdapter(),
+   successfactors: new SuccessFactorsAdapter(),
++  jsonld: new JsonLdAdapter(),
++  htmllist: new HtmlListAdapter(),
++  kula: new KulaAdapter(),
++  embeddedjson: new EmbeddedJsonAdapter(),
++  wpjobs: new WpJobsAdapter(),
+   adzuna: new AdzunaAdapter(),
+   remotive: new RemotiveAdapter(),
+   arbeitnow: new ArbeitnowAdapter(),
+@@ -61,6 +71,11 @@ export function getAdapter(type: SourceType): SourceAdapter | null {
+ }
+ 
+ export {
++  JsonLdAdapter,
++  HtmlListAdapter,
++  KulaAdapter,
++  EmbeddedJsonAdapter,
++  WpJobsAdapter,
+   GreenhouseAdapter,
+   LeverAdapter,
+   AshbyAdapter,
+diff --git a/scripts/adapters/jsonld.ts b/scripts/adapters/jsonld.ts
+new file mode 100644
+index 00000000..85b0ceb4
+--- /dev/null
++++ b/scripts/adapters/jsonld.ts
+@@ -0,0 +1,158 @@
++import { createHash } from 'crypto';
++import { SourceAdapter, FetchContext } from './types';
++import { NormalizedJob, SourceConfig } from '../types';
++import { politeFetchText } from '../utils/polite-fetch';
++import {
++  cleanText,
++  cleanAndTruncateDescription,
++  detectRemote,
++  detectJobType,
++  detectCategory,
++  detectSeniority,
++  detectCountryCode,
++  detectRemoteEligibility,
++  normalizeDate,
++} from '../utils/sanitizer';
++
++// schema.org JobPosting JSON-LD on an employer's own careers page. target = "host/path" with no scheme and no query,
++// e.g. "example.com/careers". One GET per run. Nothing is invented: salary is not read, dates come only from datePosted,
++// and a page with no JobPosting throws (so a changed page is a failed board, never "0 jobs").
++export const JSONLD_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
++
++export function extractJsonLdBlocks(html: string): unknown[] {
++  const out: unknown[] = [];
++  const re = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
++  let m: RegExpExecArray | null;
++  while ((m = re.exec(html)) !== null) {
++    const raw = m[1].trim().replace(/^<!--/, '').replace(/-->$/, '').replace(/^\/\/<!\[CDATA\[|\/\/\]\]>$/g, '').trim();
++    try {
++      out.push(JSON.parse(raw));
++    } catch {
++      // A broken block is skipped; the "no JobPosting found" check below catches a page where all of them are broken.
++    }
++  }
++  return out;
++}
++
++function isJobPosting(node: any): boolean {
++  const t = node && node['@type'];
++  return Array.isArray(t) ? t.includes('JobPosting') : t === 'JobPosting';
++}
++
++export function collectJobPostings(blocks: unknown[]): any[] {
++  const found: any[] = [];
++  const walk = (n: any, depth: number) => {
++    if (!n || typeof n !== 'object' || depth > 6) return;
++    if (Array.isArray(n)) { n.forEach((x) => walk(x, depth + 1)); return; }
++    if (isJobPosting(n)) { found.push(n); return; }
++    if (n['@graph']) walk(n['@graph'], depth + 1);
++    if (n.itemListElement) walk(n.itemListElement, depth + 1);
++    if (n.item) walk(n.item, depth + 1);
++  };
++  blocks.forEach((b) => walk(b, 0));
++  return found;
++}
++
++// Some sites put the employment type in the locality ("Full-time · Mumbai"); drop only that known prefix.
++const EMP_PREFIX_RE = /^(full[- ]?time|part[- ]?time|contract|contractor|internship|intern|temporary|permanent)\s*[·|•–-]\s*/i;
++
++function str(v: any): string {
++  return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
++}
++
++function locationOf(p: any): { location: string; country: string } {
++  const locs = Array.isArray(p.jobLocation) ? p.jobLocation : p.jobLocation ? [p.jobLocation] : [];
++  const parts: string[] = [];
++  let country = '';
++  for (const l of locs) {
++    const a = l && (l.address || l);
++    if (!a || typeof a !== 'object') continue;
++    const c = typeof a.addressCountry === 'object' ? str(a.addressCountry?.name) : str(a.addressCountry);
++    if (c && !country) country = c;
++    const piece = [str(a.addressLocality).replace(EMP_PREFIX_RE, ''), str(a.addressRegion), c].filter(Boolean).join(', ');
++    if (piece) parts.push(piece);
++  }
++  return { location: parts.length ? cleanText(parts.slice(0, 3).join(' | ')) : 'Unspecified', country };
++}
++
++export class JsonLdAdapter implements SourceAdapter {
++  readonly type = 'jsonld';
++
++  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
++    const target = source.target.trim().toLowerCase();
++    if (!JSONLD_TARGET_RE.test(target)) throw new Error('jsonld: bad target');
++    const pageUrl = `https://${target}`;
++    const pageHost = target.split('/')[0];
++    const html = await politeFetchText(pageUrl);
++    if (!html || !/<script/i.test(html)) throw new Error('jsonld: response is not an HTML page');
++    const postings = collectJobPostings(extractJsonLdBlocks(html));
++    if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: postings.length });
++    if (postings.length === 0) throw new Error('jsonld: no JobPosting found on the page');
++
++    const companyName = source.name.trim();
++    const nowIso = new Date().toISOString();
++    const seen = new Set<string>();
++    const out: NormalizedJob[] = [];
++    for (const p of postings) {
++      const titleRaw = str(p.title) || str(p.name);
++      if (!titleRaw) continue;
++      const title = cleanText(titleRaw);
++      // Apply URL must stay on the employer's own host (or a subdomain); otherwise fall back to the careers page itself.
++      let applyUrl = pageUrl;
++      const u = str(p.url) || str(p.sameAs);
++      if (u) {
++        try {
++          const parsed = new URL(u, pageUrl);
++          const h = parsed.hostname.toLowerCase();
++          const root = pageHost.replace(/^www\./, '');
++          if (/^https?:$/.test(parsed.protocol) && (h === root || h.endsWith(`.${root}`) || h === pageHost)) applyUrl = parsed.toString();
++        } catch { /* keep the careers page */ }
++      }
++      const { location, country } = locationOf(p);
++      const idRaw = typeof p.identifier === 'object' && p.identifier ? str(p.identifier.value) || str(p.identifier.name) : str(p.identifier);
++      const idBase = idRaw || (applyUrl !== pageUrl ? applyUrl : `${title}|${location}`);
++      const jobId = createHash('sha1').update(`${pageHost}|${idBase}`).digest('hex').slice(0, 16);
++      if (seen.has(jobId)) continue;
++      seen.add(jobId);
++      const validThrough = normalizeDate(str(p.validThrough));
++      if (validThrough && new Date(validThrough).getTime() < Date.now()) continue;
++
++      const remote = str(p.jobLocationType).toUpperCase() === 'TELECOMMUTE' || detectRemote(title, location);
++      const empType = Array.isArray(p.employmentType) ? p.employmentType.join(' ') : str(p.employmentType);
++      const slug = pageHost.replace(/[^a-z0-9]+/g, '-');
++      out.push({
++        source: 'jsonld',
++        source_type: 'direct',
++        source_job_id: `${slug}-${jobId}`,
++        title,
++        company: companyName,
++        company_slug: slug,
++        location,
++        country_code: detectCountryCode(country || location),
++        remote,
++        remote_scope: remote ? 'remote' : 'onsite',
++        remote_eligibility: detectRemoteEligibility(location, remote),
++        job_type: detectJobType(title, empType),
++        seniority: detectSeniority(title),
++        description: cleanAndTruncateDescription(str(p.description), 4000),
++        apply_url: applyUrl,
++        source_url: applyUrl,
++        salary_text: null,
++        salary_min: null,
++        salary_max: null,
++        currency: 'USD',
++        salary_period: 'yearly',
++        category: source.category || detectCategory(title, []),
++        posted_at: normalizeDate(str(p.datePosted)),
++        expires_at: validThrough,
++        discovered_at: nowIso,
++        last_seen_at: nowIso,
++        verified: true,
++        verified_at: nowIso,
++        is_active: true,
++      });
++    }
++    if (out.length === 0) throw new Error('jsonld: JobPosting entries had no usable title');
++    return out;
++  }
++}
+diff --git a/scripts/adapters/kula.ts b/scripts/adapters/kula.ts
+new file mode 100644
+index 00000000..b09c14e7
+--- /dev/null
++++ b/scripts/adapters/kula.ts
+@@ -0,0 +1,84 @@
++import { SourceAdapter, FetchContext } from './types';
++import { NormalizedJob, SourceConfig } from '../types';
++import { politeFetchText } from '../utils/polite-fetch';
++import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
++
++// Kula careers pages (https://careers.kula.ai/{slug}) are server-rendered: one card per job with title, location and
++// "type • work mode" lines and a link /{slug}/{id}-{title-slug}. target = "{slug}". One GET per run. The /api/ and /portal paths
++// that robots.txt disallows are never requested. Salary, date and description are not on the list page: left empty.
++// A page with no job cards throws (changed page = failed board, never "0 jobs").
++export const KULA_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,60}$/;
++
++export interface KulaCard { id: string; path: string; title: string; location: string; typeLine: string }
++
++function decode(s: string): string {
++  return s.replace(/<!--[\s\S]*?-->/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
++}
++
++export function parseKulaCards(html: string, slug: string): KulaCard[] {
++  const out: KulaCard[] = [];
++  const seen = new Set<string>();
++  const hrefRe = new RegExp(`href="(/${slug}/(\\d+)-[a-z0-9-]+)"`, 'i');
++  for (const block of html.split('class="chakra-card').slice(1)) {
++    const link = hrefRe.exec(block);
++    if (!link) continue;
++    const ps = [...block.matchAll(/<p class="chakra-text[^"]*">([\s\S]*?)<\/p>/g)].map((m) => decode(m[1].replace(/<[^>]+>/g, '')));
++    const title = ps[0];
++    if (!title || seen.has(link[2])) continue;
++    seen.add(link[2]);
++    out.push({ id: link[2], path: link[1], title, location: ps[1] || '', typeLine: ps[2] || '' });
++  }
++  return out;
++}
++
++export class KulaAdapter implements SourceAdapter {
++  readonly type = 'kula';
++
++  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
++    const slug = source.target.trim().toLowerCase();
++    if (!KULA_SLUG_RE.test(slug)) throw new Error('kula: target must be the company slug');
++    const html = await politeFetchText(`https://careers.kula.ai/${slug}`);
++    const cards = parseKulaCards(html || '', slug);
++    if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: cards.length });
++    if (cards.length === 0) throw new Error('kula: no job cards found on the page');
++
++    const companyName = source.name.trim();
++    const nowIso = new Date().toISOString();
++    return cards.map((c) => {
++      const title = cleanText(c.title);
++      const location = cleanText(c.location || 'Unspecified');
++      const remote = /remote/i.test(c.typeLine) || detectRemote(title, location);
++      const url = `https://careers.kula.ai${c.path}`;
++      return {
++        source: 'kula',
++        source_type: 'ats',
++        source_job_id: `${slug}-${c.id}`,
++        title,
++        company: companyName,
++        company_slug: slug,
++        location,
++        country_code: detectCountryCode(location),
++        remote,
++        remote_scope: remote ? 'remote' : 'onsite',
++        remote_eligibility: detectRemoteEligibility(location, remote),
++        job_type: detectJobType(title, c.typeLine.split('•')[0] || ''),
++        seniority: detectSeniority(title),
++        description: '',
++        apply_url: url,
++        source_url: url,
++        salary_text: null,
++        salary_min: null,
++        salary_max: null,
++        currency: 'USD',
++        salary_period: 'yearly',
++        category: source.category || detectCategory(title, []),
++        posted_at: null as any,
++        discovered_at: nowIso,
++        last_seen_at: nowIso,
++        verified: true,
++        verified_at: nowIso,
++        is_active: true,
++      } as NormalizedJob;
++    });
++  }
++}
+diff --git a/scripts/adapters/successfactors.ts b/scripts/adapters/successfactors.ts
+index 5ddde979..ff45a89f 100644
+--- a/scripts/adapters/successfactors.ts
++++ b/scripts/adapters/successfactors.ts
+@@ -42,6 +42,9 @@ export function parseSfDate(raw: string): string | null {
+   return new Date(Date.UTC(year, mon, day)).toISOString();
+ }
+ 
++// Obvious source-side placeholder postings ("EWS Dummy Position-Testing"). Deliberately narrow: only title phrases that name a dummy/test position.
++export const SF_DUMMY_TITLE = /\bdummy\s+(?:position|job|requisition|req)\b|\btest(?:ing)?[\s-]+(?:position|job|requisition)\b|\b(?:position|job)[\s-]+testing\b/i;
++
+ export interface SfRow {
+   id: string;
+   title: string;
+@@ -69,8 +72,29 @@ export function parseSfRows(html: string): SfRow[] {
+   return rows;
+ }
+ 
++// Second Career Site Builder template (commscope, zalaris): <li class="job-tile ..." data-url="/job/.../{id}/"> tiles whose values sit in
++// <div id="job-{id}-desktop-section-{location|date|dept|facility}-value">. Used only when the table template yields no rows.
++export function parseSfTiles(html: string): SfRow[] {
++  const rows: SfRow[] = [];
++  const seen = new Set<string>();
++  for (const raw of html.split(/<li\s+class="job-tile\b/).slice(1)) {
++    const block = raw.split('</li>')[0];
++    const a = block.match(/<a[^>]*class="[^"]*jobTitle-link[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) || block.match(/<a[^>]*href="([^"]+)"[^>]*class="[^"]*jobTitle-link[^"]*"[^>]*>([\s\S]*?)<\/a>/);
++    if (!a) continue;
++    const id = a[1].match(/\/(\d+)\/?(?:[?#].*)?$/);
++    if (!id || seen.has(id[1])) continue;
++    seen.add(id[1]);
++    const val = (name: string) => {
++      const m = block.match(new RegExp(`id="job-${id[1]}-desktop-section-${name}-value"[^>]*>([\\s\\S]*?)</div>`));
++      return m ? text(m[1]) : '';
++    };
++    rows.push({ id: id[1], title: text(a[2]), href: decode(a[1]), location: val('location'), date: val('date'), department: val('dept'), facility: val('facility') });
++  }
++  return rows;
++}
++
+ export function parseSfTotal(html: string): number | null {
+-  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/);
++  const m = html.match(/of\s*<b>\s*([\d,]+)\s*<\/b>/) || html.match(/\bof\s+([\d,]+)\s+Jobs\b/);
+   return m ? Number(m[1].replace(/,/g, '')) : null;
+ }
+ 
+@@ -86,7 +110,8 @@ export class SuccessFactorsAdapter implements SourceAdapter {
+     let startrow = 0;
+     for (let page = 0; page < MAX_PAGES; page++) {
+       const html = await politeFetchText(`https://${host}/search/?q=&startrow=${startrow}`);
+-      const rows = parseSfRows(html);
++      let rows = parseSfRows(html);
++      if (rows.length === 0) rows = parseSfTiles(html);
+       if (page === 0) {
+         total = parseSfTotal(html);
+         // No rows and no stated total on the first page: client-side render, blocked page or markup change. Not "0 jobs".
+@@ -106,7 +131,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
+     const companyName = source.name.replace(/\s*\(SuccessFactors\)$/i, '').trim();
+     const slug = host.replace(/\./g, '-');
+     const nowIso = new Date().toISOString();
+-    return all.map((j): NormalizedJob => {
++    return all.filter((j) => !SF_DUMMY_TITLE.test(j.title)).map((j): NormalizedJob => {
+       const location = cleanText(j.location || 'Unspecified');
+       const remote = detectRemote(j.title, location);
+       const url = new URL(j.href, `https://${host}`).toString();
+diff --git a/scripts/adapters/wpjobs.ts b/scripts/adapters/wpjobs.ts
+new file mode 100644
+index 00000000..3992d070
+--- /dev/null
++++ b/scripts/adapters/wpjobs.ts
+@@ -0,0 +1,108 @@
++import { createHash } from 'crypto';
++import { SourceAdapter, FetchContext } from './types';
++import { NormalizedJob, SourceConfig } from '../types';
++import { politeFetch } from '../utils/polite-fetch';
++import {
++  cleanText,
++  cleanAndTruncateDescription,
++  detectRemote,
++  detectJobType,
++  detectCategory,
++  detectSeniority,
++  detectCountryCode,
++  detectRemoteEligibility,
++  normalizeDate,
++} from '../utils/sanitizer';
++
++// Public WordPress REST list of an employer's own job posts (WP Job Openings plugin "awsm_job_openings", WP Job Manager
++// "job-listings"/"job_listing", plus a fixed list of the employer-specific job post types seen in the wild). target = "host/<rest_base>", e.g. "example.com/awsm_job_openings". ONE GET per run:
++// /wp-json/wp/v2/<rest_base>?per_page=100&_embed=1. More than 100 posts throws (never a silent truncation), a non-array
++// body throws (never "0 jobs"). Nothing is invented: no salary, location only from WP Job Manager's _job_location meta.
++export const WPJOBS_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\/(awsm_job_openings|career|career-post|career_job|careers|cbt_job|current-openings|current_openings|fm_job-openings|folks_job|hs_job|job|job-listings|job-management|job-opening|job-openings|job-opning|job-posting|job_listing|job_opening|jobpost|jobs|metley_job|notus_job|open_position|position|qfc_job|quiety_job|royal_job|talentora_job|vacancies|vacancy)$/;
++
++function str(v: any): string {
++  return typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
++}
++
++export class WpJobsAdapter implements SourceAdapter {
++  readonly type = 'wpjobs';
++
++  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
++    const target = source.target.trim().toLowerCase();
++    if (!WPJOBS_TARGET_RE.test(target)) throw new Error('wpjobs: bad target');
++    const [host, restBase] = target.split('/');
++    const url = `https://${host}/wp-json/wp/v2/${restBase}?per_page=100&_embed=1`;
++    const res = await politeFetch(url);
++    const totalPages = parseInt(res.headers.get('x-wp-totalpages') || '1', 10);
++    const body: any = await res.json();
++    if (!Array.isArray(body)) throw new Error('wpjobs: response is not a post list');
++    if (totalPages > 1) throw new Error('wpjobs: more than 100 posts, pagination not supported');
++    if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: body.length });
++
++    const root = host.replace(/^www\./, '');
++    const companyName = source.name.trim();
++    const nowIso = new Date().toISOString();
++    const slug = host.replace(/[^a-z0-9]+/g, '-');
++    const seen = new Set<string>();
++    const out: NormalizedJob[] = [];
++    for (const p of body) {
++      if (!p || typeof p !== 'object' || str(p.status) !== 'publish') continue;
++      const title = cleanText(str(p.title && p.title.rendered));
++      if (!title) continue;
++      const meta = p.meta && typeof p.meta === 'object' ? p.meta : {};
++      if (str(meta._filled) === '1') continue; // WP Job Manager: position filled
++      const expiryRaw = str(meta.awsm_job_expiry); // WP Job Openings: "YYYY-MM-DD hh:mm:ss"
++      const expiresAt = expiryRaw ? normalizeDate(expiryRaw.replace(' ', 'T')) : null;
++      if (expiresAt && new Date(expiresAt).getTime() < Date.now()) continue;
++
++      // Apply URL must be on the employer's own host (or a subdomain); a post without such a link is skipped.
++      let applyUrl = '';
++      try {
++        const parsed = new URL(str(p.link));
++        const h = parsed.hostname.toLowerCase();
++        if (/^https?:$/.test(parsed.protocol) && (h === root || h === host || h.endsWith(`.${root}`))) applyUrl = parsed.toString();
++      } catch { /* skipped below */ }
++      if (!applyUrl) continue;
++      const jobId = createHash('sha1').update(`${host}|${str(p.id) || applyUrl}`).digest('hex').slice(0, 16);
++      if (seen.has(jobId)) continue;
++      seen.add(jobId);
++
++      const terms: any[] = ((p._embedded && p._embedded['wp:term']) || []).flat();
++      const typeNames = terms.filter((t) => t && /type/.test(str(t.taxonomy))).map((t) => str(t.name)).filter(Boolean);
++      const location = cleanText(str(meta._job_location)) || 'Unspecified';
++      const remote = str(meta._remote_position) === '1' || detectRemote(title, location);
++      out.push({
++        source: 'wpjobs',
++        source_type: 'direct',
++        source_job_id: `${slug}-${jobId}`,
++        title,
++        company: companyName,
++        company_slug: slug,
++        location,
++        country_code: detectCountryCode(location),
++        remote,
++        remote_scope: remote ? 'remote' : 'onsite',
++        remote_eligibility: detectRemoteEligibility(location, remote),
++        job_type: detectJobType(title, typeNames.join(' ')),
++        seniority: detectSeniority(title),
++        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 4000),
++        apply_url: applyUrl,
++        source_url: applyUrl,
++        salary_text: null,
++        salary_min: null,
++        salary_max: null,
++        currency: 'USD',
++        salary_period: 'yearly',
++        category: source.category || detectCategory(title, []),
++        posted_at: normalizeDate(str(p.date_gmt) ? `${str(p.date_gmt)}Z` : str(p.date)),
++        expires_at: expiresAt,
++        discovered_at: nowIso,
++        last_seen_at: nowIso,
++        verified: true,
++        verified_at: nowIso,
++        is_active: true,
++      });
++    }
++    return out;
++  }
++}
+diff --git a/scripts/config/companies-scheduled.json b/scripts/config/companies-scheduled.json
+index 3c0ad594..bed6a2d3 100644
+--- a/scripts/config/companies-scheduled.json
++++ b/scripts/config/companies-scheduled.json
+@@ -127,7 +127,7 @@
+   },
+   {
+     "id": "ashby-brightwheel",
+-    "name": "brightwheel",
++    "name": "Brightwheel",
+     "type": "ashby",
+     "target": "brightwheel",
+     "enabled": true
+@@ -258,13 +258,6 @@
+     "target": "cube",
+     "enabled": true
+   },
+-  {
+-    "id": "ashby-cursor",
+-    "name": "Cursor",
+-    "type": "ashby",
+-    "target": "cursor",
+-    "enabled": true
+-  },
+   {
+     "id": "ashby-dave",
+     "name": "Dave",
+@@ -1100,7 +1093,7 @@
+   },
+   {
+     "id": "ashby-uberall",
+-    "name": "uberall",
++    "name": "Uberall",
+     "type": "ashby",
+     "target": "uberall",
+     "enabled": true
+@@ -1525,13 +1518,6 @@
+     "target": "coinbase",
+     "enabled": true
+   },
+-  {
+-    "id": "greenhouse-comet",
+-    "name": "Comet",
+-    "type": "greenhouse",
+-    "target": "comet",
+-    "enabled": true
+-  },
+   {
+     "id": "greenhouse-consensys",
+     "name": "Consensys",
+@@ -2561,13 +2547,6 @@
+     "target": "thorn",
+     "enabled": true
+   },
+-  {
+-    "id": "greenhouse-thoughtworks",
+-    "name": "ThoughtWorks",
+-    "type": "greenhouse",
+-    "target": "thoughtworks",
+-    "enabled": true
+-  },
+   {
+     "id": "greenhouse-tide",
+     "name": "Tide",
+@@ -2631,13 +2610,6 @@
+     "target": "udacity",
+     "enabled": true
+   },
+-  {
+-    "id": "greenhouse-udemy",
+-    "name": "Udemy",
+-    "type": "greenhouse",
+-    "target": "udemy",
+-    "enabled": true
+-  },
+   {
+     "id": "greenhouse-udio",
+     "name": "Udio",
+@@ -2962,7 +2934,7 @@
+   },
+   {
+     "id": "lever-porter",
+-    "name": "Porter",
++    "name": "Porter Cares",
+     "type": "lever",
+     "target": "porter",
+     "enabled": true
+@@ -3207,7 +3179,7 @@
+   },
+   {
+     "id": "gem-theburntapp-com",
+-    "name": "burnt",
++    "name": "Burnt",
+     "type": "gem",
+     "target": "theburntapp-com",
+     "enabled": true
+@@ -3522,7 +3494,7 @@
+   },
+   {
+     "id": "keka-rapidflowapps",
+-    "name": "Rapidflow Inc",
++    "name": "Rapidflow",
+     "type": "keka",
+     "target": "rapidflowapps",
+     "enabled": true
+@@ -3613,7 +3585,7 @@
+   },
+   {
+     "id": "keka-taazaa",
+-    "name": "Taazaa Inc",
++    "name": "Taazaa",
+     "type": "keka",
+     "target": "taazaa",
+     "enabled": true
+@@ -3760,7 +3732,7 @@
+   },
+   {
+     "id": "zoho_recruit-barakandbrazos",
+-    "name": "Barak & Brazos Engineering PVT LTD",
++    "name": "Barak & Brazos Engineering",
+     "type": "zoho_recruit",
+     "target": "barakandbrazos.zohorecruit.in",
+     "enabled": true
+@@ -3914,7 +3886,7 @@
+   },
+   {
+     "id": "zoho_recruit-suffescom",
+-    "name": "Suffescom Solutions Inc",
++    "name": "Suffescom Solutions",
+     "type": "zoho_recruit",
+     "target": "suffescom.zohorecruit.in",
+     "enabled": true
+@@ -3970,7 +3942,7 @@
+   },
+   {
+     "id": "zoho_recruit-webindiainc",
+-    "name": "Webindia INC",
++    "name": "Webindia",
+     "type": "zoho_recruit",
+     "target": "webindiainc.zohorecruit.in",
+     "enabled": true
+@@ -4278,7 +4250,7 @@
+   },
+   {
+     "id": "ashby-authzed",
+-    "name": "authzed",
++    "name": "Authzed",
+     "type": "ashby",
+     "target": "authzed",
+     "enabled": true
+@@ -4614,7 +4586,7 @@
+   },
+   {
+     "id": "ashby-diode",
+-    "name": "Diode Computers, Inc.",
++    "name": "Diode Computers",
+     "type": "ashby",
+     "target": "diode",
+     "enabled": true
+@@ -4971,7 +4943,7 @@
+   },
+   {
+     "id": "ashby-hillclimb",
+-    "name": "hillclimb",
++    "name": "Hillclimb",
+     "type": "ashby",
+     "target": "hillclimb",
+     "enabled": true
+@@ -5013,7 +4985,7 @@
+   },
+   {
+     "id": "ashby-idler",
+-    "name": "idler",
++    "name": "Idler",
+     "type": "ashby",
+     "target": "idler",
+     "enabled": true
+@@ -5160,7 +5132,7 @@
+   },
+   {
+     "id": "ashby-liveramp-inc",
+-    "name": "LiveRamp, Inc.",
++    "name": "LiveRamp",
+     "type": "ashby",
+     "target": "liveramp-inc",
+     "enabled": true
+@@ -5433,7 +5405,7 @@
+   },
+   {
+     "id": "ashby-openobserve-careers",
+-    "name": "OpenObserve Inc.",
++    "name": "OpenObserve",
+     "type": "ashby",
+     "target": "openobserve-careers",
+     "enabled": true
+@@ -5608,7 +5580,7 @@
+   },
+   {
+     "id": "ashby-quadric",
+-    "name": "quadric",
++    "name": "Quadric",
+     "type": "ashby",
+     "target": "quadric",
+     "enabled": true
+@@ -5755,7 +5727,7 @@
+   },
+   {
+     "id": "ashby-rwazi",
+-    "name": "Rwazi, Inc.",
++    "name": "Rwazi",
+     "type": "ashby",
+     "target": "rwazi",
+     "enabled": true
+@@ -6798,7 +6770,7 @@
+   },
+   {
+     "id": "greenhouse-xohealthinc",
+-    "name": "XO Health Inc.",
++    "name": "XO Health",
+     "type": "greenhouse",
+     "target": "xohealthinc",
+     "enabled": true
+@@ -7358,7 +7330,7 @@
+   },
+   {
+     "id": "lever-voltalabs",
+-    "name": "Volta Labs, Inc.",
++    "name": "Volta Labs",
+     "type": "lever",
+     "target": "voltalabs",
+     "enabled": true
+@@ -8191,7 +8163,7 @@
+   },
+   {
+     "id": "rippling-vynedental",
+-    "name": "onederful",
++    "name": "Onederful",
+     "type": "rippling",
+     "target": "vynedental",
+     "enabled": true
+@@ -8224,13 +8196,6 @@
+     "target": "onemobility",
+     "enabled": true
+   },
+-  {
+-    "id": "recruitee-outboundoperators",
+-    "name": "OffDeal",
+-    "type": "recruitee",
+-    "target": "outboundoperators",
+-    "enabled": true
+-  },
+   {
+     "id": "recruitee-qualifyzegmbh",
+     "name": "Qualifyze",
+@@ -8250,28 +8215,32 @@
+     "name": "Bristol Myers Squibb",
+     "type": "eightfold",
+     "target": "bms.eightfold.ai:bms.com",
+-    "enabled": true
++    "enabled": true,
++    "timeoutMs": 180000
+   },
+   {
+     "id": "eightfold-bostonscientific",
+     "name": "Boston Scientific",
+     "type": "eightfold",
+     "target": "bostonscientific.eightfold.ai:bostonscientific.com",
+-    "enabled": true
++    "enabled": true,
++    "timeoutMs": 180000
+   },
+   {
+     "id": "eightfold-lamresearch",
+     "name": "Lam Research",
+     "type": "eightfold",
+     "target": "lamresearch.eightfold.ai:lamresearch.com",
+-    "enabled": true
++    "enabled": true,
++    "timeoutMs": 180000
+   },
+   {
+     "id": "eightfold-micron",
+     "name": "Micron Technology",
+     "type": "eightfold",
+     "target": "micron.eightfold.ai:micron.com",
+-    "enabled": true
++    "enabled": true,
++    "timeoutMs": 180000
+   },
+   {
+     "id": "greenhouse-agilerobotsse",
+@@ -8408,7 +8377,7 @@
+   },
+   {
+     "id": "breezy-vagaro",
+-    "name": "Vagaro Inc",
++    "name": "Vagaro",
+     "type": "breezy",
+     "target": "vagaro",
+     "enabled": true
+@@ -8429,7 +8398,7 @@
+   },
+   {
+     "id": "personio-autarcenergy",
+-    "name": "autarc",
++    "name": "Autarc",
+     "type": "personio",
+     "target": "autarcenergy",
+     "enabled": true
+@@ -8653,5 +8622,4107 @@
+     "type": "lever",
+     "target": "xsolla",
+     "enabled": true
++  },
++  {
++    "id": "successfactors-jobs-commscope-com",
++    "name": "CommScope",
++    "type": "successfactors",
++    "target": "jobs.commscope.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-jobs-zalaris-com",
++    "name": "Zalaris",
++    "type": "successfactors",
++    "target": "jobs.zalaris.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-tatapower-com",
++    "name": "Tata Power",
++    "type": "successfactors",
++    "target": "careers.tatapower.com",
++    "enabled": true
++  },
++  {
++    "id": "ashby-spur",
++    "name": "Spur",
++    "type": "ashby",
++    "target": "spur",
++    "enabled": true
++  },
++  {
++    "id": "ashby-sierra-jp",
++    "name": "Sierra Japan",
++    "type": "ashby",
++    "target": "sierra-jp",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-swissre-com",
++    "name": "Swiss Re",
++    "type": "successfactors",
++    "target": "careers.swissre.com",
++    "enabled": true
++  },
++  {
++    "id": "ashby-mirendil",
++    "name": "Mirendil",
++    "type": "ashby",
++    "target": "mirendil",
++    "enabled": true
++  },
++  {
++    "id": "personio-reflex-aerospace-gmbh",
++    "name": "Reflex Aerospace",
++    "type": "personio",
++    "target": "reflex-aerospace-gmbh",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-formic",
++    "name": "Formic Technologies",
++    "type": "greenhouse",
++    "target": "formic",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-tamara",
++    "name": "Tamara",
++    "type": "greenhouse",
++    "target": "tamara",
++    "enabled": true
++  },
++  {
++    "id": "ashby-3y-health",
++    "name": "3Y Health",
++    "type": "ashby",
++    "target": "3y-health",
++    "enabled": true
++  },
++  {
++    "id": "ashby-agave",
++    "name": "Agave",
++    "type": "ashby",
++    "target": "Agave",
++    "enabled": true
++  },
++  {
++    "id": "ashby-apollo",
++    "name": "Apollo.io",
++    "type": "ashby",
++    "target": "apollo",
++    "enabled": true
++  },
++  {
++    "id": "lever-aventra-defense-systems",
++    "name": "Aventra",
++    "type": "lever",
++    "target": "aventra-defense-systems",
++    "enabled": true
++  },
++  {
++    "id": "keka-exploringinfinities",
++    "name": "Bhanzu",
++    "type": "keka",
++    "target": "exploringinfinities",
++    "enabled": true
++  },
++  {
++    "id": "lever-beghouconsulting",
++    "name": "Beghou Consulting",
++    "type": "lever",
++    "target": "beghouconsulting",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-agilityrobotics",
++    "name": "Agility Robotics",
++    "type": "greenhouse",
++    "target": "agilityrobotics",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-billiontoone",
++    "name": "BillionToOne",
++    "type": "greenhouse",
++    "target": "billiontoone",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-blinkhealth",
++    "name": "Blink Health",
++    "type": "greenhouse",
++    "target": "blinkhealth",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-boku",
++    "name": "Boku",
++    "type": "greenhouse",
++    "target": "boku",
++    "enabled": true
++  },
++  {
++    "id": "ashby-circuithub",
++    "name": "CircuitHub",
++    "type": "ashby",
++    "target": "circuithub",
++    "enabled": true
++  },
++  {
++    "id": "ashby-clarion",
++    "name": "Clarion",
++    "type": "ashby",
++    "target": "clarion",
++    "enabled": true
++  },
++  {
++    "id": "ashby-clueso",
++    "name": "Clueso",
++    "type": "ashby",
++    "target": "clueso",
++    "enabled": true
++  },
++  {
++    "id": "ashby-compute-desk",
++    "name": "Compute Desk",
++    "type": "ashby",
++    "target": "compute-desk",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-leah",
++    "name": "ContractPodAi",
++    "type": "bamboohr",
++    "target": "leah",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-crossriverbank",
++    "name": "Cross River",
++    "type": "greenhouse",
++    "target": "crossriverbank",
++    "enabled": true
++  },
++  {
++    "id": "keka-ctruh",
++    "name": "Ctruh",
++    "type": "keka",
++    "target": "ctruh",
++    "enabled": true
++  },
++  {
++    "id": "ashby-curri",
++    "name": "Curri",
++    "type": "ashby",
++    "target": "curri",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-daylightsecurity",
++    "name": "Daylight Security",
++    "type": "greenhouse",
++    "target": "daylightsecurity",
++    "enabled": true
++  },
++  {
++    "id": "lever-easol",
++    "name": "Easol",
++    "type": "lever",
++    "target": "easol",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-eudia",
++    "name": "Eudia",
++    "type": "greenhouse",
++    "target": "eudia",
++    "enabled": true
++  },
++  {
++    "id": "ashby-fleek",
++    "name": "Fleek",
++    "type": "ashby",
++    "target": "fleek",
++    "enabled": true
++  },
++  {
++    "id": "ashby-foxglove",
++    "name": "Foxglove",
++    "type": "ashby",
++    "target": "foxglove",
++    "enabled": true
++  },
++  {
++    "id": "ashby-gallatin",
++    "name": "Gallatin AI",
++    "type": "ashby",
++    "target": "gallatin",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-generalproximity",
++    "name": "General Proximity",
++    "type": "greenhouse",
++    "target": "generalproximity",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-glance",
++    "name": "Glance",
++    "type": "greenhouse",
++    "target": "glance",
++    "enabled": true
++  },
++  {
++    "id": "ashby-gradera",
++    "name": "Gradera",
++    "type": "ashby",
++    "target": "gradera",
++    "enabled": true
++  },
++  {
++    "id": "breezy-heo",
++    "name": "HEO Robotics",
++    "type": "breezy",
++    "target": "heo",
++    "enabled": true
++  },
++  {
++    "id": "ashby-humaans",
++    "name": "Humaans",
++    "type": "ashby",
++    "target": "humaans",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-idplans1",
++    "name": "ID Plans",
++    "type": "bamboohr",
++    "target": "idplans1",
++    "enabled": true
++  },
++  {
++    "id": "keka-iglobalservices",
++    "name": "iGlobal KPO Services",
++    "type": "keka",
++    "target": "iglobalservices",
++    "enabled": true
++  },
++  {
++    "id": "keka-inspiredge",
++    "name": "Inspiredge IT Solutions",
++    "type": "keka",
++    "target": "inspiredge",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-ionq",
++    "name": "IonQ",
++    "type": "greenhouse",
++    "target": "ionq",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-isomorphiclabs",
++    "name": "Isomorphic Labs",
++    "type": "greenhouse",
++    "target": "isomorphiclabs",
++    "enabled": true
++  },
++  {
++    "id": "lever-tryjeeves",
++    "name": "Jeeves",
++    "type": "lever",
++    "target": "tryjeeves",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-kernalbio",
++    "name": "Kernal Biologics",
++    "type": "greenhouse",
++    "target": "kernalbio",
++    "enabled": true
++  },
++  {
++    "id": "ashby-lilt-corporate",
++    "name": "LILT (Production)",
++    "type": "ashby",
++    "target": "lilt-corporate",
++    "enabled": true
++  },
++  {
++    "id": "workable-lokal-app",
++    "name": "Lokal",
++    "type": "workable",
++    "target": "lokal-app",
++    "enabled": true
++  },
++  {
++    "id": "ashby-lumbra",
++    "name": "Lumbra",
++    "type": "ashby",
++    "target": "lumbra",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-globalhealthcareexchangeinc",
++    "name": "GHX",
++    "type": "greenhouse",
++    "target": "globalhealthcareexchangeinc",
++    "enabled": true
++  },
++  {
++    "id": "ashby-metacognitionai",
++    "name": "Metacognition",
++    "type": "ashby",
++    "target": "metacognitionai",
++    "enabled": true
++  },
++  {
++    "id": "keka-mihup",
++    "name": "Mihup",
++    "type": "keka",
++    "target": "mihup",
++    "enabled": true
++  },
++  {
++    "id": "ashby-modern-industrials",
++    "name": "Modern Industrials",
++    "type": "ashby",
++    "target": "modern-industrials",
++    "enabled": true
++  },
++  {
++    "id": "ashby-moxfive",
++    "name": "MOXFIVE",
++    "type": "ashby",
++    "target": "moxfive",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-narvar",
++    "name": "Narvar",
++    "type": "greenhouse",
++    "target": "narvar",
++    "enabled": true
++  },
++  {
++    "id": "ashby-neofinancial",
++    "name": "Neo Financial",
++    "type": "ashby",
++    "target": "neofinancial",
++    "enabled": true
++  },
++  {
++    "id": "ashby-netspend-careers-page",
++    "name": "Netspend",
++    "type": "ashby",
++    "target": "netspend-careers-page",
++    "enabled": true
++  },
++  {
++    "id": "ashby-orakloncology",
++    "name": "Orakl Oncology",
++    "type": "ashby",
++    "target": "orakloncology",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-otterai",
++    "name": "Otter.ai",
++    "type": "greenhouse",
++    "target": "otterai",
++    "enabled": true
++  },
++  {
++    "id": "workable-platzi",
++    "name": "Platzi",
++    "type": "workable",
++    "target": "platzi",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-prevail",
++    "name": "Prevail",
++    "type": "greenhouse",
++    "target": "prevail",
++    "enabled": true
++  },
++  {
++    "id": "ashby-quindar",
++    "name": "Quindar",
++    "type": "ashby",
++    "target": "quindar",
++    "enabled": true
++  },
++  {
++    "id": "ashby-rasa",
++    "name": "Rasa",
++    "type": "ashby",
++    "target": "rasa",
++    "enabled": true
++  },
++  {
++    "id": "ashby-reducto",
++    "name": "Reducto",
++    "type": "ashby",
++    "target": "reducto",
++    "enabled": true
++  },
++  {
++    "id": "ashby-regent",
++    "name": "REGENT",
++    "type": "ashby",
++    "target": "regent",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-roofr",
++    "name": "Roofr",
++    "type": "greenhouse",
++    "target": "roofr",
++    "enabled": true
++  },
++  {
++    "id": "ashby-runpod",
++    "name": "Runpod",
++    "type": "ashby",
++    "target": "runpod",
++    "enabled": true
++  },
++  {
++    "id": "ashby-sarvam",
++    "name": "Sarvam AI",
++    "type": "ashby",
++    "target": "sarvam",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-scoutmotors",
++    "name": "Scout Motors",
++    "type": "greenhouse",
++    "target": "scoutmotors",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-sirum",
++    "name": "SIRUM",
++    "type": "greenhouse",
++    "target": "sirum",
++    "enabled": true
++  },
++  {
++    "id": "ashby-skylo",
++    "name": "Skylo Technologies",
++    "type": "ashby",
++    "target": "skylo",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-slite",
++    "name": "Slite",
++    "type": "bamboohr",
++    "target": "slite",
++    "enabled": true
++  },
++  {
++    "id": "lever-smarsh",
++    "name": "Smarsh",
++    "type": "lever",
++    "target": "smarsh",
++    "enabled": true
++  },
++  {
++    "id": "ashby-spellbrush",
++    "name": "Spellbrush",
++    "type": "ashby",
++    "target": "spellbrush",
++    "enabled": true
++  },
++  {
++    "id": "ashby-telli",
++    "name": "Telli",
++    "type": "ashby",
++    "target": "telli",
++    "enabled": true
++  },
++  {
++    "id": "lever-thunkable",
++    "name": "Thunkable",
++    "type": "lever",
++    "target": "thunkable",
++    "enabled": true
++  },
++  {
++    "id": "ashby-verge-labs",
++    "name": "Verge Genomics",
++    "type": "ashby",
++    "target": "verge-labs",
++    "enabled": true
++  },
++  {
++    "id": "ashby-vinylequity",
++    "name": "Vinyl Equity",
++    "type": "ashby",
++    "target": "vinylequity",
++    "enabled": true
++  },
++  {
++    "id": "ashby-ygo",
++    "name": "YGO Trips",
++    "type": "ashby",
++    "target": "ygo",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-anz-com",
++    "name": "Australia and New Zealand Banking Group",
++    "type": "successfactors",
++    "target": "careers.anz.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-lupin-com",
++    "name": "Lupin",
++    "type": "successfactors",
++    "target": "careers.lupin.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-tataelectronics-com",
++    "name": "Tata Electronics",
++    "type": "successfactors",
++    "target": "careers.tataelectronics.com",
++    "enabled": true
++  },
++  {
++    "id": "successfactors-careers-vodafoneidea-com",
++    "name": "Vodafone Idea",
++    "type": "successfactors",
++    "target": "careers.vodafoneidea.com",
++    "enabled": true
++  },
++  {
++    "id": "teamtailor-ensto",
++    "name": "Ensto",
++    "type": "teamtailor",
++    "target": "ensto",
++    "enabled": true
++  },
++  {
++    "id": "teamtailor-safewill",
++    "name": "Safewill",
++    "type": "teamtailor",
++    "target": "safewill",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-airditsoftware",
++    "name": "Airdit Software Services",
++    "type": "zoho_recruit",
++    "target": "airditsoftware.zohorecruit.in",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-anchanto",
++    "name": "Anchanto",
++    "type": "zoho_recruit",
++    "target": "anchanto.zohorecruit.in",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-crestechsoftware",
++    "name": "Crestech Software",
++    "type": "zoho_recruit",
++    "target": "crestechsoftware.zohorecruit.in",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-harvestedlabs",
++    "name": "Harvested Robotics",
++    "type": "zoho_recruit",
++    "target": "harvestedlabs.zohorecruit.in",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-magnasoft",
++    "name": "Magnasoft",
++    "type": "zoho_recruit",
++    "target": "magnasoft.zohorecruit.in",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-mobisoftinfotech",
++    "name": "Mobisoft Infotech",
++    "type": "zoho_recruit",
++    "target": "mobisoftinfotech.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-pratititech",
++    "name": "Pratiti Technologies",
++    "type": "zoho_recruit",
++    "target": "pratititech.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-sidgs",
++    "name": "Sidgs",
++    "type": "zoho_recruit",
++    "target": "sidgs.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-xtglobal",
++    "name": "XTGlobal",
++    "type": "zoho_recruit",
++    "target": "xtglobal.zohorecruit.in",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-4basecare-com-careers",
++    "name": "4baseCare",
++    "type": "jsonld",
++    "target": "www.4basecare.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-adenhq-com-careers",
++    "name": "Aden",
++    "type": "jsonld",
++    "target": "adenhq.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-aiqod-com-careers",
++    "name": "AIQoD",
++    "type": "jsonld",
++    "target": "aiqod.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-aparsoft-com-careers",
++    "name": "Aparsoft",
++    "type": "jsonld",
++    "target": "aparsoft.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-avaanindia-com-careers",
++    "name": "avaan India",
++    "type": "jsonld",
++    "target": "avaanindia.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-brainvire-com-careers",
++    "name": "Brainvire Infotech",
++    "type": "jsonld",
++    "target": "www.brainvire.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-botspot-app-careers",
++    "name": "Botspot AI",
++    "type": "jsonld",
++    "target": "botspot.app/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-codeailabs-com-careers",
++    "name": "CodeAI Labs",
++    "type": "jsonld",
++    "target": "www.codeailabs.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-contrivya-com-careers",
++    "name": "Contrivya",
++    "type": "jsonld",
++    "target": "contrivya.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-covectorai-in-careers",
++    "name": "CoVector AI",
++    "type": "jsonld",
++    "target": "covectorai.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-cybercyko-com-careers",
++    "name": "CyberCyko",
++    "type": "jsonld",
++    "target": "www.cybercyko.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-decipherzone-com-career",
++    "name": "Decipher Zone",
++    "type": "jsonld",
++    "target": "www.decipherzone.com/career",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-edgerun-com-careers",
++    "name": "Edgerun",
++    "type": "jsonld",
++    "target": "www.edgerun.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-enkept-com-careers",
++    "name": "Enkept",
++    "type": "jsonld",
++    "target": "www.enkept.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-finaldose-ai-careers",
++    "name": "FinalDose",
++    "type": "jsonld",
++    "target": "www.finaldose.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-fluid-ai-careers",
++    "name": "Fluid AI",
++    "type": "jsonld",
++    "target": "fluid.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-freestyle-sh-careers",
++    "name": "Freestyle",
++    "type": "jsonld",
++    "target": "www.freestyle.sh/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-gappeo-ai-careers",
++    "name": "Gappeo",
++    "type": "jsonld",
++    "target": "gappeo.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-gamixlabs-com-career-html",
++    "name": "Gamix Labs",
++    "type": "jsonld",
++    "target": "gamixlabs.com/career.html",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-video-golpoai-com-careers",
++    "name": "Golpo",
++    "type": "jsonld",
++    "target": "video.golpoai.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-gothi-in-career",
++    "name": "Gothi Tech",
++    "type": "jsonld",
++    "target": "gothi.in/career",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-happenstance-ai-careers",
++    "name": "Happenstance",
++    "type": "jsonld",
++    "target": "happenstance.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-gunadhyasoft-com-career",
++    "name": "Gunadhya Software Solutions",
++    "type": "jsonld",
++    "target": "www.gunadhyasoft.com/career",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-i2b-in-careers",
++    "name": "I2B Technologies",
++    "type": "jsonld",
++    "target": "i2b.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-insuremile-in-careers",
++    "name": "Insuremile",
++    "type": "jsonld",
++    "target": "insuremile.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-interfaze-ai-careers",
++    "name": "Interfaze",
++    "type": "jsonld",
++    "target": "interfaze.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-jdaas-com-career",
++    "name": "JDAAS",
++    "type": "jsonld",
++    "target": "jdaas.com/career",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-lezzoo-com-careers",
++    "name": "Lezzoo",
++    "type": "jsonld",
++    "target": "www.lezzoo.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-merchant247-in-careers",
++    "name": "Merchant247",
++    "type": "jsonld",
++    "target": "merchant247.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-octobotics-tech-careers",
++    "name": "Octobotics",
++    "type": "jsonld",
++    "target": "octobotics.tech/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-careers-payoneer-com",
++    "name": "Payoneer",
++    "type": "jsonld",
++    "target": "careers.payoneer.com",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-periyasamyindustriess-com-careers-html",
++    "name": "Periyasamy Industriess",
++    "type": "jsonld",
++    "target": "periyasamyindustriess.com/careers.html",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-pixalotlabs-com-careers",
++    "name": "Pixalot Labs",
++    "type": "jsonld",
++    "target": "www.pixalotlabs.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-promptless-ai-jobs",
++    "name": "Promptless",
++    "type": "jsonld",
++    "target": "promptless.ai/jobs",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-queuefreehealth-com-careers",
++    "name": "QueueFree",
++    "type": "jsonld",
++    "target": "www.queuefreehealth.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-quasiintelligence-ai-careers",
++    "name": "Quasi Intelligence",
++    "type": "jsonld",
++    "target": "www.quasiintelligence.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-qurocare-com-careers",
++    "name": "Qurocare",
++    "type": "jsonld",
++    "target": "qurocare.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-reliable-ai-careers",
++    "name": "Reliable Software",
++    "type": "jsonld",
++    "target": "www.reliable.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-rivet-dev-careers",
++    "name": "Rivet",
++    "type": "jsonld",
++    "target": "rivet.dev/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-rudra-io-careers",
++    "name": "RUDRA",
++    "type": "jsonld",
++    "target": "rudra.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-sourceforge-in-career",
++    "name": "SourceForge Software Services",
++    "type": "jsonld",
++    "target": "sourceforge.in/career",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-steinmetzmotors-com-careers",
++    "name": "Steinmetz",
++    "type": "jsonld",
++    "target": "steinmetzmotors.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-stockk-trade-join-us",
++    "name": "Stockk",
++    "type": "jsonld",
++    "target": "stockk.trade/join-us",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-techennia-com-careers",
++    "name": "Techennia",
++    "type": "jsonld",
++    "target": "techennia.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-techmavenit-com-careers-digital-marketing-specialist-html",
++    "name": "TechMaven IT Solutions",
++    "type": "jsonld",
++    "target": "www.techmavenit.com/careers-digital-marketing-specialist.html",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-tryterra-co-careers",
++    "name": "Terra API",
++    "type": "jsonld",
++    "target": "tryterra.co/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-technoinfonet-com-careers",
++    "name": "Techno Infonet Gujarat",
++    "type": "jsonld",
++    "target": "www.technoinfonet.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-tsbi-in-careers",
++    "name": "Thesmallbigidea",
++    "type": "jsonld",
++    "target": "tsbi.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-throughouttechnologies-com-careers",
++    "name": "Throughout Technologies",
++    "type": "jsonld",
++    "target": "www.throughouttechnologies.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-turningredmedia-com-careers",
++    "name": "Turning Red Media",
++    "type": "jsonld",
++    "target": "www.turningredmedia.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-uacc-in-careers-html",
++    "name": "UACC",
++    "type": "jsonld",
++    "target": "uacc.in/careers.html",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-transneuron-com-career",
++    "name": "Trans Neuron Technologies",
++    "type": "jsonld",
++    "target": "transneuron.com/career",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-unveilrai-com-careers",
++    "name": "Unveilr AI",
++    "type": "jsonld",
++    "target": "unveilrai.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-unpay-co-careers",
++    "name": "UnPay",
++    "type": "jsonld",
++    "target": "www.unpay.co/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-vectortechnics-com-careers",
++    "name": "Vector Technics",
++    "type": "jsonld",
++    "target": "www.vectortechnics.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-virtualcaim-com-careers",
++    "name": "Virtual Caim",
++    "type": "jsonld",
++    "target": "virtualcaim.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-webbeez-com-careers",
++    "name": "Webbeez",
++    "type": "jsonld",
++    "target": "www.webbeez.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-wowtruck-in-careers",
++    "name": "WowTruck",
++    "type": "jsonld",
++    "target": "wowtruck.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-zenquip-com-careers",
++    "name": "ZenQuip",
++    "type": "jsonld",
++    "target": "zenquip.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "ashby-airbound",
++    "name": "Airbound",
++    "type": "ashby",
++    "target": "airbound",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-array",
++    "name": "Array",
++    "type": "greenhouse",
++    "target": "array",
++    "enabled": true
++  },
++  {
++    "id": "keka-aggne",
++    "name": "Aggne",
++    "type": "keka",
++    "target": "aggne",
++    "enabled": true
++  },
++  {
++    "id": "ashby-coprod",
++    "name": "Coprod",
++    "type": "ashby",
++    "target": "coprod",
++    "enabled": true
++  },
++  {
++    "id": "keka-onsitego",
++    "name": "Onsitego",
++    "type": "keka",
++    "target": "onsitego",
++    "enabled": true
++  },
++  {
++    "id": "ashby-outschool",
++    "name": "Outschool",
++    "type": "ashby",
++    "target": "outschool",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-p2i",
++    "name": "P2i",
++    "type": "bamboohr",
++    "target": "p2i",
++    "enabled": true
++  },
++  {
++    "id": "ashby-pilot-fiber",
++    "name": "Pilot Fiber",
++    "type": "ashby",
++    "target": "pilot-fiber",
++    "enabled": true
++  },
++  {
++    "id": "lever-propelsoftware",
++    "name": "Propel Software Solutions",
++    "type": "lever",
++    "target": "propelsoftware",
++    "enabled": true
++  },
++  {
++    "id": "ashby-revion",
++    "name": "Revion",
++    "type": "ashby",
++    "target": "revion",
++    "enabled": true
++  },
++  {
++    "id": "ashby-special",
++    "name": "Special",
++    "type": "ashby",
++    "target": "special",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-talkdesk2",
++    "name": "Talkdesk",
++    "type": "greenhouse",
++    "target": "talkdesk2",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-tempo",
++    "name": "Tempo",
++    "type": "greenhouse",
++    "target": "tempo",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-audentiaresearch-com-careers",
++    "name": "Audentia Research Private Limited",
++    "type": "jsonld",
++    "target": "audentiaresearch.com/Careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-blisslers-com-careers",
++    "name": "Blisslers Technolabs",
++    "type": "jsonld",
++    "target": "blisslers.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-www-brainerhub-com-careers",
++    "name": "BrainerHub Solutions",
++    "type": "jsonld",
++    "target": "www.brainerhub.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-moneykarma-com-careers",
++    "name": "MoneyKarma",
++    "type": "jsonld",
++    "target": "moneykarma.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-vizaiengineering-com-careers",
++    "name": "Vizai Engineering",
++    "type": "jsonld",
++    "target": "vizaiengineering.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-4x4advisory-com",
++    "name": "4X4 Advisory",
++    "type": "wpjobs",
++    "target": "4x4advisory.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-acuverconsulting-com",
++    "name": "Acuver Consulting",
++    "type": "wpjobs",
++    "target": "acuverconsulting.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-alphacom-in",
++    "name": "Alphacom",
++    "type": "wpjobs",
++    "target": "alphacom.in/job-listings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-altilium-tech",
++    "name": "Altilium Clean Technology",
++    "type": "wpjobs",
++    "target": "altilium.tech/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-aquapuretechnologies-in",
++    "name": "AQUA PURE TECHNOLOGIES",
++    "type": "wpjobs",
++    "target": "aquapuretechnologies.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-bridgestonetec-com",
++    "name": "Bridgestone Technologies",
++    "type": "wpjobs",
++    "target": "bridgestonetec.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-careers-trinetrawireless-com",
++    "name": "Trinetra Wireless",
++    "type": "wpjobs",
++    "target": "careers.trinetrawireless.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-dodladairy-com",
++    "name": "Dodla Dairy",
++    "type": "wpjobs",
++    "target": "dodladairy.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-easyship-co-in",
++    "name": "Easyship",
++    "type": "wpjobs",
++    "target": "easyship.co.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-eleusis-co-in",
++    "name": "Eleusis",
++    "type": "wpjobs",
++    "target": "eleusis.co.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-enliva-co-in",
++    "name": "Enliva",
++    "type": "wpjobs",
++    "target": "enliva.co.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-floridaconsulting-in",
++    "name": "Florida Consulting",
++    "type": "wpjobs",
++    "target": "floridaconsulting.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-fortressenvira-co-in",
++    "name": "Fortress Envira",
++    "type": "wpjobs",
++    "target": "fortressenvira.co.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-hemitonglobal-com",
++    "name": "Hemiton Global",
++    "type": "wpjobs",
++    "target": "hemitonglobal.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-innaccel-com",
++    "name": "InnAccel Technologies",
++    "type": "wpjobs",
++    "target": "innaccel.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-iprimeserv-com",
++    "name": "iPrime Services",
++    "type": "wpjobs",
++    "target": "iprimeserv.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-kritikalsolutions-com",
++    "name": "Kritikal Solutions",
++    "type": "wpjobs",
++    "target": "kritikalsolutions.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-learningspiral-co-in",
++    "name": "Learning Spiral",
++    "type": "wpjobs",
++    "target": "learningspiral.co.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-lexplosion-in",
++    "name": "Lexplosion Solutions",
++    "type": "wpjobs",
++    "target": "lexplosion.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-logisofttechinc-com",
++    "name": "Logisoft Technologies",
++    "type": "wpjobs",
++    "target": "logisofttechinc.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-lonartech-com",
++    "name": "Lonar Technologies",
++    "type": "wpjobs",
++    "target": "lonartech.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-lsarecruit-co-uk",
++    "name": "LSA Recruit",
++    "type": "wpjobs",
++    "target": "lsarecruit.co.uk/job_listing",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-maintec-com",
++    "name": "Maintec Technologies",
++    "type": "wpjobs",
++    "target": "maintec.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-mannara-tech-com",
++    "name": "Mannara Technologies",
++    "type": "wpjobs",
++    "target": "mannara-tech.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-ottonomy-io",
++    "name": "Ottonomy",
++    "type": "wpjobs",
++    "target": "ottonomy.io/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-palni-com",
++    "name": "Palni",
++    "type": "wpjobs",
++    "target": "palni.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-pgbhagwatca-com",
++    "name": "P G Bhagwat",
++    "type": "wpjobs",
++    "target": "pgbhagwatca.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-proprealtysolutions-in",
++    "name": "PropRealty Solutions",
++    "type": "wpjobs",
++    "target": "proprealtysolutions.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-rivvun-ai",
++    "name": "Rivvun AI",
++    "type": "wpjobs",
++    "target": "rivvun.ai/job-listings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-saranshinc-com",
++    "name": "Saransh",
++    "type": "wpjobs",
++    "target": "saranshinc.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-seertechsystems-com",
++    "name": "SeerTech Systems",
++    "type": "wpjobs",
++    "target": "seertechsystems.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-sigosoft-com",
++    "name": "Sigosoft",
++    "type": "wpjobs",
++    "target": "sigosoft.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-skvindia-com",
++    "name": "SKV Studiokon Ventures",
++    "type": "wpjobs",
++    "target": "skvindia.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-solarsmart-co-in",
++    "name": "Solarsmart",
++    "type": "wpjobs",
++    "target": "solarsmart.co.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-spinetechnologies-com",
++    "name": "Spine Technologies",
++    "type": "wpjobs",
++    "target": "spinetechnologies.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-talentshape-in",
++    "name": "TalentShape",
++    "type": "wpjobs",
++    "target": "talentshape.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-techversantinfotech-com",
++    "name": "Techversant",
++    "type": "wpjobs",
++    "target": "techversantinfotech.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-thereformdesign-com",
++    "name": "TRD Studios",
++    "type": "wpjobs",
++    "target": "thereformdesign.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-thetechclouds-com",
++    "name": "The Tech Clouds",
++    "type": "wpjobs",
++    "target": "thetechclouds.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-trackso-in",
++    "name": "TrackSo",
++    "type": "wpjobs",
++    "target": "trackso.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-trois-in",
++    "name": "Trois",
++    "type": "wpjobs",
++    "target": "trois.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-urclogistics-com",
++    "name": "URC Logistics",
++    "type": "wpjobs",
++    "target": "urclogistics.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-vayanafinserv-com",
++    "name": "Vayana Finserv",
++    "type": "wpjobs",
++    "target": "vayanafinserv.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-vgenomics-in",
++    "name": "Vgenomics",
++    "type": "wpjobs",
++    "target": "vgenomics.in/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-vyomikdrones-com",
++    "name": "Vyomik Drones",
++    "type": "wpjobs",
++    "target": "vyomikdrones.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-absyz-com",
++    "name": "ABSYZ",
++    "type": "wpjobs",
++    "target": "www.absyz.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-ahomtech-com",
++    "name": "Ahom Technologies",
++    "type": "wpjobs",
++    "target": "www.ahomtech.com/job-listings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-amrutsoftware-com",
++    "name": "Amrut Software",
++    "type": "wpjobs",
++    "target": "www.amrutsoftware.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-cadsindia-com",
++    "name": "Cads Software India",
++    "type": "wpjobs",
++    "target": "www.cadsindia.com/job-listings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-digitalpopeye-com",
++    "name": "DigitalPopeye",
++    "type": "wpjobs",
++    "target": "www.digitalpopeye.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-eglogics-com",
++    "name": "EGlogics Softech",
++    "type": "wpjobs",
++    "target": "www.eglogics.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-freshgravity-com",
++    "name": "Fresh Gravity",
++    "type": "wpjobs",
++    "target": "www.freshgravity.com/job-listings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-galaxyfreight-com",
++    "name": "Galaxy Freight",
++    "type": "wpjobs",
++    "target": "www.galaxyfreight.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-geminisoftware-com",
++    "name": "Gemini Software Solutions",
++    "type": "wpjobs",
++    "target": "www.geminisoftware.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-inavan-com",
++    "name": "Inavan India Technologies",
++    "type": "wpjobs",
++    "target": "www.inavan.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-indusnovateur-com",
++    "name": "Indus Novateur",
++    "type": "wpjobs",
++    "target": "www.indusnovateur.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-inubesolutions-com",
++    "name": "iNube",
++    "type": "wpjobs",
++    "target": "www.inubesolutions.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-kovaion-com",
++    "name": "Kovaion Consulting",
++    "type": "wpjobs",
++    "target": "www.kovaion.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-lntechnosoft-com",
++    "name": "LN Technosoft",
++    "type": "wpjobs",
++    "target": "www.lntechnosoft.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-techtreeit-com",
++    "name": "TechTree IT Systems",
++    "type": "wpjobs",
++    "target": "www.techtreeit.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-voxelgrids-com",
++    "name": "Voxelgrids",
++    "type": "wpjobs",
++    "target": "www.voxelgrids.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-waisldigital-com",
++    "name": "WAISL",
++    "type": "wpjobs",
++    "target": "www.waisldigital.com/awsm_job_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-wati-com",
++    "name": "WATI",
++    "type": "wpjobs",
++    "target": "www.wati.com/job-listings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-abjayon-com",
++    "name": "Abjayon",
++    "type": "wpjobs",
++    "target": "abjayon.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-agneypolysoft-com",
++    "name": "Agney Polysoft",
++    "type": "wpjobs",
++    "target": "agneypolysoft.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-aitrich-com",
++    "name": "Aitrich Technologies",
++    "type": "wpjobs",
++    "target": "aitrich.com/job-posting",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-amperehourenergy-com",
++    "name": "Amperehour Solar Technology",
++    "type": "wpjobs",
++    "target": "amperehourenergy.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-atidiv-com",
++    "name": "Atidiv",
++    "type": "wpjobs",
++    "target": "atidiv.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-avihealthcare-com",
++    "name": "AVI Healthcare",
++    "type": "wpjobs",
++    "target": "avihealthcare.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-boharr-com",
++    "name": "Boharr",
++    "type": "wpjobs",
++    "target": "boharr.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-bolsterlegal-com",
++    "name": "Bolster Legal",
++    "type": "wpjobs",
++    "target": "bolsterlegal.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-brainyneurals-com",
++    "name": "Brainy Neurals",
++    "type": "wpjobs",
++    "target": "brainyneurals.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-bridgegapconsultants-com",
++    "name": "Bridgegap Management Consultant",
++    "type": "wpjobs",
++    "target": "bridgegapconsultants.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-careers-voltanova-in",
++    "name": "Voltanova",
++    "type": "wpjobs",
++    "target": "careers.voltanova.in/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-clean-water-co-in",
++    "name": "Clean Water",
++    "type": "wpjobs",
++    "target": "clean-water.co.in/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-codeboardtech-com",
++    "name": "Codeboard Technology",
++    "type": "wpjobs",
++    "target": "codeboardtech.com/cbt_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-dashamlabs-com",
++    "name": "DashamLabs",
++    "type": "wpjobs",
++    "target": "dashamlabs.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-eternalrobotics-com",
++    "name": "Eternal Robotics",
++    "type": "wpjobs",
++    "target": "eternalrobotics.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-etrio-in",
++    "name": "Etrio",
++    "type": "wpjobs",
++    "target": "etrio.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-firmway-in",
++    "name": "Firmway",
++    "type": "wpjobs",
++    "target": "firmway.in/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-fusion-consulting-com",
++    "name": "Fusion Consulting",
++    "type": "wpjobs",
++    "target": "fusion-consulting.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-gimo-vn",
++    "name": "GIMO",
++    "type": "wpjobs",
++    "target": "gimo.vn/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-hodusoft-com",
++    "name": "HoduSoft",
++    "type": "wpjobs",
++    "target": "hodusoft.com/hs_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-howrahferrous-com",
++    "name": "Howrah Ferrous",
++    "type": "wpjobs",
++    "target": "howrahferrous.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-iaastha-com",
++    "name": "iAastha Research & Consulting",
++    "type": "wpjobs",
++    "target": "iaastha.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-impelsys-com",
++    "name": "Impelsys",
++    "type": "wpjobs",
++    "target": "impelsys.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-infobeans-ai",
++    "name": "InfoBeans",
++    "type": "wpjobs",
++    "target": "infobeans.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-infosparkles-com",
++    "name": "InfoSparkles",
++    "type": "wpjobs",
++    "target": "infosparkles.com/job-opening",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-intersolarsystems-com",
++    "name": "Inter Solar Systems",
++    "type": "wpjobs",
++    "target": "intersolarsystems.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-itorizon-com",
++    "name": "ITOrizon",
++    "type": "wpjobs",
++    "target": "itorizon.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-ixsight-com",
++    "name": "Ixsight Technologies",
++    "type": "wpjobs",
++    "target": "ixsight.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-k2technologies-in",
++    "name": "K2 Technologies",
++    "type": "wpjobs",
++    "target": "k2technologies.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-kairostech-com",
++    "name": "Kairos Technologies",
++    "type": "wpjobs",
++    "target": "kairostech.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-kambala-co-in",
++    "name": "Kambala Solutions",
++    "type": "wpjobs",
++    "target": "kambala.co.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-kappal-co",
++    "name": "Kappal Digifreight Solutions",
++    "type": "wpjobs",
++    "target": "kappal.co/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-kifiya-com",
++    "name": "Kifiya",
++    "type": "wpjobs",
++    "target": "kifiya.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-klearnow-ai",
++    "name": "KlearNow",
++    "type": "wpjobs",
++    "target": "klearnow.ai/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-mangalaminfotech-com",
++    "name": "Mangalam Information Technologies",
++    "type": "wpjobs",
++    "target": "mangalaminfotech.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-meduzzen-com",
++    "name": "Meduzzen",
++    "type": "wpjobs",
++    "target": "meduzzen.com/vacancies",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-metley-in",
++    "name": "Metley Human Capital Solutions",
++    "type": "wpjobs",
++    "target": "metley.in/metley_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-motionmatics-in",
++    "name": "Motionmatics",
++    "type": "wpjobs",
++    "target": "motionmatics.in/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-msglobal-co-in",
++    "name": "Manubhai & Shah",
++    "type": "wpjobs",
++    "target": "msglobal.co.in/vacancy",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-neoquant-com",
++    "name": "Neoquant Solutions",
++    "type": "wpjobs",
++    "target": "neoquant.com/royal_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-nians-com",
++    "name": "Technians",
++    "type": "wpjobs",
++    "target": "nians.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-niramai-com",
++    "name": "Niramai",
++    "type": "wpjobs",
++    "target": "niramai.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-notus-co-in",
++    "name": "NOTUS",
++    "type": "wpjobs",
++    "target": "notus.co.in/notus_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-nuware-com",
++    "name": "NuWare",
++    "type": "wpjobs",
++    "target": "nuware.com/position",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-optimizedelectrotech-com",
++    "name": "Optimized Electrotech",
++    "type": "wpjobs",
++    "target": "optimizedelectrotech.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-point2tech-com",
++    "name": "Point2 Technology",
++    "type": "wpjobs",
++    "target": "point2tech.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-polymator-com",
++    "name": "Polymator Interactive",
++    "type": "wpjobs",
++    "target": "polymator.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-pricol-com",
++    "name": "Pricol Limited",
++    "type": "wpjobs",
++    "target": "pricol.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-prizor-in",
++    "name": "Prizor",
++    "type": "wpjobs",
++    "target": "prizor.in/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-qbadvisory-com",
++    "name": "QBA Worldwide",
++    "type": "wpjobs",
++    "target": "qbadvisory.com/job_opening",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-qluster-co",
++    "name": "Qluster",
++    "type": "wpjobs",
++    "target": "qluster.co/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-quanfluence-com",
++    "name": "Quanfluence",
++    "type": "wpjobs",
++    "target": "quanfluence.com/qfc_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-rakeshmasala-com",
++    "name": "Rakesh Masala",
++    "type": "wpjobs",
++    "target": "rakeshmasala.com/career_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-responsivemts-com",
++    "name": "Responsive Media Tech Services",
++    "type": "wpjobs",
++    "target": "responsivemts.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-sacumen-com",
++    "name": "Sacumen",
++    "type": "wpjobs",
++    "target": "sacumen.com/job-opning",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-salary-hero-com",
++    "name": "Salary Hero",
++    "type": "wpjobs",
++    "target": "salary-hero.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-securiumsolutions-com",
++    "name": "Securium Solutions",
++    "type": "wpjobs",
++    "target": "securiumsolutions.com/talentora_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-senrysa-com",
++    "name": "Senrysa Technologies",
++    "type": "wpjobs",
++    "target": "senrysa.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-shreekatariya-com",
++    "name": "Shree Katariya & Associates",
++    "type": "wpjobs",
++    "target": "shreekatariya.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-singhi-com",
++    "name": "Singhi Advisors",
++    "type": "wpjobs",
++    "target": "singhi.com/current_openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-solarsure-in",
++    "name": "Solarsure",
++    "type": "wpjobs",
++    "target": "solarsure.in/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-solversindia-net",
++    "name": "Solversindia",
++    "type": "wpjobs",
++    "target": "solversindia.net/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-spacewood-in",
++    "name": "Spacewood",
++    "type": "wpjobs",
++    "target": "spacewood.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-ssfmgroup-com",
++    "name": "SSFM",
++    "type": "wpjobs",
++    "target": "ssfmgroup.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-sweken-com",
++    "name": "Sweken IT Solutions",
++    "type": "wpjobs",
++    "target": "sweken.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-todtechnologies-in",
++    "name": "TOD Technologies",
++    "type": "wpjobs",
++    "target": "todtechnologies.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-trchadha-com",
++    "name": "T R Chadha & CO",
++    "type": "wpjobs",
++    "target": "trchadha.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-truglobal-com",
++    "name": "TRUGlobal",
++    "type": "wpjobs",
++    "target": "truglobal.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-uncia-ai",
++    "name": "Uncia",
++    "type": "wpjobs",
++    "target": "uncia.ai/job-openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-upsidelearning-com",
++    "name": "Upside Learning",
++    "type": "wpjobs",
++    "target": "upsidelearning.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-vitara-ag",
++    "name": "Vitara",
++    "type": "wpjobs",
++    "target": "vitara.ag/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-accordion-com",
++    "name": "Accordion India",
++    "type": "wpjobs",
++    "target": "www.accordion.com/current-openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-acsenagriscience-com",
++    "name": "ACSEN Agriscience",
++    "type": "wpjobs",
++    "target": "www.acsenagriscience.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-aparnaenterprisesltd-com",
++    "name": "Aparna Enterprises",
++    "type": "wpjobs",
++    "target": "www.aparnaenterprisesltd.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-atinatechnology-in",
++    "name": "Atina Technology",
++    "type": "wpjobs",
++    "target": "www.atinatechnology.in/job-management",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-catalydd-com",
++    "name": "Catalydd consulting",
++    "type": "wpjobs",
++    "target": "www.catalydd.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-clari5-com",
++    "name": "Clari5",
++    "type": "wpjobs",
++    "target": "www.clari5.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-francismedical-com",
++    "name": "Francis Medical",
++    "type": "wpjobs",
++    "target": "www.francismedical.com/fm_job-openings",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-germin8-com",
++    "name": "Germin8",
++    "type": "wpjobs",
++    "target": "www.germin8.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-global-csg-com",
++    "name": "Creative Synergies Group",
++    "type": "wpjobs",
++    "target": "www.global-csg.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-graycelltech-com",
++    "name": "GrayCell Technologies",
++    "type": "wpjobs",
++    "target": "www.graycelltech.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-impigertech-com",
++    "name": "Impiger Technologies",
++    "type": "wpjobs",
++    "target": "www.impigertech.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-introlligent-com",
++    "name": "Introlligent",
++    "type": "wpjobs",
++    "target": "www.introlligent.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-irbureau-com",
++    "name": "Internet Research Bureau",
++    "type": "wpjobs",
++    "target": "www.irbureau.com/career-post",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-krishtechnolabs-com",
++    "name": "Krish TechnoLabs",
++    "type": "wpjobs",
++    "target": "www.krishtechnolabs.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-matrixbsindia-com",
++    "name": "Matrix Business Services India",
++    "type": "wpjobs",
++    "target": "www.matrixbsindia.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-meron-com",
++    "name": "Meron",
++    "type": "wpjobs",
++    "target": "www.meron.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-micromitti-com",
++    "name": "Micro Mitti",
++    "type": "wpjobs",
++    "target": "www.micromitti.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-nordquantique-com",
++    "name": "Nord Quantique",
++    "type": "wpjobs",
++    "target": "www.nordquantique.com/folks_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-omniscient-co-in",
++    "name": "Omniscient",
++    "type": "wpjobs",
++    "target": "www.omniscient.co.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-pinnacle-in",
++    "name": "Pinnacle/Wd1/Pinnacle",
++    "type": "wpjobs",
++    "target": "www.pinnacle.in/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-prowesssoft-com",
++    "name": "Prowess Software Services",
++    "type": "wpjobs",
++    "target": "www.prowesssoft.com/quiety_job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-scisafetyalliance-com",
++    "name": "Scientific Safety Alliance",
++    "type": "wpjobs",
++    "target": "www.scisafetyalliance.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-servosys-com",
++    "name": "Servosys Solutions",
++    "type": "wpjobs",
++    "target": "www.servosys.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-simpplr-com",
++    "name": "Simpplr",
++    "type": "wpjobs",
++    "target": "www.simpplr.com/open_position",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-symphonycorp-com",
++    "name": "Symphony Corporation",
++    "type": "wpjobs",
++    "target": "www.symphonycorp.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-taaltech-com",
++    "name": "TAAL Tech",
++    "type": "wpjobs",
++    "target": "www.taaltech.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-teqdiligent-com",
++    "name": "Teq Diligent",
++    "type": "wpjobs",
++    "target": "www.teqdiligent.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-teralumensolutions-com",
++    "name": "TeraLumen Solutions",
++    "type": "wpjobs",
++    "target": "www.teralumensolutions.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-vensum-com",
++    "name": "Vensum Power",
++    "type": "wpjobs",
++    "target": "www.vensum.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-verolt-com",
++    "name": "Verolt",
++    "type": "wpjobs",
++    "target": "www.verolt.com/jobpost",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-vtnetzwelt-com",
++    "name": "VT Netzwelt",
++    "type": "wpjobs",
++    "target": "www.vtnetzwelt.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-wattlecorp-com",
++    "name": "Wattlecorp",
++    "type": "wpjobs",
++    "target": "www.wattlecorp.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-winwire-com",
++    "name": "WinWire Technologies",
++    "type": "wpjobs",
++    "target": "www.winwire.com/job",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-xinthe-com",
++    "name": "Xinthe",
++    "type": "wpjobs",
++    "target": "www.xinthe.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-www-zoondia-com",
++    "name": "Zoondia",
++    "type": "wpjobs",
++    "target": "www.zoondia.com/career",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-xceptionallearning-com",
++    "name": "Xceptional Learning",
++    "type": "wpjobs",
++    "target": "xceptionallearning.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-xtranetindia-com",
++    "name": "XtraNet Technologies",
++    "type": "wpjobs",
++    "target": "xtranetindia.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-zimetrics-com",
++    "name": "ZiMetrics Technologies",
++    "type": "wpjobs",
++    "target": "zimetrics.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "wpjobs-blackstraw-ai",
++    "name": "Blackstraw",
++    "type": "wpjobs",
++    "target": "blackstraw.ai/career",
++    "enabled": true
++  },
++  {
++    "id": "lever-valgenesis",
++    "name": "ValGenesis",
++    "type": "lever",
++    "target": "valgenesis",
++    "enabled": true
++  },
++  {
++    "id": "lever-cprime",
++    "name": "Cprime",
++    "type": "lever",
++    "target": "cprime",
++    "enabled": true
++  },
++  {
++    "id": "lever-outreach",
++    "name": "Outreach",
++    "type": "lever",
++    "target": "outreach",
++    "enabled": true
++  },
++  {
++    "id": "lever-finch",
++    "name": "Finch",
++    "type": "lever",
++    "target": "finch",
++    "enabled": true
++  },
++  {
++    "id": "lever-q-ctrl",
++    "name": "Q-CTRL",
++    "type": "lever",
++    "target": "q-ctrl",
++    "enabled": true
++  },
++  {
++    "id": "lever-nuvacore",
++    "name": "Nuvacore",
++    "type": "lever",
++    "target": "nuvacore",
++    "enabled": true
++  },
++  {
++    "id": "ashby-pandektes",
++    "name": "Pandektes",
++    "type": "ashby",
++    "target": "pandektes",
++    "enabled": true
++  },
++  {
++    "id": "ashby-capy",
++    "name": "Capy",
++    "type": "ashby",
++    "target": "capy",
++    "enabled": true
++  },
++  {
++    "id": "ashby-collective",
++    "name": "Collective",
++    "type": "ashby",
++    "target": "collective",
++    "enabled": true
++  },
++  {
++    "id": "ashby-gigs",
++    "name": "Gigs",
++    "type": "ashby",
++    "target": "gigs",
++    "enabled": true
++  },
++  {
++    "id": "ashby-retell-ai",
++    "name": "Retell",
++    "type": "ashby",
++    "target": "retell-ai",
++    "enabled": true
++  },
++  {
++    "id": "gem-retool",
++    "name": "Retool",
++    "type": "gem",
++    "target": "retool",
++    "enabled": true
++  },
++  {
++    "id": "gem-questdb-com",
++    "name": "QuestDB",
++    "type": "gem",
++    "target": "questdb-com",
++    "enabled": true
++  },
++  {
++    "id": "gem-synthio-labs",
++    "name": "Synthio Labs",
++    "type": "gem",
++    "target": "synthio-labs",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-pairteam",
++    "name": "Pair Team",
++    "type": "greenhouse",
++    "target": "pairteam",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-maropost",
++    "name": "Maropost",
++    "type": "bamboohr",
++    "target": "maropost",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-quantanite",
++    "name": "Quantanite",
++    "type": "bamboohr",
++    "target": "quantanite",
++    "enabled": true
++  },
++  {
++    "id": "ashby-yaas",
++    "name": "YAAS Media",
++    "type": "ashby",
++    "target": "yaas",
++    "enabled": true
++  },
++  {
++    "id": "ashby-apollo-graphql",
++    "name": "Apollo",
++    "type": "ashby",
++    "target": "apollo-graphql",
++    "enabled": true
++  },
++  {
++    "id": "ashby-firefly-co",
++    "name": "Firefly",
++    "type": "ashby",
++    "target": "firefly-co",
++    "enabled": true
++  },
++  {
++    "id": "bamboohr-iristechnology",
++    "name": "Iris Technology",
++    "type": "bamboohr",
++    "target": "iristechnology",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-incture",
++    "name": "Incture",
++    "type": "zoho_recruit",
++    "target": "incture.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-immunitynetworks",
++    "name": "Immunity Networks",
++    "type": "zoho_recruit",
++    "target": "immunitynetworks.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-tricog",
++    "name": "Tricog Health",
++    "type": "zoho_recruit",
++    "target": "tricog.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-nickelfox",
++    "name": "Nickelfox Technologies",
++    "type": "zoho_recruit",
++    "target": "nickelfox.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "zoho_recruit-stutzen",
++    "name": "Stutzen",
++    "type": "zoho_recruit",
++    "target": "stutzen.zohorecruit.com",
++    "enabled": true
++  },
++  {
++    "id": "lever-captivateiq",
++    "name": "CaptivateIQ",
++    "type": "lever",
++    "target": "captivateiq",
++    "enabled": true
++  },
++  {
++    "id": "keka-zuddl",
++    "name": "Zuddl",
++    "type": "keka",
++    "target": "zuddl",
++    "enabled": true
++  },
++  {
++    "id": "keka-admaren",
++    "name": "Admaren",
++    "type": "keka",
++    "target": "admaren",
++    "enabled": true
++  },
++  {
++    "id": "keka-algoscale",
++    "name": "Algoscale",
++    "type": "keka",
++    "target": "algoscale",
++    "enabled": true
++  },
++  {
++    "id": "keka-wisdmlabs",
++    "name": "WisdmLabs",
++    "type": "keka",
++    "target": "wisdmlabs",
++    "enabled": true
++  },
++  {
++    "id": "breezy-sa-global",
++    "name": "SA Global",
++    "type": "breezy",
++    "target": "sa-global",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-convera",
++    "name": "Convera",
++    "type": "greenhouse",
++    "target": "convera",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-truebill",
++    "name": "Truebill",
++    "type": "greenhouse",
++    "target": "truebill",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ornnova-com",
++    "name": "ORNNOVA PLM & Cloud Solutions",
++    "type": "htmllist",
++    "target": "ornnova.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ozonetel-com",
++    "name": "Ozonetel",
++    "type": "htmllist",
++    "target": "ozonetel.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-e-pspl-com",
++    "name": "PC Solutions",
++    "type": "htmllist",
++    "target": "www.e-pspl.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-tryperdiem-com",
++    "name": "Per Diem",
++    "type": "htmllist",
++    "target": "tryperdiem.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-proximity-tech",
++    "name": "Proximity Works",
++    "type": "htmllist",
++    "target": "proximity.tech/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ravical-com",
++    "name": "Ravical",
++    "type": "htmllist",
++    "target": "ravical.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-societies-ai",
++    "name": "Artificial Societies",
++    "type": "htmllist",
++    "target": "societies.ai/company",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-runable-com",
++    "name": "Runable",
++    "type": "htmllist",
++    "target": "runable.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-safcurl-com",
++    "name": "Safcurl",
++    "type": "htmllist",
++    "target": "www.safcurl.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-scikey-ai",
++    "name": "SCIKEY",
++    "type": "htmllist",
++    "target": "www.scikey.ai/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-serole-com",
++    "name": "Serole Technologies",
++    "type": "htmllist",
++    "target": "www.serole.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-solaraceenergy-com",
++    "name": "Solar Ace Energy",
++    "type": "htmllist",
++    "target": "solaraceenergy.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-jobs-solarwinds-com",
++    "name": "SolarWinds",
++    "type": "htmllist",
++    "target": "jobs.solarwinds.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-updoertechnology-com",
++    "name": "Updoer Technology",
++    "type": "htmllist",
++    "target": "www.updoertechnology.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-volantissemi-ai",
++    "name": "Volantis",
++    "type": "htmllist",
++    "target": "volantissemi.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-websenor-com",
++    "name": "WebSenor",
++    "type": "htmllist",
++    "target": "websenor.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-xdlinx-space",
++    "name": "XDLINX",
++    "type": "htmllist",
++    "target": "xdlinx.space/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-nanoforgeai-com",
++    "name": "나노포지에이아이 - NanoForge AI",
++    "type": "htmllist",
++    "target": "nanoforgeai.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-bucketlistt-com",
++    "name": "Bucketlistt",
++    "type": "htmllist",
++    "target": "www.bucketlistt.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-calliora-com",
++    "name": "calliora",
++    "type": "htmllist",
++    "target": "calliora.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-adharai-com",
++    "name": "AdharAI Technologies",
++    "type": "htmllist",
++    "target": "adharai.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cerebraix-com",
++    "name": "Cerebraix Technologies",
++    "type": "htmllist",
++    "target": "cerebraix.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-codex-xyz",
++    "name": "Codex",
++    "type": "htmllist",
++    "target": "codex.xyz/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-completeproductionresources-com",
++    "name": "Complete Production Resources",
++    "type": "htmllist",
++    "target": "www.completeproductionresources.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-aeva-com",
++    "name": "Aeva",
++    "type": "htmllist",
++    "target": "www.aeva.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-controlhub-com",
++    "name": "ControlHub",
++    "type": "htmllist",
++    "target": "www.controlhub.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-embitel-com",
++    "name": "Embitel Technologies",
++    "type": "htmllist",
++    "target": "www.embitel.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-equiwiz-com",
++    "name": "Equiwiz",
++    "type": "htmllist",
++    "target": "equiwiz.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-estuate-com",
++    "name": "Estuate",
++    "type": "htmllist",
++    "target": "www.estuate.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-etleap-com",
++    "name": "Etleap",
++    "type": "htmllist",
++    "target": "etleap.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-4iapps-com",
++    "name": "4i Apps Solutions Cloud Solutions Provider",
++    "type": "htmllist",
++    "target": "4iapps.com/en/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-grafito-in",
++    "name": "Grafito Innovations",
++    "type": "htmllist",
++    "target": "grafito.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-granter-ai",
++    "name": "Granter",
++    "type": "htmllist",
++    "target": "granter.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-hud-ai",
++    "name": "HUD",
++    "type": "htmllist",
++    "target": "www.hud.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-alpha10x-com",
++    "name": "ALPHA10X",
++    "type": "htmllist",
++    "target": "alpha10x.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-inpharmd-com",
++    "name": "InpharmD",
++    "type": "htmllist",
++    "target": "inpharmd.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-klarent-ai",
++    "name": "Klarent",
++    "type": "htmllist",
++    "target": "klarent.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-amionyx-com",
++    "name": "Amionyx",
++    "type": "htmllist",
++    "target": "amionyx.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-masycoda-com",
++    "name": "Masycoda Solutions",
++    "type": "htmllist",
++    "target": "www.masycoda.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-mojo-vision",
++    "name": "Mojo Vision",
++    "type": "htmllist",
++    "target": "www.mojo.vision/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-newsreach-in",
++    "name": "NewsReach",
++    "type": "htmllist",
++    "target": "newsreach.in/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-nousresearch-com",
++    "name": "Nous Research",
++    "type": "htmllist",
++    "target": "nousresearch.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-nuacem-com",
++    "name": "Nuacem",
++    "type": "htmllist",
++    "target": "nuacem.com/about-us/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-omp-com",
++    "name": "OMP Careers",
++    "type": "htmllist",
++    "target": "careers.omp.com",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-onespan-com",
++    "name": "OneSpan",
++    "type": "htmllist",
++    "target": "www.onespan.com/about/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-onething-design",
++    "name": "Onething Design",
++    "type": "htmllist",
++    "target": "www.onething.design/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-opsinsecurity-com",
++    "name": "Opsin",
++    "type": "htmllist",
++    "target": "www.opsinsecurity.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-oraipl-com",
++    "name": "ORAIPL",
++    "type": "htmllist",
++    "target": "www.oraipl.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-osavul-cloud",
++    "name": "Osavul",
++    "type": "htmllist",
++    "target": "www.osavul.cloud/careers-osavul",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-oscp-com",
++    "name": "OSCP",
++    "type": "htmllist",
++    "target": "www.oscp.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-oway-io",
++    "name": "Oway",
++    "type": "htmllist",
++    "target": "www.oway.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-pally-com",
++    "name": "Pally",
++    "type": "htmllist",
++    "target": "pally.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-perit-ai",
++    "name": "Perit.AI",
++    "type": "htmllist",
++    "target": "perit.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-useperry-com",
++    "name": "Perry AI",
++    "type": "htmllist",
++    "target": "useperry.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-filevine-com",
++    "name": "Pincites",
++    "type": "htmllist",
++    "target": "www.filevine.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-plutomobility-in",
++    "name": "Pluto",
++    "type": "htmllist",
++    "target": "careers.plutomobility.in",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-arkinfo-in",
++    "name": "ARK Infosolutions",
++    "type": "htmllist",
++    "target": "www.arkinfo.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-arkenlabs-de",
++    "name": "Arken Labs",
++    "type": "htmllist",
++    "target": "arkenlabs.de/de/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-prismdata-com",
++    "name": "Prism Data",
++    "type": "htmllist",
++    "target": "www.prismdata.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-profinch-com",
++    "name": "Profinch",
++    "type": "htmllist",
++    "target": "www.profinch.com/careers-at-profinch",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-prospectatech-com",
++    "name": "prospectatech.com",
++    "type": "htmllist",
++    "target": "prospectatech.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-quabyt-com",
++    "name": "Quabyt",
++    "type": "htmllist",
++    "target": "quabyt.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-quippyapp-com",
++    "name": "Quippy",
++    "type": "htmllist",
++    "target": "quippyapp.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ars-traffic-com",
++    "name": "ARS Traffic & Transport Technology",
++    "type": "htmllist",
++    "target": "ars-traffic.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-randstadusa-com",
++    "name": "Randstad",
++    "type": "htmllist",
++    "target": "www.randstadusa.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-artie-com",
++    "name": "Artie",
++    "type": "htmllist",
++    "target": "www.artie.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-raven-trading-com",
++    "name": "Raven",
++    "type": "htmllist",
++    "target": "raven-trading.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-reactor-inc",
++    "name": "Reactor",
++    "type": "htmllist",
++    "target": "www.reactor.inc/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ascent-hr-com",
++    "name": "Ascent HR Technologies Private Limited",
++    "type": "htmllist",
++    "target": "ascent-hr.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-retrievant-com",
++    "name": "Retrievant",
++    "type": "htmllist",
++    "target": "retrievant.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-rhinexa-ai",
++    "name": "Rhinexa",
++    "type": "htmllist",
++    "target": "rhinexa.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-riaadvisory-com",
++    "name": "RIA Advisory",
++    "type": "htmllist",
++    "target": "riaadvisory.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-seotechexperts-com",
++    "name": "SEO TECH EXPERTS LLC",
++    "type": "htmllist",
++    "target": "www.seotechexperts.com/career.html",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-siyanee-com",
++    "name": "Siyanee Analytics",
++    "type": "htmllist",
++    "target": "siyanee.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-skvindia-com",
++    "name": "SKV Studiokon Ventures Private Limited",
++    "type": "htmllist",
++    "target": "skvindia.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-softoasistech-com",
++    "name": "Softoasis Technologies",
++    "type": "htmllist",
++    "target": "softoasistech.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-atmosphericai-com",
++    "name": "Atmospheric AI",
++    "type": "htmllist",
++    "target": "atmosphericai.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-soket-ai",
++    "name": "Soket AI",
++    "type": "htmllist",
++    "target": "soket.ai/careers/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-spectrumft-com",
++    "name": "Spectrum Future Technology",
++    "type": "htmllist",
++    "target": "spectrumft.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-spotable-com",
++    "name": "Spotable",
++    "type": "htmllist",
++    "target": "spotable.com/resources/company/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-squaredcircle-in",
++    "name": "Squaredcircle Ecom",
++    "type": "htmllist",
++    "target": "squaredcircle.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-usestable-com",
++    "name": "Stable",
++    "type": "htmllist",
++    "target": "www.usestable.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-stand8-io",
++    "name": "STAND 8 Technology Services",
++    "type": "htmllist",
++    "target": "stand8.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-startale-com",
++    "name": "Startale Group",
++    "type": "htmllist",
++    "target": "startale.com/en/career",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-stellarinfo-com",
++    "name": "Stellar Information Technology",
++    "type": "htmllist",
++    "target": "www.stellarinfo.com/career/job",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-strattek-in",
++    "name": "StratTek Consulting",
++    "type": "htmllist",
++    "target": "strattek.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-aufaittechnologies-com",
++    "name": "Aufait Technologies",
++    "type": "htmllist",
++    "target": "aufaittechnologies.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-augur-ml",
++    "name": "Augur",
++    "type": "htmllist",
++    "target": "augur.ml/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-superbar-ai",
++    "name": "Superbar",
++    "type": "htmllist",
++    "target": "superbar.ai/careers/vp-of-marketing",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-sygnext-com",
++    "name": "Sygnext",
++    "type": "htmllist",
++    "target": "www.sygnext.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-syos-aerospace-com",
++    "name": "SYOS Aerospace",
++    "type": "htmllist",
++    "target": "syos-aerospace.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-talus-bio",
++    "name": "Talus Bio",
++    "type": "htmllist",
++    "target": "www.talus.bio/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-tasklet-ai",
++    "name": "Tasklet",
++    "type": "htmllist",
++    "target": "tasklet.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-tata-com",
++    "name": "Tata Group",
++    "type": "htmllist",
++    "target": "www.tata.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-techiedoods-in",
++    "name": "Techiedoods",
++    "type": "htmllist",
++    "target": "techiedoods.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-temporal-io",
++    "name": "Temporal Technologies",
++    "type": "htmllist",
++    "target": "temporal.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-thescalers-com",
++    "name": "The Scalers",
++    "type": "htmllist",
++    "target": "careers.thescalers.com",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-thirdlayer-inc",
++    "name": "Thirdlayer",
++    "type": "htmllist",
++    "target": "www.thirdlayer.inc/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-trantorinc-com",
++    "name": "Trantor",
++    "type": "htmllist",
++    "target": "www.trantorinc.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-trcconsulting-org",
++    "name": "TRC Corporate Consulting Private Limited",
++    "type": "htmllist",
++    "target": "www.trcconsulting.org/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-thereformdesign-com",
++    "name": "TRD Studios Business Life Cycle Management Company",
++    "type": "htmllist",
++    "target": "thereformdesign.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-trmlabs-com",
++    "name": "TRM Labs",
++    "type": "htmllist",
++    "target": "www.trmlabs.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-tulip-co",
++    "name": "Tulip Interfaces",
++    "type": "htmllist",
++    "target": "tulip.co/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-unicoconnect-com",
++    "name": "Unico Connect",
++    "type": "htmllist",
++    "target": "unicoconnect.com/careers/project-manager",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-usergems-com",
++    "name": "UserGems",
++    "type": "htmllist",
++    "target": "www.usergems.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-absurd-com",
++    "name": "Absurd",
++    "type": "htmllist",
++    "target": "absurd.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-veracyte-com",
++    "name": "Veracyte",
++    "type": "htmllist",
++    "target": "www.veracyte.com/company/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-wave-com",
++    "name": "Wave",
++    "type": "htmllist",
++    "target": "www.wave.com/en/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-weaverobotics-com",
++    "name": "Weave Robotics",
++    "type": "htmllist",
++    "target": "www.weaverobotics.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-wishfin-com",
++    "name": "Wishfin",
++    "type": "htmllist",
++    "target": "www.wishfin.com/career-list",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-xicom-biz",
++    "name": "Xicom Technologies",
++    "type": "htmllist",
++    "target": "www.xicom.biz/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-zeitview-hire-trakstar-com",
++    "name": "Zeitview",
++    "type": "htmllist",
++    "target": "zeitview.hire.trakstar.com",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-zemosolabs-com",
++    "name": "Zemoso Technologies",
++    "type": "htmllist",
++    "target": "www.zemosolabs.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-zentekinfosoft-com",
++    "name": "Zentek Infosoft",
++    "type": "htmllist",
++    "target": "zentekinfosoft.com/career",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-zeromatter-com",
++    "name": "Zeromatter",
++    "type": "htmllist",
++    "target": "zeromatter.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-zipher-ai",
++    "name": "Zipher",
++    "type": "htmllist",
++    "target": "zipher.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-belvedir-ai",
++    "name": "Belvedir",
++    "type": "htmllist",
++    "target": "careers.belvedir.ai",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-bisedge-careers-flair-hr",
++    "name": "Bisedge",
++    "type": "htmllist",
++    "target": "bisedge.careers.flair.hr",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-acentecom-com",
++    "name": "Acentecom",
++    "type": "htmllist",
++    "target": "acentecom.com/careers/lead-meta-media-buyer",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-bitrixinfotech-com",
++    "name": "Bitrix Infotech PVT LTD",
++    "type": "htmllist",
++    "target": "bitrixinfotech.com/career",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-bizeebuy-com",
++    "name": "BizeeBuy",
++    "type": "htmllist",
++    "target": "www.bizeebuy.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-bold-com",
++    "name": "BOLD",
++    "type": "htmllist",
++    "target": "www.bold.com/bold-jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-booko-com",
++    "name": "Booko",
++    "type": "htmllist",
++    "target": "booko.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-boomsupersonic-com",
++    "name": "Boom",
++    "type": "htmllist",
++    "target": "boomsupersonic.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-buildbuddy-io",
++    "name": "BuildBuddy",
++    "type": "htmllist",
++    "target": "www.buildbuddy.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cannondesign-com",
++    "name": "CannonDesign",
++    "type": "htmllist",
++    "target": "www.cannondesign.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-casco-com",
++    "name": "Casco",
++    "type": "htmllist",
++    "target": "casco.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cast-ai",
++    "name": "Cast AI",
++    "type": "htmllist",
++    "target": "cast.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cedcoss-com",
++    "name": "CEDCOSS Technologies",
++    "type": "htmllist",
++    "target": "cedcoss.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cepialabs-com",
++    "name": "CepiaLabs",
++    "type": "htmllist",
++    "target": "cepialabs.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-circuitmind-io",
++    "name": "Circuit Mind",
++    "type": "htmllist",
++    "target": "careers.circuitmind.io",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-clinicsoncloud-com",
++    "name": "Clinics On Cloud",
++    "type": "htmllist",
++    "target": "clinicsoncloud.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-code1-dev",
++    "name": "Code",
++    "type": "htmllist",
++    "target": "www.code1.dev/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-aerchain-io",
++    "name": "Aerchain",
++    "type": "htmllist",
++    "target": "aerchain.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-controlcase-com",
++    "name": "ControlCase",
++    "type": "htmllist",
++    "target": "www.controlcase.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-corgi-com",
++    "name": "Corgi",
++    "type": "htmllist",
++    "target": "corgi.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cortexrobot-ai",
++    "name": "Cortex AI",
++    "type": "htmllist",
++    "target": "cortexrobot.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-cosinerobots-com",
++    "name": "Cosine Robots",
++    "type": "htmllist",
++    "target": "cosinerobots.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-datautechnologies-ai",
++    "name": "DataU Technologies",
++    "type": "htmllist",
++    "target": "datautechnologies.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-devoxsoftware-com",
++    "name": "Devox Software",
++    "type": "htmllist",
++    "target": "devoxsoftware.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-dipole-com",
++    "name": "Dipole Labs",
++    "type": "htmllist",
++    "target": "dipole.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-dodo-ai",
++    "name": "Dodo",
++    "type": "htmllist",
++    "target": "dodo.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-dognosis-tech",
++    "name": "Dognosis",
++    "type": "htmllist",
++    "target": "www.dognosis.tech/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-donracks-com",
++    "name": "Donracks",
++    "type": "htmllist",
++    "target": "www.donracks.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-drafted-ai",
++    "name": "Drafted",
++    "type": "htmllist",
++    "target": "www.drafted.ai/learn/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-drenbio-com",
++    "name": "Dren Bio",
++    "type": "htmllist",
++    "target": "drenbio.com/careers.html",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-drone-port-in",
++    "name": "Drone Port",
++    "type": "htmllist",
++    "target": "drone-port.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ecsfin-com",
++    "name": "ECS Fin",
++    "type": "htmllist",
++    "target": "www.ecsfin.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-efference-ai",
++    "name": "Efference",
++    "type": "htmllist",
++    "target": "efference.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-ellow-io",
++    "name": "ellowtech",
++    "type": "htmllist",
++    "target": "careers.ellow.io/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-endureair-com",
++    "name": "EndureAir Systems",
++    "type": "htmllist",
++    "target": "endureair.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-enso-bot",
++    "name": "enso",
++    "type": "htmllist",
++    "target": "www.enso.bot/careers/forward-deployed-marketeer",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-epyr-co",
++    "name": "EPYR",
++    "type": "htmllist",
++    "target": "careers.epyr.co/en/apply",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-fieldwire-com",
++    "name": "Fieldwire",
++    "type": "htmllist",
++    "target": "www.fieldwire.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-flexsin-com",
++    "name": "Flexsin",
++    "type": "htmllist",
++    "target": "www.flexsin.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-galaxysolarenergy-com",
++    "name": "Galaxy Solar",
++    "type": "htmllist",
++    "target": "www.galaxysolarenergy.com/career",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-alfaapanels-com",
++    "name": "Alfaa PEB LTD",
++    "type": "htmllist",
++    "target": "www.alfaapanels.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-gramener-com",
++    "name": "Gramener",
++    "type": "htmllist",
++    "target": "gramener.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-opentalent-in",
++    "name": "Gravity Engineering Services",
++    "type": "htmllist",
++    "target": "www.opentalent.in/gravityer/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-growthware-com",
++    "name": "Growthware",
++    "type": "htmllist",
++    "target": "growthware.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-handoff-ai",
++    "name": "Handoff",
++    "type": "htmllist",
++    "target": "www.handoff.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-hawkvision-ai",
++    "name": "HawkVision AI",
++    "type": "htmllist",
++    "target": "www.hawkvision.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-heaptrace-com",
++    "name": "HeapTrace Technology",
++    "type": "htmllist",
++    "target": "www.heaptrace.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-hexaagents-com",
++    "name": "Hexa",
++    "type": "htmllist",
++    "target": "www.hexaagents.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-heylist-com",
++    "name": "Heylist",
++    "type": "htmllist",
++    "target": "www.heylist.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-hycosys-in",
++    "name": "Hycosys",
++    "type": "htmllist",
++    "target": "hycosys.in",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-alpha-grep-com",
++    "name": "AlphaGrep",
++    "type": "htmllist",
++    "target": "alpha-grep.com/career",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-ibsfulcro-com",
++    "name": "Ibsfulcro",
++    "type": "htmllist",
++    "target": "www.ibsfulcro.com/career",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-imposglobal-com",
++    "name": "imposglobal",
++    "type": "htmllist",
++    "target": "imposglobal.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-infaisystems-com",
++    "name": "InfAI",
++    "type": "htmllist",
++    "target": "www.infaisystems.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-inflowtechnologies-com",
++    "name": "Inflow Technologies",
++    "type": "htmllist",
++    "target": "inflowtechnologies.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-initiatefirst-is-com",
++    "name": "Initiatefirst Is",
++    "type": "htmllist",
++    "target": "www.initiatefirst-is.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-intelegencia-com",
++    "name": "Intelegencia",
++    "type": "htmllist",
++    "target": "www.intelegencia.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-intellentech-com",
++    "name": "Intellentech",
++    "type": "htmllist",
++    "target": "intellentech.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-interfere-com",
++    "name": "Interfere",
++    "type": "htmllist",
++    "target": "interfere.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-irvxsoftlabs-com",
++    "name": "IRVx Softlabs",
++    "type": "htmllist",
++    "target": "www.irvxsoftlabs.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-kalepa-com",
++    "name": "Kalepa",
++    "type": "htmllist",
++    "target": "kalepa.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-kilowott-com",
++    "name": "Kilowott",
++    "type": "htmllist",
++    "target": "kilowott.com/we-are-hiring",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-konrad-com",
++    "name": "Konrad",
++    "type": "htmllist",
++    "target": "www.konrad.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-kovai-co",
++    "name": "Kovai.co",
++    "type": "htmllist",
++    "target": "careers.kovai.co",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-lightberry-com",
++    "name": "Lightberry",
++    "type": "htmllist",
++    "target": "lightberry.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-linewise-io",
++    "name": "Linewise",
++    "type": "htmllist",
++    "target": "linewise.io/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-madrasengineering-in",
++    "name": "Madras",
++    "type": "htmllist",
++    "target": "madrasengineering.in/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-angelandgenie-com",
++    "name": "Angel And Genie",
++    "type": "htmllist",
++    "target": "angelandgenie.com/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-meleys-ai",
++    "name": "Meleys AI",
++    "type": "htmllist",
++    "target": "meleys.ai/jobs",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-mindrops-com",
++    "name": "Mindrops",
++    "type": "htmllist",
++    "target": "www.mindrops.com/company/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-anuvaya-com",
++    "name": "Anuvaya Labs",
++    "type": "htmllist",
++    "target": "anuvaya.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-movingatoms-ai",
++    "name": "Moving Atoms",
++    "type": "htmllist",
++    "target": "movingatoms.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-neoquant-com",
++    "name": "Neoquant Solutions PVT LTD",
++    "type": "htmllist",
++    "target": "neoquant.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-nexorityinfotech-com",
++    "name": "Nexority",
++    "type": "htmllist",
++    "target": "nexorityinfotech.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-careers-nodus-compute-ai",
++    "name": "Nodus Compute",
++    "type": "htmllist",
++    "target": "careers.nodus-compute.ai",
++    "enabled": true
++  },
++  {
++    "id": "htmllist-nuraltech-com",
++    "name": "Nural",
++    "type": "htmllist",
++    "target": "nuraltech.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "kula-cashfree",
++    "name": "Cashfree",
++    "type": "kula",
++    "target": "cashfree",
++    "enabled": true
++  },
++  {
++    "id": "kula-infeedo-ai",
++    "name": "inFeedo AI",
++    "type": "kula",
++    "target": "infeedo-ai",
++    "enabled": true
++  },
++  {
++    "id": "kula-plumhq",
++    "name": "Plum",
++    "type": "kula",
++    "target": "plumhq",
++    "enabled": true
++  },
++  {
++    "id": "kula-aramya",
++    "name": "Aramya",
++    "type": "kula",
++    "target": "aramya",
++    "enabled": true
++  },
++  {
++    "id": "kula-useready",
++    "name": "USEReady",
++    "type": "kula",
++    "target": "useready",
++    "enabled": true
++  },
++  {
++    "id": "kula-dreamteam",
++    "name": "Dreamteam",
++    "type": "kula",
++    "target": "dreamteam",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-satlyt-ai",
++    "name": "Satlyt",
++    "type": "embeddedjson",
++    "target": "satlyt.ai/careers",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-sciplay-com",
++    "name": "SciPlay",
++    "type": "embeddedjson",
++    "target": "www.sciplay.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-trukky-com",
++    "name": "Trukky",
++    "type": "embeddedjson",
++    "target": "www.trukky.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-bizkonnect-com",
++    "name": "Bizkonnect",
++    "type": "embeddedjson",
++    "target": "www.bizkonnect.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-hoomanely-com",
++    "name": "Hoomanely",
++    "type": "embeddedjson",
++    "target": "hoomanely.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-mphatek-com",
++    "name": "mPHATEK",
++    "type": "embeddedjson",
++    "target": "mphatek.com/careers.html",
++    "enabled": true
++  },
++  {
++    "id": "embeddedjson-netnxt-com",
++    "name": "NetNXT",
++    "type": "embeddedjson",
++    "target": "netnxt.com/careers",
++    "enabled": true
++  },
++  {
++    "id": "greenhouse-appsflyer",
++    "name": "AppsFlyer",
++    "type": "greenhouse",
++    "target": "appsflyer",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-geekyants-com",
++    "name": "GeekyAnts",
++    "type": "jsonld",
++    "target": "geekyants.com/join-geekyants",
++    "enabled": true
++  },
++  {
++    "id": "jsonld-infevo-ai",
++    "name": "INFevo",
++    "type": "jsonld",
++    "target": "infevo.ai/jobs",
++    "enabled": true
+   }
+ ]
+diff --git a/scripts/test-embeddedjson-adapter.ts b/scripts/test-embeddedjson-adapter.ts
+new file mode 100644
+index 00000000..619815c4
+--- /dev/null
++++ b/scripts/test-embeddedjson-adapter.ts
+@@ -0,0 +1,18 @@
++/**
++ * Offline test for the embedded-JSON job list extractor. Fixtures are synthetic. Run: npx tsx scripts/test-embeddedjson-adapter.ts
++ */
++import assert from "assert";
++import { extractEmbeddedJobs, sliceArray, EMBEDDEDJSON_TARGET_RE } from "./adapters/embeddedjson";
++
++const html = `<script id="__NEXT_DATA__">{"props":{"jobs":[{"id":1,"title":"Backend Engineer","location":"Pune","url":"/careers/backend"},{"id":2,"title":"Designer [Remote] \\"UI\\"","location":["Mumbai","Delhi"],"url":"https://evil.example/x"},{"id":2,"title":"Duplicate id"},{"id":3,"title":"Data Analyst"},{"id":4}]},"openings":[{"id":9,"role":"Solo"}]}</script>`;
++const items = extractEmbeddedJobs(html, "https://www.acme.example/careers");
++assert.deepStrictEqual(items.map((i) => i.title), ["Backend Engineer", 'Designer [Remote] "UI"', "Data Analyst"]);
++assert.strictEqual(items[0].url, "https://www.acme.example/careers/backend");
++assert.strictEqual(items[1].url, "https://www.acme.example/careers", "other-host link is replaced by the page");
++assert.strictEqual(items[1].location, "Mumbai; Delhi");
++assert.strictEqual(sliceArray('x[1,"]",[2]]y', 1), '[1,"]",[2]]');
++assert.strictEqual(extractEmbeddedJobs("<html>no data</html>", "https://a.example/careers").length, 0);
++const strapi = `{"jobs":[{"id":15,"attributes":{"title":"Associate Creative Director","city":"Mumbai"}},{"id":16,"attributes":{"title":"Copywriter","city":"Delhi"}},{"id":17,"attributes":{"title":"Planner"}}]}`;
++assert.strictEqual(extractEmbeddedJobs(strapi, "https://b.example/careers").length, 3);
++assert(EMBEDDEDJSON_TARGET_RE.test("example.com/careers") && !EMBEDDEDJSON_TARGET_RE.test("https://example.com/careers"));
++console.log("embeddedjson adapter test: all passed");
+diff --git a/scripts/test-htmllist-adapter.ts b/scripts/test-htmllist-adapter.ts
+new file mode 100644
+index 00000000..f967b0ba
+--- /dev/null
++++ b/scripts/test-htmllist-adapter.ts
+@@ -0,0 +1,37 @@
++/**
++ * Offline test for the HTML job-list extractor. Fixtures are synthetic. Run: npx tsx scripts/test-htmllist-adapter.ts
++ */
++import assert from "assert";
++import { cleanTitle, extractHtmlList, HTMLLIST_TARGET_RE } from "./adapters/htmllist";
++
++const page = `<html><body>
++<nav><a href="/careers/nav-engineer">Nav Engineer</a></nav>
++<a href="/careers/backend-engineer">Backend Engineer</a>
++<a href="/careers/product-designer"><div>Product Designer</div><div>Remote</div><span>View role →</span></a>
++<a href="/careers/sales-lead/">🚀 Sales Lead</a>
++<a href="/careers/sales-lead">Sales Lead</a>
++<a href="https://evil.example/careers/data-analyst">Data Analyst</a>
++<a href="/careers">Careers</a>
++<a href="/about">Account Manager</a>
++<a href="/other/area/team-lead">Team Lead</a>
++<a href="/careers/x.pdf">Resume Engineer</a>
++<a href="/careers/q">Engineer jobs</a>
++<a href="/careers/apply">Apply now</a>
++<a href="mailto:hr@acme.example">Recruiter Mail</a>
++<a href="/careers/ops-manager#top">Ops Manager &amp; Planning</a>
++<a href="/careers/long">${"word ".repeat(20)}Engineer</a>
++<a href="/careers/product-mgmt">Product Management</a>
++<a href="/careers/ad-1">Drivers earn $25/hr Delivery Driver</a>
++<a href="/careers/lvl">Software Engineering · L5 - Mid-Level</a>
++<a href="/careers/dup">Support Engineer Support Engineer</a>
++<h3>Closed Jobs (2)</h3><a href="/careers/closed-1">Old Engineer</a><a href="/careers/closed-2">Old Manager</a>
++</body></html>`;
++const items = extractHtmlList(page, "https://www.acme.example/careers");
++const titles = items.map((i) => i.title);
++assert.deepStrictEqual(titles, ["Backend Engineer", "Product Designer", "Sales Lead", "Ops Manager & Planning"], JSON.stringify(titles));
++assert(items.every((i) => i.url.startsWith("https://www.acme.example/careers/")), "same-host job links only");
++assert(!items.some((i) => i.url.includes("#")), "fragments dropped");
++assert.strictEqual(cleanTitle("Intern\nMumbai\nApply now"), "Intern");
++assert.strictEqual(cleanTitle("Senior Engineer View role →"), "Senior Engineer");
++assert(HTMLLIST_TARGET_RE.test("example.com/careers") && !HTMLLIST_TARGET_RE.test("https://example.com/careers"));
++console.log("htmllist adapter test: all passed");
+diff --git a/scripts/test-ingest-board-scale.ts b/scripts/test-ingest-board-scale.ts
+index 7bfd90e4..a2932198 100644
+--- a/scripts/test-ingest-board-scale.ts
++++ b/scripts/test-ingest-board-scale.ts
+@@ -36,7 +36,7 @@ interface ScheduledBoard {
+   enabled: boolean;
+ }
+ 
+-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle']);
++const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'wpjobs']);
+ const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
+ // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
+ const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
+@@ -45,6 +45,10 @@ const TEAMTAILOR_REGION_RE = /^[a-z0-9-]+\.[a-z]{2,3}$/;
+ const SF_HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+ // oracle targets are "{tenant}.oraclecloud.com host:{siteNumber}", e.g. ebwg.fa.us2.oraclecloud.com:CX; only oracle may carry a colon here.
+ const ORACLE_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.oraclecloud\.com:CX(_[0-9]+)?$/;
++// jsonld targets are "host/path" of an employer careers page: no scheme, no query, no fragment, no userinfo or port.
++const JSONLD_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
++// wpjobs targets are "host/<rest_base>" with the rest_base from a fixed list.
++const WPJOBS_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\/(awsm_job_openings|career|career-post|career_job|careers|cbt_job|current-openings|current_openings|fm_job-openings|folks_job|hs_job|job|job-listings|job-management|job-opening|job-openings|job-opning|job-posting|job_listing|job_opening|jobpost|jobs|metley_job|notus_job|open_position|position|qfc_job|quiety_job|royal_job|talentora_job|vacancies|vacancy)$/;
+ const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters']);
+ 
+ export interface ValidationReport {
+@@ -109,13 +113,28 @@ export function validateBoardList(
+       const isEightfoldTarget = ats === 'eightfold' && EIGHTFOLD_TARGET_RE.test(target);
+       const isSfHost = ats === 'successfactors' && SF_HOST_RE.test(target) && !target.includes('..');
+       const isOracleTarget = ats === 'oracle' && ORACLE_TARGET_RE.test(target);
+-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
++      const isJsonLdTarget = (ats === 'jsonld' || ats === 'htmllist' || ats === 'embeddedjson') && JSONLD_TARGET_RE.test(target) && !target.includes('..');
++      const isWpJobsTarget = ats === 'wpjobs' && WPJOBS_TARGET_RE.test(target);
++      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isWpJobsTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
+         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
+       }
+-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !/^[a-z0-9_-]+$/i.test(target)) {
++      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isWpJobsTarget && !/^[a-z0-9_-]+$/i.test(target)) {
+         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
+       }
+ 
++      if (ats === 'wpjobs' && !isWpJobsTarget) {
++        errors.push(`Entry at index ${i} (${b.id}) wpjobs target "${target}" must be host/awsm_job_openings, host/job-listings or host/job_listing`);
++      }
++      if (ats === 'embeddedjson' && !isJsonLdTarget) {
++        errors.push(`Entry at index ${i} (${b.id}) embeddedjson target "${target}" must be host/path of a careers page (no scheme, query or port)`);
++      }
++      if (ats === 'htmllist' && !isJsonLdTarget) {
++        errors.push(`Entry at index ${i} (${b.id}) htmllist target "${target}" must be host/path of a careers page (no scheme, query or port)`);
++      }
++      if (ats === 'jsonld' && !isJsonLdTarget) {
++        errors.push(`Entry at index ${i} (${b.id}) jsonld target "${target}" must be host/path of a careers page (no scheme, query or port)`);
++      }
++
+       const targetKey = `${ats}:${target.toLowerCase()}`;
+       if (seenTargets.has(targetKey)) {
+         errors.push(`Duplicate ATS + target combination: "${targetKey}"`);
+@@ -287,6 +306,37 @@ function runSuite() {
+   }
+   check('colon host target is still rejected for greenhouse', orErrors('greenhouse', 'x.fa.us2.oraclecloud.com:CX').length > 0);
+ 
++  // 2e. jsonld host/path exception stays narrow
++  check('jsonld host/path target is accepted', orErrors('jsonld', 'example.com/careers').length === 0, orErrors('jsonld', 'example.com/careers').join('; '));
++  check('jsonld bare host target is accepted', orErrors('jsonld', 'careers.example.com').length === 0);
++  for (const bad of ['https://example.com/careers', 'example.com/careers?x=1', 'example.com/careers#jobs', 'user@example.com/careers', 'example.com:8080/careers', 'example.com/../etc', 'localhost', 'Example.com/Careers ', 'example.com/a b']) {
++    check(`jsonld rejects target "${bad}"`, orErrors('jsonld', bad).length > 0);
++  }
++
++  // 2e2. htmllist uses the same narrow host/path shape as jsonld
++  check('htmllist host/path target is accepted', orErrors('htmllist', 'example.com/careers').length === 0, orErrors('htmllist', 'example.com/careers').join('; '));
++  for (const bad of ['https://example.com/careers', 'example.com/careers?x=1', 'example.com/careers#jobs', 'user@example.com/careers', 'example.com:8080/careers', 'example.com/../etc', 'localhost', 'example.com/a b']) {
++    check(`htmllist rejects target "${bad}"`, orErrors('htmllist', bad).length > 0);
++  }
++  check('host/path target is still rejected for greenhouse (htmllist exception is narrow)', orErrors('greenhouse', 'example.com/careers').length > 0);
++
++  // 2e3. embeddedjson uses the same narrow host/path shape
++  check('embeddedjson host/path target is accepted', orErrors('embeddedjson', 'example.com/careers').length === 0);
++  for (const bad of ['https://example.com/careers', 'example.com/careers?x=1', 'example.com:8080/careers', 'example.com/../etc', 'localhost']) {
++    check(`embeddedjson rejects target "${bad}"`, orErrors('embeddedjson', bad).length > 0);
++  }
++
++  // 2f. wpjobs host/rest_base exception stays narrow
++  check('wpjobs host/awsm target is accepted', orErrors('wpjobs', 'example.com/awsm_job_openings').length === 0, orErrors('wpjobs', 'example.com/awsm_job_openings').join('; '));
++  check('wpjobs host/jobpost target is accepted', orErrors('wpjobs', 'example.com/jobpost').length === 0);
++  check('wpjobs host/jobs target is accepted', orErrors('wpjobs', 'example.com/jobs').length === 0);
++  check('wpjobs host/job-listings target is accepted', orErrors('wpjobs', 'example.com/job-listings').length === 0);
++  for (const bad of ['example.com', 'example.com/careers/x', 'example.com/awsm_job_openings?x=1', 'https://example.com/job-listings', 'example.com:8080/job_listing', 'example.com/job_listing/../x', 'example.com/posts', 'example.com/career/x', 'example.com/Jobs', 'example.com/post', 'example.com/pages']) {
++    check(`wpjobs rejects target "${bad}"`, orErrors('wpjobs', bad).length > 0);
++  }
++  check('host/rest_base target is still rejected for jsonld-less vendors', orErrors('greenhouse', 'example.com/awsm_job_openings').length > 0);
++  check('host/path target is still rejected for greenhouse', orErrors('greenhouse', 'example.com/careers').length > 0);
++
+   // 3. Provider breakdown verification
+   const greenhouseCount = boards.filter(b => b.type === 'greenhouse').length;
+   const ashbyCount = boards.filter(b => b.type === 'ashby').length;
+diff --git a/scripts/test-jsonld-adapter.ts b/scripts/test-jsonld-adapter.ts
+new file mode 100644
+index 00000000..e104c93e
+--- /dev/null
++++ b/scripts/test-jsonld-adapter.ts
+@@ -0,0 +1,52 @@
++/**
++ * Offline test for the JSON-LD JobPosting adapter. Fixtures are synthetic. Run: npx tsx scripts/test-jsonld-adapter.ts
++ */
++import assert from "assert";
++import { JsonLdAdapter, collectJobPostings, extractJsonLdBlocks } from "./adapters/jsonld";
++
++const future = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
++const past = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
++const J = (o: any) => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
++const jp = (extra: any) => ({ "@type": "JobPosting", title: "Backend Engineer", description: "<p>Build things</p>", datePosted: "2026-12-01", ...extra });
++
++const PAGES: Record<string, string> = {
++  "https://acme.example/careers": "<html><head>" + J({ "@context": "https://schema.org", "@graph": [{ "@type": "Organization", name: "Acme" }, jp({ url: "https://acme.example/careers/be-1", identifier: { "@type": "PropertyValue", value: "BE-1" }, jobLocation: { address: { addressLocality: "Pune", addressRegion: "MH", addressCountry: "IN" } } })] }) + J(jp({ title: "Data Analyst", url: "https://evil.example/apply", validThrough: future })) + J(jp({ title: "Old Role", validThrough: past })) + J(jp({ title: "Backend Engineer", url: "https://acme.example/careers/be-1", identifier: "BE-1" })) + "<script type=\"application/ld+json\">{ broken json</script></head><body></body></html>",
++  "https://emp.example/careers": "<html><head>" + J(jp({ title: "Copywriter", jobLocation: { address: { addressLocality: "Full-time · Mumbai", addressCountry: "IN" } } })) + J(jp({ title: "Planner", jobLocation: { address: { addressLocality: "Full-timeville", addressCountry: "US" } } })) + "</head></html>",
++  "https://nojobs.example/careers": "<html><head>" + J({ "@type": "Organization", name: "X" }) + "</head></html>",
++  "https://plain.example/careers": "plain text, not html",
++};
++globalThis.fetch = (async (input: any) => {
++  const u = String(input);
++  if (u.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /private/\n", { status: 200 });
++  if (PAGES[u] !== undefined) return new Response(PAGES[u], { status: 200, headers: { "content-type": "text/html" } });
++  return new Response("not mocked", { status: 404 });
++}) as any;
++const src = (name: string, target: string) => ({ id: "x", name, type: "jsonld" as any, target, enabled: false });
++
++(async () => {
++  const blocks = extractJsonLdBlocks(PAGES["https://acme.example/careers"]);
++  assert.strictEqual(blocks.length, 4, "the broken block is skipped, 4 valid blocks remain");
++  assert.strictEqual(collectJobPostings(blocks).length, 4, "graph and top-level postings are both found");
++
++  const jobs = await new JsonLdAdapter().fetchJobs(src("Acme", "acme.example/careers"));
++  assert.strictEqual(jobs.length, 2, "expired posting dropped, duplicate (same identifier) collapsed");
++  const be = jobs.find((j) => j.title === "Backend Engineer")!;
++  assert.strictEqual(be.location, "Pune, MH, IN");
++  assert.strictEqual(be.apply_url, "https://acme.example/careers/be-1");
++  assert.strictEqual(be.posted_at && be.posted_at.slice(0, 10), "2026-12-01");
++  assert.strictEqual(be.salary_min, null);
++  assert.strictEqual(be.company, "Acme");
++  const da = jobs.find((j) => j.title === "Data Analyst")!;
++  assert.strictEqual(da.apply_url, "https://acme.example/careers", "off-host apply url falls back to the careers page");
++  assert.strictEqual(new Set(jobs.map((j) => j.source_job_id)).size, 2, "stable distinct ids");
++
++  const emp = await new JsonLdAdapter().fetchJobs(src("E", "emp.example/careers"));
++  assert.strictEqual(emp.find((j) => j.title === "Copywriter")!.location, "Mumbai, IN", "employment-type prefix is dropped from the locality");
++  assert.strictEqual(emp.find((j) => j.title === "Planner")!.location, "Full-timeville, US", "a real place that starts like the prefix is untouched");
++  await assert.rejects(() => new JsonLdAdapter().fetchJobs(src("N", "nojobs.example/careers")), /no JobPosting/, "no postings must throw, never return []");
++  await assert.rejects(() => new JsonLdAdapter().fetchJobs(src("P", "plain.example/careers")), /not an HTML page/);
++  for (const bad of ["https://acme.example/careers", "acme.example/careers?x=1", "localhost", "acme.example:8080/x"]) {
++    await assert.rejects(() => new JsonLdAdapter().fetchJobs(src("B", bad)), /bad target/, `bad target ${bad}`);
++  }
++  console.log("jsonld adapter test: all passed");
++})().catch((e) => { console.error(e); process.exit(1); });
+diff --git a/scripts/test-kula-adapter.ts b/scripts/test-kula-adapter.ts
+new file mode 100644
+index 00000000..03e088db
+--- /dev/null
++++ b/scripts/test-kula-adapter.ts
+@@ -0,0 +1,16 @@
++/**
++ * Offline test for the Kula careers list parser. Fixture is synthetic. Run: npx tsx scripts/test-kula-adapter.ts
++ */
++import assert from "assert";
++import { parseKulaCards, KULA_SLUG_RE } from "./adapters/kula";
++
++const card = (id: string, t: string, loc: string, type: string) =>
++  `<div class="chakra-card css-1"><span><div><p class="chakra-text css-a">${t}</p></div><div><p class="chakra-text css-b">${loc}</p></div><p class="chakra-text css-c">${type}</p><a href="/acme/${id}-x-y"><span>Apply Now</span></a></span></div>`;
++const html = `<html><body>${card("11", "Backend Engineer &amp; Lead", "Pune, India", "Full time<!-- --> • On-Site")}${card("12", "Designer", "Remote", "Part time • Remote")}${card("11", "Backend Engineer &amp; Lead", "Pune, India", "Full time")}<div class="chakra-card css-1"><a href="/other/13-x">Other co</a></div></body></html>`;
++const cards = parseKulaCards(html, "acme");
++assert.strictEqual(cards.length, 2, "duplicate id and other-company card are dropped");
++assert.deepStrictEqual([cards[0].title, cards[0].location, cards[0].typeLine, cards[0].path], ["Backend Engineer & Lead", "Pune, India", "Full time • On-Site", "/acme/11-x-y"]);
++assert.strictEqual(cards[1].location, "Remote");
++assert.strictEqual(parseKulaCards("<html></html>", "acme").length, 0);
++assert(KULA_SLUG_RE.test("infeedo-ai") && !KULA_SLUG_RE.test("a/b") && !KULA_SLUG_RE.test("Acme Co"));
++console.log("kula adapter test: all passed");
+diff --git a/scripts/test-robots-own-hosts.ts b/scripts/test-robots-own-hosts.ts
+new file mode 100644
+index 00000000..714e29a3
+--- /dev/null
++++ b/scripts/test-robots-own-hosts.ts
+@@ -0,0 +1,24 @@
++/**
++ * Every SuccessFactors and jsonld host in the scheduled config must read robots.txt from its own host (ROBOTS_OWN_HOSTS),
++ * and the set must not hold hosts that no config row uses without being listed here as a known extra.
++ * Run: npx tsx scripts/test-robots-own-hosts.ts
++ */
++import assert from "assert";
++import fs from "fs";
++import path from "path";
++import { ROBOTS_OWN_HOSTS } from "./utils/polite-fetch";
++
++const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, "config/companies-scheduled.json"), "utf8")) as { type: string; target: string; name: string }[];
++const sfHosts = [...new Set(cfg.filter((c) => c.type === "successfactors").map((c) => c.target.toLowerCase()))];
++assert(sfHosts.length > 0, "no successfactors rows found");
++const jsonldHosts = [...new Set(cfg.filter((c) => c.type === "jsonld").map((c) => c.target.toLowerCase().split("/")[0]))];
++const htmllistHosts = [...new Set(cfg.filter((c) => c.type === "htmllist").map((c) => c.target.toLowerCase().split("/")[0]))];
++const embeddedHosts = [...new Set(cfg.filter((c) => c.type === "embeddedjson").map((c) => c.target.toLowerCase().split("/")[0]))];
++const wpjobsHosts = [...new Set(cfg.filter((c) => c.type === "wpjobs").map((c) => c.target.toLowerCase().split("/")[0]))];
++const missing = [...sfHosts, ...jsonldHosts, ...htmllistHosts, ...embeddedHosts, ...wpjobsHosts].filter((h) => !ROBOTS_OWN_HOSTS.has(h));
++assert.deepStrictEqual(missing, [], `SF hosts missing from ROBOTS_OWN_HOSTS: ${missing.join(", ")}`);
++for (const h of ["careers.anz.com", "careers.lupin.com", "careers.swissre.com", "careers.tataelectronics.com", "careers.vodafoneidea.com"]) {
++  assert(ROBOTS_OWN_HOSTS.has(h), `${h} must use its own robots.txt`);
++}
++assert(!ROBOTS_OWN_HOSTS.has("example.com"), "a random host must not be in the set");
++console.log(`robots own-hosts test passed (${sfHosts.length} SF + ${jsonldHosts.length} jsonld + ${htmllistHosts.length} htmllist + ${embeddedHosts.length} embeddedjson + ${wpjobsHosts.length} wpjobs hosts checked)`);
+diff --git a/scripts/test-successfactors-adapter.ts b/scripts/test-successfactors-adapter.ts
+index de815247..a1706d01 100644
+--- a/scripts/test-successfactors-adapter.ts
++++ b/scripts/test-successfactors-adapter.ts
+@@ -3,11 +3,13 @@
+  * jobs.heromotocorp.com search pages, 2026-12-02). Run: npx tsx scripts/test-successfactors-adapter.ts
+  */
+ import assert from "assert";
+-import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTotal } from "./adapters/successfactors";
++import { SuccessFactorsAdapter, parseSfDate, parseSfRows, parseSfTiles, parseSfTotal, SF_DUMMY_TITLE } from "./adapters/successfactors";
+ 
+ const ATOS0 = "<html><body>Results <b>1 - 2</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\" class=\"jobTitle-link\">Tech Lead Java / Angular (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-Tech-Lead-Java-Angular-%28HF%29/1453927033/\">Tech Lead Java / Angular (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\" class=\"jobTitle-link\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Rennes-D%C3%A9veloppeur-Full-Stack-Java-%28HF%29/1453973233/\">D\u00e9veloppeur Full Stack Java (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Rennes, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
+ const ATOS1 = "<html><body>Results <b>3 - 3</b> of <b>3</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\" class=\"jobTitle-link\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Les-Clayes-sous-Bois-Stage-R%C3%A9dacteur-Technique-IAM-%28HF%29/1453892733/\">Stage - R\u00e9dacteur Technique IAM (H/F)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Les Clayes-sous-Bois, FR\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">Dec 2, 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n                            </tr></tbody></table></body></html>";
+ const HERO = "<html><body>Results <b>1 - 2</b> of <b>2</b><table><tbody><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Gurgaon-EXECUTIVE-HERO-CONNECT-HR-122015/1371177566/\" class=\"jobTitle-link\">EXECUTIVE-HERO CONNECT</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Gurgaon-EXECUTIVE-HERO-CONNECT-HR-122015/1371177566/\">EXECUTIVE-HERO CONNECT</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Gurgaon, HR, IN, 122015\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                                    <span class=\"jobDistance visible-phone\">0.00 km</span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDepartment hidden-phone\" headers=\"hdrDepartment\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDepartment\">DIGITAL &amp; INFORMATION TECHNOLOGIES</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Gurgaon, HR, IN, 122015\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t<td class=\"hidden-phone\"></td>\n                            </tr><tr class=\"data-row\">\n                                                <td class=\"colTitle\" headers=\"hdrTitle\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobTitle hidden-phone\">\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t<a href=\"/job/Neemrana-Team-Manager-Functional-Quality-%28Frame%29-RJ-301705/1371173266/\" class=\"jobTitle-link\">Team Manager- Functional Quality (Frame)</a>\n\t\t\t\t\t\t\t\t\t\t\t\t\t</span>\n                                                    <div class=\"jobdetail-phone visible-phone\">\n                                                                    <span class=\"jobTitle visible-phone\">\n                                                                        <a class=\"jobTitle-link\" href=\"/job/Neemrana-Team-Manager-Functional-Quality-%28Frame%29-RJ-301705/1371173266/\">Team Manager- Functional Quality (Frame)</a>\n                                                                    </span>\n                                                                    <span class=\"jobLocation visible-phone\">\n        \n        <span class=\"jobLocation\">\n            Neemrana, RJ, IN, 301705\n            \n        </span></span>\n                                                                    <span class=\"jobDate visible-phone\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t\t                </span>\n                                                                    <span class=\"jobDistance visible-phone\">0.00 km</span>\n                                                    </div>\n                                                </td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDepartment hidden-phone\" headers=\"hdrDepartment\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDepartment\">PLANT OPERATIONS</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colLocation hidden-phone\" headers=\"hdrLocation\">\n        \n        <span class=\"jobLocation\">\n            Neemrana, RJ, IN, 301705\n            \n        </span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t\t\t<td class=\"colDate hidden-phone\" nowrap=\"nowrap\" headers=\"hdrDate\">\n\t\t\t\t\t\t\t\t\t\t\t\t<span class=\"jobDate\">2 Dec 2026\n\t\t\t\t\t\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t\t\t\t<td class=\"hidden-phone\"></td>\n                            </tr></tbody></table></body></html>";
++const TILES = "<html><body>Results 1 - 2 of 3 Jobs <ul><li class=\"job-tile job-id-101\" data-url=\"/job/X-101/101/\" data-row-index=\"1\"><div><span role=\"heading\"><a class=\"jobTitle-link fontcolor\" data-focus-tile=\".job-id-101\" href=\"/job/X-101/101/\">\n Strategic Account Manager &amp; Co\n </a></span><div id=\"job-101-desktop-section-location-value\">Virtual, North Carolina, United States\n</div><div id=\"job-101-desktop-section-date-value\">Dec 2, 2026\n</div><div id=\"job-101-desktop-section-dept-value\">Sales\n</div><div id=\"job-101-tablet-section-location-value\">dup</div></div><a class=\"jobTitle-link\" href=\"/job/X-101/101/\">dup</a></li><li class=\"job-tile job-id-102\" data-url=\"/job/X-102/102/\" data-row-index=\"1\"><div><span role=\"heading\"><a class=\"jobTitle-link fontcolor\" data-focus-tile=\".job-id-102\" href=\"/job/X-102/102/\">\n Consultant AMS (m/w/d)\n </a></span><div id=\"job-102-desktop-section-location-value\">Leipzig, DE\n</div><div id=\"job-102-tablet-section-location-value\">dup</div></div><a class=\"jobTitle-link\" href=\"/job/X-102/102/\">dup</a></li></ul></body></html>";
++const TILES1 = "<html><body>Results 3 - 3 of 3 Jobs <ul><li class=\"job-tile job-id-103\" data-url=\"/job/X-103/103/\" data-row-index=\"1\"><div><span role=\"heading\"><a class=\"jobTitle-link fontcolor\" data-focus-tile=\".job-id-103\" href=\"/job/X-103/103/\">\n Engineer\n </a></span><div id=\"job-103-desktop-section-location-value\">Paris, France\n</div><div id=\"job-103-desktop-section-date-value\">2 Dec 2026\n</div><div id=\"job-103-tablet-section-location-value\">dup</div></div><a class=\"jobTitle-link\" href=\"/job/X-103/103/\">dup</a></li></ul></body></html>";
+ let locOverride: string | null = null;
+ let hero: "ok" | "blank" | "short" = "ok";
+ const robotsCalls: string[] = [];
+@@ -20,6 +22,8 @@ globalThis.fetch = (async (input: any) => {
+   if (u === "https://jobs.atos.net/search/?q=&startrow=2") return new Response(ATOS1, { status: 200 });
+   if (u === "https://jobs.heromotocorp.com/search/?q=&startrow=0") return new Response(locOverride ? HERO.replace(/(<span class="jobLocation">\s*)[^<\n]*?(\s*\n)/g, (_m, a, b) => a + locOverride + b) : hero === "ok" ? HERO : hero === "blank" ? "<html>rendered client side</html>" : HERO.replace("of <b>2</b>", "of <b>5</b>"), { status: 200 });
+   if (u === "https://jobs.heromotocorp.com/search/?q=&startrow=2") return new Response("<html><body>Results <b>3 - 3</b> of <b>5</b><table></table></body></html>", { status: 200 });
++  if (u === "https://jobs.tiles.example/search/?q=&startrow=0") return new Response(TILES, { status: 200 });
++  if (u === "https://jobs.tiles.example/search/?q=&startrow=2") return new Response(TILES1, { status: 200 });
+   return new Response("not mocked", { status: 404 });
+ }) as any;
+ const src = (name: string, target: string) => ({ id: "x", name, type: "successfactors" as any, target, enabled: false });
+@@ -58,6 +62,22 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "successfa
+   for (const bad of ["https://jobs.atos.net", "jobs.atos.net/search", "", "localhost"]) {
+     await assert.rejects(() => new SuccessFactorsAdapter().fetchJobs(src("X", bad)), `rejects ${bad}`);
+   }
++  // second template: li.job-tile
++  const tr = parseSfTiles(TILES);
++  assert.equal(tr.length, 2);
++  assert.equal(tr[0].title, "Strategic Account Manager & Co");
++  assert.equal(tr[0].location, "Virtual, North Carolina, United States");
++  assert.equal(tr[0].date, "Dec 2, 2026");
++  assert.equal(tr[0].department, "Sales");
++  assert.equal(tr[1].date, "", "missing date stays empty");
++  assert.equal(parseSfTotal(TILES), 3);
++  assert.equal(parseSfRows(TILES).length, 0, "table parser ignores tiles");
++  const tj = await new SuccessFactorsAdapter().fetchJobs(src("Tiles Co", "jobs.tiles.example"));
++  assert.equal(tj.length, 3, "walks tile pages by rows returned and matches the stated total");
++  assert.equal(tj[1].posted_at, null);
++  assert.ok(tj[0].posted_at && tj[2].country_code === "FR");
++  for (const yes of ["EWS Dummy Position-Testing", "Dummy position", "Test Position - Do not apply", "Job Testing"]) assert.ok(SF_DUMMY_TITLE.test(yes), yes);
++  for (const no of ["Software Test Engineer", "Test Manager", "Quality Testing Lead", "Dummy Data Analyst", "Position Paper Writer", "Crash Test Technician"]) assert.ok(!SF_DUMMY_TITLE.test(no), no);
+   globalThis.fetch = prev;
+   console.log("successfactors adapter test: all passed");
+ })().catch((e) => { console.error(e); process.exit(1); });
+diff --git a/scripts/test-wpjobs-adapter.ts b/scripts/test-wpjobs-adapter.ts
+new file mode 100644
+index 00000000..5d333ba6
+--- /dev/null
++++ b/scripts/test-wpjobs-adapter.ts
+@@ -0,0 +1,68 @@
++/**
++ * Offline test for the WordPress REST job-list adapter. Fixtures are synthetic. Run: npx tsx scripts/test-wpjobs-adapter.ts
++ */
++import assert from "assert";
++import { WpJobsAdapter } from "./adapters/wpjobs";
++
++const past = "2020-01-01 00:00:00";
++const future = "2099-01-01 00:00:00";
++const post = (o: any) => ({ id: 1, status: "publish", date: "2026-11-01T10:00:00", date_gmt: "2026-11-01T04:30:00", link: "https://acme.example/career/a/", title: { rendered: "Backend Engineer" }, content: { rendered: "<p>Build things</p>" }, meta: {}, ...o });
++const BASES: Record<string, { body: any; pages?: string }> = {
++  "https://acme.example/wp-json/wp/v2/awsm_job_openings?per_page=100&_embed=1": {
++    body: [
++      post({ id: 1, meta: { awsm_job_expiry: future } }),
++      post({ id: 2, title: { rendered: "Old &amp; Gone" }, link: "https://acme.example/career/b/", meta: { awsm_job_expiry: past } }),
++      post({ id: 3, title: { rendered: "Elsewhere" }, link: "https://evil.example/career/c/" }),
++      post({ id: 4, status: "draft", title: { rendered: "Draft" }, link: "https://acme.example/career/d/" }),
++      post({ id: 1, title: { rendered: "Backend Engineer" } }),
++      post({ id: 5, title: { rendered: "Designer" }, link: "https://jobs.acme.example/career/e/" }),
++    ],
++  },
++  "https://wpm.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": {
++    body: [
++      post({ id: 7, link: "https://wpm.example/job/x/", meta: { _job_location: "Pune, India", _remote_position: "0", _filled: "0" }, _embedded: { "wp:term": [[{ taxonomy: "job_listing_type", name: "Full Time" }]] } }),
++      post({ id: 8, title: { rendered: "Filled Job" }, link: "https://wpm.example/job/y/", meta: { _filled: "1" } }),
++      post({ id: 9, title: { rendered: "Remote Role" }, link: "https://wpm.example/job/z/", meta: { _remote_position: "1" } }),
++    ],
++  },
++  "https://cust.example/wp-json/wp/v2/jobpost?per_page=100&_embed=1": { body: [post({ id: 11, link: "https://cust.example/jobpost/qa/" })] },
++  "https://empty.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: [] },
++  "https://big.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: [post({})], pages: "2" },
++  "https://broken.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: { code: "rest_no_route" } },
++};
++globalThis.fetch = (async (input: any) => {
++  const u = String(input);
++  if (u.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /private/\n", { status: 200 });
++  const b = BASES[u];
++  if (b) return new Response(JSON.stringify(b.body), { status: 200, headers: { "content-type": "application/json", "x-wp-totalpages": b.pages || "1" } });
++  return new Response("not mocked", { status: 404 });
++}) as any;
++const src = (name: string, target: string) => ({ id: "x", name, type: "wpjobs" as any, target, enabled: false });
++
++(async () => {
++  const jobs = await new WpJobsAdapter().fetchJobs(src("Acme", "acme.example/awsm_job_openings"));
++  assert.deepStrictEqual(jobs.map((j) => j.title).sort(), ["Backend Engineer", "Designer"], "expired, off-host, draft and duplicate posts are dropped");
++  const be = jobs.find((j) => j.title === "Backend Engineer")!;
++  assert.strictEqual(be.apply_url, "https://acme.example/career/a/");
++  assert.strictEqual(be.company, "Acme");
++  assert.strictEqual(be.location, "Unspecified", "no location is invented");
++  assert.strictEqual(be.salary_min, null);
++  assert.strictEqual(be.posted_at && be.posted_at.slice(0, 16), "2026-11-01T04:30", "date_gmt is used as UTC");
++  assert.strictEqual(be.expires_at && be.expires_at.slice(0, 4), "2099");
++  assert.ok(jobs.find((j) => j.title === "Designer")!.apply_url.startsWith("https://jobs.acme.example/"), "subdomain of the employer is allowed");
++  assert.strictEqual(new Set(jobs.map((j) => j.source_job_id)).size, 2);
++
++  const wpm = await new WpJobsAdapter().fetchJobs(src("Wpm", "wpm.example/job-listings"));
++  assert.strictEqual(wpm.length, 2, "filled job dropped");
++  assert.strictEqual(wpm.find((j) => j.title === "Backend Engineer")!.location, "Pune, India");
++  assert.strictEqual(wpm.find((j) => j.title === "Remote Role")!.remote, true);
++
++  assert.strictEqual((await new WpJobsAdapter().fetchJobs(src("C", "cust.example/jobpost"))).length, 1, "employer-specific post type from the fixed list works");
++  assert.deepStrictEqual(await new WpJobsAdapter().fetchJobs(src("E", "empty.example/job-listings")), [], "a valid empty list is an empty board");
++  await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("B", "big.example/job-listings")), /more than 100/, "pagination is a loud failure");
++  await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("X", "broken.example/job-listings")), /not a post list/, "an error body must throw, never return []");
++  for (const bad of ["https://acme.example/awsm_job_openings", "acme.example/posts", "acme.example", "acme.example/job_listing?x=1", "acme.example:8080/job_listing"]) {
++    await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("B", bad)), /bad target/, `bad target ${bad}`);
++  }
++  console.log("wpjobs adapter test: all passed");
++})().catch((e) => { console.error(e); process.exit(1); });
+diff --git a/scripts/types.ts b/scripts/types.ts
+index ff902900..06cff008 100644
+--- a/scripts/types.ts
++++ b/scripts/types.ts
+@@ -20,6 +20,11 @@ export type SourceType =
+   | 'pinpoint'
+   | 'icims'
+   | 'successfactors'
++  | 'jsonld'
++  | 'htmllist'
++  | 'kula'
++  | 'embeddedjson'
++  | 'wpjobs'
+   | 'adzuna'
+   | 'remotive'
+   | 'arbeitnow'
+diff --git a/scripts/utils/polite-fetch.ts b/scripts/utils/polite-fetch.ts
+index b5637a22..9a24918a 100644
+--- a/scripts/utils/polite-fetch.ts
++++ b/scripts/utils/polite-fetch.ts
+@@ -126,7 +126,17 @@ export function isForbiddenDomain(url: string): boolean {
+ // Hosts whose own robots.txt governs them. The registrable domain's robots.txt belongs to a
+ // different property (rippling.com marketing site disallows /api, ats.rippling.com does not; customer career sites;
+ // iCIMS tenants such as careers-gale disallow everything).
+-const ROBOTS_OWN_HOSTS = new Set([
++export const ROBOTS_OWN_HOSTS = new Set([
++  'satlyt.ai',
++  'www.sciplay.com',
++  'www.trukky.com',
++  'www.bizkonnect.com',
++  'hoomanely.com',
++  'mphatek.com',
++  'netnxt.com',
++  'geekyants.com',
++  'infevo.ai',
++  'careers.kula.ai',
+   'ats.rippling.com',
+   'careers-here.icims.com',
+   'externalsp-spplus.icims.com',
+@@ -135,6 +145,78 @@ const ROBOTS_OWN_HOSTS = new Set([
+   'careers.payu.in',
+   'jobs.volvogroup.com',
+   'jobs.mahindracareers.com',
++  'jobs.commscope.com',
++  'jobs.zalaris.com',
++  'careers.tatapower.com',
++  'careers.swissre.com',
++  'careers.anz.com',
++  'careers.lupin.com',
++  'careers.tataelectronics.com',
++  'careers.vodafoneidea.com',
++  'audentiaresearch.com',
++  'blisslers.com',
++  'moneykarma.com',
++  'vizaiengineering.com',
++  'www.brainerhub.com',
++  'adenhq.com',
++  'aiqod.com',
++  'aparsoft.com',
++  'avaanindia.com',
++  'botspot.app',
++  'careers.payoneer.com',
++  'contrivya.com',
++  'covectorai.in',
++  'fluid.ai',
++  'gamixlabs.com',
++  'gappeo.ai',
++  'gothi.in',
++  'happenstance.ai',
++  'i2b.in',
++  'insuremile.in',
++  'interfaze.ai',
++  'jdaas.com',
++  'merchant247.in',
++  'octobotics.tech',
++  'periyasamyindustriess.com',
++  'promptless.ai',
++  'qurocare.com',
++  'rivet.dev',
++  'rudra.io',
++  'sourceforge.in',
++  'steinmetzmotors.com',
++  'stockk.trade',
++  'techennia.com',
++  'transneuron.com',
++  'tryterra.co',
++  'tsbi.in',
++  'uacc.in',
++  'unveilrai.com',
++  'video.golpoai.com',
++  'virtualcaim.com',
++  'wowtruck.in',
++  'www.4basecare.com',
++  'www.brainvire.com',
++  'www.codeailabs.com',
++  'www.cybercyko.com',
++  'www.decipherzone.com',
++  'www.edgerun.com',
++  'www.enkept.com',
++  'www.finaldose.ai',
++  'www.freestyle.sh',
++  'www.gunadhyasoft.com',
++  'www.lezzoo.com',
++  'www.pixalotlabs.com',
++  'www.quasiintelligence.ai',
++  'www.queuefreehealth.com',
++  'www.reliable.ai',
++  'www.techmavenit.com',
++  'www.technoinfonet.com',
++  'www.throughouttechnologies.com',
++  'www.turningredmedia.com',
++  'www.unpay.co',
++  'www.vectortechnics.com',
++  'www.webbeez.com',
++  'zenquip.com',
+   'ebwg.fa.us2.oraclecloud.com',
+   'egug.fa.us2.oraclecloud.com',
+   'eofd.fa.us6.oraclecloud.com',
+@@ -145,6 +227,368 @@ const ROBOTS_OWN_HOSTS = new Set([
+   'iabgcp.fa.ocs.oraclecloud.com',
+   'iablcp.fa.ocs.oraclecloud.com',
+   'ibqbjb.fa.ocs.oraclecloud.com',
++  '4x4advisory.com',
++  'acuverconsulting.com',
++  'alphacom.in',
++  'altilium.tech',
++  'aquapuretechnologies.in',
++  'bridgestonetec.com',
++  'careers.trinetrawireless.com',
++  'dodladairy.com',
++  'easyship.co.in',
++  'eleusis.co.in',
++  'enliva.co.in',
++  'floridaconsulting.in',
++  'fortressenvira.co.in',
++  'hemitonglobal.com',
++  'innaccel.com',
++  'iprimeserv.com',
++  'kritikalsolutions.com',
++  'learningspiral.co.in',
++  'lexplosion.in',
++  'logisofttechinc.com',
++  'lonartech.com',
++  'lsarecruit.co.uk',
++  'maintec.com',
++  'mannara-tech.com',
++  'ottonomy.io',
++  'palni.com',
++  'pgbhagwatca.com',
++  'proprealtysolutions.in',
++  'rivvun.ai',
++  'saranshinc.com',
++  'seertechsystems.com',
++  'sigosoft.com',
++  'skvindia.com',
++  'solarsmart.co.in',
++  'spinetechnologies.com',
++  'talentshape.in',
++  'techversantinfotech.com',
++  'thereformdesign.com',
++  'thetechclouds.com',
++  'trackso.in',
++  'trois.in',
++  'urclogistics.com',
++  'vayanafinserv.com',
++  'vgenomics.in',
++  'vyomikdrones.com',
++  'www.absyz.com',
++  'www.ahomtech.com',
++  'www.amrutsoftware.com',
++  'www.cadsindia.com',
++  'www.digitalpopeye.com',
++  'www.eglogics.com',
++  'www.freshgravity.com',
++  'www.galaxyfreight.com',
++  'www.geminisoftware.com',
++  'www.inavan.com',
++  'www.indusnovateur.com',
++  'www.inubesolutions.com',
++  'www.kovaion.com',
++  'www.lntechnosoft.com',
++  'www.techtreeit.com',
++  'www.voxelgrids.com',
++  'www.waisldigital.com',
++  'www.wati.com',
++  'abjayon.com',
++  'agneypolysoft.com',
++  'aitrich.com',
++  'amperehourenergy.com',
++  'atidiv.com',
++  'avihealthcare.com',
++  'blackstraw.ai',
++  'boharr.com',
++  'bolsterlegal.com',
++  'brainyneurals.com',
++  'bridgegapconsultants.com',
++  'careers.voltanova.in',
++  'clean-water.co.in',
++  'codeboardtech.com',
++  'dashamlabs.com',
++  'eternalrobotics.com',
++  'etrio.in',
++  'firmway.in',
++  'fusion-consulting.com',
++  'gimo.vn',
++  'hodusoft.com',
++  'howrahferrous.com',
++  'iaastha.com',
++  'impelsys.com',
++  'infobeans.ai',
++  'infosparkles.com',
++  'intersolarsystems.com',
++  'itorizon.com',
++  'ixsight.com',
++  'k2technologies.in',
++  'kairostech.com',
++  'kambala.co.in',
++  'kappal.co',
++  'kifiya.com',
++  'klearnow.ai',
++  'mangalaminfotech.com',
++  'meduzzen.com',
++  'metley.in',
++  'motionmatics.in',
++  'msglobal.co.in',
++  'neoquant.com',
++  'nians.com',
++  'niramai.com',
++  'notus.co.in',
++  'nuware.com',
++  'optimizedelectrotech.com',
++  'point2tech.com',
++  'polymator.com',
++  'pricol.com',
++  'prizor.in',
++  'qbadvisory.com',
++  'qluster.co',
++  'quanfluence.com',
++  'rakeshmasala.com',
++  'responsivemts.com',
++  'sacumen.com',
++  'salary-hero.com',
++  'securiumsolutions.com',
++  'senrysa.com',
++  'shreekatariya.com',
++  'singhi.com',
++  'solarsure.in',
++  'solversindia.net',
++  'spacewood.in',
++  'ssfmgroup.com',
++  'sweken.com',
++  'todtechnologies.in',
++  'trchadha.com',
++  'truglobal.com',
++  'uncia.ai',
++  'upsidelearning.com',
++  'vitara.ag',
++  'www.accordion.com',
++  'www.acsenagriscience.com',
++  'www.aparnaenterprisesltd.com',
++  'www.atinatechnology.in',
++  'www.catalydd.com',
++  'www.clari5.com',
++  'www.francismedical.com',
++  'www.germin8.com',
++  'www.global-csg.com',
++  'www.graycelltech.com',
++  'www.impigertech.com',
++  'www.introlligent.com',
++  'www.irbureau.com',
++  'www.krishtechnolabs.com',
++  'www.matrixbsindia.com',
++  'www.meron.com',
++  'www.micromitti.com',
++  'www.nordquantique.com',
++  'www.omniscient.co.in',
++  'www.pinnacle.in',
++  'www.prowesssoft.com',
++  'www.scisafetyalliance.com',
++  'www.servosys.com',
++  'www.simpplr.com',
++  'www.symphonycorp.com',
++  'www.taaltech.com',
++  'www.teqdiligent.com',
++  'www.teralumensolutions.com',
++  'www.vensum.com',
++  'www.verolt.com',
++  'www.vtnetzwelt.com',
++  'www.wattlecorp.com',
++  'www.winwire.com',
++  'www.xinthe.com',
++  'www.zoondia.com',
++  'xceptionallearning.com',
++  'xtranetindia.com',
++  'zimetrics.com',
++  'ornnova.com',
++  'ozonetel.com',
++  'www.e-pspl.com',
++  'tryperdiem.com',
++  'proximity.tech',
++  'ravical.com',
++  'societies.ai',
++  'runable.com',
++  'www.safcurl.com',
++  'www.scikey.ai',
++  'www.serole.com',
++  'solaraceenergy.com',
++  'jobs.solarwinds.com',
++  'www.updoertechnology.com',
++  'volantissemi.ai',
++  'websenor.com',
++  'xdlinx.space',
++  'nanoforgeai.com',
++  'www.bucketlistt.com',
++  'calliora.com',
++  'adharai.com',
++  'cerebraix.com',
++  'codex.xyz',
++  'www.completeproductionresources.com',
++  'www.aeva.com',
++  'www.controlhub.com',
++  'www.embitel.com',
++  'equiwiz.com',
++  'www.estuate.com',
++  'etleap.com',
++  '4iapps.com',
++  'grafito.in',
++  'granter.ai',
++  'www.hud.ai',
++  'alpha10x.com',
++  'inpharmd.com',
++  'klarent.ai',
++  'amionyx.com',
++  'www.masycoda.com',
++  'www.mojo.vision',
++  'newsreach.in',
++  'nousresearch.com',
++  'nuacem.com',
++  'careers.omp.com',
++  'www.onespan.com',
++  'www.onething.design',
++  'www.opsinsecurity.com',
++  'www.oraipl.com',
++  'www.osavul.cloud',
++  'www.oscp.com',
++  'www.oway.io',
++  'pally.com',
++  'perit.ai',
++  'useperry.com',
++  'www.filevine.com',
++  'careers.plutomobility.in',
++  'www.arkinfo.in',
++  'arkenlabs.de',
++  'www.prismdata.com',
++  'www.profinch.com',
++  'prospectatech.com',
++  'quabyt.com',
++  'quippyapp.com',
++  'ars-traffic.com',
++  'www.randstadusa.com',
++  'www.artie.com',
++  'raven-trading.com',
++  'www.reactor.inc',
++  'ascent-hr.com',
++  'retrievant.com',
++  'rhinexa.ai',
++  'riaadvisory.com',
++  'www.seotechexperts.com',
++  'siyanee.com',
++  'softoasistech.com',
++  'atmosphericai.com',
++  'soket.ai',
++  'spectrumft.com',
++  'spotable.com',
++  'squaredcircle.in',
++  'www.usestable.com',
++  'stand8.io',
++  'startale.com',
++  'www.stellarinfo.com',
++  'strattek.in',
++  'aufaittechnologies.com',
++  'augur.ml',
++  'superbar.ai',
++  'www.sygnext.com',
++  'syos-aerospace.com',
++  'www.talus.bio',
++  'tasklet.ai',
++  'www.tata.com',
++  'techiedoods.in',
++  'temporal.io',
++  'careers.thescalers.com',
++  'www.thirdlayer.inc',
++  'www.trantorinc.com',
++  'www.trcconsulting.org',
++  'www.trmlabs.com',
++  'tulip.co',
++  'unicoconnect.com',
++  'www.usergems.com',
++  'absurd.com',
++  'www.veracyte.com',
++  'www.wave.com',
++  'www.weaverobotics.com',
++  'www.wishfin.com',
++  'www.xicom.biz',
++  'zeitview.hire.trakstar.com',
++  'www.zemosolabs.com',
++  'zentekinfosoft.com',
++  'zeromatter.com',
++  'zipher.ai',
++  'careers.belvedir.ai',
++  'bisedge.careers.flair.hr',
++  'acentecom.com',
++  'bitrixinfotech.com',
++  'www.bizeebuy.com',
++  'www.bold.com',
++  'booko.com',
++  'boomsupersonic.com',
++  'www.buildbuddy.io',
++  'www.cannondesign.com',
++  'casco.com',
++  'cast.ai',
++  'cedcoss.com',
++  'cepialabs.com',
++  'careers.circuitmind.io',
++  'clinicsoncloud.com',
++  'www.code1.dev',
++  'aerchain.io',
++  'www.controlcase.com',
++  'corgi.com',
++  'cortexrobot.ai',
++  'cosinerobots.com',
++  'datautechnologies.ai',
++  'devoxsoftware.com',
++  'dipole.com',
++  'dodo.ai',
++  'www.dognosis.tech',
++  'www.donracks.com',
++  'www.drafted.ai',
++  'drenbio.com',
++  'drone-port.in',
++  'www.ecsfin.com',
++  'efference.ai',
++  'careers.ellow.io',
++  'endureair.com',
++  'www.enso.bot',
++  'careers.epyr.co',
++  'www.fieldwire.com',
++  'www.flexsin.com',
++  'www.galaxysolarenergy.com',
++  'www.alfaapanels.com',
++  'gramener.com',
++  'www.opentalent.in',
++  'growthware.com',
++  'www.handoff.ai',
++  'www.hawkvision.ai',
++  'www.heaptrace.com',
++  'www.hexaagents.com',
++  'www.heylist.com',
++  'hycosys.in',
++  'alpha-grep.com',
++  'www.ibsfulcro.com',
++  'imposglobal.com',
++  'www.infaisystems.com',
++  'inflowtechnologies.com',
++  'www.initiatefirst-is.com',
++  'www.intelegencia.com',
++  'intellentech.com',
++  'interfere.com',
++  'www.irvxsoftlabs.com',
++  'kalepa.com',
++  'kilowott.com',
++  'www.konrad.com',
++  'careers.kovai.co',
++  'lightberry.com',
++  'linewise.io',
++  'madrasengineering.in',
++  'angelandgenie.com',
++  'meleys.ai',
++  'www.mindrops.com',
++  'anuvaya.com',
++  'movingatoms.ai',
++  'nexorityinfotech.com',
++  'careers.nodus-compute.ai',
++  'nuraltech.com',
+ ]);
+ 
+ /**
