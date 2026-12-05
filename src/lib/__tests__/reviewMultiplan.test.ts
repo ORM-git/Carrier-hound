@@ -138,7 +138,7 @@ describe("review: multi-plan pending mandate safety", () => {
           if (String(url).includes("/plans/")) {
             const weekly = String(url).endsWith("plan_weekly");
             return new Response(JSON.stringify({period: weekly ? "weekly":"monthly", interval: weekly?1:3,
-              item:{amount:weekly?39900:219900,currency:"INR"}}),{status:200});
+              item:{amount:weekly?49900:179900,currency:"INR"}}),{status:200});
           }
           return new Response(JSON.stringify({id:`sub_review_${++count}`,status:"created"}),{status:200});
         });

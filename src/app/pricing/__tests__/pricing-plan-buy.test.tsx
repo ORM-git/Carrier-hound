@@ -259,7 +259,7 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
         expect(text).not.toContain(removed);
       }
       expect(container?.querySelectorAll("[data-plan-card]").length).toBe(3);
-      expect(text.split("Unlimited browsing of verified unindexed remote jobs").length).toBe(4);
+      expect(text.split("Hidden roles you won't find on job boards").length).toBe(4);
     });
 
     it("clicking Buy Monthly calls handleProCheckout with planCode 'monthly'", async () => {

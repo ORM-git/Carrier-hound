@@ -73,11 +73,11 @@ async function runPlanPickerSuite() {
   assert.deepStrictEqual(
     PLANS.map((p) => [p.id, p.price, PLAN_PRICING[p.id].duration_days]),
     [
-      ["weekly", 399, 7],
+      ["weekly", 499, 7],
       ["monthly", 799, 30],
-      ["quarterly", 2199, 90],
+      ["quarterly", 1799, 90],
     ],
-    "Plans must be Weekly ₹399/7d, Monthly ₹799/30d, Quarterly ₹2,199/90d"
+    "Plans must be Weekly ₹499/7d, Monthly ₹799/30d, Quarterly ₹1,799/90d"
   );
   assert.strictEqual(PLANS[1].isDefault, true, "Monthly plan must be default");
 
@@ -115,15 +115,15 @@ async function runPlanPickerSuite() {
   // Page header
   assert.ok(serverHtml.includes("Plans and pricing"), "Must render page title 'Plans and pricing'");
   assert.ok(
-    serverHtml.includes("Full access to verified unindexed remote job listings."),
+    serverHtml.includes("Full access to verified jobs you won&#x27;t find on regular job boards."),
     "Must render job-listing subtitle"
   );
 
   // Three plan cards with name, one-time price and duration
   for (const [name, price, days] of [
-    ["Weekly", "₹399", 7],
+    ["Weekly", "₹499", 7],
     ["Monthly", "₹799", 30],
-    ["Quarterly", "₹2,199", 90],
+    ["Quarterly", "₹1,799", 90],
   ] as const) {
     assert.ok(serverHtml.includes(name), `${name} plan title must be present`);
     assert.ok(serverHtml.includes(price), `${name} price must be ${price}`);
@@ -131,18 +131,21 @@ async function runPlanPickerSuite() {
   }
   assert.strictEqual((serverHtml.match(/data-plan-card=/g) || []).length, 3, "Exactly 3 plan cards");
 
-  // Job-listing bullets only (4 per card)
+  // Job-listing bullets only (7 per card, from the owner's 5 Dec pricing HTML; SSR escapes ' as &#x27;)
   for (const bullet of [
-    "Unlimited browsing of verified unindexed remote jobs",
+    "Hidden roles you won&#x27;t find on job boards",
+    "Fewer applicants per role, so you stand out",
+    "Better odds of hearing back for interviews",
+    "Send your application straight to the people hiring",
+    "Every listing checked to be a genuine opening",
     "Filters for role, location and job type",
     "Salary data where available",
-    "Direct apply links to employer career pages",
   ]) {
     assert.strictEqual(serverHtml.split(bullet).length - 1, 3, `Bullet '${bullet}' must appear once per card`);
   }
 
   // Removed rows must stay removed. ("/week" is NOT in this list: the owner's pricing design shows
-  // "₹399 /week · billed weekly" on the weekly card, so the string is allowed.)
+  // "₹499 /week · billed weekly" on the weekly card, so the string is allowed.)
   for (const removed of [
     "Free Plan",
     "All features included in Premium",

@@ -96,11 +96,11 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
 
   describe("Single Source of Truth Plan Pricing (plans.ts & quota.ts)", () => {
     it("exports authoritative prepaid prices in paise and INR", () => {
-      // Weekly: Rs 399, 7 days
-      expect(PLAN_PRICING.weekly.price_paise).toBe(39900);
+      // Weekly: Rs 499, 7 days
+      expect(PLAN_PRICING.weekly.price_paise).toBe(49900);
       expect(PLAN_PRICING.weekly.duration_days).toBe(7);
-      expect(getPlanPricePaise("weekly")).toBe(39900);
-      expect(getPlanPriceINR("weekly")).toBe(399);
+      expect(getPlanPricePaise("weekly")).toBe(49900);
+      expect(getPlanPriceINR("weekly")).toBe(499);
 
       // Monthly: Rs 799 for everyone, 30 days
       expect(PLAN_PRICING.monthly.price_paise).toBe(79900);
@@ -108,27 +108,27 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       expect(getPlanPricePaise("monthly")).toBe(79900);
       expect(getPlanPriceINR("monthly")).toBe(799);
 
-      // Quarterly: Rs 2,199, 90 days
-      expect(PLAN_PRICING.quarterly.price_paise).toBe(219900);
+      // Quarterly: Rs 1,799, 90 days
+      expect(PLAN_PRICING.quarterly.price_paise).toBe(179900);
       expect(PLAN_PRICING.quarterly.duration_days).toBe(90);
-      expect(getPlanPricePaise("quarterly")).toBe(219900);
-      expect(getPlanPriceINR("quarterly")).toBe(2199);
+      expect(getPlanPricePaise("quarterly")).toBe(179900);
+      expect(getPlanPriceINR("quarterly")).toBe(1799);
     });
 
     it("PLAN_DEFINITIONS in quota.ts matches PLAN_PRICING single source of truth", () => {
-      expect(PLAN_DEFINITIONS.weekly.price_paise).toBe(39900);
+      expect(PLAN_DEFINITIONS.weekly.price_paise).toBe(49900);
       expect(PLAN_DEFINITIONS.weekly.duration_days).toBe(7);
 
       expect(PLAN_DEFINITIONS.monthly.price_paise).toBe(79900);
       expect(PLAN_DEFINITIONS.monthly.duration_days).toBe(30);
 
-      expect(PLAN_DEFINITIONS.quarterly.price_paise).toBe(219900);
+      expect(PLAN_DEFINITIONS.quarterly.price_paise).toBe(179900);
       expect(PLAN_DEFINITIONS.quarterly.duration_days).toBe(90);
     });
 
     it("resolveOrderPricing resolves exact prepaid pricing for all plans", () => {
       const weekly = resolveOrderPricing({ planCode: "weekly" });
-      expect(weekly?.amount_paise).toBe(39900);
+      expect(weekly?.amount_paise).toBe(49900);
       expect(weekly?.duration_days).toBe(7);
 
       const monthly = resolveOrderPricing({ planCode: "monthly" });
@@ -136,7 +136,7 @@ describe("Prepaid Razorpay Payment Flow & Pricing Engine", () => {
       expect(monthly?.duration_days).toBe(30);
 
       const quarterly = resolveOrderPricing({ planCode: "quarterly" });
-      expect(quarterly?.amount_paise).toBe(219900);
+      expect(quarterly?.amount_paise).toBe(179900);
       expect(quarterly?.duration_days).toBe(90);
     });
   });

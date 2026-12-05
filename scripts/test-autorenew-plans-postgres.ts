@@ -1,7 +1,7 @@
 /**
  * scripts/test-autorenew-plans-postgres.ts
  *
- * REAL PostgreSQL check of auto-renew for the Rs 399 weekly, Rs 799 monthly and Rs 2,199 quarterly plans:
+ * REAL PostgreSQL check of auto-renew for the Rs 499 weekly, Rs 799 monthly and Rs 1,799 quarterly plans:
  * applies 20261115a_autorenew.sql + 20261120b_autorenew_paused_resumed.sql to a disposable local cluster and
  * drives the two webhook RPCs the way the webhook does.
  *
@@ -66,7 +66,7 @@ const BASELINE = `
     sets_total int, sets_remaining int, expires_at timestamptz, order_id uuid UNIQUE, created_at timestamptz);
   CREATE TABLE public.addon_packs (code text PRIMARY KEY, sets int, validity_days int);
   CREATE TABLE public.webhook_events (event_id text PRIMARY KEY, provider text, event_type text);
-  INSERT INTO public.plans (code, price_paise, duration_days) VALUES ('weekly', 39900, 7), ('monthly', 79900, 30), ('quarterly', 219900, 90);
+  INSERT INTO public.plans (code, price_paise, duration_days) VALUES ('weekly', 49900, 7), ('monthly', 79900, 30), ('quarterly', 179900, 90);
 `;
 
 const freePort = () => new Promise<number>((resolve, reject) => {
@@ -152,9 +152,9 @@ async function main() {
 
     const t0 = 1_800_000_000; // Razorpay created_at, seconds
     for (const plan of [
-      { code: "weekly", amount: 39900, days: 7 },
+      { code: "weekly", amount: 49900, days: 7 },
       { code: "monthly", amount: 79900, days: 30 },
-      { code: "quarterly", amount: 219900, days: 90 },
+      { code: "quarterly", amount: 179900, days: 90 },
     ]) {
       await check(`${plan.code}: activated grants ${plan.days} days, charged adds ${plan.days} more, replays add nothing`, async () => {
         const subId = `sub_${plan.code}_cycle`;
@@ -182,23 +182,23 @@ async function main() {
       await check(`${plan.code}: a charge for another plan's price is refused`, async () => {
         const subId = `sub_${plan.code}_wrong_amount`;
         const user = await newUser(subId, plan.code, plan.amount);
-        const res = await renew(subId, `pay_${plan.code}_wrong`, plan.amount === 79900 ? 39900 : 79900, t0);
+        const res = await renew(subId, `pay_${plan.code}_wrong`, plan.amount === 79900 ? 49900 : 79900, t0);
         assert.strictEqual(res.code, "PLAN_AMOUNT_MISMATCH");
         assert.strictEqual(await subRow(user), undefined);
       });
     }
 
     await check("test mode: a quarterly cycle marks the order paid and grants no access", async () => {
-      const user = await newUser("sub_quarterly_test", "quarterly", 219900, "test");
-      const res = await renew("sub_quarterly_test", "pay_q_test", 219900, t0, "test");
+      const user = await newUser("sub_quarterly_test", "quarterly", 179900, "test");
+      const res = await renew("sub_quarterly_test", "pay_q_test", 179900, t0, "test");
       assert.deepStrictEqual([res.success, res.test_mode, res.is_pro], [true, true, false]);
       assert.strictEqual(await subRow(user), undefined);
     });
 
     await check("paused keeps paid time and stops renewal; resumed turns renewal back on; replays and older events change nothing", async () => {
       const subId = "sub_quarterly_lifecycle";
-      const user = await newUser(subId, "quarterly", 219900);
-      await renew(subId, "pay_q_life_1", 219900, t0);
+      const user = await newUser(subId, "quarterly", 179900);
+      await renew(subId, "pay_q_life_1", 179900, t0);
       const paidEnd = (await subRow(user)).current_period_end.getTime();
 
       const paused = await lifecycle(subId, "subscription.paused", t0 + 100);
@@ -217,7 +217,7 @@ async function main() {
       assert.strictEqual(row.metadata.last_lifecycle_event, "subscription.resumed");
 
       // Next charge after resume extends from the existing end
-      await renew(subId, "pay_q_life_2", 219900, t0 + 300);
+      await renew(subId, "pay_q_life_2", 179900, t0 + 300);
       assert.strictEqual(daysLeft((await subRow(user)).current_period_end), 180);
     });
 
@@ -228,8 +228,8 @@ async function main() {
         ["subscription.completed", "active", true],
       ] as const) {
         const subId = `sub_weekly_${event.split(".")[1]}`;
-        const user = await newUser(subId, "weekly", 39900);
-        await renew(subId, `pay_${subId}`, 39900, t0);
+        const user = await newUser(subId, "weekly", 49900);
+        await renew(subId, `pay_${subId}`, 49900, t0);
         const res = await lifecycle(subId, event, t0 + 10);
         assert.strictEqual(res.applied, true, `${event}: ${JSON.stringify(res)}`);
         const row = await subRow(user);
@@ -244,14 +244,14 @@ async function main() {
 
     await check("quarterly paid before an older weekly mandate: the weekly payment is ignored and grants nothing", async () => {
       // Pre-index data shape (two pending mandates); the webhook then cancels the ignored one at Razorpay
-      const user = await newUser("sub_w_older", "weekly", 39900);
+      const user = await newUser("sub_w_older", "weekly", 49900);
       await db.query(`UPDATE public.payment_orders SET created_at = now() - interval '20 minutes' WHERE provider_order_id = 'sub_w_older'`);
       await db.query(
         `INSERT INTO public.payment_orders (user_id, provider_order_id, provider, mode, status, plan_code, amount_paise)
-         VALUES ($1, 'sub_q_newer', 'razorpay', 'live', 'created', 'quarterly', 219900)`, [user]
+         VALUES ($1, 'sub_q_newer', 'razorpay', 'live', 'created', 'quarterly', 179900)`, [user]
       );
-      await renew("sub_q_newer", "pay_q_newer", 219900, t0);
-      const res = await renew("sub_w_older", "pay_w_older", 39900, t0 + 10);
+      await renew("sub_q_newer", "pay_q_newer", 179900, t0);
+      const res = await renew("sub_w_older", "pay_w_older", 49900, t0 + 10);
       assert.deepStrictEqual([res.ignored, res.reason], [true, "OLD_MANDATE_IGNORED"], JSON.stringify(res));
       const row = await subRow(user);
       assert.deepStrictEqual([row.subscription_id, row.plan_id], ["sub_q_newer", "quarterly"]);
@@ -262,10 +262,10 @@ async function main() {
 
     await check("20261120c pre-check refuses while a user has two pending sub_ orders", async () => {
       // the previous check left user sub_w_older/sub_q_newer; add a fresh duplicate pair
-      const user = await newUser("sub_dup_1", "weekly", 39900);
+      const user = await newUser("sub_dup_1", "weekly", 49900);
       await db.query(
         `INSERT INTO public.payment_orders (user_id, provider_order_id, provider, mode, status, plan_code, amount_paise)
-         VALUES ($1, 'sub_dup_2', 'razorpay', 'live', 'created', 'quarterly', 219900)`, [user]
+         VALUES ($1, 'sub_dup_2', 'razorpay', 'live', 'created', 'quarterly', 179900)`, [user]
       );
       await assert.rejects(db.query(ONE_PENDING), /more than one pending sub_ order/);
       await db.query("ROLLBACK").catch(() => {});
@@ -275,11 +275,11 @@ async function main() {
     await check("20261120c: one pending sub_ order per user; one-time, paid, expired and other users unaffected", async () => {
       await db.query(ONE_PENDING);
       await db.query(ONE_PENDING); // re-apply is a no-op
-      const user = await newUser("sub_slot_1", "weekly", 39900);
+      const user = await newUser("sub_slot_1", "weekly", 49900);
       const insert = (sub: string, status: string, who = user) =>
         db.query(
           `INSERT INTO public.payment_orders (user_id, provider_order_id, provider, mode, status, plan_code, amount_paise)
-           VALUES ($1, $2, 'razorpay', 'live', $3, 'quarterly', 219900)`, [who, sub, status]
+           VALUES ($1, $2, 'razorpay', 'live', $3, 'quarterly', 179900)`, [who, sub, status]
         );
       await assert.rejects(insert("sub_slot_2", "created"), (e: any) => e.code === "23505");
       await insert("order_one_time_1", "created");

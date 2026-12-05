@@ -161,8 +161,8 @@ async function runPricingHeaderFirstRenderSuite() {
     "Pricing page must include the Weekly plan row"
   );
   assert.ok(
-    markup.includes("₹399"),
-    "Pricing page must include the Weekly price ₹399"
+    markup.includes("₹499"),
+    "Pricing page must include the Weekly price ₹499"
   );
   assert.ok(
     markup.includes("30 days access"),
@@ -177,8 +177,8 @@ async function runPricingHeaderFirstRenderSuite() {
     "Pricing page must include the Quarterly plan row"
   );
   assert.ok(
-    markup.includes("₹2,199"),
-    "Pricing page must include the Quarterly price ₹2,199"
+    markup.includes("₹1,799"),
+    "Pricing page must include the Quarterly price ₹1,799"
   );
   assert.ok(
     !markup.includes("Free Plan") && !markup.includes("Add-on Packs"),

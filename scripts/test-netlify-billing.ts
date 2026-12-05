@@ -14,7 +14,7 @@
  * - Webhook error handling: RPC returns success:false (non-200, no dedupe row left)
  * - Webhook error handling: RPC throws error on transient failure, then retry succeeds
  * - Duplicate webhook after success (200 alreadyProcessed: true without re-executing RPC)
- * - Happy paths: authoritative server pricing (Weekly 692, Monthly 1499, Addons 149/399/699),
+ * - Happy paths: authoritative server pricing (Weekly 499, Monthly 799, Addons 149/399/699),
  *   add-on Pro prerequisite check, idempotent already-paid verify, and RPC fulfilment.
  *
  * Includes negative control (--negative-control) to prove non-zero exit on invalid conditions.
@@ -393,7 +393,7 @@ async function runSuite() {
       "\nTest 3: Verifying server-authoritative order creation and Pro check on add-ons..."
     );
 
-    // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 39900 paise)
+    // 3A: Weekly plan order (client specifies tampered amount: 1 rupee; server must force 49900 paise)
     const weeklyOrderRes = await orderHandler({
       httpMethod: "POST",
       headers: { authorization: "Bearer valid-token-planbuy" },
@@ -403,8 +403,8 @@ async function runSuite() {
     const weeklyOrder = JSON.parse(weeklyOrderRes.body);
     assert.strictEqual(
       weeklyOrder.amount,
-      39900,
-      "Weekly plan MUST resolve to 39900 paise (Rs 399)"
+      49900,
+      "Weekly plan MUST resolve to 49900 paise (Rs 499)"
     );
     assert.strictEqual(weeklyOrder.currency, "INR");
     assert(weeklyOrder.orderId.startsWith("order_test_"));
@@ -414,7 +414,7 @@ async function runSuite() {
     assert(recordedWeeklyOrder, "Order must be recorded in payment_orders");
     assert.strictEqual(recordedWeeklyOrder.status, "created");
     assert.strictEqual(recordedWeeklyOrder.plan_code, "weekly");
-    assert.strictEqual(recordedWeeklyOrder.amount_paise, 39900);
+    assert.strictEqual(recordedWeeklyOrder.amount_paise, 49900);
 
     // 3B: Monthly plan order
     const monthlyOrderRes = await orderHandler({
