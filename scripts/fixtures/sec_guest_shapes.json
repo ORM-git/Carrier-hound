@@ -1,0 +1,45 @@
+{
+  "_note": "Response-shape doubles for scripts/analysis/sec_guest_leak.py. Synthetic TS text, never real routes.",
+  "cases": {
+    "masked_by_tier_ternary": {
+      "src": "const out = { id: r.id, title: r.title, company: isPro ? r.company : \"Verified Employer\", salary: (!isPro && !userId) ? \"\" : r.salary, applyUrl: isInactive || !isPro ? \"\" : r.apply_url };",
+      "expect": {"exposed": ["id", "title"], "masked": ["applyUrl", "company", "salary"], "flagged": []}
+    },
+    "unknown_condition_counts_as_exposed": {
+      "src": "return { id: r.id, title: r.title, description: hasServiceKey ? r.description : \"\" };",
+      "expect": {"exposed": ["description", "id", "title"], "flagged": ["description"]}
+    },
+    "spread_branches": {
+      "src": "const f = { id: r.id, title: r.title, ...(isPro ? { companyId: r.company_id } : { companyGroupId: g }), ...(isPro && !isInactive ? { domain: d } : {}) };",
+      "expect": {"exposed": ["companyGroupId", "id", "title"], "masked": [], "flagged": []}
+    },
+    "pro_only_if_block_is_skipped": {
+      "src": "function m(r) {\n  if (isPro && hasServiceKey) {\n    return { id: r.id, title: r.title, company: r.company, applyUrl: r.apply_url };\n  }\n  return { id: r.id, title: r.title, company: \"Verified Employer\", applyUrl: \"\" };\n}",
+      "expect": {"exposed": ["id", "title"], "masked": ["applyUrl", "company"], "flagged": []}
+    },
+    "guest_early_return_kills_rest": {
+      "src": "async function GET() {\n  if (!isAuthenticated) {\n    const pub = { jobsToday: n };\n    return json(pub);\n  }\n  return json({ id: 1, title: 't', company: c, companies: count });\n}",
+      "expect": {"exposed": [], "flagged": []}
+    },
+    "nested_return_does_not_count": {
+      "src": "async function GET() {\n  if (!isPro) {\n    try { g = await f(); } catch (e) { return fail(); }\n  }\n  return json({ id: 1, title: t, company: r.company });\n}",
+      "expect": {"exposed": ["company", "id", "title"], "flagged": ["company"]}
+    },
+    "const_is_resolved_one_level": {
+      "src": "const cat = isPro && !isInactive ? detect(r) : null;\nconst kw = isPro ? r.top_keywords : fromTitle(r.title);\nreturn { id: r.id, title: r.title, company_category: cat, top_keywords: kw };",
+      "expect": {"exposed": ["id", "title", "top_keywords"], "masked": ["company_category"], "flagged": ["top_keywords"]}
+    },
+    "aggregate_company_names": {
+      "src": "return { header: { total: n }, cities: [{ id: c.id, name: c.name, totalCount: 3, topCompanies: Array.from(c.companies).slice(0, 5) }] };",
+      "expect": {"exposed": ["topCompanies"], "flagged": ["topCompanies"]}
+    },
+    "guest_set_only": {
+      "src": "items.push({ id: r.id, title: r.title, location: r.location, logo_url: logo, postedAt: r.posted_at, remote: true });",
+      "expect": {"flagged": []}
+    },
+    "comments_ignored": {
+      "src": "// return { id, title, company: r.company }\nreturn { id: r.id, title: r.title, company: \"Verified Employer\" };",
+      "expect": {"exposed": ["id", "title"], "masked": ["company"]}
+    }
+  }
+}
