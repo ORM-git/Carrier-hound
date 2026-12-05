@@ -5,6 +5,8 @@ One ordered runbook for the repository owner, built only from what the repo stat
 workflow, schedule, secret or setting. Every step cites its source. Anything the repo cannot show is marked
 **unknown, ask owner**. No secret value appears here; secret *names* are quoted from workflow files only.
 
+**Update 5 Dec 2026:** owner answers to the section 8 questions are folded in below and marked "Owner answer". Facts that could be read from the repo or GitHub were checked against main `7315304330b20f2c0fa29b2a079299da8c57311b`.
+
 ---
 
 ## 1. How ingestion runs
@@ -26,11 +28,16 @@ Steps:
 3. Required repository secrets, names only: `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` /
    `SUPABASE_SERVICE_KEY` (both workflows), plus `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` (Python). Without the Supabase pair
    the TypeScript ingester falls back to offline dry-run or fails with "Missing GitHub Repository Secrets"
-   (`.github/workflows/ingest.yml`). Whether every secret is set: **unknown, ask owner**.
+   (`.github/workflows/ingest.yml`). Owner answer, names checked with `gh secret list` on 5 Dec: the Supabase
+   secrets are set (`NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SERVICE_KEY`), but
+   **`ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are missing**. The Adzuna source therefore returns 0 jobs while the run
+   stays green. Adding them is an owner action (repo Settings > Secrets and variables > Actions).
 4. GitHub cron is best effort; a missed slot is not proof of a code failure (`docs/ops/python-ingest-cohorts.md`).
    A catch-up watchdog exists as code (`workers/ingest-watchdog`, cadence 240 min + 45 min grace), but activation is an
-   owner step (wrangler secrets + deploy). Whether it is deployed: **unknown, ask owner**
-   (`docs/ops/python-ingest-cohorts.md`, "Activation Procedure").
+   owner step (wrangler secrets + deploy) (`docs/ops/python-ingest-cohorts.md`, "Activation Procedure").
+   Owner answer: most likely **not deployed**. Check Cloudflare > Workers & Pages > `carrier-hound-ingest-watchdog`
+   > Triggers; its secrets (`GITHUB_TOKEN`, `ALERT_WEBHOOK_URL`) are visible only in the Cloudflare dashboard.
+   The GitHub schedules in `ingest.yml` and `python-ingest.yml` remain the live schedulers.
 
 ## 2. How to read ingest results
 
@@ -68,9 +75,16 @@ Registered flags, verified in `src/lib/flags/flags.ts` `FLAGS` and each read at 
 | `__CAREERMONKE_LEGACY_JOBS_SERVICE` | exact `true` | server | `src/lib/jobs/service.ts` |
 | `__CAREERMONKE_LEGACY_RATE_LIMIT` | exact `true` | server | `src/app/api/jobs/recommended/route.ts` |
 
-Also read as flags but **not in the registry** (read through `getRuntimeEnv`, which the registry guard does not scan):
-`SHARED_RANKING_CACHE_ENABLED` and `TIER_CONTINUATION_ENABLED` (`src/app/api/jobs/recommended/route.ts`, lines ~499
-and ~569; default off unless exactly `true`).
+Also read as flags but **not in the registry** (read through `getRuntimeEnv`, which the registry guard
+`scripts/test-flags-registry.ts` does not scan). Seven names, checked on main 7315304:
+
+| Variable | Read in |
+|---|---|
+| `AI_STREAMING_ENABLED`, `AI_UPSTREAM_STREAMING_ENABLED` | `src/app/api/ai/stream/route.ts` |
+| `SHARED_RANKING_CACHE_ENABLED`, `TIER_CONTINUATION_ENABLED`, `CONTINUATION_POOL_ENABLED` | `src/app/api/jobs/recommended/route.ts` |
+| `CM_EXCLUDED_SKILLS_RPC`, `CM_PREFERRED_SKILLS_RANKING` | `src/app/api/jobs/capabilities/route.ts` |
+
+Owner answer: add all seven to the registry and widen the registry test to cover `getRuntimeEnv` reads (follow-up PR; it touches `src/lib/flags/flags.ts` and `scripts/test-flags-registry.ts`).
 
 Steps to flip:
 1. Set (or remove) the variable in the host environment. Cloudflare Pages is primary, Netlify is the backup host
@@ -84,7 +98,9 @@ Steps to flip:
 
 Note: `docs/feature-flags.md` says `NEXT_PUBLIC_BILLING_ENABLED` "Defaults to `true` for launch scope", while
 `src/lib/flags/flags.ts` registers `defaultEnabled: false` ("Stays off until the owner activates billing"). The code
-default is off when the variable is unset; the live host value is **unknown, ask owner**.
+default is off when the variable is unset. Owner answer: intended live values are **billing ON, auto-renew OFF**
+(prepaid Razorpay). Check them in Cloudflare Pages > carrier-hound > Settings > Variables and Secrets > Production;
+both are build-time, so any change needs a redeploy.
 
 ## 4. How to roll back a flag
 
@@ -94,14 +110,16 @@ default is off when the variable is unset; the live host value is **unknown, ask
 2. AI emergency: set `AI_GLOBAL_DISABLE=true` (server) and redeploy (`docs/feature-flags.md`).
 3. Code rollback: `git revert` the offending merge and push to `main`; Cloudflare Pages auto-deploys `main`, so the
    revert commit is the whole deployment (`docs/hotfix-process.md` section 1).
-4. Whether the owner uses the host dashboard's "roll back to previous deployment" instead: **unknown, ask owner**.
+4. Owner answer: hotfix rollback is **`git revert` only**. The dashboard rollback in `docs/dr-runbook.md` is for
+   Netlify, the backup host, and is stale.
 5. Record the incident in `docs/incident-log.md` (`docs/hotfix-process.md` section 3).
 
 ## 5. Merge queue and QA gates
 
 1. There is **no GitHub merge queue** configured in the repo: no workflow has a `merge_group` trigger
-   (`.github/workflows/*.yml`). Branch protection and required checks are not visible from the repo: **unknown, ask
-   owner** (`docs/contributor-setup.md` section 6). The owner merges; agents push only their own branches.
+   (`.github/workflows/*.yml`). Branch protection, read with `gh api repos/ORM-git/Carrier-hound/branches/main/protection`
+   on 5 Dec: `main` is protected; required checks are `Build, Lint & Test Suite`, `Dependency Audit Baseline` and
+   `Secret Scanning (Gitleaks)`; required approvals 0. The owner merges; agents push only their own branches.
 2. Merge order is stated per PR when PRs are stacked (example: #1087 is stacked on #1081, merge #1081 first, per the
    #1087 description). `CODEOWNERS` assigns `supabase/migrations/`, `netlify/functions/`, `src/app/api/` and
    `.github/workflows/` to `@ORM-git` (`.github/CODEOWNERS`).
@@ -114,21 +132,17 @@ default is off when the variable is unset; the live host value is **unknown, ask
      `dependency-review`, `sbom` (`.github/workflows/security-scan.yml`).
    - `license-guard.yml` (PRs touching `package-lock.json`), `plan-regression.yml` (PRs touching
      `supabase/migrations/**`), `quality-advisory.yml` (non-blocking a11y/Lighthouse).
-   - Pending: `payments-pack-pr.yml` from #1088 (open) would run pytest on `scripts/analysis/` and the payments tests.
+   - Gap: `ci.yml` runs `python -m pytest -q scripts/scraper/` only (line 52 on main 7315304), so Python tests under
+     `scripts/analysis/` (for example from #1101 and #1105) do not run in CI. Owner answer: the fix is one line in
+     `ci.yml` (owner-approved workflow change). `payments-pack-pr.yml` from #1088 would also cover it once merged.
 4. Never merge to main while red; fix forward on a branch (`docs/runbooks.md` section 5).
 5. Known flake: `scripts/test-url-state-assertions.ts` (fix in open #1032). Rerun only the failed job.
 
-## 6. picomatch audit exception (expires 2026-12-10)
+## 6. picomatch audit exception (resolved)
 
-1. `security/audit-baseline.json` carries `GHSA-fc5q-39xc-vjpf` (picomatch 4.0.7 via `@sentry/nextjs >
-   @rollup/plugin-commonjs`), `reviewed_on` 2026-12-03, `expires_on` **2026-12-10**.
-2. After that date `node scripts/check-security-audit.cjs` fails, so the `dependency-audit` job in
-   `security-scan.yml` goes red on every PR to `main` from 11 Dec 05:30 IST and on the Mon 14 Dec scheduled run
-   (#1084, `docs/audit-baseline-picomatch-rereview.md` on that branch).
-3. Owner action by 9 Dec, per #1084: Path A (patched picomatch exists: refresh the lockfile, confirm
-   `npm audit --omit=dev`, delete the entry) or Path B (still unpatched: a short re-review PR with live evidence and a
-   new `expires_on`), merged before 10 Dec 23:59 UTC. Whether a patched release exists: **unknown, ask owner** (no live
-   lookup was made here).
+Resolved on 4 Dec 2026: #1160 (merged) removed the `GHSA-fc5q-39xc-vjpf` entry from
+`security/audit-baseline.json` because the advisory was withdrawn. The 10 Dec expiry no longer applies; neither path A
+nor path B from #1084 is needed, and #1084 is superseded (owner can close it).
 
 ## 7. Owner-only SQL steps
 
@@ -146,8 +160,12 @@ General flow:
    `supabase/scripts/rollback-notes.md`. Bad apply: write a new corrective migration, never edit an applied one
    (`docs/hotfix-process.md` section 2).
 
-Owner SQL steps named in the repo (status of each on production: **unknown, ask owner**; a read-only
-`select * from public.schema_migrations` answers it):
+Owner answer (5 Dec): only the owner can see which migrations are applied. Main 7315304 has 108 files in
+`supabase/migrations/` (last `20261204c_payment_orders_offer_link.sql`). The 9 staged files under
+`docs/proposed/executable/` are **not applied** (one is marked `NEEDS_OWNER_DECISION`). To compare, run the read-only
+`select * from public.schema_migrations` in the Supabase SQL Editor and diff it against the repo list.
+
+Owner SQL steps named in the repo:
 
 | Step | Source |
 |---|---|
@@ -157,17 +175,22 @@ Owner SQL steps named in the repo (status of each on production: **unknown, ask 
 | Read-only preflights before the autorenew and company-profile migrations | `supabase/scripts/preflight-autorenew-20261115a.sql`, `supabase/scripts/preflight-company-profile-20261122a.sql`, results log `supabase/scripts/preflight-live-results.md` |
 | Rollback scripts for `20261116a` / `20261116b` | `supabase/scripts/rollback-20261116a.sql`, `rollback-20261116b-disable.sql`, `rollback-20261116b-remove-if-empty.sql` |
 | DR reconciliation queries (read-only) | `docs/dr-runbook.md`, `supabase/scripts/reconciliation.sql` |
-| Newest migrations on main, application status unknown | `supabase/migrations/20261202a_user_events.sql` to `20261202d_lockdown_backup_and_progress_tables.sql`, `20261203a_jobs_public_signed_in_salary.sql` |
+| Newest migrations on main, application status unknown | through `supabase/migrations/20261204c_payment_orders_offer_link.sql` |
 | **Do not apply** | `supabase/scripts/apply-pending.sql` (header: "DO NOT APPLY / REVIEW PENDING - LOCAL DRAFT ONLY") |
 
-## 8. Questions for the owner (listed, not answered)
+## 8. Owner answers (5 Dec 2026)
 
-1. Which migrations in `supabase/migrations/` are applied on production (`public.schema_migrations`)?
-2. Is the `workers/ingest-watchdog` Cloudflare Worker deployed?
-3. Are all ingestion secrets set (names in section 1)?
-4. What branch protection and required checks are configured on `main`?
-5. Live values of `NEXT_PUBLIC_BILLING_ENABLED` / `NEXT_PUBLIC_AUTORENEW_ENABLED` on Cloudflare Pages and Netlify, and
-   which of `docs/feature-flags.md` ("defaults to true") or `src/lib/flags/flags.ts` (off) is meant?
-6. Should `SHARED_RANKING_CACHE_ENABLED` and `TIER_CONTINUATION_ENABLED` be added to the flag registry?
-7. Is host-dashboard deployment rollback part of the rollback procedure, or only `git revert`?
-8. picomatch: Path A or Path B before 10 Dec?
+| # | Question | Answer | Checked here |
+|---|---|---|---|
+| 1 | Applied migrations on prod | Owner only; 9 staged files in `docs/proposed/executable/` not applied | file counts on main |
+| 2 | Watchdog worker deployed? | Most likely not; check the Cloudflare dashboard | no (dashboard only) |
+| 3 | Ingestion secrets set? | Yes, except `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` (missing) | names via `gh secret list` |
+| 4 | Branch protection | Protected; 3 required checks; 0 approvals | `gh api` (owner said 1 check; API shows 3) |
+| 5 | Billing flags | Billing ON, auto-renew OFF intended; code default both off | no (dashboard only) |
+| 6 | Register runtime flags? | Yes, all 7; widen the registry test | names via `git grep` |
+| 7 | Dashboard rollback? | No: `git revert` only; DR-runbook dashboard rollback is stale (Netlify) | no |
+| 8 | picomatch | Resolved by #1160; #1084 superseded | #1160 merged 4 Dec |
+| 9 | `scripts/analysis/` tests in CI | Real gap; one-line `ci.yml` fix | `ci.yml` line 52 |
+
+Open owner actions: add the two Adzuna secrets; confirm the watchdog decision; approve the `ci.yml` one-line change and
+the flag-registry follow-up; close #1084.
