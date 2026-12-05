@@ -5,11 +5,12 @@ import { join } from "node:path";
 const src = readFileSync(join(__dirname, "..", "page.tsx"), "utf8");
 
 describe("jobs page saved preselection is display only", () => {
-  it("passes savedDisplay to the filter bar and nowhere else", () => {
+  it("passes savedDisplay to the filter bar and the panel's saved rows, and nowhere else", () => {
     const lines = src.split("\n").filter((l) => l.includes("savedDisplay"));
-    // memo definition + its null return + prop only: never in filterValues, query params or the drawer
+    // memo definition + prop + savedFilterRows derivation for the Current filters panel (display-only there
+    // too): never in filterValues, query params or the drawer
     for (const l of lines) {
-      expect(l).toMatch(/const savedDisplay = useMemo|savedDisplay=\{savedDisplay\}|Onboarding choices|savedControlDisplay\(|display only/);
+      expect(l).toMatch(/const savedDisplay = useMemo|savedDisplay=\{savedDisplay\}|Onboarding choices|savedControlDisplay\(|display only|savedDisplay\?\./);
     }
     expect(src).toContain("savedDisplay={savedDisplay}");
   });
