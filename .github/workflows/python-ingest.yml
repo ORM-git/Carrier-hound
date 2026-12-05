@@ -186,8 +186,6 @@ jobs:
           MODE: ${{ needs.plan.outputs.mode }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
-          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
           WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
         run: |

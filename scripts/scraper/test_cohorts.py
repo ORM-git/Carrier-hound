@@ -225,7 +225,6 @@ class CohortRunTests(unittest.TestCase):
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", ok), \
                 patch.object(run_ingestion, "fetch_arbeitnow", ok), \
-                patch.object(run_ingestion, "fetch_adzuna", ok), \
                 patch.object(rate_limiter.asyncio, "sleep", no_sleep):
             return asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, dry_run=False, max_rows=None, allow_uncapped=True,
@@ -247,7 +246,7 @@ class CohortRunTests(unittest.TestCase):
                 patch.object(run_ingestion, "SupabaseSetDiffWriter", writer), \
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=([bad, good], None))), \
                 patch.object(run_ingestion, "fetch_jobspy_india", empty), \
-                patch.object(run_ingestion, "fetch_arbeitnow", empty), patch.object(run_ingestion, "fetch_adzuna", empty):
+                patch.object(run_ingestion, "fetch_arbeitnow", empty):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, dry_run=False, max_rows=None, allow_uncapped=True,
                 no_expire=False, allow_expire=True, cohort="non-workday", transport=httpx.MockTransport(handle)))
@@ -332,7 +331,6 @@ class CohortRunTests(unittest.TestCase):
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", AsyncMock(return_value=([], None))), \
                 patch.object(run_ingestion, "fetch_arbeitnow", AsyncMock(return_value=([], None))), \
-                patch.object(run_ingestion, "fetch_adzuna", AsyncMock(return_value=([], None))), \
                 patch.object(run_ingestion, "SupabaseSetDiffWriter", side_effect=AssertionError("dry run must not write")):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, cohort="non-workday", transport=httpx.MockTransport(self.handler(200))))

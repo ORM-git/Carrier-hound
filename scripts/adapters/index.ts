@@ -25,7 +25,6 @@ import { RemotiveAdapter } from './remotive';
 import { ArbeitnowAdapter } from './arbeitnow';
 import { RemoteOKAdapter } from './remoteok';
 import { WeWorkRemotelyAdapter } from './weworkremotely';
-import { AdzunaAdapter } from './adzuna';
 import { JsonLdAdapter } from './jsonld';
 import { HtmlListAdapter } from './htmllist';
 import { KulaAdapter } from './kula';
@@ -61,7 +60,6 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   embeddedjson: new EmbeddedJsonAdapter(),
   jsonapi: new JsonApiAdapter(),
   wpjobs: new WpJobsAdapter(),
-  adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
   remoteok: new RemoteOKAdapter(),
@@ -100,7 +98,6 @@ export {
   PinpointAdapter,
   IcimsAdapter,
   SuccessFactorsAdapter,
-  AdzunaAdapter,
   RemotiveAdapter,
   ArbeitnowAdapter,
   RemoteOKAdapter,
