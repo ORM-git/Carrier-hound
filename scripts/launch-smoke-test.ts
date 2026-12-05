@@ -154,7 +154,7 @@ export function extractVisibleText(html: string): string {
       continue;
     }
 
-    // Element boundaries separate words ("₹399" + "one-time" must not merge)
+    // Element boundaries separate words ("₹499" + "one-time" must not merge)
     parts.push(" ");
   }
 

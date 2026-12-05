@@ -103,6 +103,7 @@ async function runPlanPriceSyncSuite() {
     "20261103e_weekly_price_692.sql",
     "20261117a_update_plan_prices_399_499_2199.sql",
     "20261204b_update_monthly_price_799.sql",
+    "20261205a_update_plan_prices_499_1799.sql",
   ];
   for (const migFile of priceUpdateMigrations) {
     const migPath = path.join(migrationsDir, migFile);

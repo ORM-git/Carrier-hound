@@ -127,7 +127,7 @@ async function runSuite() {
       const pWeekly = resolveOrderPricing({ planCode: "weekly" });
       assert.strictEqual(pWeekly?.type, "plan");
       assert.strictEqual(pWeekly?.code, "weekly");
-      assert.strictEqual(pWeekly?.amount_paise, 39900);
+      assert.strictEqual(pWeekly?.amount_paise, 49900);
     });
 
     check("1.5 resolveOrderPricing rejects unknown codes", () => {

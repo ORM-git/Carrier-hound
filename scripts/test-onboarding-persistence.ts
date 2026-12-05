@@ -406,11 +406,11 @@ async function runOnboardingSuite() {
 
   const weeklyPlan = PLANS.find((p) => p.id === "weekly");
   assert.ok(weeklyPlan, "Catalog must define weekly plan.");
-  assert.strictEqual(weeklyPlan.price, 399, "Weekly plan price must be ₹399.");
+  assert.strictEqual(weeklyPlan.price, 499, "Weekly plan price must be ₹499.");
 
   const quarterlyPlan = PLANS.find((p) => p.id === "quarterly");
   assert.ok(quarterlyPlan, "Catalog must define quarterly plan.");
-  assert.strictEqual(quarterlyPlan.price, 2199, "Quarterly plan price must be ₹2,199.");
+  assert.strictEqual(quarterlyPlan.price, 1799, "Quarterly plan price must be ₹1,799.");
 
   // 4b. No fake renewal date fallback in getUserSubscription
   const mockSubClient = {
@@ -565,7 +565,7 @@ async function runOnboardingSuite() {
   };
   const subInrResult = await getUserSubscription("user-inr-3-month", mockSubInrNoAmount as any);
   assert.strictEqual(subInrResult?.planId, "quarterly", "'3_month' must map to 'quarterly'.");
-  assert.strictEqual(subInrResult?.amount, 2199, "INR quarterly must use catalog price 2199 INR.");
+  assert.strictEqual(subInrResult?.amount, 1799, "INR quarterly must use catalog price 1799 INR.");
   assert.strictEqual(subInrResult?.currency, "INR");
 
   // When amount is present in paise, explicit conversion takes place
@@ -579,7 +579,7 @@ async function runOnboardingSuite() {
                 data: {
                   status: "active",
                   current_period_end: "2026-12-31T23:59:59Z",
-                  amount: 219900, // 2199 INR in paise
+                  amount: 179900, // 1799 INR in paise
                   currency: "INR",
                   plan_id: "quarterly",
                 },
@@ -592,7 +592,7 @@ async function runOnboardingSuite() {
     }),
   };
   const subPaiseResult = await getUserSubscription("user-paise", mockSubPaise as any);
-  assert.strictEqual(subPaiseResult?.amount, 2199, "Amount 219900 paise must convert to 2199.");
+  assert.strictEqual(subPaiseResult?.amount, 1799, "Amount 179900 paise must convert to 1799.");
 
   console.log("  ✓ Billing settings catalog and subscription checks passed.\n");
 

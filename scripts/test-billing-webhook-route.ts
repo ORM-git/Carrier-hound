@@ -1307,7 +1307,7 @@ async function runTestSuite() {
             provider: "razorpay",
             mode: "live",
             status: "created",
-            amount_paise: 39900,
+            amount_paise: 49900,
             plan_code: "weekly",
           },
         ],
@@ -1347,7 +1347,7 @@ async function runTestSuite() {
             provider: "razorpay",
             mode: "test",
             status: "created",
-            amount_paise: 39900,
+            amount_paise: 49900,
             plan_code: "weekly",
           },
         ],
@@ -1389,7 +1389,7 @@ async function runTestSuite() {
             provider: "razorpay",
             mode: "test",
             status: "created",
-            amount_paise: 39900,
+            amount_paise: 49900,
             plan_code: "weekly",
           },
         ],
@@ -1429,7 +1429,7 @@ async function runTestSuite() {
             provider: "razorpay",
             mode: "test",
             status: "created",
-            amount_paise: 39900,
+            amount_paise: 49900,
             plan_code: "weekly",
           },
         ],
@@ -1445,7 +1445,7 @@ async function runTestSuite() {
       event: "subscription.activated",
       payload: {
         subscription: { entity: { id: "sub_rzp_new_user" } },
-        payment: { entity: { id: "pay_initial_101", amount: 39900 } },
+        payment: { entity: { id: "pay_initial_101", amount: 49900 } },
       },
     });
     const req = buildMockRequest({
@@ -1502,7 +1502,7 @@ async function runTestSuite() {
             provider: "razorpay",
             mode: "test",
             status: "paid",
-            amount_paise: 39900,
+            amount_paise: 49900,
             plan_code: "weekly",
           },
         ],
@@ -1518,7 +1518,7 @@ async function runTestSuite() {
       event: "subscription.charged",
       payload: {
         subscription: { entity: { id: "sub_rzp_same_cycle" } },
-        payment: { entity: { id: "pay_initial_101", amount: 39900 } },
+        payment: { entity: { id: "pay_initial_101", amount: 49900 } },
       },
     });
     const req = buildMockRequest({
