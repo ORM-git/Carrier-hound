@@ -140,7 +140,6 @@ describe("work authorization roundtrip: onboarding UI -> API -> store -> reload 
   it.each([
     ["mixed 1 + 2", `${A} + ${S}`],
     ["unknown option", "Citizen of Mars"],
-    ["empty (completion without a choice)", ""],
     ["wrong type: number", 1],
     ["wrong type: array", ["authorized"]],
     ["wrong type: null", null],
@@ -148,6 +147,14 @@ describe("work authorization roundtrip: onboarding UI -> API -> store -> reload 
     expect(await postOnboarding(S)).toBe(200);
     expect(await postOnboarding(bad)).toBe(400);
     expect(stored().work_auth).toBe(S);
+  });
+
+  // Work authorization is optional (PR #1205): completing without a choice is the normal skip
+  // path, not an error - the API accepts it and the saved choice is cleared to null.
+  it("API accepts an empty work auth (completion without a choice) and clears the saved value", async () => {
+    expect(await postOnboarding(S)).toBe(200);
+    expect(await postOnboarding("")).toBe(200);
+    expect(stored().work_auth).toBeNull();
   });
 });
 
