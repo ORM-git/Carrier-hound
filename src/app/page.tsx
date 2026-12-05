@@ -4,7 +4,8 @@
 // Home page: exact port of the owner's landing HTML (Dec 4 2026), scoped .cmv2.
 // Copy/layout/animations are his HTML verbatim; placeholder hrefs wire to real routes:
 // #jobs -> VIEW_JOBS_AUTH_HREF (auth-aware), #match -> /signup, #signup -> /signup,
-// #contact -> /contact, footer "#" -> existing routes/socials. Founder socials stay "#..." as in his HTML.
+// #contact -> /contact, footer "#" -> existing routes/socials. Founder socials -> his real Instagram/LinkedIn
+// (owner, 5 Dec 2026, new tab + noopener); founder mail -> support@careermonke.com (owner call, 12 Nov 2026).
 import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import React, { useEffect } from "react";
 import "@/styles/sora-local.css";
@@ -212,9 +213,9 @@ export default function HomePage() {
 <p className="f-note">Growing up in the US and living in India showed me the friction of job hunting is universal. Broken software discards qualified people, and legacy sites make every role a cattle call. I built Career Monke to cut through the noise, give candidates leverage back, and land your story directly with real people without the unnecessary hollow hustle rhetoric.</p>
 <p className="f-sig"><b>Orissa Lee Patnaik</b><span>Creator of Career Monke</span></p>
 <div className="f-soc">
-<a href="#instagram" aria-label="Instagram"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r=".8" fill="currentColor" /></svg></a>
-<a href="#linkedin" aria-label="LinkedIn"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7" /></svg></a>
-<a href="#email" aria-label="Email"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg></a>
+<a href="https://www.instagram.com/orissa.patnaik" target="_blank" rel="noopener" aria-label="Instagram"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r=".8" fill="currentColor" /></svg></a>
+<a href="https://www.linkedin.com/in/orissa-patnaik-85071a1aa" target="_blank" rel="noopener" aria-label="LinkedIn"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="3" /><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7" /></svg></a>
+<a href="mailto:support@careermonke.com" aria-label="Email"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg></a>
 </div>
 </div>
 </section>
