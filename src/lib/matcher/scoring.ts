@@ -742,7 +742,9 @@ const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salar
  */
 export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number): string {
   const cols: readonly string[] = includePaidInputs ? [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS] : SCORE_INPUT_COLUMNS;
-  const inputs = [...cols.map((c) => row[c] ?? null), recencyPoints(row as Parameters<typeof recencyPoints>[0], now)];
+  // Recency is a continuous decay now, so hash its integer contribution: the revision stays stable between
+  // refetches (the score cache keeps working) and still moves when the job ages into another displayed point.
+  const inputs = [...cols.map((c) => row[c] ?? null), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
   return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}`;
 }
 
