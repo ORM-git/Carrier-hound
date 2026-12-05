@@ -14,6 +14,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -574,7 +575,7 @@ async function getHandler(req: Request) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          query = query.not("salary_min", "is", null).gte("salary_min", minVal);
+          query = applySalaryMin(query, minVal, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
     }

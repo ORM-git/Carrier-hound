@@ -1,0 +1,39 @@
+/**
+ * Min-salary filter that compares like with like. The filter value is USD per year ("$50k+").
+ * Stored rows carry salary_min in their own currency and period, so a raw `salary_min >= 50000` lets
+ * INR 12L/yr through and drops USD 4k/month. Flag LOCK-style: SALARY_MIN_NORMALIZED_ENABLED, default OFF.
+ *
+ * ON: one PostgREST `or` of (currency, period, threshold) branches; each threshold is the USD-yearly value
+ * converted into that row's currency and period. Null currency counts as USD and null period as yearly
+ * (the column defaults). A currency with no static rate matches nothing (it cannot be compared).
+ * Uses STATIC_FX_RATES, never the live cache, so the query is deterministic.
+ */
+import { STATIC_FX_RATES } from "./fx";
+import { ANNUALIZATION_FACTORS } from "./normalize";
+
+export const SALARY_MIN_NORMALIZED_FLAG = "SALARY_MIN_NORMALIZED_ENABLED";
+export const salaryMinNormalizedEnabled = (v: string | undefined | null): boolean => v === "true";
+
+const STORED_PERIODS = ["yearly", "monthly", "hourly"] as const; // salary_period CHECK constraint values
+
+const roundUp2 = (n: number) => Math.ceil(n * 100 - 1e-9) / 100;
+
+/** PostgREST `or` expression for "salary_min is at least minUsdYearly USD per year". */
+export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string, number> = STATIC_FX_RATES): string {
+  const branches: string[] = [];
+  for (const [cur, rate] of Object.entries(rates)) {
+    for (const period of STORED_PERIODS) {
+      const threshold = roundUp2((minUsdYearly * rate) / ANNUALIZATION_FACTORS[period].factor);
+      const curCond = cur === "USD" ? ["currency.eq.USD", "currency.is.null"] : [`currency.eq.${cur}`];
+      const perCond = period === "yearly" ? ["salary_period.eq.yearly", "salary_period.is.null"] : [`salary_period.eq.${period}`];
+      for (const c of curCond) for (const p of perCond) branches.push(`and(${c},${p},salary_min.gte.${threshold})`);
+    }
+  }
+  return branches.join(",");
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function applySalaryMin(query: any, minVal: number, normalized: boolean): any {
+  if (!normalized) return query.not("salary_min", "is", null).gte("salary_min", minVal);
+  return query.not("salary_min", "is", null).or(salaryMinOrExpression(minVal));
+}
