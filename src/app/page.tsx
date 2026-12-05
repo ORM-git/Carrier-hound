@@ -151,12 +151,18 @@ export default function HomePage() {
 <article className="demo" id="matchDemo" data-in>
 <h3 className="h3">Personalized AI job matches</h3>
 <p className="d-p">Get matched to roles you&apos;re actually qualified for, with early alerts and zero fake listings.</p>
-<div className="slot"><div className="slot-in"><div className="seg" role="tablist" aria-label="Sample profile">
-<button type="button" role="tab" aria-selected="true" data-p="da">Data Analyst</button>
-<button type="button" role="tab" aria-selected="false" data-p="se">Software Engineer</button>
+<div className="slot"><div className="slot-in mc-in"><div className="mc" id="mcCard" role="img" aria-label="Sample match: Senior Data Analyst at Microsoft, 95% overall. Experience level 95%, skill 93%, industry experience 96%.">
+<div className="mc-back" aria-hidden="true"></div>
+<div className="mc-card" aria-hidden="true">
+<div className="mc-hd"><span className="mc-logo"><svg className="lg"><use href="#lg-microsoft" /></svg></span><span><span className="mc-pill">1 hour ago</span><span className="mc-t">Senior Data Analyst</span><span className="mc-co">Microsoft</span></span></div>
+<svg width="0" height="0" style={{ position: 'absolute' }}><defs><linearGradient id="mcG" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#5B9BF8" /><stop offset="1" stopColor="#1C41BA" /></linearGradient></defs></svg>
+<div className="mc-rings"><div className="mc-r"><div className="mc-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle className="tr" cx="60" cy="60" r="52" /><circle className="pr" cx="60" cy="60" r="52" strokeDashoffset={16.3} style={{ transitionDelay: '500ms' }} /></svg><b className="tnum" data-n="95" data-d="500">95<small>%</small></b></div>Exp. Level</div><div className="mc-r"><div className="mc-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle className="tr" cx="60" cy="60" r="52" /><circle className="pr" cx="60" cy="60" r="52" strokeDashoffset={22.9} style={{ transitionDelay: '650ms' }} /></svg><b className="tnum" data-n="93" data-d="650">93<small>%</small></b></div>Skill</div><div className="mc-r"><div className="mc-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle className="tr" cx="60" cy="60" r="52" /><circle className="pr" cx="60" cy="60" r="52" strokeDashoffset={13.1} style={{ transitionDelay: '800ms' }} /></svg><b className="tnum" data-n="96" data-d="800">96<small>%</small></b></div>Industry Exp.</div></div>
+<p className="mc-h">Why you are a good fit</p>
+<div className="mc-row"><span className="mc-chip ok"><svg width="13" height="13"><use href="#ic-ok" /></svg>Experience Level</span><span className="mc-sk"></span></div>
+<div className="mc-row"><span className="mc-chip no"><svg width="11" height="11"><use href="#ic-x" /></svg>Education</span><span className="mc-sk"></span></div>
 </div>
-<ul className="ranks" id="ranks" aria-live="polite"><li className="rk"><span><span className="rk-t">Data Analyst</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg>Microsoft</span></span><b className="rk-p tnum">92%</b><span className="rk-bar"><i data-w="92" style={{ width: '92%' }} /></span></li><li className="rk"><span><span className="rk-t">BI Developer</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg>Docker</span></span><b className="rk-p tnum">81%</b><span className="rk-bar"><i data-w="81" style={{ width: '81%' }} /></span></li><li className="rk"><span><span className="rk-t">Product Analyst</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg>PlanetScale</span></span><b className="rk-p tnum">74%</b><span className="rk-bar"><i data-w="74" style={{ width: '74%' }} /></span></li><li className="rk"><span><span className="rk-t">Analytics Engineer</span><span className="rk-c"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg>Microsoft</span></span><b className="rk-p tnum">68%</b><span className="rk-bar"><i data-w="68" style={{ width: '68%' }} /></span></li></ul>
-
+<div className="mc-badge" aria-hidden="true"><b className="tnum" data-n="95" data-d="350">95<small>%</small></b><span>Overall</span></div>
+</div>
 </div></div><a className="btn btn-ghost d-cta" href="/signup">Find my matches <span className="ar">→</span></a>
 </article>
 

@@ -91,3 +91,48 @@
 @media(min-width:900px){.cmv2 .gp-ic svg{width:38px;height:38px}.cmv2 .gp b{font-size:12.5px}}
 @media(prefers-reduced-motion:reduce){.cmv2 .gp-ic{animation:none}.cmv2 .cm-globe canvas,.cmv2 .gp{transition:none}}
 .cmv2 .t-av{width:44px;height:44px;--ring:0px;position:relative;box-shadow:none}.cmv2 .t-av>img{position:absolute;inset:0;z-index:1}
+
+/* match card (V41) - owner 5 Dec: first feature demo replaced by his latest match card */
+/* match card (V41) */
+.cmv2 .hunt .slot-in.mc-in{padding:0;background:none;box-shadow:none}
+.cmv2 .mc{position:relative;margin:30px 14px 22px 8px;text-align:left}
+.cmv2 .mc-back{position:absolute;inset:-8px 22px 14px -6px;border-radius:24px;background:#D4DEFB;transform:rotate(-6deg);transform-origin:20% 90%}
+.cmv2 .mc-card{position:relative;background:#fff;border-radius:22px;padding:20px 18px 20px;box-shadow:0 7px 0 var(--field),0 26px 40px -22px rgba(13,31,89,.45)}
+.cmv2 .mc-hd{display:flex;gap:12px;align-items:center;padding-right:44px}
+.cmv2 .mc-logo{flex:none;width:54px;height:54px;border-radius:15px;border:1.5px solid #E1E7F3;display:grid;place-items:center}
+.cmv2 .mc-logo .lg{width:26px;height:26px}
+.cmv2 .mc-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:#E8EEFE;color:var(--field);font-size:12px;font-weight:600}
+.cmv2 .mc-pill::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.cmv2 .mc-t{display:block;margin-top:6px;font:700 16px/1.2 'Sora',sans-serif;letter-spacing:-.02em;color:var(--ink)}
+.cmv2 .mc-co{display:block;margin-top:2px;font-size:13px;color:#586387}
+.cmv2 .mc-rings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:16px;padding:16px 0;border-block:1px solid #E8EEF8}
+.cmv2 .mc-r{display:grid;justify-items:center;gap:6px;font-size:12px;line-height:1.2;color:#586387;text-align:center}
+.cmv2 .mc-ring{position:relative;width:100%;max-width:84px;aspect-ratio:1}
+.cmv2 .mc-ring svg{display:block;width:100%;height:100%;transform:rotate(-90deg)}
+.cmv2 .mc-ring circle{fill:none;stroke-width:10}.mc-ring .tr{stroke:#E8EEFE}
+.cmv2 .mc-ring .pr{stroke:url(#mcG);stroke-linecap:round;stroke-dasharray:326.7;transition:stroke-dashoffset 1.3s cubic-bezier(.2,.7,.2,1)}
+.cmv2 .mc-ring b,.mc-badge b{font-family:'Sora',sans-serif;font-weight:700;letter-spacing:-.04em;color:var(--ink)}
+.cmv2 .mc-ring b{position:absolute;inset:0;display:grid;place-content:center;grid-auto-flow:column;align-items:baseline;font-size:19px}
+.cmv2 .mc-ring small,.mc-badge small{font-size:.5em;letter-spacing:0}
+.cmv2 .mc-h{margin:14px 0 4px;font:700 15px 'Sora',sans-serif;color:var(--ink)}
+.cmv2 .mc-row{display:flex;gap:8px;margin-top:8px}
+.cmv2 .mc-chip{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 12px;border-radius:10px;font-size:13px;font-weight:600;white-space:nowrap}
+.cmv2 .mc-chip.ok{background:var(--field);color:#fff}.mc-chip.no{border:1.5px solid #9DB2F0;color:var(--field)}
+.cmv2 .mc-sk{flex:1;height:36px;border-radius:10px;background:linear-gradient(90deg,#EEF3FD 35%,#F9FBFF 50%,#EEF3FD 65%) 0 0/300% 100%}
+.cmv2 .mc-row+.mc-row .mc-sk{flex:0 1 40%}
+.cmv2 .mc-badge{position:absolute;top:-28px;right:-14px;width:88px;height:88px;border-radius:50%;background:var(--field);display:grid;place-content:center;justify-items:center;box-shadow:0 16px 30px -12px rgba(28,65,186,.6)}
+.cmv2 .mc-badge b{color:#fff;font-size:29px;line-height:1}.mc-badge span{margin-top:3px;font-size:11.5px;font-weight:600;color:#DCE5FF}
+@media(min-width:900px){.cmv2 .mc-hd{padding-right:64px}.mc{margin:34px 26px 26px 10px}.mc-card{padding:26px 26px 26px;border-radius:26px}.mc-badge{width:108px;height:108px;top:-34px;right:-26px}.mc-badge b{font-size:36px}.mc-t{font-size:21px}.mc-ring b{font-size:23px}.mc-r{font-size:13.5px}.mc-ring{max-width:100px}}
+.js .cmv2 #matchDemo:not(.in) .mc-ring .pr{stroke-dashoffset:326.7}
+@media(prefers-reduced-motion:no-preference){
+.js .cmv2 .mc-back,.js .cmv2 .mc-card,.js .cmv2 .mc-badge,.js .cmv2 .mc-chip{transition:opacity .5s ease,transform .6s cubic-bezier(.2,.8,.3,1.2)}
+.js .cmv2 #matchDemo:not(.in) .mc-back{opacity:0;transform:rotate(0)}
+.js .cmv2 #matchDemo:not(.in) .mc-card{opacity:0;transform:translateY(18px)}
+.js .cmv2 #matchDemo:not(.in) .mc-badge{opacity:0;transform:scale(.3)}
+.js .cmv2 #matchDemo:not(.in) .mc-chip{opacity:0;transform:translateX(-10px)}
+.cmv2 .cmv2 .mc-back{transition-delay:.15s!important}.cmv2 .mc-badge{transition-delay:.35s!important}.cmv2 .mc-row .mc-chip{transition-delay:1.2s!important}.cmv2 .mc-row+.mc-row .mc-chip{transition-delay:1.35s!important}
+.cmv2 #matchDemo.in .mc-badge{animation:mcFloat 3.4s ease-in-out 1.8s infinite}
+.cmv2 #matchDemo.in .mc-sk{animation:mcShine 2s linear 1.5s infinite}}
+@keyframes mcFloat{0%,100%{transform:none}50%{transform:translateY(-5px) rotate(4deg)}}
+@keyframes mcShine{to{background-position:-150% 0}}
+@media(prefers-reduced-motion:reduce){.cmv2 .mc-ring .pr{transition:none}}
