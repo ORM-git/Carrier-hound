@@ -716,7 +716,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
 }
 
 /** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
-export const MATCH_SCORE_VERSION = 1;
+export const MATCH_SCORE_VERSION = 2;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

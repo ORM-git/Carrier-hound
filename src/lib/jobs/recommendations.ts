@@ -593,7 +593,7 @@ function prepareAnswers(answers: OnboardingAnswers): PreparedAnswers {
 }
 
 /**
- * Recency points (0 / 1 / 3 / 5) the scorer gives a job at `now`, using the scorer's own date fallback.
+ * Recency points (continuous 0-5 decay, halving every 7 days) the scorer gives a job at `now`, using the scorer's own date fallback.
  * Shared with scoreInputRevision so a score's time-dependent state is part of its revision.
  */
 export function recencyPoints(
