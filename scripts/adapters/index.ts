@@ -30,6 +30,7 @@ import { JsonLdAdapter } from './jsonld';
 import { HtmlListAdapter } from './htmllist';
 import { KulaAdapter } from './kula';
 import { EmbeddedJsonAdapter } from './embeddedjson';
+import { JsonApiAdapter } from './jsonapi';
 import { WpJobsAdapter } from './wpjobs';
 
 const adapterRegistry: Record<string, SourceAdapter> = {
@@ -58,6 +59,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   htmllist: new HtmlListAdapter(),
   kula: new KulaAdapter(),
   embeddedjson: new EmbeddedJsonAdapter(),
+  jsonapi: new JsonApiAdapter(),
   wpjobs: new WpJobsAdapter(),
   adzuna: new AdzunaAdapter(),
   remotive: new RemotiveAdapter(),
@@ -75,6 +77,7 @@ export {
   HtmlListAdapter,
   KulaAdapter,
   EmbeddedJsonAdapter,
+  JsonApiAdapter,
   WpJobsAdapter,
   GreenhouseAdapter,
   LeverAdapter,

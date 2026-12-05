@@ -36,7 +36,7 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'wpjobs']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs']);
 const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
 // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
 const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
@@ -46,6 +46,7 @@ const SF_HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 // oracle targets are "{tenant}.oraclecloud.com host:{siteNumber}", e.g. ebwg.fa.us2.oraclecloud.com:CX; only oracle may carry a colon here.
 const ORACLE_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.oraclecloud\.com:CX(_[0-9]+)?$/;
 // jsonld targets are "host/path" of an employer careers page: no scheme, no query, no fragment, no userinfo or port.
+const JSONAPI_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?\|[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?(\?[A-Za-z0-9=&_.%-]{1,200})?$/;
 const JSONLD_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
 // wpjobs targets are "host/<rest_base>" with the rest_base from a fixed list.
 const WPJOBS_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\/(awsm_job_openings|career|career-post|career_job|careers|cbt_job|current-openings|current_openings|fm_job-openings|folks_job|hs_job|job|job-listings|job-management|job-opening|job-openings|job-opning|job-posting|job_listing|job_opening|jobpost|jobs|metley_job|notus_job|open_position|position|qfc_job|quiety_job|royal_job|talentora_job|vacancies|vacancy)$/;
@@ -113,17 +114,21 @@ export function validateBoardList(
       const isEightfoldTarget = ats === 'eightfold' && EIGHTFOLD_TARGET_RE.test(target);
       const isSfHost = ats === 'successfactors' && SF_HOST_RE.test(target) && !target.includes('..');
       const isOracleTarget = ats === 'oracle' && ORACLE_TARGET_RE.test(target);
+      const isJsonApiTarget = ats === 'jsonapi' && JSONAPI_TARGET_RE.test(target) && !target.includes('..');
       const isJsonLdTarget = (ats === 'jsonld' || ats === 'htmllist' || ats === 'embeddedjson') && JSONLD_TARGET_RE.test(target) && !target.includes('..');
       const isWpJobsTarget = ats === 'wpjobs' && WPJOBS_TARGET_RE.test(target);
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isWpJobsTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
+      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
       }
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isWpJobsTarget && !/^[a-z0-9_-]+$/i.test(target)) {
+      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !/^[a-z0-9_-]+$/i.test(target)) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
       }
 
       if (ats === 'wpjobs' && !isWpJobsTarget) {
         errors.push(`Entry at index ${i} (${b.id}) wpjobs target "${target}" must be host/awsm_job_openings, host/job-listings or host/job_listing`);
+      }
+      if (ats === 'jsonapi' && !isJsonApiTarget) {
+        errors.push(`Entry at index ${i} (${b.id}) jsonapi target "${target}" must be pagehost/path|apihost/path?query`);
       }
       if (ats === 'embeddedjson' && !isJsonLdTarget) {
         errors.push(`Entry at index ${i} (${b.id}) embeddedjson target "${target}" must be host/path of a careers page (no scheme, query or port)`);
@@ -319,6 +324,12 @@ function runSuite() {
     check(`htmllist rejects target "${bad}"`, orErrors('htmllist', bad).length > 0);
   }
   check('host/path target is still rejected for greenhouse (htmllist exception is narrow)', orErrors('greenhouse', 'example.com/careers').length > 0);
+
+  // 2e4. jsonapi target shape
+  check('jsonapi page|api target is accepted', orErrors('jsonapi', 'example.com/careers|api.example.com/jobs?x=1').length === 0);
+  for (const bad of ['example.com/careers', 'https://example.com|api.example.com/x', 'example.com|api.example.com:80/x', 'example.com|x/../y']) {
+    check(`jsonapi rejects target "${bad}"`, orErrors('jsonapi', bad).length > 0);
+  }
 
   // 2e3. embeddedjson uses the same narrow host/path shape
   check('embeddedjson host/path target is accepted', orErrors('embeddedjson', 'example.com/careers').length === 0);
