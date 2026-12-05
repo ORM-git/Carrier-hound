@@ -1,0 +1,39 @@
+{
+  "note": "Hand-derived from the fixtures. Base run: now 2026-12-01T12:00:00Z, tz +05:30, days 2026-11-29..2026-12-02.",
+  "categories": {
+    "stats.sources['ashby:acme']": "fetch", "stats.sources['greenhouse:acme']": "fetch", "stats.sources['greenhouse:beta']": "fetch",
+    "stats.sources['lever:acme']": "fetch", "stats.sources['smartrecruiters:acme']": "fetch",
+    "jobs['r1']": "canonical_vacancy", "jobs['r2']": "arrival", "jobs['r3']": "arrival",
+    "jobs['r4']": "canonical_vacancy", "jobs['r5']": "repost",
+    "jobs['r6']": "canonical_vacancy", "jobs['r7']": "arrival", "jobs['r8']": "source_id",
+    "observations[0]": "update", "observations[1]": "update", "observations[2]": "update", "observations[3]": "source_id"
+  },
+  "categoryCounts": {"fetch": 5, "source_id": 2, "canonical_vacancy": 3, "update": 3, "repost": 1, "arrival": 3},
+  "inflation": {
+    "why": "v1 arrives on greenhouse:acme, smartrecruiters:acme, lever:acme (3); v2 on greenhouse:acme only (r5 is a repost, not an arrival); v3 on smartrecruiters:acme and greenhouse:beta (2). 6 arrivals / 3 vacancies.",
+    "vacancies": 3, "arrivals": 6, "overallInflationFactor": 2.0,
+    "perVacancyArrivals": {"hash-v1": 3, "hash-v2": 1, "hash-v3": 2},
+    "perSourcePair": {
+      "greenhouse:acme|lever:acme": {"sharedVacancies": 1, "distinctVacancies": 2, "arrivals": 3, "inflationFactor": 1.5},
+      "greenhouse:acme|smartrecruiters:acme": {"sharedVacancies": 1, "distinctVacancies": 3, "arrivals": 4, "inflationFactor": 1.3333},
+      "greenhouse:beta|smartrecruiters:acme": {"sharedVacancies": 1, "distinctVacancies": 2, "arrivals": 3, "inflationFactor": 1.5},
+      "lever:acme|smartrecruiters:acme": {"sharedVacancies": 1, "distinctVacancies": 2, "arrivals": 3, "inflationFactor": 1.5}
+    }
+  },
+  "rules": {
+    "why": "A = active rows by created_at UTC day (r5, r7 inactive). B = canonical rows by discovered_at in +05:30: r4 11-30 15:30 IST, r1 12-01 01:30 IST, r6 12-01 11:30 IST. 11-29 has no row or observation in either window; 12-02 starts after the clock.",
+    "base": {
+      "2026-11-29": [null, null, null], "2026-11-30": [3, 1, 2], "2026-12-01": [3, 2, 1], "2026-12-02": [null, null, null]
+    },
+    "tz_+00:00": {
+      "why": "only rule B moves: r4 and r1 both fall on UTC 11-30, r6 on 12-01",
+      "2026-11-29": [null, null, null], "2026-11-30": [3, 2, 1], "2026-12-01": [3, 1, 2], "2026-12-02": [null, null, null]
+    },
+    "now_2026-12-01T05:00:00Z": {
+      "why": "only 12-01 moves: A sees r3 (03:00) only; B's IST window ends at 05:00 and holds r1 only",
+      "2026-11-29": [null, null, null], "2026-11-30": [3, 1, 2], "2026-12-01": [1, 1, 0], "2026-12-02": [null, null, null]
+    }
+  },
+  "sources": {"workable:acme": "insufficient_evidence", "ashby:acme": "measured", "greenhouse:acme": "measured",
+              "greenhouse:beta": "measured", "lever:acme": "measured", "smartrecruiters:acme": "measured"}
+}
