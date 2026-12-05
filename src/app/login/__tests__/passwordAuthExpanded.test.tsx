@@ -229,6 +229,31 @@ describe("/signup password sign-up", () => {
     expect(forbiddenCalls()).toBe(0);
   });
 
+  it("existing Google-only account (obfuscated empty identities): real error, never a fake inbox screen", async () => {
+    // GoTrue's privacy response for an already-registered address: a user object with an EMPTY
+    // identities array, no error, no session, and no verification email. Live bug 5 Dec: this used
+    // to show "Check your inbox" with nothing created and nothing sent.
+    auth.signUp.mockResolvedValue({ data: { user: { id: "obfuscated", identities: [] }, session: null }, error: null });
+    await mount(<SignupPage />, "/signup");
+    typeInto("signup-email", "google-only@example.test");
+    typeInto("signup-password", "long-enough-pw");
+    submit("signup-auth-card");
+    await waitFor(() => expect(banner()).toBe("We couldn't create an account with this email. If you already have one, sign in instead."));
+    expect(screen.queryByTestId("auth-email-sent")).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("no error but no user and no session: never a fake success", async () => {
+    auth.signUp.mockResolvedValue({ data: { user: null, session: null }, error: null });
+    await mount(<SignupPage />, "/signup");
+    typeInto("signup-email", "new@example.test");
+    typeInto("signup-password", "long-enough-pw");
+    submit("signup-auth-card");
+    await waitFor(() => expect(banner()).toBe("Something went wrong. Please try again."));
+    expect(screen.queryByTestId("auth-email-sent")).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it("confirmation off (session returned): one navigation through the shared callback (new account -> onboarding there)", async () => {
     auth.signUp.mockResolvedValue({ data: { user: { id: "u1" }, session: { access_token: "x" } }, error: null });
     await mount(<SignupPage />, "/signup");
