@@ -40,6 +40,9 @@ const PORT = 3599;
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html",
+  // Static-export RSC payloads (/jobs.txt). Next 14 (output: export) only accepts text/plain here; any other
+  // type makes it hard-navigate to the bare path, which raced the URL-sync router.replace and dropped ?id=.
+  ".txt": "text/plain",
   ".js": "application/javascript",
   ".css": "text/css",
   ".json": "application/json",
@@ -318,6 +321,9 @@ async function runSuite() {
   console.log("Test 5: [REAL BROWSER] Executing real browser Back / Forward / Reload navigation...");
   const server = createStaticServer();
   await new Promise<void>((resolve) => server.listen(PORT, resolve));
+  const rsc = await fetch(`http://localhost:${PORT}/jobs.txt`);
+  const rscType = rsc.headers.get("content-type") || "";
+  assert.ok(rsc.ok && rscType.startsWith("text/plain"), `RSC payload /jobs.txt must be served as text/plain (got ${rsc.status} "${rscType}")`);
 
   const CHROME_PATH = getChromePath();
   // CI runners occasionally take >30s to hand over the browser WS endpoint
