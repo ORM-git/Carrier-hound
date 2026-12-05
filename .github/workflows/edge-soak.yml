@@ -1,0 +1,36 @@
+name: Edge fixtures - mutation sweep and soak (Agent B draft PRs only)
+
+# Scoped to pull requests from Agent B's edge/soak branches (owner execution rule, 1 Dec). No schedule, no secrets,
+# no deploy: offline vitest runs against mocked Supabase and in-memory Redis only.
+on:
+  pull_request:
+    paths:
+      - 'src/app/api/jobs/recommended/**'
+      - 'src/lib/checklist/**'
+      - 'scripts/edge-*.mjs'
+      - '.github/workflows/edge-soak.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    if: startsWith(github.head_ref, 'test/edge-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+      - run: npm ci
+      - name: Edge suite and flip rehearsal (unmutated)
+        run: REHEARSAL_OUT=flip-rehearsal.md npx vitest run src/app/api/jobs/recommended/__tests__/edgeCases.test.ts src/app/api/jobs/recommended/__tests__/flipRehearsal.test.ts
+      - name: Mutation sweep (each mutation must fail the edge suite)
+        run: node scripts/edge-mutation-sweep.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edge-mutation
+          path: flip-rehearsal.md
