@@ -21,10 +21,6 @@ import PaywallModal from "@/components/PaywallModal";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import {
-  Settings,
-  Bell,
-  CreditCard,
-  ShieldCheck,
   Download,
   Trash2,
   CheckCircle2,
@@ -316,21 +312,24 @@ function SettingsPageInner() {
 
   return (
     <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={isPro}>
-      <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+      <div className="max-w-[1180px] w-full mx-auto px-4 sm:px-8 pt-7 pb-5">
         <div>
-          <h1 className="text-[18px] font-bold uppercase tracking-wider text-[#0F172A]">
-            SETTINGS
+          <h1 className="text-[clamp(28px,5vw,40px)] leading-[1.08] font-bold tracking-[-0.04em] text-[#0B1437]">
+            Settings
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+          <p className="text-[15.5px] text-[#636E93] mt-1.5">
             Manage your target preferences, notifications, billing, and privacy controls.
           </p>
         </div>
 
         {/* Signed-in Account Identity Card */}
         {user && (
-          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          <div className="mt-5 bg-white rounded-[24px] py-[18px] px-5 border border-[#E1E7F3] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="w-10 h-10 rounded-full grid place-items-center bg-[#1C41BA] text-white font-bold text-[15px] shrink-0" aria-hidden="true">
+              {(user.email || "U").trim().charAt(0).toUpperCase()}
+            </div>
+            <div className="space-y-1.5 flex-1 min-w-0">
+              <span className="text-xs font-semibold text-[#636E93] block">
                 Signed-in Account
               </span>
               <div className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
@@ -368,29 +367,27 @@ function SettingsPageInner() {
           </div>
         )}
 
-        {/* Tab Navigation */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 border-b border-slate-200 overflow-x-auto pb-px">
+        {/* Tab Navigation: same full-width pill bar as the reference settings subnav */}
+        <div className="mt-4 flex gap-1 p-1 rounded-full bg-[#F2F5FD] w-full overflow-x-auto" role="tablist" aria-label="Settings sections">
           {[
-            { id: "preferences", label: "Profile & Preferences", icon: Settings },
-            { id: "notifications", label: "Notifications", icon: Bell },
-            { id: "billing", label: "Billing & Plans", icon: CreditCard },
-            { id: "privacy", label: "Privacy & Data", icon: ShieldCheck },
+            { id: "preferences", label: "Profile & Preferences" },
+            { id: "notifications", label: "Notifications" },
+            { id: "billing", label: "Billing & Plans" },
+            { id: "privacy", label: "Privacy & Data" },
           ].map((t) => {
-            const Icon = t.icon;
             const active = activeTab === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setActiveTab(t.id as any)}
-                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 border-b-2 text-xs sm:text-sm font-bold transition whitespace-nowrap cursor-pointer shrink-0 min-h-[44px] ${
-                  active
-                    ? "border-blue-600 text-blue-600"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
+                className={`flex-1 inline-flex items-center justify-center h-9 px-3.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition cursor-pointer min-w-max ${
+                  active ? "bg-[#1C41BA] text-white" : "text-[#414D73] hover:text-[#0B1437]"
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{t.label}</span>
+                {t.label}
               </button>
             );
           })}
@@ -400,13 +397,13 @@ function SettingsPageInner() {
         {/* TAB 1: PREFERENCES                                                        */}
         {/* ========================================================================= */}
         {activeTab === "preferences" && (
-          <form onSubmit={handleSavePreferences} className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs space-y-6">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+          <form onSubmit={handleSavePreferences} className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-6">
+            <h2 className="text-[20px] font-bold tracking-[-0.03em] text-[#0B1437]">
               Target Job Preferences
             </h2>
 
             <div className="space-y-3">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+              <label className="block text-[13px] font-bold text-[#414D73]">
                 Target Roles
               </label>
               <div className="flex flex-wrap gap-2">
@@ -435,12 +432,12 @@ function SettingsPageInner() {
                   value={customRole}
                   onChange={(e) => setCustomRole(e.target.value)}
                   placeholder="Add another role (e.g. Lead Frontend Engineer)"
-                  className="flex-1 text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-blue-600 shadow-2xs"
+                  className="flex-1 h-11 text-sm px-4 rounded-full border border-transparent bg-[#F2F5FD] focus:bg-white focus:border-[#1C41BA] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleAddRole}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition cursor-pointer"
+                  className="h-11 px-4 bg-[#E8EEFE] hover:bg-[#DCE5FF] text-[#1C41BA] text-sm font-semibold rounded-full transition cursor-pointer"
                 >
                   + Add
                 </button>
@@ -449,7 +446,7 @@ function SettingsPageInner() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                <label className="block text-[13px] font-bold text-[#414D73] mb-1.5">
                   Seniority Level
                 </label>
                 <select
@@ -467,7 +464,7 @@ function SettingsPageInner() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                <label className="block text-[13px] font-bold text-[#414D73] mb-1.5">
                   Remote Preference
                 </label>
                 <select
@@ -492,7 +489,7 @@ function SettingsPageInner() {
               <div>
                 {/* Same canonical 1 / 2 / 3 / 2+3 contract as onboarding; free text could save values the API rejects. */}
                 <fieldset>
-                  <legend className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  <legend className="block text-[13px] font-bold text-[#414D73] mb-1.5">
                     Work Authorization
                   </legend>
                   {WORK_AUTH_OPTIONS.map((opt) => (
@@ -519,7 +516,7 @@ function SettingsPageInner() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                <label className="block text-[13px] font-bold text-[#414D73] mb-1.5">
                   Target Salary & Currency
                 </label>
                 <div className="flex gap-2">
@@ -545,11 +542,11 @@ function SettingsPageInner() {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
+            <div className="pt-2">
               <button
                 type="submit"
                 disabled={savingPrefs}
-                className="inline-flex items-center gap-1.5 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm transition shadow-xs cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 h-[50px] px-6 rounded-full bg-[#D8FF49] hover:bg-[#C9F238] text-[#0B1437] font-bold text-sm transition cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 <span>{savingPrefs ? "Saving..." : "Save Preferences"}</span>
@@ -562,13 +559,15 @@ function SettingsPageInner() {
         {/* TAB 2: NOTIFICATIONS                                                      */}
         {/* ========================================================================= */}
         {activeTab === "notifications" && (
-          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs space-y-6">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+          <div className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-6">
+            <h2 className="text-[20px] font-bold tracking-[-0.03em] text-[#0B1437]">
               Notification Preferences
             </h2>
 
             {/* The AI matching digest opt-in is intentionally not offered; stored choices are kept as-is. */}
-            <p className="text-sm text-slate-500">There are no notification settings to manage right now.</p>
+            <div className="rounded-2xl bg-[#F5F6F9] p-[18px] text-center">
+              <p className="text-sm font-semibold text-[#414D73]">There are no notification settings to manage right now.</p>
+            </div>
           </div>
         )}
 
@@ -576,10 +575,10 @@ function SettingsPageInner() {
         {/* TAB 3: BILLING                                                            */}
         {/* ========================================================================= */}
         {activeTab === "billing" && (
-          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs space-y-6">
+          <div className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-6">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                <h2 className="text-[20px] font-bold tracking-[-0.03em] text-[#0B1437]">
                   Subscription & Billing
                 </h2>
                 <p className="text-xs text-slate-500">
@@ -598,7 +597,7 @@ function SettingsPageInner() {
               </span>
             </div>
 
-            <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+            <div className="p-5 rounded-[20px] bg-[#F2F5FD] space-y-3">
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900">
@@ -666,8 +665,8 @@ function SettingsPageInner() {
         {/* TAB 4: PRIVACY & DATA                                                     */}
         {/* ========================================================================= */}
         {activeTab === "privacy" && (
-          <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-2xs space-y-6">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+          <div className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-6">
+            <h2 className="text-[20px] font-bold tracking-[-0.03em] text-[#0B1437]">
               Privacy, Data & Account Controls
             </h2>
 
@@ -687,7 +686,7 @@ function SettingsPageInner() {
                     <button
                       type="button"
                       onClick={handleDeleteAccount}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#F23D5E] hover:bg-[#FFECEF] text-[#F23D5E] text-xs font-bold transition cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Retry Account Deletion</span>
@@ -704,7 +703,7 @@ function SettingsPageInner() {
               )}
 
               {/* Export Data */}
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
+              <div className="p-[18px] rounded-[18px] border border-[#E1E7F3] bg-white flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
                   <span className="font-bold text-xs sm:text-sm text-slate-900 block">Export All Account Data</span>
                   <p className="text-[11px] text-slate-500">
@@ -722,7 +721,7 @@ function SettingsPageInner() {
               </div>
 
               {/* Delete Resume */}
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
+              <div className="p-[18px] rounded-[18px] border border-[#E1E7F3] bg-white flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
                   <span className="font-bold text-xs sm:text-sm text-slate-900 block">Delete Resume Facts</span>
                   <p className="text-[11px] text-slate-500">
@@ -732,7 +731,7 @@ function SettingsPageInner() {
                 <button
                   type="button"
                   onClick={handleDeleteResume}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-50 text-amber-700 text-xs font-bold transition shadow-2xs cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-[#F23D5E] hover:bg-[#FFECEF] text-[#F23D5E] text-xs font-bold transition shadow-2xs cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Resume</span>
@@ -740,7 +739,7 @@ function SettingsPageInner() {
               </div>
 
               {/* Delete Account */}
-              <div className="p-4 rounded-xl border border-red-200 bg-red-50/40 flex items-center justify-between gap-4">
+              <div className="p-[18px] rounded-[18px] border border-[#F7CCD5] bg-[#FFF7F8] flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
                   <span className="font-bold text-xs sm:text-sm text-red-900 block">Delete Account</span>
                   <p className="text-[11px] text-red-700">

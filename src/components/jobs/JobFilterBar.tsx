@@ -22,6 +22,8 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 
 export interface JobFilterValues {
   countryCode?: string; // ISO 2-letter country code (US, GB, CA, DE, IN)
@@ -178,25 +180,8 @@ export default function JobFilterBar({
     return current.includes(item.toLowerCase());
   };
 
-  // Quick search filter inside Role Popover
-  const [roleSearchQuery, setRoleSearchQuery] = useState("");
-  const supportedRoles = [
-    "Software Engineering",
-    "Frontend & Full Stack",
-    "Backend & Systems",
-    "AI & Machine Learning",
-    "DevOps & Cloud",
-    "Data Science & Analytics",
-    "Product Management",
-    "Product Design (UI/UX)",
-    "Marketing & Growth",
-    "Finance & Fintech",
-    "Cyber Security",
-    "Customer Success",
-  ];
-  const filteredRoles = supportedRoles.filter((r) =>
-    r.toLowerCase().includes(roleSearchQuery.toLowerCase().trim())
-  );
+  // Job Function values come from the canonical picker taxonomy (src/lib/jobs/jobFunctions.ts),
+  // shared with the All Filters drawer so both surfaces submit and label the same values.
 
   // Controls show an explicit (manual/URL) value first, else the saved preference. An explicit location text also
   // wins over the saved country (otherwise opening/Confirm would submit both and make the saved country strict).
@@ -316,7 +301,7 @@ export default function JobFilterBar({
                   ref={popoverRef}
                   role="dialog"
                   aria-label="Filter by Location"
-                  className="absolute left-0 mt-1.5 w-80 max-w-[calc(100vw-32px)] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-4 z-50 text-xs space-y-3"
+                  className="absolute left-0 mt-1.5 w-[640px] max-w-[calc(100vw-32px)] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-4 z-50 text-xs space-y-3"
                 >
                   <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
                     <span className="font-bold text-[13px] text-[#0F172A]">Country / Region</span>
@@ -404,7 +389,7 @@ export default function JobFilterBar({
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span className="whitespace-nowrap">{filters.category ? (filters.category.charAt(0).toUpperCase() + filters.category.slice(1)) : "Category"}</span>
+                <span className="whitespace-nowrap">{filters.category ? jobFunctionLabel(filters.category) : "Category"}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
@@ -426,51 +411,11 @@ export default function JobFilterBar({
                     </button>
                   </div>
 
-                  {/* Filter Search */}
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      aria-label="Search job roles"
-                      type="text"
-                      placeholder="Search job roles..."
-                      value={roleSearchQuery}
-                      onChange={(e) => setRoleSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[#CBD5E1] text-[12px] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
-                    />
-                  </div>
-
-                  {/* Function Options List */}
-                  <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
-                    <button
-                      type="button"
-                      onClick={() => setDraftFilters((prev) => ({ ...prev, category: "" }))}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg transition text-[13px] ${
-                        !draftFilters.category ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold" : "text-[#334155] hover:bg-slate-50"
-                      }`}
-                    >
-                      All job roles
-                    </button>
-                    {filteredRoles.map((r) => {
-                      const slug = r === "AI & Machine Learning" ? "ai" : r.toLowerCase().replace(/ & /g, "-").replace(/\s+/g, "-");
-                      const isSelected = r === "AI & Machine Learning"
-                        ? draftFilters.category === "ai" || draftFilters.category === "ai-ml" || draftFilters.category === "ai-machine-learning"
-                        : draftFilters.category === slug;
-                      return (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => setDraftFilters((prev) => ({ ...prev, category: slug }))}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-lg transition text-[13px] ${
-                            isSelected
-                              ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold"
-                              : "text-[#334155] hover:bg-slate-50"
-                          }`}
-                        >
-                          {r}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <JobFunctionPicker
+                    value={draftFilters.category}
+                    onChange={(v) => setDraftFilters((prev) => ({ ...prev, category: v }))}
+                    idPrefix="bar-job-function"
+                  />
 
                   {/* Footer */}
                   <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
@@ -540,6 +485,7 @@ export default function JobFilterBar({
                       { id: "mid", label: "Mid Level" },
                       { id: "senior", label: "Senior Level" },
                       { id: "lead", label: "Staff / Principal / Lead" },
+                      { id: "director", label: "Director / Executive" },
                     ].map((item) => (
                       <label
                         key={item.id}
@@ -1278,7 +1224,7 @@ export default function JobFilterBar({
 
           {filters.category && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.category}</span>
+              <span>{jobFunctionLabel(filters.category)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ category: "" })}

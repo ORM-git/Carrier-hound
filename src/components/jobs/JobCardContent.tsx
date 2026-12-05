@@ -1,13 +1,13 @@
 "use client";
 
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
-import React, { useId } from "react";
+import React from "react";
 import Link from "next/link";
-import { ArrowRight, Briefcase, Clock, Eye, EyeOff, Heart, Laptop, Lock, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
-import { workModelLabel } from "@/lib/jobs/workModel";
+import { workModelLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -21,9 +21,9 @@ export interface JobCardContentProps {
   job: LiveJob;
   index: number;
   isPro: boolean;
-  /** Signed-in users (Free or Pro) see the job location; guests keep the lock. Defaults to isPro. */
+  /** Pro sees the real location; everyone else gets a blurred placeholder (owner, 5 Dec). Defaults to isPro. */
   locationVisible?: boolean;
-  /** Signed-in users (Free or Pro) see salary when present; guests keep the mask. Defaults to isPro. (owner, 24 Nov) */
+  /** Pro sees salary when present; everyone else gets a blurred placeholder. Defaults to isPro. (owner, 5 Dec) */
   salaryVisible?: boolean;
   isSaved: boolean;
   matchScore: number | null;
@@ -67,7 +67,11 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
-  const canSeeSalary = salaryVisible ?? isPro;
+  // Owner (5 Dec): blurred placeholder when the plan hides it OR the server masked the row
+  // (comp_masked), never inferred from the location/salary value being present or empty.
+  const canSeeSalary = (salaryVisible ?? isPro) && job.comp_masked !== true;
+  const canSeeLocation = (locationVisible ?? isPro) && job.comp_masked !== true;
+  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(locInfo.primary, mode, locInfo.extraCount);
   const arrivalAt = cmArrivalAt(job);
   return <>
                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
@@ -143,6 +147,29 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                                 {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text */}
                                 <div className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
+                                  {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
+                                  {showLocation && <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
+                                    {canSeeLocation ? (
+                                      <>
+                                        <span className="truncate" title={locInfo.primary || "Location unlisted"}>
+                                          {locInfo.primary || "Location unlisted"}
+                                        </span>
+                                        {locInfo.extraCount > 0 && (
+                                          <span
+                                            className="text-[11px] font-bold text-blue-600 bg-blue-50 px-1 py-0.5 rounded shrink-0 cursor-help leading-none"
+                                            title={locInfo.all.join(", ")}
+                                            aria-label={`${locInfo.extraCount} additional locations`}
+                                          >
+                                            +{locInfo.extraCount}
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                                    )}
+                                  </div>}
+
                                   {/* Row 1, Col 2: Job type */}
                                   <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
                                     {formattedJobType ? (
@@ -151,6 +178,28 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         <span className="truncate">{formattedJobType}</span>
                                       </>
                                     ) : null}
+                                  </div>
+
+                                  {/* Row 1, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
+                                  <div
+                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
+                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                                  >
+                                    <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
+                                    {canSeeSalary ? (
+                                      <>
+                                        <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
+                                          {job.salary || "Salary unlisted"}
+                                        </span>
+                                        {job.salary_original && job.salary_original !== job.salary && (
+                                          <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
+                                            ({job.salary_original})
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
+                                    )}
                                   </div>
 
                                   {/* Row 2, Col 1: Work mode */}
@@ -263,13 +312,13 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               {matchScore !== null ? (
                                 <div className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
                                   <div className="flex flex-col items-center w-full pt-1">
-                                    {/* Laptop only (owner, 28 Nov): full circle, track + CM-blue gradient arc driven by the real score. */}
+                                    {/* Laptop only (owner, 28 Nov): full circle, track + arc driven by the real score.
+                                        Arc colour (owner, 5 Dec): the exact Apply-button lime #d8ff49. */}
                                     <CircularMatchRing
                                       score={matchScore}
                                       size={76}
                                       strokeWidth={4}
                                       shape="circle"
-                                      gradient
                                       isPro={isPro}
                                     />
                                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
@@ -387,6 +436,17 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                               {/* Small wrapping metadata chips beneath title: roughly 24px high, 12px text (posted time not duplicated here) */}
                               <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {showLocation && <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
+                                  <MapPin className="w-3 h-3 text-[#475569]" />
+                                  {canSeeLocation ? (
+                                    <>
+                                      {locInfo.primary || "Location unlisted"}
+                                      {locInfo.extraCount > 0 && <span>(+{locInfo.extraCount})</span>}
+                                    </>
+                                  ) : (
+                                    <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                                  )}
+                                </span>}
                                 {formattedJobType && (
                                   <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
                                     <Briefcase className="w-3 h-3 text-[#475569]" />
@@ -407,6 +467,24 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 {isRecent && (
                                   <span data-mobile-early="true" className="h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center">
                                     Early applicant
+                                  </span>
+                                )}
+                                {!canSeeSalary && (
+                                  <span className="h-6 px-2.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1">
+                                    <DollarSign className="w-3 h-3 text-[#475569]" />
+                                    <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
+                                  </span>
+                                )}
+                                {canSeeSalary && job.salary && (
+                                  <span
+                                    className="min-h-6 h-auto max-w-full flex-wrap whitespace-normal break-words px-2.5 py-1 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1"
+                                    title={job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                                  >
+                                    <DollarSign className="w-3 h-3 text-[#475569]" />
+                                    {job.salary}
+                                    {job.salary_original && job.salary_original !== job.salary && (
+                                      <span className="font-normal text-[#64748B]">({job.salary_original})</span>
+                                    )}
                                   </span>
                                 )}
                               </div>
@@ -481,20 +559,16 @@ function CircularMatchRing({
   strokeWidth = 4.5,
   light = false,
   shape = "capsule",
-  gradient = false,
 }: {
   score: number;
   size?: number;
   strokeWidth?: number;
   isPro?: boolean; // accepted for call-site compatibility; not rendered
-  /** White-card variant (mobile list): CM-blue arc on a pale track, dark text. */
+  /** White-card variant (mobile list): pale track, dark text. The arc is the Apply-button lime everywhere (owner, 5 Dec). */
   light?: boolean;
   /** Desktop ring (pre-#726): full circle; the mobile reference stays a capsule. */
   shape?: "capsule" | "circle";
-  /** Circle only: stroke the arc with a CM-blue gradient instead of a flat colour. */
-  gradient?: boolean;
 }) {
-  const gradId = useId();
   const displayScore = Math.min(100, Math.max(0, score));
   const textClass = size >= 75 ? "text-2xl font-black" : size >= 65 ? "text-xl font-black" : size >= 50 ? "text-[16px] font-bold" : "text-[13px] font-bold";
 
@@ -518,19 +592,11 @@ function CircularMatchRing({
             strokeWidth={strokeWidth}
             fill="transparent"
           />
-          {gradient && (
-            <defs>
-              <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#93C5FD" />
-                <stop offset="100%" stopColor="#2563EB" />
-              </linearGradient>
-            </defs>
-          )}
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke={gradient ? `url(#${gradId})` : light ? "#2563EB" : "#2DD4BF"}
+            stroke="#d8ff49"
             strokeWidth={strokeWidth}
             strokeDasharray={circumference}
             strokeDashoffset={offset}
@@ -574,7 +640,7 @@ function CircularMatchRing({
         {displayScore > 0 && (
         <path
           d={outline}
-          stroke={light ? "#2563EB" : "#2DD4BF"}
+          stroke="#d8ff49"
           strokeWidth={strokeWidth}
           pathLength={100}
           strokeDasharray={100}

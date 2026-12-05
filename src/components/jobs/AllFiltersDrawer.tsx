@@ -6,6 +6,8 @@ import SavedPrioritiesNote from "./SavedPrioritiesNote";
 import { X, ChevronRight, ChevronDown, Search, Building, Plus, Eraser } from "lucide-react";
 import { JobFilterValues } from "./JobFilterBar";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
+import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 
 type SectionId = "basic" | "comp" | "interests" | "company" | "hidden";
@@ -260,7 +262,8 @@ export default function AllFiltersDrawer({
       company: "",
       ...(yearsOn ? { requiredYears: { mode: "inherit" } as ExplicitYears } : {}),
       hidden: false,
-      sort: filters.sort,
+      // Same scope as the bar's Clear all: sort goes back to the default ("match") as well.
+      sort: "match",
     });
   };
 
@@ -269,11 +272,12 @@ export default function AllFiltersDrawer({
   const split = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
   if (draft.countryCode) chips.push({ key: "cc", label: `Country: ${draft.countryCode}`, remove: () => setDraft((p) => ({ ...p, countryCode: "" })) });
   if (draft.location) chips.push({ key: "loc", label: draft.location, remove: () => setDraft((p) => ({ ...p, location: "" })) });
-  if (draft.category) chips.push({ key: "cat", label: draft.category, remove: () => setDraft((p) => ({ ...p, category: "" })) });
+  if (draft.category) chips.push({ key: "cat", label: jobFunctionLabel(draft.category), remove: () => setDraft((p) => ({ ...p, category: "" })) });
   for (const l of split(draft.level || "")) chips.push({ key: `lvl-${l}`, label: EXPERIENCE_LEVEL_LABELS[l as keyof typeof EXPERIENCE_LEVEL_LABELS] || l, remove: () => toggleMulti("level", l) });
   for (const t of split(draft.jobType || "")) chips.push({ key: `jt-${t}`, label: t, remove: () => toggleMulti("jobType", t) });
   for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: w, remove: () => toggleMulti("workModel", w) });
   if (draft.datePosted && draft.datePosted !== "all") chips.push({ key: "dp", label: draft.datePosted, remove: () => setDraft((p) => ({ ...p, datePosted: "" })) });
+  if (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience") chips.push({ key: "exp", label: draft.experience, remove: () => setDraft((p) => ({ ...p, experience: "" })) });
   if (draft.salaryMin) chips.push({ key: "sal", label: salaryLabel(String(draft.salaryMin)), remove: () => setDraft((p) => ({ ...p, salaryMin: "" })) });
   if (yearsOn && draft.requiredYears?.mode === "any") chips.push({ key: "yrs", label: "Any years required", remove: () => setDraft((p) => ({ ...p, requiredYears: { mode: "inherit" } })) });
   if (yearsOn && draft.requiredYears?.mode === "range" && (draft.requiredYears.min != null || draft.requiredYears.max != null)) {
@@ -283,6 +287,28 @@ export default function AllFiltersDrawer({
   if (draft.company) chips.push({ key: "co", label: draft.company, remove: () => setDraft((p) => ({ ...p, company: "" })) });
   if (draft.sourceType) chips.push({ key: "src", label: `Source: ${draft.sourceType}`, remove: () => setDraft((p) => ({ ...p, sourceType: "" })) });
   if (draft.hidden) chips.push({ key: "hid", label: "Hidden Jobs", remove: () => setDraft((p) => ({ ...p, hidden: false })) });
+
+  // Badge rule (one number everywhere): count filter GROUPS away from default, mirroring the page's
+  // activeFiltersCount, so the drawer badge, the All Filters button badge and the Active row agree.
+  // Multi-select picks inside one group (e.g. three levels) still count once.
+  const groupCount =
+    (draft.countryCode ? 1 : 0) +
+    (draft.location ? 1 : 0) +
+    (draft.category ? 1 : 0) +
+    (draft.level ? 1 : 0) +
+    (draft.jobType ? 1 : 0) +
+    (draft.workModel ? 1 : 0) +
+    (draft.datePosted && draft.datePosted !== "all" && draft.datePosted !== "Any time" ? 1 : 0) +
+    (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience" ? 1 : 0) +
+    (draft.salaryMin ? 1 : 0) +
+    (draft.sourceType ? 1 : 0) +
+    (draft.company ? 1 : 0) +
+    (draft.industry ? 1 : 0) +
+    ((draft.excludedTitles?.length ?? 0) > 0 ? 1 : 0) +
+    ((draft.includedCompanies?.length ?? 0) > 0 ? 1 : 0) +
+    ((draft.excludedCompanies?.length ?? 0) > 0 ? 1 : 0) +
+    (yearsOn && draft.requiredYears && draft.requiredYears.mode !== "inherit" ? 1 : 0) +
+    (draft.hidden ? 1 : 0);
   if (listsEnabled) {
     for (const k of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const)
       for (const v of draft[k] ?? []) chips.push({ key: `${k}-${v}`, label: LIST_CHIP[k] + v, remove: () => setList(k, (draft[k] ?? []).filter((x) => x !== v)) });
@@ -390,8 +416,8 @@ export default function AllFiltersDrawer({
             </button>
             <div className="flex items-center gap-2 rounded-lg bg-[#F1F5F9] px-3 py-1">
               <h2 className="text-lg font-bold text-[#0F172A]">All Filters</h2>
-              {chips.length > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#2563EB] text-white text-xs font-bold">{chips.length}</span>
+              {groupCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#2563EB] text-white text-xs font-bold">{groupCount}</span>
               )}
             </div>
           </div>
@@ -458,25 +484,12 @@ export default function AllFiltersDrawer({
               {sectionHead("Basic Job Criteria")}
 
               <div className={CARD}>
-                <label htmlFor="af-job-category" className={LABEL}>Job Function</label>
-                <select
-                  id="af-job-category"
+                <span className={LABEL}>Job Function</span>
+                <JobFunctionPicker
                   value={draft.category}
-                  onChange={(e) => setDraft((p) => ({ ...p, category: e.target.value }))}
-                  aria-label="Select job category"
-                  className="w-full h-11 px-3 rounded-lg bg-[#F1F5F9] text-[13px] text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
-                >
-                  <option value="">All Categories</option>
-                  <option value="ai">AI & Machine Learning</option>
-                  <option value="engineering">Engineering & Software</option>
-                  <option value="product">Product Management</option>
-                  <option value="design">Design & Creative</option>
-                  <option value="data">Data Science & Analytics</option>
-                  <option value="marketing">Marketing & Growth</option>
-                  <option value="sales">Sales & Business Development</option>
-                  <option value="operations">Operations & Support</option>
-                  <option value="finance">Finance & Accounting</option>
-                </select>
+                  onChange={(v) => setDraft((p) => ({ ...p, category: v }))}
+                  idPrefix="af-job-category"
+                />
               </div>
 
               {listsEnabled && (
@@ -516,6 +529,27 @@ export default function AllFiltersDrawer({
                   "remote"
                 )}
                 <p className="text-[11px] text-[#64748B] italic">Heuristic match on remote flag & location</p>
+              </div>
+
+              <div className={CARD}>
+                <span className={LABEL}>Experience</span>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Experience">
+                  {["All Experience", "1-3 Years", "3-5 Years", "5+ Years", "8+ Years"].map((e) => {
+                    const v = e === "All Experience" ? "" : e;
+                    const on = (draft.experience || "") === v;
+                    return (
+                      <button
+                        key={e}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setDraft((p) => ({ ...p, experience: v }))}
+                        className={`px-3 py-1.5 rounded-lg text-[13px] transition cursor-pointer ${on ? "bg-[#DBEAFE] text-[#1D4ED8] font-semibold ring-1 ring-[#93C5FD]" : "bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E8EEF6]"}`}
+                      >
+                        {e}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className={CARD}>

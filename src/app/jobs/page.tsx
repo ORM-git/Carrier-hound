@@ -1,13 +1,14 @@
 "use client";
 
-import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
-import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
+import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
+import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
+import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
 import { UserPreferences } from "@/lib/auth/types";
@@ -27,6 +28,7 @@ import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
+import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
@@ -91,7 +93,7 @@ function getScopedHiddenJobsKey(userId?: string | null): string {
   return GUEST_HIDDEN_JOBS_KEY;
 }
 
-type JobTab = "recommended" | "saved" | "liked" | "applied" | "external";
+type JobTab = "recommended" | "saved" | "liked" | "applied";
 
 interface SavedFilterPreset {
   name: string;
@@ -340,7 +342,7 @@ function JobsPageInner() {
   const router = useRouter();
   const shouldReduceMotion = useReducedMotion();
 
-  // Active Tab: 'recommended' | 'liked' | 'applied' | 'external'
+  // Active Tab: 'recommended' | 'liked' | 'applied' (the External tab was removed, owner 5 Dec)
   const [activeTab, setActiveTab] = useState<JobTab>("recommended");
 
   // In-place Selected Job for Detail View
@@ -470,6 +472,7 @@ function JobsPageInner() {
   const filterDialogRef = useRef<HTMLDivElement | null>(null);
   const hasInitializedFromUrl = useRef(false);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
+  const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState<boolean>(false);
@@ -586,8 +589,6 @@ function JobsPageInner() {
       setActiveTab("saved");
     } else if (qTab === "applied") {
       setActiveTab("applied");
-    } else if (qTab === "external") {
-      setActiveTab("external");
     } else if (qTab === "recommended" || qTab === "foryou" || qTab === "all") {
       setActiveTab("recommended");
     }
@@ -794,8 +795,6 @@ function JobsPageInner() {
         setActiveTab("saved");
       } else if (qTab === "applied") {
         setActiveTab("applied");
-      } else if (qTab === "external") {
-        setActiveTab("external");
       } else {
         setActiveTab("recommended");
       }
@@ -858,14 +857,34 @@ function JobsPageInner() {
   useEffect(() => {
     let cancelled = false;
 
+    // True once any context load (mount or auth-listener recovery) found a signed-in user.
+    let hasUser = false;
+    let contextLoading = false;
+    // Set when a recovery request arrived mid-load; honoured once after the load settles.
+    let contextRerunRequested = false;
+
     async function loadInitialContext() {
+      if (contextLoading) {
+        // The mount load can still end with u=null (the 5s auth timeout this recovery
+        // exists for), so a session event arriving mid-load must not be dropped.
+        contextRerunRequested = true;
+        return;
+      }
+      contextLoading = true;
       try {
-        const [u, proRes, cp] = await Promise.all([
+        // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
+        // On a cold hard navigation the cookie session restore is the slowest read here, and one
+        // rejection used to drop every setState below it (permanent guest render until remount).
+        const [authResult, proResult, candidateResult] = await Promise.allSettled([
           getAuthUser(),
           getProAccessStatus(),
           getCandidateProfile(),
         ]);
         if (cancelled) return;
+        const u = authResult.status === "fulfilled" ? authResult.value : null;
+        const proRes = proResult.status === "fulfilled" ? proResult.value : null;
+        const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
+        hasUser = Boolean(u);
 
         // Preferences load beside the tracker and land in the same render as the account, so the feed
         // query key changes once (one page-1 request) instead of again when preferences arrive later.
@@ -891,10 +910,26 @@ function JobsPageInner() {
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
         if (!cancelled) setResumeState("none");
+      } finally {
+        contextLoading = false;
+        if (contextRerunRequested) {
+          contextRerunRequested = false;
+          if (!cancelled && !hasUser) loadInitialContext();
+        }
       }
     }
 
     loadInitialContext();
+
+    // Cold-boot recovery: on a hard navigation the mount read above can settle before the client
+    // finishes restoring the session from cookies (refresh contention, slow network, or the 5s
+    // auth timeout). Re-run the load once a session appears so a signed-in user never stays on
+    // the guest render until a client-side remount.
+    const { data: authListener } = createClient().auth.onAuthStateChange((event: string, session: any) => {
+      if (cancelled || event === "SIGNED_OUT") return;
+      if (!session?.user || hasUser) return;
+      loadInitialContext();
+    });
 
     const handleSubUpdate = () => {
       getProAccessStatus().then((res) => {
@@ -943,6 +978,7 @@ function JobsPageInner() {
     window.addEventListener("careermonke_tracker_updated", handleTrackerUpdate);
     return () => {
       cancelled = true;
+      authListener.subscription.unsubscribe();
       window.removeEventListener("careermonke_pro_updated", handleSubUpdate);
       window.removeEventListener("careermonke_auth_updated", handleSubUpdate);
       window.removeEventListener("careermonke_profile_updated", handleProfileUpdate);
@@ -1538,10 +1574,6 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
-    if (activeTab === "external") {
-      result = result.filter((job) => Boolean(job.directSource));
-    }
-
     // #44 hide policy: display-only, Pro (employer visible) feed tabs only.
     result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds });
 
@@ -1945,20 +1977,17 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
-    // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
-    // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
-    if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
-      // Row 69: remember the loaded list and place for this history entry, so Back returns here instead of page 1.
-      saveFeedSnapshot({
-        queryKey: lastQueryKeyRef.current,
-        rows: liveJobsRef.current,
-        loadedPage: loadedPageRef.current,
-        hasNextPage: hasNextPageRef.current,
-        totalCount,
-        totalCountScope,
-        scrollY: window.scrollY,
-      });
-      router.push(NON_PRO_TAP_TARGET);
+    // Owner, 5 Dec: guests and known-Free who tap a job see the same full-page upgrade screen that
+    // the Radar/Tracker nav taps show (ProUpgradeScreen); Pro opens the detail. While the plan is
+    // still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
+    if (shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
+      // Capture the list offset so "Back to all jobs" returns to the same scroll position,
+      // and open the upgrade screen from the top like the detail view does.
+      if (typeof window !== "undefined") {
+        scrollPositionRef.current = window.scrollY;
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      }
+      setJobTapUpgradeOpen(true);
       return;
     }
     const selectionToken = jobSelectionGateRef.current!.begin();
@@ -2008,6 +2037,15 @@ function JobsPageInner() {
         "",
         nextQuery ? `${window.location.pathname}?${nextQuery}` : window.location.pathname
       );
+      requestAnimationFrame(() => {
+        window.scrollTo(0, scrollPositionRef.current || 0);
+      });
+    }
+  };
+
+  const handleUpgradeBackToList = () => {
+    setJobTapUpgradeOpen(false);
+    if (typeof window !== "undefined") {
       requestAnimationFrame(() => {
         window.scrollTo(0, scrollPositionRef.current || 0);
       });
@@ -2261,10 +2299,6 @@ function JobsPageInner() {
     });
   };
 
-  const externalJobsCount = useMemo(() => {
-    return liveJobs.filter((job) => Boolean(job.directSource)).length;
-  }, [liveJobs]);
-
   const jobTabs: TopBarTab[] = [
     {
       id: "recommended",
@@ -2295,16 +2329,6 @@ function JobsPageInner() {
         setPage(1);
       },
     },
-    {
-      id: "external",
-      label: "External",
-      count: !loadingJobs && externalJobsCount > 0 ? externalJobsCount : undefined,
-      active: activeTab === "external",
-      onClick: () => {
-        setActiveTab("external");
-        setPage(1);
-      },
-    },
   ];
 
   return (
@@ -2326,8 +2350,8 @@ function JobsPageInner() {
           user={user}
           isPro={isPro}
           hidePlanPill
-          // Mobile feed: Recommended / Saved / Applied only (External and search stay on sm+).
-          mobileTabs={isListView ? jobTabs.filter((tab) => tab.id !== "external") : undefined}
+          // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
+          mobileTabs={isListView ? jobTabs : undefined}
         />
         <main
           id="main-content"
@@ -2377,6 +2401,24 @@ function JobsPageInner() {
                   <span>Back to all jobs</span>
                 </button>
               </div>
+            </div>
+          ) : jobTapUpgradeOpen ? (
+            /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec) */
+            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="job-tap-upgrade-screen">
+              <div className="mb-3">
+                <button
+                  type="button"
+                  onClick={handleUpgradeBackToList}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white ring-1 ring-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] hover:bg-[#F1F5F9]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to all jobs</span>
+                </button>
+              </div>
+              <ProUpgradeScreen
+                title="Unlock Full Job Details"
+                subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
+              />
             </div>
           ) : selectedJob ? (
             /* In-place job detail swap inside the same shell */
@@ -2674,8 +2716,8 @@ function JobsPageInner() {
                               job={job}
                               index={index}
                               isPro={isPro}
-                              locationVisible={Boolean(user)}
-                              salaryVisible={Boolean(user)}
+                              locationVisible={isPro}
+                              salaryVisible={isPro}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}

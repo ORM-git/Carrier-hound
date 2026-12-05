@@ -294,17 +294,19 @@ function run() {
   // -------------------------------------------------------------------------
   // 6. FOLLOW-UP AUDITS: TAB BADGE DATA INTEGRITY & TOUCH TARGETS
   // -------------------------------------------------------------------------
-  // 6a. Zero hardcoded "24+" count literal in jobs page; real length used and hidden when 0 or loading
+  // 6a. Zero hardcoded "24+" count literal in jobs page; the External tab itself was removed on an
+  // explicit owner order (5 Dec), so the page must not carry the tab, its count memo, or its
+  // ?tab=external URL handling anymore. Tabs are For You / Saved / Applied only.
   const hasHardcoded24 = jobsCode.includes('"24+"') || jobsCode.includes("24+");
-  const hasExternalCountCalc = jobsCode.includes("externalJobsCount") && jobsCode.includes("job.directSource");
-  const hasHideExternalWhenZero =
-    // The mobile External chip was removed in CM mobile item 15; the desktop tab count keeps the guard.
-    jobsCode.includes("!loadingJobs && externalJobsCount > 0 ? externalJobsCount : undefined");
+  const externalTabRemoved =
+    !jobsCode.includes("externalJobsCount") &&
+    !/id:\s*["']external["']/.test(jobsCode) &&
+    !jobsCode.includes("tab=external");
 
-  if (hasHardcoded24 || !hasExternalCountCalc || !hasHideExternalWhenZero) {
-    failures.push('DATA INTEGRITY FAIL: External tab must NOT contain hardcoded "24+" literal; must derive dynamically from job.directSource and hide when 0 or loading.');
+  if (hasHardcoded24 || !externalTabRemoved) {
+    failures.push('DATA INTEGRITY FAIL: jobs page must not contain hardcoded "24+" literal, and the External tab must stay removed (owner order, 5 Dec).');
   } else {
-    console.log('  [PASS] tab counts: zero hardcoded "24+" count literal; External tab badge derives dynamically and hides when 0/loading');
+    console.log('  [PASS] tab counts: zero hardcoded "24+" literal; External tab removed per owner order (5 Dec)');
   }
 
   // 6b. Applied & Saved tabs derive from tracker data with out-of-page resolution
