@@ -130,7 +130,7 @@ describe("POST /api/onboarding", () => {
     expect(json.error).toContain("job type");
   });
 
-  it("returns 400 when country is missing (no default fallback)", async () => {
+  it("accepts a skipped country (optional) and persists null country columns", async () => {
     const res = await POST(
       makeReq(
         {
@@ -142,9 +142,14 @@ describe("POST /api/onboarding", () => {
         "valid-user-token"
       )
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.error).toContain("Valid country is required");
+    expect(json.preferences.country).toBeUndefined();
+    expect(json.preferences.countryCode).toBeUndefined();
+    const row = mockDb.user_preferences.get("user-123");
+    expect(row.country).toBeNull();
+    expect(row.country_code).toBeNull();
+    expect(row.locations).toEqual([]);
   });
 
   it("returns 400 when country is unrecognized/invalid", async () => {
@@ -164,7 +169,7 @@ describe("POST /api/onboarding", () => {
     expect(json.error).toContain("Valid country is required");
   });
 
-  it("returns 400 when workAuth is missing", async () => {
+  it("accepts a skipped work authorization (optional) and persists null work_auth", async () => {
     const res = await POST(
       makeReq(
         {
@@ -176,9 +181,10 @@ describe("POST /api/onboarding", () => {
         "valid-user-token"
       )
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.error).toContain("Work authorization status is required");
+    expect(json.preferences.workAuth).toBeUndefined();
+    expect(mockDb.user_preferences.get("user-123").work_auth).toBeNull();
   });
 
   const authorized = "I am authorized to work without sponsorship.";
@@ -204,7 +210,7 @@ describe("POST /api/onboarding", () => {
   ])("returns 400 for invalid work authorization %j", async (workAuth) => {
     const res = await postWorkAuth(workAuth);
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toContain("Work authorization status is required");
+    expect((await res.json()).error).toContain("Invalid work authorization selection");
   });
 
   it("accepts {2,3} in either order or as ids and stores the canonical string", async () => {

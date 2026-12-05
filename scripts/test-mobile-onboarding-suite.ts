@@ -8,9 +8,8 @@
  *    - Missing/empty roles -> 400
  *    - Roles > 20 -> 400
  *    - Missing/empty employmentTypes -> 400
- *    - Missing/empty country -> 400 (no default fallback)
- *    - Invalid country ("Atlantis") -> 400
- *    - Missing/empty workAuth -> 400 (never defaulted)
+ *    - Country optional (PR #1205): absent is accepted; an invalid provided country ("Atlantis") -> 400
+ *    - workAuth optional (PR #1205): absent is accepted; an invalid selection -> 400 (never defaulted)
  *    - Valid submission -> 200 with Cache-Control: private, no-cache, no-store, must-revalidate
  *    - Persists country separately (code and name)
  * 2. Saved data preservation:
@@ -26,7 +25,7 @@
  *    - JobFunctionBottomSheet focus trap & Escape key
  * 5. Mobile interactions:
  *    - Blank initial state for location
- *    - Next button disabled until all 4 required fields are filled
+ *    - Next button disabled until the 2 required fields (roles, job types) are filled (PR #1205)
  */
 
 import assert from "node:assert";
@@ -189,13 +188,18 @@ async function runMobileOnboardingSuite() {
       !code.includes('"Anywhere in India"'),
       "/api/onboarding/route.ts must NOT contain 'Anywhere in India' fallback"
     );
+    // PR #1205: country and work authorization are optional - never defaulted, never 400 when absent.
     assert.ok(
       code.includes("Valid country is required"),
-      "/api/onboarding/route.ts must return 400 on missing or invalid country"
+      "/api/onboarding/route.ts must still return 400 on an invalid provided country"
     );
     assert.ok(
-      code.includes("Work authorization status is required"),
-      "/api/onboarding/route.ts must return 400 on missing workAuth"
+      !code.includes("Work authorization status is required"),
+      "/api/onboarding/route.ts must NOT return 400 on missing workAuth (optional, PR #1205)"
+    );
+    assert.ok(
+      code.includes("Invalid work authorization selection"),
+      "/api/onboarding/route.ts must still return 400 on an invalid workAuth selection"
     );
   });
 
@@ -401,7 +405,7 @@ async function runMobileOnboardingSuite() {
   // -----------------------------------------------------------------------------
   console.log("\n6. Verifying Step 1 Validation & Next Button Logic...");
 
-  await test("OnboardingStep1 Next button is disabled until all 4 required fields are filled", () => {
+  await test("OnboardingStep1 Next button is disabled until roles and job types are chosen (country and work auth optional, PR #1205)", () => {
     const step1Code = fs.readFileSync(path.resolve(__dirname, "../src/components/onboarding/OnboardingStep1.tsx"), "utf-8");
     assert.ok(
       step1Code.includes("roles.length > 0"),
@@ -412,12 +416,8 @@ async function runMobileOnboardingSuite() {
       "Must require at least 1 job type"
     );
     assert.ok(
-      step1Code.includes("country"),
-      "Must require country"
-    );
-    assert.ok(
-      step1Code.includes("workAuth"),
-      "Must require workAuth"
+      /const isFormValid\s*=\s*roles\.length > 0 && employmentTypes\.length > 0/.test(step1Code),
+      "isFormValid must gate on roles + job types only - country and workAuth stay optional (PR #1205)"
     );
     assert.ok(
       step1Code.includes("disabled={!isFormValid}"),
