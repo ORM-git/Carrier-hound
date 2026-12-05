@@ -15,6 +15,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { computeWeakEtag, notModifiedResponse } from "@/lib/api/etag";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readPublicPayload, writePublicPayload } from "@/lib/cache/publicEdgeCache";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 const baseLog = createLogger({ context: { route: "/api/stats" } });
@@ -91,8 +92,21 @@ async function getHandler(req: Request) {
       }
     }
 
-    const supabase = getSupabaseAdmin();
     const authHeader = req?.headers?.get("authorization") || req?.headers?.get("Authorization");
+
+    // Anonymous callers only (no Authorization header at all): shared edge cache of the public payload.
+    if (req && !authHeader) {
+      const cachedPublic = await readPublicPayload<Record<string, unknown>>(req.url, "stats:public:v1");
+      if (cachedPublic && typeof cachedPublic.jobsToday === "number") {
+        const hitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Authorization" };
+        const hitEtag = await computeWeakEtag(cachedPublic);
+        const hitNotModified = notModifiedResponse(req, hitEtag, hitHeaders);
+        if (hitNotModified) return hitNotModified;
+        return NextResponse.json(cachedPublic, { headers: { ...hitHeaders, ETag: hitEtag, "x-cm-edge-cache": "hit" } });
+      }
+    }
+
+    const supabase = getSupabaseAdmin();
 
     let isAuthenticated = false;
 
@@ -152,6 +166,7 @@ async function getHandler(req: Request) {
           : "public, s-maxage=60, stale-while-revalidate=300",
         Vary: "Authorization",
       };
+      if (!authHeader) await writePublicPayload(req.url, "stats:public:v1", publicStats);
       const etag = await computeWeakEtag(publicStats);
       const notModified = notModifiedResponse(req, etag, publicHeaders);
       if (notModified) return notModified;

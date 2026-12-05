@@ -12,6 +12,7 @@ import { computeWeakEtag, notModifiedResponse } from "@/lib/api/etag";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { readPublicPayload, writePublicPayload } from "@/lib/cache/publicEdgeCache";
 import { officialLogoFor } from "@/lib/companies/officialLogoAssets";
 
 export const runtime = "edge";
@@ -132,6 +133,16 @@ async function getHandler(req: Request) {
           }
         );
       }
+    }
+
+    // Shared edge cache of the finished public payload (identical for every caller). Skips the Supabase work on a hit.
+    const cachedTicker = await readPublicPayload<TickerJobItem[]>(req.url, "ticker:v1");
+    if (Array.isArray(cachedTicker) && cachedTicker.length > 0) {
+      const hitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" };
+      const hitEtag = await computeWeakEtag(cachedTicker);
+      const hitNotModified = notModifiedResponse(req, hitEtag, hitHeaders);
+      if (hitNotModified) return hitNotModified;
+      return NextResponse.json(cachedTicker, { headers: { ...hitHeaders, ETag: hitEtag, "x-cm-edge-cache": "hit" } });
     }
 
     const { supabase, supabaseUrl } = getSupabaseAdmin();
@@ -397,6 +408,7 @@ async function getHandler(req: Request) {
     const tickerHeaders = {
       "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
     };
+    if (tickerItems.length > 0) await writePublicPayload(req.url, "ticker:v1", tickerItems);
     const etag = await computeWeakEtag(tickerItems);
     const notModified = notModifiedResponse(req, etag, tickerHeaders);
     if (notModified) return notModified;

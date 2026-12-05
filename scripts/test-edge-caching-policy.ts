@@ -38,16 +38,18 @@ function main(): void {
   // --- ticker ---
   check(ticker.includes(`"Cache-Control": "${PUBLIC_TTL}"`),
     "ticker 200 carries the reviewed public TTL (s-maxage=60, swr=300)");
-  check((ticker.match(/s-maxage/g) ?? []).length === 1,
-    "ticker emits the public TTL on exactly one path (the 200)");
+  // Two sites: the live 200 and the edge-cache hit replay (same TTL). Errors and 429 stay no-store.
+  check((ticker.match(/s-maxage/g) ?? []).length === 2,
+    "ticker emits the public TTL only on the 200 and the edge-cache hit replay");
   check(ticker.includes("computeWeakEtag") && ticker.includes("notModifiedResponse"),
     "ticker keeps weak-ETag/304 revalidation");
 
   // --- stats: public TTL only in the no-Authorization branch ---
   check(/"Cache-Control": authHeader\s*\?\s*"no-store"\s*:\s*"public, s-maxage=60, stale-while-revalidate=300"/.test(stats),
     "stats public TTL is conditional on the request carrying NO Authorization header");
-  check((stats.match(/s-maxage/g) ?? []).length === 1,
-    "stats emits the public TTL on exactly one branch (anonymous 200)");
+  // Two sites: the anonymous 200 and the anonymous edge-cache hit replay (both in the no-Authorization branch).
+  check((stats.match(/s-maxage/g) ?? []).length === 2,
+    "stats emits the public TTL only on the anonymous 200 and the anonymous edge-cache hit replay");
 
   // --- stats: the authed full-corpus 200 stays no-store ---
   const corpusIdx = stats.indexOf("companiesScanned");

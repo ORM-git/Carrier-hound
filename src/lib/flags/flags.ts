@@ -44,6 +44,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
   { envVar: "ALLOW_LOCALHOST_CORS", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Allows localhost origins in the Netlify functions CORS list outside development." },
+  { envVar: "PUBLIC_EDGE_CACHE_DISABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Kill switch for the 120s shared edge cache of the public ticker and anonymous stats payloads. true: skip cache reads and writes (every call hits Supabase)." },
   { envVar: "NETLIFY_TWIN_RATE_LIMIT_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Route audit #1098 P3: the Next ticker/stats/account-delete rate limits on their Netlify twins. OFF: no limiter call." },
   { envVar: "AI_GLOBAL_DISABLE", rule: "truthy_words", defaultEnabled: false, scope: "server",

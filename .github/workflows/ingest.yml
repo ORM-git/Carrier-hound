@@ -2,11 +2,12 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 
 on:
   schedule:
-    # GitHub's schedule trigger is best effort and has skipped most fires, so it fires every 2 hours (at :17) and the
-    # `guard` job below skips a scheduled fire when a real run started within the last 200 minutes. Effective cadence
-    # stays about 4 hours; a late or dropped fire is made up by the next one. An external Cloudflare cron
-    # (workers/ingest-ts-trigger) is the second backup.
-    - cron: '17 */2 * * *'
+    # Owner 5 Dec 2026 (WhatsApp 20:38 IST): scrape every hour for maximum jobs. GitHub's schedule trigger is best
+    # effort and has skipped fires, so it fires hourly (at :17) and the `guard` job below skips a scheduled fire when
+    # a real run started within the last 50 minutes or one is still running. A run takes about 45 minutes, so the
+    # effective cadence is about hourly; a late or dropped fire is made up by the next one. The external Cloudflare
+    # cron (workers/ingest-ts-trigger, STALE_MINUTES=75) is the second backup.
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -58,7 +59,7 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           EVENT: ${{ github.event_name }}
-          RECENT_MINUTES: '200'
+          RECENT_MINUTES: '50'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "schedule" ]; then
