@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Row 69: a guest taps a card (goes to the starting page), presses Back: the same loaded list and scroll offset come back.
+// Row 69: a guest taps a card (goes to the paywall, owner 5 Dec), presses Back: the same loaded list and scroll offset come back.
 // Back is simulated the way the browser does it: the /jobs history entry keeps its state, the page mounts again.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,7 +54,7 @@ describe("guest Back from a card tap (row 69)", () => {
 
     await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
     await flush();
-    expect(h.router.push).toHaveBeenCalledWith("/");
+    expect(h.router.push).toHaveBeenCalledWith("/pricing");
     expect(sessionStorage.getItem("cm_feed_back_v1")).toBeTruthy();
     expect(window.history.state).toHaveProperty("cmFeedSnap");
 

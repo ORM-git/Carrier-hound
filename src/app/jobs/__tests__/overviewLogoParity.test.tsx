@@ -123,7 +123,7 @@ describe("locked viewers", () => {
     const a = fixtureJob(1, { title: "Fixture Locked Parity", logoUrl: null, companyDomain: null });
     h.transport = async () => page([a], false, 1);
     h.byId = async () => bareDetail(a);
-    // owner 4 Dec: a known-Free tap goes to the starting page, so the Free detail is reached through the deep link
+    // owner 5 Dec: a known-Free tap goes to the paywall, so the Free detail is reached through the deep link
     await mount("/jobs?jobId=fx-1");
     await flush();
     expect(within(overviewRow()).getByTestId("company-logo-locked")).toBeTruthy();

@@ -23,11 +23,11 @@ describe("shouldRedirectToPricing", () => {
     expect(shouldRedirectToPricing({ contextReady: false, isPro: false, isProDefinitive: false, signedIn: true })).toBe(false);
   });
 
-  it("non-Pro tap target is the starting page, not pricing", () => {
-    expect(NON_PRO_TAP_TARGET).toBe("/");
+  it("non-Pro tap target is the paywall (owner 5 Dec)", () => {
+    expect(NON_PRO_TAP_TARGET).toBe("/pricing");
     const page = fs.readFileSync("src/app/jobs/page.tsx", "utf8");
     expect(page).toContain("router.push(NON_PRO_TAP_TARGET)");
-    expect(page).not.toContain('router.push("/pricing")');
+    expect(page).not.toContain('router.push("/")');
   });
 
   it("jobs page routes taps through the helper with the context-ready flag", () => {

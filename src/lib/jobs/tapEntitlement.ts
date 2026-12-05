@@ -1,8 +1,8 @@
 // Job tap routing. Non-Pro visitors go to the starting page, but only once the plan is actually known:
 // isPro starts false until the entitlement fetch resolves, so an early tap by a paying user must
 // fall through to the normal detail path instead of being sent to /pricing.
-/** Where a non-Pro tap on a job goes (owner 4 Dec 17:29: the starting page, not /pricing). One constant. */
-export const NON_PRO_TAP_TARGET = "/";
+/** Where a non-Pro tap on a job goes. Owner 5 Dec (video bug report): the paywall, /pricing. Reverses the 4 Dec rule that sent them to the starting page. One constant. */
+export const NON_PRO_TAP_TARGET = "/pricing";
 
 export interface TapEntitlementInput {
   /** Initial account + entitlement load finished (auth user and plan both resolved). */

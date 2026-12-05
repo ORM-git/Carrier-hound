@@ -47,7 +47,7 @@ async function openFirst() {
   expect(captured?.job?.id).toBe("fx-1");
 }
 
-// Owner, 4 Dec: a known-Free tap goes to the starting page, so the Free case reaches the detail through the deep link instead.
+// Owner, 5 Dec: a known-Free tap goes to the paywall, so the Free case reaches the detail through the deep link instead.
 async function openFirstByLink() {
   window.history.replaceState(null, "", "/jobs?jobId=fx-1");
   render(<JobsPage />);

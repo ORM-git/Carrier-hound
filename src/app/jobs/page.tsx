@@ -1945,7 +1945,7 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
-    // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
+    // Owner, 5 Dec (video bug report): guests and known-Free tapping a job open the paywall (NON_PRO_TAP_TARGET = /pricing); Pro opens the detail. Reverses the 4 Dec rule that sent them to the starting page.
     // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
     if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
       // Row 69: remember the loaded list and place for this history entry, so Back returns here instead of page 1.
