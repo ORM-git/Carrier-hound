@@ -1,0 +1,127 @@
+{
+  "note": "Hand-derived from the three fixture migrations and the two preflight fixtures.",
+  "objects": {
+    "table:public.widgets": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+    ],
+    "column:public.widgets.id": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+    ],
+    "column:public.widgets.name": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+    ],
+    "column:public.widgets.owner_id": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql"
+    ],
+    "column:public.widgets.color": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+    ],
+    "column:public.widgets.size": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+    ],
+    "column:public.gadgets.weight": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+    ],
+    "index:public.widgets_name_idx": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+    ],
+    "function:public.touch": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+    ],
+    "trigger:public.widgets.widgets_touch": [
+      "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql"
+    ]
+  },
+  "datePrefixes": {
+    "20260101a_base.sql": "20260101a",
+    "20260102b_add_cols.sql": "20260102b",
+    "20260103c_retype.sql": "20260103c"
+  },
+  "dropped": [
+    "index:public.widgets_name_idx"
+  ],
+  "notRegistered": [
+    "inside_body",
+    "commented_out",
+    "fake"
+  ],
+  "findings": [
+    [
+      "column_type_conflict",
+      "column:public.widgets.name",
+      [
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+      ]
+    ],
+    [
+      "duplicate_declaration",
+      "index:public.widgets_name_idx",
+      [
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+      ]
+    ],
+    [
+      "duplicate_declaration",
+      "table:public.widgets",
+      [
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+      ]
+    ],
+    [
+      "function_redefinition",
+      "function:public.touch",
+      [
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+      ]
+    ],
+    [
+      "referenced_not_declared",
+      "table:public.gadgets",
+      [
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+      ]
+    ],
+    [
+      "referenced_not_declared",
+      "table:public.owners",
+      [
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260101a_base.sql",
+        "scripts/scraper/fixtures/schema_rollout/migrations/20260103c_retype.sql"
+      ]
+    ]
+  ],
+  "annotatedNotApplied": [
+    "scripts/scraper/fixtures/schema_rollout/migrations/20260102b_add_cols.sql"
+  ],
+  "suppliedStates": {
+    "table:public.widgets": "declared_and_observed",
+    "column:public.widgets.id": "declared_and_observed",
+    "column:public.widgets.name": "declared_and_observed",
+    "column:public.widgets.color": "declared_and_observed",
+    "column:public.widgets.owner_id": "declared_not_observed",
+    "column:public.widgets.size": "declared_not_observed",
+    "column:public.gadgets.weight": "declared_not_observed",
+    "index:public.widgets_name_idx": "observed_not_declared",
+    "function:public.touch": "declared_and_observed",
+    "function:public.extra_fn": "observed_not_declared",
+    "trigger:public.widgets.widgets_touch": "declared_and_observed"
+  },
+  "suppliedRollout": {
+    "20260101a_base.sql": [
+      "recorded_in_supplied_preflight"
+    ],
+    "20260102b_add_cols.sql": [],
+    "20260103c_retype.sql": [
+      "all_declared_objects_observed"
+    ]
+  }
+}

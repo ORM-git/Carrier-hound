@@ -1,0 +1,29 @@
+{
+  "contractVersion": "schema-rollout-preflight-v1",
+  "origin": "supplied_preflight_output",
+  "note": "SYNTHETIC test fixture standing in for an owner-supplied preflight output. It describes no real database.",
+  "capturedAt": "2026-12-01T06:00:00Z",
+  "observed": {
+    "table": [
+      "public.widgets"
+    ],
+    "column": [
+      "public.widgets.id",
+      "public.widgets.name",
+      "public.widgets.color"
+    ],
+    "index": [
+      "public.widgets_name_idx"
+    ],
+    "trigger": [
+      "public.widgets.widgets_touch"
+    ],
+    "function": [
+      "public.touch",
+      "public.extra_fn"
+    ]
+  },
+  "migrationsRecorded": [
+    "20260101a"
+  ]
+}
