@@ -56,8 +56,8 @@ async function runTests() {
   console.log("\nTest 3: faces + icon counts...");
   assert.strictEqual((pageSrc.match(/className="vs-card old"/g) || []).length, 1, "one old card");
   assert.strictEqual((pageSrc.match(/className="vs-card new"/g) || []).length, 1, "one new card");
-  assert.ok(pageSrc.includes('aria-label="Sad monkey"'), "sad monkey face present");
-  assert.ok(pageSrc.includes('aria-label="Happy monkey"'), "happy monkey face present");
+  assert.ok(pageSrc.includes('aria-label="Tired, sweaty monkey"'), "tired, sweaty monkey face present");
+  assert.ok(pageSrc.includes('aria-label="Confident monkey"'), "confident monkey face present");
   assert.strictEqual((pageSrc.match(/className="mk-face"/g) || []).length, 2, "two minimal monkey SVG faces");
   for (const cls of ['className="m-sad"', 'className="m-happy"', 'className="m-heart"', 'className="m-tear"']) {
     assert.ok(pageSrc.includes(cls), `minimal monkey part ${cls} present`);
