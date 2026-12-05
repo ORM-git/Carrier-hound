@@ -4,7 +4,7 @@ Master CLI Runner for the 3-Layer High-Volume Job Ingestion Engine.
 Features:
 - `--source` filtering (`all`, `layer1`, `layer2`, `layer3`, `greenhouse`, `lever`,
   `ashby`, `smartrecruiters`, `workday`, `amazon`, `microsoft`, `jobspy`,
-  `arbeitnow`, `adzuna`, or a specific company slug).
+  `arbeitnow`, or a specific company slug).
 - `--cohort workday|non-workday`: independent runs that partition every planned source by type (no
   overlap, no omission); unknown filters, unknown cohorts and empty selections are refused.
 - Strict per-source error isolation (one failing board never crashes the batch).
@@ -44,7 +44,6 @@ from .engine import (
 )
 from . import fetch_aggregators_and_india as aggregators_mod
 from .fetch_aggregators_and_india import (
-    fetch_adzuna,
     fetch_arbeitnow,
     fetch_jobspy_india,
 )
@@ -62,7 +61,7 @@ from .conditional_state import BoardUnchanged, ConditionalContext
 from .persistence import prevalidate_jobs, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 
-PARTIAL_COVERAGE_SOURCES: frozenset[str] = frozenset({"workday", "amazon", "microsoft", "arbeitnow", "smartrecruiters", "jobspy", "adzuna"})
+PARTIAL_COVERAGE_SOURCES: frozenset[str] = frozenset({"workday", "amazon", "microsoft", "arbeitnow", "smartrecruiters", "jobspy"})
 
 
 def evaluate_count_drop_guard(
@@ -208,8 +207,6 @@ def plan_sources(config: dict[str, Any]) -> list[dict[str, Any]]:
                      "seed": None, "aliases": {"layer3", "jobspy", "india"}})
     plan.append({"id": "arbeitnow", "type": "arbeitnow", "full": False, "kind": "arbeitnow",
                  "seed": None, "aliases": {"layer3", "arbeitnow"}})
-    plan.append({"id": "adzuna:in", "type": "adzuna", "full": False, "kind": "adzuna",
-                 "seed": None, "aliases": {"layer3", "adzuna"}})
     return plan
 
 
@@ -362,8 +359,6 @@ async def run_master_ingestion(
                 return lambda: fetch_jobspy_india()
             if kind == "arbeitnow":
                 return lambda: fetch_arbeitnow(client, limiter, max_pages=1)
-            if kind == "adzuna":
-                return lambda: fetch_adzuna(client, limiter)
             raise SourceSelectionError(f"no fetcher for source kind {kind!r}")
 
         # Workday: persistent per-board cooldown + fair rotation; boards run one at a time inside a run budget.
@@ -869,7 +864,7 @@ def main() -> None:
         "--source",
         action="append",
         default=None,
-        help="Source filter: all, layer1, layer2, layer3, greenhouse, lever, ashby, smartrecruiters, workday, amazon, microsoft, jobspy, arbeitnow, adzuna, or slug",
+        help="Source filter: all, layer1, layer2, layer3, greenhouse, lever, ashby, smartrecruiters, workday, amazon, microsoft, jobspy, arbeitnow, or slug",
     )
     parser.add_argument(
         "--cohort",
