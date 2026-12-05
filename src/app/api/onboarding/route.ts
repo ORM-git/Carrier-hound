@@ -186,21 +186,27 @@ export async function POST(req: Request) {
     );
   }
 
-  // 3. Validate Location / Country (Required, searchable country picker, no fallback)
-  const resolvedCountry = resolveCountry(body.country || body.countryCode);
-  if (!resolvedCountry) {
+  // 3. Location / Country is optional: users may skip it in onboarding and set it later
+  //    via the Jobs filters. A provided value must still resolve to a supported country.
+  const countryInput =
+    typeof body.country === "string" && body.country.trim().length > 0
+      ? body.country
+      : body.countryCode;
+  const resolvedCountry = countryInput ? resolveCountry(countryInput) : null;
+  if (countryInput && !resolvedCountry) {
     return jsonResponse(
       { error: "Valid country is required. Please select a supported country." },
       400
     );
   }
 
-  // 4. Validate Work Authorization (Required, never defaulted): only {1}, {2}, {3} or {2,3}
+  // 4. Work Authorization is optional (settable later via the Jobs filters) and never
+  //    defaulted. When provided, only {1}, {2}, {3} or {2,3} are accepted.
   const workAuthIds = parseWorkAuth(body.workAuth);
-  if (!workAuthIds || workAuthIds.length === 0) {
-    return jsonResponse({ error: "Work authorization status is required" }, 400);
+  if (!workAuthIds) {
+    return jsonResponse({ error: "Invalid work authorization selection" }, 400);
   }
-  const sanitizedWorkAuth = serializeWorkAuth(workAuthIds);
+  const sanitizedWorkAuth = workAuthIds.length > 0 ? serializeWorkAuth(workAuthIds) : null;
 
   // Fetch existing DB preferences to preserve old locations, experience level, currency, and work model.
   // Only query live (non-soft-deleted) preferences; a soft-deleted row from an interrupted deletion must not leak old data.
@@ -242,7 +248,7 @@ export async function POST(req: Request) {
     ? existingDbPrefs.locations
     : [];
   const mergedLocations = Array.from(
-    new Set([resolvedCountry.name, ...existingLocations])
+    new Set([...(resolvedCountry ? [resolvedCountry.name] : []), ...existingLocations])
   ).filter(Boolean);
 
   // 6. Remote preference: keep any/hybrid/remote/onsite without narrowing
@@ -281,7 +287,8 @@ export async function POST(req: Request) {
   );
 
   try {
-    // 8. Upsert user_preferences. country / country_code are required columns of this write.
+    // 8. Upsert user_preferences. country / country_code / work_auth are nullable:
+    //    skipped onboarding fields persist as null, never an invented value.
     // Carry saved values over explicitly; write null for a new user so column defaults
     // (salary_currency defaults to 'USD') never invent a value the user did not choose.
     const experienceLevel = existingDbPrefs?.experience_level || null;
@@ -297,9 +304,9 @@ export async function POST(req: Request) {
       categories: mergedCategories,
       employmentTypes: sanitizedTypes,
       locations: mergedLocations,
-      country: resolvedCountry.name,
-      countryCode: resolvedCountry.code,
-      workAuth: sanitizedWorkAuth,
+      country: resolvedCountry?.name ?? undefined,
+      countryCode: resolvedCountry?.code ?? undefined,
+      workAuth: sanitizedWorkAuth ?? undefined,
       remotePreference: finalRemotePref,
       experienceLevel: experienceLevel || undefined,
       minSalary: minSalary ?? undefined,
@@ -322,8 +329,8 @@ export async function POST(req: Request) {
         locations: mergedLocations,
         remote_preference: finalRemotePref,
         work_auth: sanitizedWorkAuth,
-        country: resolvedCountry.name,
-        country_code: resolvedCountry.code,
+        country: resolvedCountry?.name ?? null,
+        country_code: resolvedCountry?.code ?? null,
         experience_level: experienceLevel,
         min_salary: minSalary,
         salary_currency: salaryCurrency,
@@ -350,8 +357,8 @@ export async function POST(req: Request) {
           locations: mergedLocations,
           remote_preference: finalRemotePref,
           work_auth: sanitizedWorkAuth,
-          country: resolvedCountry.name,
-          country_code: resolvedCountry.code,
+          country: resolvedCountry?.name ?? null,
+          country_code: resolvedCountry?.code ?? null,
           experience_level: experienceLevel,
           min_salary: minSalary,
           salary_currency: salaryCurrency,
