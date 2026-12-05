@@ -28,6 +28,59 @@ export function shouldReportToSentry(): boolean {
   return true;
 }
 
+
+/**
+ * Server/edge: there is no instrumentation.ts and auto-instrumentation is off (Cloudflare/next-on-pages module
+ * collisions), so sentry.server.config.ts / sentry.edge.config.ts never run and captureException would silently drop
+ * server errors. Initialise lazily, once, the first time a server error is reported and no client exists yet.
+ * Strict no-op in the browser (the client config handles it) and when the DSN is absent. Never throws.
+ */
+let serverInitDone = false;
+export function ensureServerSentryInit(sdk: { getClient?: () => unknown; init?: (o: Record<string, unknown>) => unknown } = Sentry as never): void {
+  if (serverInitDone || typeof window !== "undefined") return;
+  serverInitDone = true;
+  try {
+    const dsn = (process.env.SENTRY_DSN || process.env.NEXT_PUBLIC_SENTRY_DSN || "").trim();
+    if (!dsn || typeof sdk.init !== "function") return;
+    if (typeof sdk.getClient === "function" && sdk.getClient()) return;
+    sdk.init({
+      dsn,
+      enabled: true,
+      tracesSampleRate: 0,
+      sendDefaultPii: false,
+      beforeSend(event: { user?: Record<string, unknown>; request?: { url?: string; query_string?: unknown; headers?: Record<string, unknown>; cookies?: unknown } }) {
+        if (event.user) { delete event.user.ip_address; delete event.user.email; delete event.user.username; delete event.user.id; }
+        if (event.request?.headers) {
+          for (const h of ["authorization", "cookie", "x-forwarded-for", "cf-connecting-ip"]) delete event.request.headers[h];
+        }
+        if (event.request) {
+          delete event.request.cookies;
+          delete event.request.query_string;
+          if (typeof event.request.url === "string") event.request.url = event.request.url.split("#")[0].split("?")[0];
+        }
+        return event;
+      },
+    });
+  } catch {
+    // monitoring must never break a request
+  }
+}
+
+/** Edge isolates can end right after the response; ask the SDK to send queued events. Best effort, never throws. */
+function flushOnServer(): void {
+  if (typeof window !== "undefined") return;
+  try {
+    void Promise.resolve(Sentry.flush?.(1500)).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+/** Test helper. */
+export function resetServerSentryInitForTests(): void {
+  serverInitDone = false;
+}
+
 /** Same well-formedness rule as the middleware request-id assignment. */
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 
@@ -61,14 +114,17 @@ export function reportErrorToSentry(error: unknown, options?: ReportErrorOptions
     }
 
     if (typeof Sentry?.captureException === "function") {
+      ensureServerSentryInit();
       if (requestId && typeof Sentry?.withScope === "function") {
         Sentry.withScope((scope) => {
           scope.setTag("request_id", requestId);
           Sentry.captureException(error);
         });
+        flushOnServer();
         return;
       }
       Sentry.captureException(error);
+      flushOnServer();
     }
   } catch {
     // Safe no-op on any monitoring dispatch failure
