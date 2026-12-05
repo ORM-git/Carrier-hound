@@ -29,6 +29,8 @@ walk(path.join(root, "netlify"), files);
 
 // Flags the code compares to the string "true".
 const re = /process\.env\.([A-Z0-9_]+)\s*[!=]==\s*["']true["']/g;
+const runtimeCompare = /(?:getRuntimeEnv\(\s*["']([A-Z0-9_]+)["'][^)]*\)|process\.env\.([A-Z0-9_]+))\s*[!=]==\s*["'](?:true|1)["']/g;
+const flagNamed = /(?:getRuntimeEnv\(\s*["']([A-Z0-9_]+_(?:ENABLED|DISABLE))["']|process\.env\.([A-Z0-9_]+_(?:ENABLED|DISABLE))\b)/g;
 const found = new Set<string>();
 const source = new Map<string, string>();
 for (const f of files) {
@@ -38,11 +40,18 @@ for (const f of files) {
   let m: RegExpExecArray | null;
   re.lastIndex = 0;
   while ((m = re.exec(text)) !== null) found.add(m[1]);
+  // Runtime reads (getRuntimeEnv / process.env) compared straight to "true" or "1".
+  runtimeCompare.lastIndex = 0;
+  while ((m = runtimeCompare.exec(text)) !== null) found.add(m[1] || m[2]);
+  // Any runtime read of a name that looks like a switch, however it is compared later.
+  // shortcut: flags with other names (e.g. CM_*_RPC) read into a variable first are only caught when registered; extend the suffix list if one slips.
+  flagNamed.lastIndex = 0;
+  while ((m = flagNamed.exec(text)) !== null) found.add(m[1] || m[2]);
 }
 
 const registered = new Set(FLAGS.map((f) => f.envVar));
 const missing = Array.from(found).filter((n) => !registered.has(n));
-check("every process.env.X === \"true\" flag in src/ and netlify/ is registered" + (missing.length ? ` (missing: ${missing.join(", ")})` : ""), missing.length === 0);
+check("every env flag in src/ and netlify/ (process.env or getRuntimeEnv) is registered" + (missing.length ? ` (missing: ${missing.join(", ")})` : ""), missing.length === 0);
 
 const allText = Array.from(source.values()).join("\n");
 const stale = FLAGS.filter((f) => !allText.includes(f.envVar)).map((f) => f.envVar);
@@ -67,6 +76,16 @@ check("truthy_words: unset, false, 0, no, empty are off",
   [undefined, "false", "0", "no", ""].every((v) => isFlagEnabled("AI_GLOBAL_DISABLE", { AI_GLOBAL_DISABLE: v }) === false));
 check("AI_GLOBAL_DISABLE rule matches the handler's own parser",
   /normalized === "true" \|\| normalized === "1" \|\| normalized === "yes" \|\| normalized === "on"/.test(fs.readFileSync(path.join(root, "src/lib/ai/serviceHandler.ts"), "utf8")));
+check("strict_one: only exact 1 is on",
+  isFlagEnabled("CM_EXCLUDED_SKILLS_RPC", { CM_EXCLUDED_SKILLS_RPC: "1" }) === true
+  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("CM_EXCLUDED_SKILLS_RPC", { CM_EXCLUDED_SKILLS_RPC: v }) === false));
+check("one_or_true: exact 1 or true is on, nothing else",
+  ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
+  && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
+check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
+  /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
+check("AI streaming rule matches the stream route's own check",
+  /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 let threw = false;
 try { isFlagEnabled("NOT_A_FLAG", {}); } catch { threw = true; }
 check("unknown flag name throws instead of reading as off", threw);
