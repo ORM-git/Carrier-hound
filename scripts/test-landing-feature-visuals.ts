@@ -41,7 +41,9 @@ async function runTests() {
     'id="scan"',
     'id="scanDemo"',
     'id="matchDemo"',
-    'id="ranks"',
+    'id="mcCard"',
+    "Why you are a good fit",
+    'data-n="95"',
   ]) {
     assert.ok(page.includes(marker), `page.tsx must include demo marker: ${marker}`);
   }
@@ -76,10 +78,11 @@ async function runTests() {
 
   console.log("\nTest 5: non-interactive feature demos loop while on screen, reduced motion stays still (owner 4 Dec 5:51)...");
   assert.ok(runtime.includes("loopScan()") && runtime.includes("function loopScan"), "scan demo must replay via loopScan");
-  assert.ok(runtime.includes("replayRanks") && runtime.includes("setInterval"), "match bars must replay on an interval");
+  assert.ok(runtime.includes("replayMc") && runtime.includes("setInterval"), "match card rings and count-ups must replay on an interval");
+  assert.ok(!page.includes('id="ranks"') && !runtime.includes("renderRanks"), "old ranks demo stays removed (owner V41 match card, 5 Dec)");
   assert.ok(runtime.includes("restartCss(vsBox)"), "vs face pop must replay");
   assert.ok(/if \(reduce \|\| dead\) return;[\s\S]{0,80}scanTimer/.test(runtime), "scan loop must be skipped under reduced motion");
-  assert.ok(runtime.includes("if (vsBox && !reduce)") && runtime.includes("if (!reduce) {\n    const iv"), "other loops must be skipped under reduced motion");
+  assert.ok(runtime.includes("if (vsBox && !reduce)") && /if \(!reduce\) \{[\s\S]{0,260}const iv = window\.setInterval/.test(runtime), "other loops must be skipped under reduced motion");
   console.log("  -> [PASS-LOCAL] Demo loops verified.");
 
   console.log("\nALL LANDING FEATURE DEMOS (v2) TESTS PASSED [PASS-LOCAL]");

@@ -5,7 +5,6 @@
 import { parseTickerResponse, type TickerItemParsed } from "@/lib/api/clientSchemas";
 import { isOfficialLogoPath } from "@/lib/companies/officialLogoAssets";
 
-type RankRow = [string, string, number];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -67,22 +66,6 @@ export function initCareerMonkeLandingV2(): () => void {
     });
     rafs.add(id);
     return id;
-  };
-
-  /* content */
-  const profiles: Record<string, RankRow[]> = {
-    da: [
-      ["Data Analyst", "Microsoft", 92],
-      ["BI Developer", "Docker", 81],
-      ["Product Analyst", "PlanetScale", 74],
-      ["Analytics Engineer", "Microsoft", 68],
-    ],
-    se: [
-      ["Senior Principal Forward Deployed Engineer", "Docker", 95],
-      ["Software Engineer", "Microsoft", 90],
-      ["Backend Engineer", "PlanetScale", 84],
-      ["Platform Engineer", "Docker", 77],
-    ],
   };
 
   /* faq */
@@ -635,52 +618,55 @@ export function initCareerMonkeLandingV2(): () => void {
     offs.push(() => clearInterval(iv));
   }
 
-  /* matches demo */
-  const ranks = D.getElementById("ranks")!;
-  function renderRanks(key: string) {
-    ranks.textContent = "";
-    profiles[key].forEach(([t, c, v]) => {
-      const li = el("li", "rk");
-      const wrap = el("span");
-      wrap.appendChild(el("span", "rk-t", t));
-      const rc = el("span", "rk-c");
-      const lg = svgUse(`#lg-${c.toLowerCase()}`, "lg");
-      lg.setAttribute("aria-hidden", "true");
-      rc.appendChild(lg);
-      rc.appendChild(D.createTextNode(c));
-      wrap.appendChild(rc);
-      li.appendChild(wrap);
-      li.appendChild(el("b", "rk-p tnum", v + "%"));
-      const bar = el("span", "rk-bar");
-      const fill = el("i");
-      fill.setAttribute("data-w", String(v));
-      bar.appendChild(fill);
-      li.appendChild(bar);
-      ranks.appendChild(li);
-    });
-    Array.from(ranks.children).forEach((li, i) =>
-      later(() => {
-        li.classList.add("show");
-        const barEl = li.querySelector("i") as HTMLElement;
-        barEl.style.width = (barEl.dataset.w || "0") + "%";
-      }, reduce ? 0 : 60 + i * 90)
-    );
-  }
-  D.querySelectorAll(".seg button").forEach((b) =>
-    on(b, "click", () => {
-      D.querySelectorAll(".seg button").forEach((o) => o.setAttribute("aria-selected", String(o === b)));
-      renderRanks((b as HTMLElement).dataset.p || "da");
-    })
-  );
+  /* match card demo (owner V41, 5 Dec): ring fills + count-ups replay in a loop while on screen */
   const matchBox = D.getElementById("matchDemo")!;
-  const replayRanks = () => renderRanks((D.querySelector('.seg [aria-selected="true"]') as HTMLElement).dataset.p || "da");
+  const mcNums = Array.from(matchBox.querySelectorAll("[data-n]")) as HTMLElement[];
+  const mcSet = (el: HTMLElement, v: number) => {
+    const t = el.childNodes[0];
+    if (t) t.nodeValue = String(v);
+  };
+  const mcCount = (el: HTMLElement) => {
+    const to = +(el.dataset.n || "0"),
+      d = +(el.dataset.d || "0");
+    later(() => {
+      const t0 = performance.now(),
+        dur = 1200;
+      const tick = (t: number) => {
+        /* clamp both ends: a throttled frame's timestamp can predate t0 (negative k showed negative %) */
+        const k = Math.max(0, Math.min(1, (t - t0) / dur)),
+          e = 1 - Math.pow(1 - k, 3);
+        mcSet(el, Math.round(to * e));
+        if (k < 1) raf(tick);
+      };
+      raf(tick);
+    }, d);
+  };
+  const mcRings = Array.from(matchBox.querySelectorAll(".pr")) as SVGElement[];
+  const MC_RING_FULL = "326.7"; /* r=52 circumference; the empty ring (owner CSS: stroke-dasharray 326.7) */
+  function replayMc() {
+    /* Reset instantly (transition off): the rings' own transition-delay would swallow a plain class toggle. */
+    mcRings.forEach((c) => {
+      c.style.setProperty("transition", "none");
+      c.style.setProperty("stroke-dashoffset", MC_RING_FULL);
+    });
+    mcNums.forEach((el) => mcSet(el, 0));
+    void matchBox.offsetWidth;
+    later(() => {
+      mcRings.forEach((c) => {
+        c.style.removeProperty("stroke-dashoffset");
+        c.style.removeProperty("transition");
+      });
+      mcNums.forEach(mcCount);
+    }, 60);
+  }
   watchVis(matchBox);
-  on(matchBox, "enter", replayRanks);
   if (!reduce) {
+    mcNums.forEach((el) => mcSet(el, 0));
+    on(matchBox, "enter", () => mcNums.forEach(mcCount));
     const iv = window.setInterval(() => {
       if (dead || !vis.get(matchBox) || !matchBox.classList.contains("in")) return;
-      replayRanks();
-    }, 5200);
+      replayMc();
+    }, 6000);
     offs.push(() => clearInterval(iv));
   }
 
