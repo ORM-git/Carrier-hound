@@ -33,7 +33,6 @@ from scripts.scraper.fetch_aggregators_and_india import (
     INDIA_LOCATIONS,
     INDIA_ROLES,
     JOBSPY_SITES,
-    fetch_adzuna,
     fetch_arbeitnow,
     fetch_jobspy_india,
     normalize_aggregator_job,
