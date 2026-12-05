@@ -12,7 +12,7 @@ REPO_OWNER = "ORM-git"
 REPO_NAME = "Carrier-hound"
 WORKFLOW_FILE = "ingest.yml"
 TARGET_BRANCH = "main"
-STALE_MINUTES = "270"
+STALE_MINUTES = "75"
 
 # Secret (set with: npx wrangler secret put GITHUB_TOKEN). Never put it in this file.
 # - GITHUB_TOKEN: fine-grained personal access token, repository access = ONLY ORM-git/Carrier-hound,
