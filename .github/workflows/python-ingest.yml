@@ -188,6 +188,11 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
           WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
+          # Owner-approved Workday scale-up (5 Dec): more tenants per run and up to 5 pages (100 jobs) per tenant.
+          # Per-board cooldown, 60s tenant spacing and the run budget are unchanged.
+          WORKDAY_MAX_BOARDS_PER_RUN: '10'
+          WORKDAY_MAX_PAGES_PER_BOARD: '5'
+          WORKDAY_RUN_BUDGET_SECONDS: '3000'
         run: |
           mkdir -p reports
           case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
