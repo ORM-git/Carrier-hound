@@ -74,6 +74,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/search category param: comma-separated multi-select, each token resolved to canonical category values plus title hints (short hints whole-word, so hr no longer matches Three). Adds consulting, strategy-management, electrical-engineering, hardware-embedded, executive-admin, client-success by title phrase. OFF = old single-slug branches." },
   { envVar: "EXPERIENCE_BANDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search yearsBands param (0-1,1-3,3-5,5-8,8+, multi-select): overlap with jobs.min/max_experience_years; jobs stating no years are kept. Needs the service key and the experience columns. OFF = param ignored." },
+  { envVar: "SALARY_MIN_NORMALIZED_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Min-salary filter in /api/jobs/search and /api/jobs/recommended compares USD-per-year against each row's own currency and period (static FX table). OFF = raw salary_min >= value, as before." },
   { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
