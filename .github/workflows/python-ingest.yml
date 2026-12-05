@@ -6,7 +6,7 @@ name: Python Job Ingestion (every 4 hours)
 # a failed non-Workday board never blocks Workday. The run is green only when every cohort is green.
 #
 # The TypeScript pipeline (ingest.yml, :17 every 4h) is a separate ingester; this one is offset by 2.5h and
-# shares its concurrency group (ingest-pipeline), so the two never write at the same time. The cohorts run
+# has its own concurrency group (python-ingest-pipeline), so it never blocks the hourly ingest.yml. The cohorts run
 # one after the other (max-parallel: 1) and a failure in one never cancels the other (fail-fast: false).
 #
 # Safety: inside each cohort the runner's guard is untouched. If any of that cohort's sources fails, the
@@ -42,9 +42,12 @@ on:
         default: false
 
 concurrency:
-  # Shared with ingest.yml (TypeScript ingester): both write and expire jobs in the same DB, so at most one
-  # of them runs at a time. In-progress runs are never cancelled.
-  group: ingest-pipeline
+  # Own group (owner 5 Dec 2026: ingest.yml runs hourly and must not wait behind this 4-hourly run). Python runs
+  # never overlap each other; in-progress runs are never cancelled. ingest.yml (TypeScript ingester) can now run
+  # at the same time. Safe because: expiry here is per board and only after 72h without being seen (a job the
+  # TypeScript run refreshed is not stale), the TypeScript cleanup uses multi-day cutoffs, rows are keyed per
+  # source with a unique (source, source_job_id), and a same-row write only waits on the row lock.
+  group: python-ingest-pipeline
   cancel-in-progress: false
 
 permissions:

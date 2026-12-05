@@ -824,10 +824,8 @@ export function scoreJobRecommendation(
   if (dateStr) {
     const postTime = new Date(dateStr).getTime();
     if (!isNaN(postTime)) {
-      const ageHours = (Date.now() - postTime) / (1000 * 60 * 60);
-      if (ageHours <= 24) recencyScore = 5;
-      else if (ageHours <= 24 * 7) recencyScore = 3;
-      else if (ageHours <= 24 * 30) recencyScore = 1;
+      const ageHours = Math.max(0, (Date.now() - postTime) / (1000 * 60 * 60));
+      recencyScore = 5 * Math.pow(0.5, ageHours / (24 * 7));
     }
   }
 

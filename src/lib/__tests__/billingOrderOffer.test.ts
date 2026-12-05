@@ -97,12 +97,22 @@ function makeAdmin() {
           select: () => ({ single: async () => ({ data: state.insertErr ? null : { id: "row-1" }, error: state.insertErr }) }),
         };
       },
-      select: () => ({
-        eq: () => ({
+      select: () => {
+        const filters: Record<string, any> = {};
+        const builder: any = {
+          eq: (field: string, value: any) => { filters[field] = value; return builder; },
           order: () => ({ limit: () => ({ maybeSingle: async () => ({ data: state.subRow, error: state.subErr }) }) }),
-          in: () => ({ limit: async () => ({ data: state.openErr ? null : state.openOrders, error: state.openErr }) }),
-        }),
-      }),
+          in: () => ({
+            limit: async () => ({
+              data: state.openErr
+                ? null
+                : state.openOrders.filter((r: any) => !filters.plan_code || !r.plan_code || r.plan_code === filters.plan_code),
+              error: state.openErr,
+            }),
+          }),
+        };
+        return builder;
+      },
     })),
   };
   return admin;
@@ -165,7 +175,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
 
   it.each([
     ["expired", { expired: true }, 409, "OFFER_EXPIRED"],
-    ["already used (first payment only)", { consumed: true }, 409, "OFFER_USED"],
+    ["already paid before the offer was issued (wheel eligibility)", { consumed: true }, 409, "OFFER_USED"],
     ["someone else's / wrong id", { id: "22222222-2222-4222-8222-222222222222" }, 409, "OFFER_INVALID"],
     ["unexpected percent", { percent: 95 }, 409, "OFFER_INVALID"],
   ])("%s: refused, zero provider calls, zero inserts", async (_n, patch, status, code) => {
@@ -254,6 +264,39 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
     expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "weekly" });
   });
 
+  it("a paid discounted order for ANOTHER plan does not block this plan: every plan buyable once in the window (owner, 5 Dec)", async () => {
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 29900, currency: "INR", mode: "test", status: "paid", plan_code: "weekly" }];
+    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
+    expect(res.status).toBe(200);
+    expect(rzpBody().amount).toBe(47900);
+    expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "monthly" });
+  });
+
+  it("an unpaid checkout for ANOTHER plan does not block this plan either (per-plan uniqueness)", async () => {
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 29900, currency: "INR", mode: "test", status: "created", plan_code: "weekly" }];
+    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
+    expect(res.status).toBe(200);
+    expect(rzpBody().amount).toBe(47900);
+  });
+
+  it("a paid discounted order for the SAME plan still blocks a second discounted order for that plan", async () => {
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "paid", plan_code: "monthly" }];
+    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("OFFER_ORDER_PENDING");
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+  });
+
+  it("an unpaid checkout for the SAME plan is still reused, never duplicated", async () => {
+    state.openOrders = [{ provider_order_id: "order_old", amount_paise: 47900, currency: "INR", mode: "test", status: "created", plan_code: "monthly" }];
+    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ orderId: "order_old", amount: 47900 });
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+  });
+
   it("offer on an add-on is refused", async () => {
     state.pricing = { type: "addon", code: "pack", amount_paise: 9900, currency: "INR" };
     expect((await (await POST(makeRequest({ addonCode: "pack", offerId: OFFER_ID }))).json()).code).not.toBeUndefined();
@@ -319,7 +362,7 @@ describe("Netlify order mirror", () => {
     const src = fs.readFileSync("netlify/functions/billing-razorpay-order.ts", "utf8");
     expect(src).toContain("validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing)");
     expect(src.indexOf("validateOfferForOrder(supabaseAdmin")).toBeLessThan(src.indexOf("amount: amountInPaise"));
-    expect(src).toContain("findOpenOfferOrder(supabaseAdmin, offerCheck.offerId)");
+    expect(src).toContain("findOpenOfferOrder(supabaseAdmin, offerCheck.offerId, pricing.code)");
     expect(src).toContain("reusableOfferOrder(open.order");
     expect(src).toContain("offer_id: appliedOffer.offerId");
     expect(src).toContain('"23505"');

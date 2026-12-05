@@ -29,7 +29,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 55,
-    "scoreRevision": "1.f.c3b22a03"
+    "scoreRevision": "2.f.c3b22a03"
    },
    {
     "id": "b",
@@ -58,8 +58,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 48,
-    "scoreRevision": "1.f.8d33c5ba"
+    "matchScore": 49,
+    "scoreRevision": "2.f.cd40f66d"
    },
    {
     "id": "c",
@@ -88,8 +88,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 28,
-    "scoreRevision": "1.f.85d3e4d9"
+    "matchScore": 29,
+    "scoreRevision": "2.f.85daa09e"
    }
   ],
   "totalCount": 4,
@@ -127,8 +127,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 26,
-    "scoreRevision": "1.f.9f2ea330"
+    "matchScore": 27,
+    "scoreRevision": "2.f.9f27e76b"
    }
   ],
   "totalCount": 4,
@@ -167,7 +167,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "1.f.bc1e0f5"
+    "scoreRevision": "2.f.bc1e0f5"
    },
    {
     "id": "d",
@@ -197,7 +197,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "1.f.6052b0e"
+    "scoreRevision": "2.f.6052b0e"
    },
    {
     "id": "a",
@@ -227,7 +227,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "1.f.c3b22a03"
+    "scoreRevision": "2.f.c3b22a03"
    },
    {
     "id": "b",
@@ -257,7 +257,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "1.f.8d33c5ba"
+    "scoreRevision": "2.f.cd40f66d"
    },
    {
     "id": "c",
@@ -287,7 +287,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "1.f.85d3e4d9"
+    "scoreRevision": "2.f.85daa09e"
    },
    {
     "id": "f",
@@ -317,7 +317,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "1.f.9f2ea330"
+    "scoreRevision": "2.f.9f27e76b"
    }
   ],
   "totalCount": 6,
@@ -356,7 +356,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 55,
-    "scoreRevision": "1.f.c3b22a03"
+    "scoreRevision": "2.f.c3b22a03"
    },
    {
     "id": "b",
@@ -385,8 +385,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 48,
-    "scoreRevision": "1.f.8d33c5ba"
+    "matchScore": 49,
+    "scoreRevision": "2.f.cd40f66d"
    },
    {
     "id": "c",
@@ -415,8 +415,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 28,
-    "scoreRevision": "1.f.85d3e4d9"
+    "matchScore": 29,
+    "scoreRevision": "2.f.85daa09e"
    },
    {
     "id": "f",
@@ -445,8 +445,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 26,
-    "scoreRevision": "1.f.9f2ea330"
+    "matchScore": 27,
+    "scoreRevision": "2.f.9f27e76b"
    }
   ],
   "totalCount": 4,
@@ -484,8 +484,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 26,
-    "scoreRevision": "1.f.9f2ea330"
+    "matchScore": 27,
+    "scoreRevision": "2.f.9f27e76b"
    }
   ],
   "totalCount": 1,

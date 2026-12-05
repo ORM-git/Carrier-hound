@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATRIX_CASES, MATRIX_JOBS, MATRIX_NOW, MATRIX_PREFS } from "./fixtures/flagMatrixFixtures";
+import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[], redisInits: 0 }));
 
@@ -157,7 +158,8 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     const keys = Array.from(new Set(runs.T0C1P1.redis.filter((c) => c.startsWith("set ")).map((c) => c.slice(4))));
     // u1: all/page1/page2 share one filter set (pageSize/page excluded), plus datePosted and country_code = 3; u2 = 1
     expect(keys).toHaveLength(4);
-    for (const k of keys) expect(k).toMatch(/^cc:v1:ranking:u-u[12]:p-[^:]+:pv-[0-9a-f]+:pool-wave-42:sr-1\.f:aud-free$/);
+    for (const k of keys)
+      expect(k).toMatch(new RegExp("^cc:v1:ranking:u-u[12]:p-[^:]+:pv-[0-9a-f]+:pool-wave-42:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free$"));
     expect(keys.filter((k) => k.includes(":u-u2:"))).toHaveLength(1);
   });
   it("M6 tiers are unaffected by the cache: all four T1 states give identical bodies", () => {
