@@ -44,7 +44,7 @@ async function runParityTests() {
   console.log("  -> [PASS-LOCAL] Section order verified.");
 
   console.log("\nTest 2: founder block verbatim (owner: ship as-is)...");
-  for (const marker of ["Orissa here!", "Orissa Lee Patnaik", "Creator of Career Monke", 'aria-label="Photo of Orissa Lee Patnaik"', 'href="#instagram"', 'href="#linkedin"', 'href="#email"']) {
+  for (const marker of ["Orissa here!", "Orissa Lee Patnaik", "Creator of Career Monke", 'aria-label="Photo of Orissa Lee Patnaik"', 'href="https://www.instagram.com/orissa.patnaik"', 'href="https://www.linkedin.com/in/orissa-patnaik-85071a1aa"', 'target="_blank"', 'rel="noopener"', 'href="mailto:support@careermonke.com"']) {
     assert.ok(page.includes(marker), `founder marker missing: ${marker}`);
   }
   console.log("  -> [PASS-LOCAL] Founder block verified.");

@@ -2,10 +2,10 @@
 watchdog_gate.py - Concurrency-serialized admission gate for python-ingest workflow.
 
 When a scheduled or catch-up watchdog dispatches python-ingest.yml, this gate executes
-inside the 'plan' job AFTER the workflow acquires the 'ingest-pipeline' concurrency lock.
+inside the 'plan' job AFTER the workflow acquires the 'python-ingest-pipeline' concurrency lock.
 
 Safe & Truthful Guarantees:
-1. Concurrency admission runs strictly AFTER acquiring existing ingest-pipeline lock.
+1. Concurrency admission runs strictly AFTER acquiring the python-ingest-pipeline lock.
 2. Fails CLOSED when credentials, history, or cohort reports cannot be verified
    (missing token/repo, 401/403/429/timeout, malformed history/jobs, empty jobs).
 3. Distinguishes verified first-run bootstrap (API 200 with zero runs) from API failures.
