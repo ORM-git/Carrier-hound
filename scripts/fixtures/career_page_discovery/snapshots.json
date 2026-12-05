@@ -1,0 +1,110 @@
+[
+  {
+    "source_row": 2,
+    "original_url": "https://acme-robotics.example",
+    "final_url": "https://acme-robotics.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:14c9945b0ade2c95bb58488d5b6f948715f82a8fd35af86f10452afb20f9b5d6",
+    "html": "<html><body><nav><a href=\"/about\">About</a><a href=\"https://boards.greenhouse.io/acmerobotics\">Careers</a></nav><footer><a href=\"https://boards.greenhouse.io/acmerobotics?gh_src=footer\">Open roles</a></footer></body></html>"
+  },
+  {
+    "source_row": 3,
+    "original_url": "http://boltlabs.example",
+    "final_url": "https://www.boltlabs.example/en/",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:fa340ab79ad22d455d894b93c3ebb6ff8f15a765fa2c3b1cff9bc0cfe09baf45",
+    "html": "<html><body><header><a href=\"careers\">Join the team</a></header><main><a href=\"/blog/hiring-news\">Blog</a></main></body></html>"
+  },
+  {
+    "source_row": 4,
+    "original_url": "https://cobalt.example",
+    "final_url": "https://cobalt.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:3ef4652b53cb1fc08bc29c3548fbe338e8026c6c87b25c4fe021202ff55cc8e3",
+    "html": "<nav><a href=\"https://jobs.lever.co/cobalt\">Careers</a></nav><footer><a href=\"https://boards.greenhouse.io/cobalt\">Jobs</a></footer>"
+  },
+  {
+    "source_row": 6,
+    "original_url": "https://echo.example",
+    "final_url": "https://echo.example",
+    "http_status": 429,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:7ee53f173b5425f786ae7a7777813b7401decf98750094716ea52cebbe9e8d7f",
+    "html": "<html>Too Many Requests</html>"
+  },
+  {
+    "source_row": 7,
+    "original_url": "https://foxtrot.example",
+    "final_url": "https://foxtrot.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:d361984c6b76eaedf38b89fab6d68557c6eb42e2cdc7d7bd4f3d3546393356de",
+    "html": "<html><body><nav><a href=\"/blog\">Blog</a><a href=\"/about-us\">About us</a><a href=\"/products\">Products</a></nav><main><img src=\"/img/careers-banner.png\" alt=\"Careers\"><p>We are hiring! Search \"foxtrot jobs\".</p><a href=\"/press/steve\">Steve&#39;s story</a><a href=\"/img/careers.png\">Gallery</a></main><footer>Careers: email us. <a href=\"mailto:jobs@foxtrot.example\">Contact</a><a href=\"https://www.linkedin.com/company/foxtrot/jobs\">Jobs</a></footer></body></html>"
+  },
+  {
+    "source_row": 8,
+    "original_url": "https://möbel.example",
+    "final_url": "https://möbel.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:6eb719d8860f91f7b27a375e28930084b8a2ffd67440812f67e90a7514573e6f",
+    "html": "<html><body><nav><a href=\"/karriere\">Karriere &amp; Jobs</a><a href=\"/über-uns\">Über uns</a></nav></body></html>"
+  },
+  {
+    "source_row": 9,
+    "original_url": "https://hotel.example",
+    "final_url": "https://hotel.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:88aa62c861428a05aaf0e981989585f73a90306af4efafc300ca89d9e1ed444e",
+    "html": "<html><body><main><iframe src=\"https://hotel.wd5.myworkdayjobs.com/External\"></iframe></main></body></html>"
+  },
+  {
+    "source_row": 10,
+    "original_url": "https://indialtd.example",
+    "final_url": "https://indialtd.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:bd1cc46698b2e7343c62adeecd00a0ecd2f384a99fb65149db260ea29dd2430e",
+    "html": "<html><body><nav><a href=\"https://apply.workable.com/indialtd/\">Careers</a></nav></body></html>"
+  },
+  {
+    "source_row": 11,
+    "original_url": "https://juliet.example",
+    "final_url": "https://juliet.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:ce554b9dce7b577d05c8b5b7eb19dd91161731074442a4f025b8b7a212544f14",
+    "html": "<html><body><nav><a href=\"/careers\">Careers</a></nav><footer><a href=\"/jobs\">Jobs</a><a href=\"/careers/\">Careers</a></footer></body></html>"
+  },
+  {
+    "source_row": 12,
+    "original_url": "https://kilo.example",
+    "final_url": "https://kilo.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:416f47ade5b45778047d9174427cdac583ac39990a92ec6ea608bf74bb6a8ef8",
+    "html": "<a href='/careers'>Careers</a>"
+  },
+  {
+    "source_row": 13,
+    "original_url": "https://lima.example",
+    "final_url": "https://lima.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:42782e4c39218efaacb1dcb244d384fd5b8afc4e0c8f7e3fa449b6d8273300cc",
+    "html": "<a href='/careers'>Careers</a>"
+  },
+  {
+    "source_row": 14,
+    "original_url": "https://careersinc.example",
+    "final_url": "https://careersinc.example",
+    "http_status": 200,
+    "fetched_at": "2026-11-30T10:00:00Z",
+    "content_hash": "sha256:8e0c2f80b458e0ae543f55f2394f7f98a09895bfacc2108b33fc694c8ce2acb9",
+    "html": "<html><body><header><a href=\"/\">Careers Inc</a><a href=\"/about\">About Careers Inc</a></header></body></html>"
+  }
+]
