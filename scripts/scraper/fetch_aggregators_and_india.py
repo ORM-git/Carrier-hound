@@ -4,7 +4,6 @@ Layer 3 Ingestion: Aggregators, India Tech Hubs & Long-tail Roles.
 Fetches from:
 1. python-jobspy (LinkedIn, Indeed, Naukri across India) - scheduled batch.
 2. Arbeitnow Public JSON API.
-3. Adzuna JSON API (when credentials are present).
 Normalizes all jobs through alias mapping, 4-category classification, and SHA-256 dedupe hash.
 """
 
@@ -50,7 +49,7 @@ INDIA_LOCATIONS: tuple[str, ...] = (
 
 JOBSPY_SITES: tuple[str, ...] = ("linkedin", "indeed", "naukri")
 # Source policy: no LinkedIn / Indeed / Naukri imports through JobSpy. Blocked sites are never scraped and any
-# row reporting one is dropped. Other sources (Arbeitnow, Adzuna, ATS boards) are unaffected.
+# row reporting one is dropped. Other sources (Arbeitnow, ATS boards) are unaffected.
 BLOCKED_JOBSPY_SITES: frozenset[str] = frozenset({"linkedin", "indeed", "naukri"})
 
 
@@ -68,26 +67,6 @@ def find_repo_root() -> Path:
             break
         curr = curr.parent
     return Path(__file__).resolve().parents[2]
-
-
-def _load_dotenv_vars() -> dict[str, str]:
-    """Reads .env and .env.local from repo root if present without external dependency."""
-    env_vars: dict[str, str] = {}
-    root = find_repo_root()
-    for fname in (".env", ".env.local"):
-        fpath = root / fname
-        if not fpath.exists():
-            continue
-        try:
-            for line in fpath.read_text(encoding="utf-8").splitlines():
-                s = line.strip()
-                if not s or s.startswith("#") or "=" not in s:
-                    continue
-                k, v = s.split("=", 1)
-                env_vars[k.strip()] = v.strip().strip('"').strip("'")
-        except Exception:
-            pass
-    return env_vars
 
 
 def normalize_aggregator_job(
@@ -402,91 +381,4 @@ async def fetch_arbeitnow(
                 )
             )
 
-    return results, error_summary
-
-
-async def fetch_adzuna(
-    client: httpx.AsyncClient,
-    limiter: PerHostRateLimiter,
-    *,
-    app_id: str | None = None,
-    app_key: str | None = None,
-    countries: tuple[str, ...] = ("in", "us", "gb"),
-    roles: tuple[str, ...] = ("Software Engineer", "Data Analyst", "AI Engineer", "Cloud Engineer"),
-    results_per_page: int = 50,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """Adzuna JSON API (active when ADZUNA_APP_ID and ADZUNA_APP_KEY exist in env or .env)."""
-    dotenv_map = _load_dotenv_vars()
-    resolved_id = app_id or os.environ.get("ADZUNA_APP_ID") or dotenv_map.get("ADZUNA_APP_ID")
-    resolved_key = app_key or os.environ.get("ADZUNA_APP_KEY") or dotenv_map.get("ADZUNA_APP_KEY")
-    if not (resolved_id and resolved_key):
-        return [], None
-
-    results: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    errors: list[str] = []
-
-    for country in countries:
-        cc_upper = country.upper()
-        currency = "INR" if cc_upper == "IN" else ("GBP" if cc_upper == "GB" else "USD")
-        for role in roles:
-            base_url = f"https://api.adzuna.com/v1/api/jobs/{country.lower()}/search/1"
-            params = {
-                "app_id": resolved_id,
-                "app_key": resolved_key,
-                "results_per_page": results_per_page,
-                "what": role,
-                "max_days_old": 1,
-                "content-type": "application/json",
-            }
-            try:
-                resp = await request_with_backoff(client, limiter, "GET", base_url, params=params)
-                payload = resp.json()
-            except Exception as exc:
-                # STRIP SECRETS from error message!
-                raw_err = str(exc)
-                clean_err = redact_sensitive_params(raw_err)
-                if resolved_key:
-                    clean_err = clean_err.replace(resolved_key, "[REDACTED]")
-                if resolved_id:
-                    clean_err = clean_err.replace(resolved_id, "[REDACTED]")
-                errors.append(f"Adzuna {country} error: {clean_err}")
-                continue
-
-            for item in payload.get("results") or []:
-                job_id = str(item.get("id") or "").strip()
-                title = str(item.get("title") or "").strip()
-                company = str((item.get("company") or {}).get("display_name") or "").strip()
-                apply_url = str(item.get("redirect_url") or "").strip()
-                if not (job_id and title and company and apply_url) or job_id in seen_ids:
-                    continue
-                seen_ids.add(job_id)
-
-                loc = str((item.get("location") or {}).get("display_name") or cc_upper)
-                sal_min = item.get("salary_min")
-                sal_max = item.get("salary_max")
-
-                results.append(
-                    normalize_aggregator_job(
-                        raw_company=company,
-                        title=title,
-                        location=loc,
-                        apply_url=apply_url,
-                        source="adzuna",
-                        source_type="adzuna",
-                        source_id=f"adzuna:{country}",
-                        source_job_id=f"adzuna:{country}:{job_id}",
-                        description_raw=item.get("description"),
-                        posted_at=item.get("created"),
-                        country_code_hint=cc_upper,
-                        salary_min=float(sal_min) if isinstance(sal_min, (int, float)) else None,
-                        salary_max=float(sal_max) if isinstance(sal_max, (int, float)) else None,
-                        currency=currency,
-                        # Adzuna's response states no pay period: salary_period stays null (never invented).
-                    )
-                )
-
-    # Any failed/timed-out query makes this source incomplete: report it so the run-level guard withholds
-    # all writes (rows are still returned for the report). Partial writes would be a separate policy decision.
-    error_summary = "; ".join(errors[:3]) if errors else None
     return results, error_summary

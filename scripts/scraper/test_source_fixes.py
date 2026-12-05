@@ -431,7 +431,6 @@ class TestMixedSuccessZeroWriteVeto(unittest.TestCase):
         env = {
             "NEXT_PUBLIC_SUPABASE_URL": "https://unit-test-project.supabase.co",
             "SUPABASE_SERVICE_ROLE_KEY": "fake-service-role-key-for-tests-0123456789",
-            "ADZUNA_APP_ID": "fake-id", "ADZUNA_APP_KEY": "fake-key",
         }
         writer = MagicMock(side_effect=AssertionError("writer must not be constructed"))
         db_calls: list[str] = []
@@ -476,28 +475,6 @@ class TestMixedSuccessZeroWriteVeto(unittest.TestCase):
         writer.assert_not_called()
         self.assertEqual(db_calls, [])
         self.assertEqual(report["db"]["inserted"], 0)
-
-    def test_adzuna_one_country_ok_other_503_withholds_all_writes(self) -> None:
-        import httpx
-
-        def adzuna(request: httpx.Request) -> httpx.Response:
-            if request.url.host != "api.adzuna.com":
-                return httpx.Response(404)
-            if "/jobs/in/" in request.url.path:
-                return httpx.Response(200, json={"results": [{
-                    "id": f"in-{request.url.params.get('what')}", "title": "Data Analyst", "company": {"display_name": "Acme"},
-                    "redirect_url": "https://www.adzuna.in/land/ad/1", "location": {"display_name": "Bangalore"}, "created": "2026-11-22T00:00:00Z",
-                }]})
-            return httpx.Response(503)
-
-        report, writer, db_calls = self._run(["adzuna"], adzuna)
-        src = [s for s in report["sources"] if s["source"] == "adzuna:in"][0]
-        self.assertEqual(src["status"], "failed")
-        self.assertIn("Adzuna", src["error"])
-        self.assertNotIn("fake-key", json.dumps(report))
-        self.assertTrue(report["failed_sources"])
-        writer.assert_not_called()
-        self.assertEqual(db_calls, [])
 
     def test_workday_rate_limited_board_is_reported_failed_and_withholds_writes(self) -> None:
         import httpx
