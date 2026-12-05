@@ -43,7 +43,7 @@
   - In-memory alert deduplication is best-effort across worker isolates.
   - Accepted PR limitation: `job-name + conclusion` is the freshness signal (no artifact/write-count validation). Full artifact parsing is an intentional follow-up.
 - **Workflow Admission Gate (`scripts/scraper/watchdog_gate.py`)**:
-  - Runs in `plan` job *after* acquiring the `concurrency: group: ingest-pipeline, cancel-in-progress: false` serialized lock.
+  - Runs in `plan` job *after* acquiring the `concurrency: group: python-ingest-pipeline, cancel-in-progress: false` lock.
   - Re-evaluates requested cohorts after acquiring the lock; excludes fresh cohorts and admits only overdue cohorts outside attempt cooldown.
   - Fails closed (`skip=true`, exit 1) if credentials, history, or cohort jobs cannot be verified (e.g. missing token/repo, HTTP 401/403/429/timeout, malformed data, empty jobs for completed run).
   - Distinguishes verified first-run bootstrap (API 200 with zero runs) from API failures.
