@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * Pricing offer (owner's design, 4 Dec): the 10-minute "% off expires" bar, the
- * "Spin to unlock your personal plan!" sheet and the "You won a discount" sheet,
- * ported from the owner's HTML preview. His markup, styles and behavior are kept as-is.
+ * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the 10-minute
+ * "% off expires" bar, the "Spin to unlock your personal plan!" sheet and the "You won a
+ * discount" sheet, ported from the owner's HTML. His markup, styles and behavior are kept
+ * as-is: brand lime/deep-navy wheel with dark labels on lime slices, segments [10,30,15,25,20,40],
+ * no dismiss before the spin, "40% off" win text, "Applied automatically to every plan".
  *
  * Money boundary: the discount is UI/state only. CONFIG.checkoutUrl stays null and
  * nothing here touches plan prices, Razorpay amounts or the payment server. The monthly
@@ -29,16 +31,17 @@ const OFFER_CSS = `
     --cm-cta:           #D4F73A;
     --cm-cta-text:      #0B0B0B;
 
-    --cm-seg-light:     #5470FF;
-    --cm-seg-dark:      #1A2CB5;
-    --cm-seg-line:      rgba(255,255,255,0.9);
-    --cm-seg-label:     #FFFFFF;
+    --cm-seg-light:     #D4F73A;   /* brand lime */
+    --cm-seg-dark:      #101C7A;   /* deep navy */
+    --cm-seg-line:      #FFFFFF;
+    --cm-seg-label:     #FFFFFF;   /* on navy */
+    --cm-seg-label-alt: #0B0B0B;   /* on lime */
     --cm-rim:           #1A2CB5;
     --cm-rim-inner:     #EEF1FF;
     --cm-bulb:          #FFD84D;
     --cm-bulb-dim:      #FFF3C4;
     --cm-hub:           #FFFFFF;
-    --cm-hub-dot:       #2540E8;
+    --cm-hub-dot:       #101C7A;
     --cm-pointer:       #D4F73A;
 
     --cm-scrim:         rgba(8, 14, 60, 0.5);
@@ -60,7 +63,7 @@ const OFFER_CSS = `
     --cm-bar-btn:       #2540E8;
     --cm-bar-btn-text:  #FFFFFF;
 
-    --cm-font: Plus Jakarta Sans, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    --cm-font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
 
   :where(#cm-offer, #cm-offer *) { box-sizing: border-box; margin: 0; padding: 0; }
@@ -97,17 +100,8 @@ const OFFER_CSS = `
     z-index: 9001;
   }
   #cmWheelSheet .cm-handle { background: rgba(255,255,255,0.35); }
-  .cm-close {
-    position: absolute; top: 14px; right: 14px;
-    width: 34px; height: 34px;
-    border: 0; border-radius: 50%;
-    background: rgba(255,255,255,0.14);
-    color: var(--cm-wheel-text);
-    font: 400 20px/34px var(--cm-font);
-    cursor: pointer;
-  }
   .cm-title {
-    margin-top: 22px;
+    margin-top: 18px;
     font-size: clamp(24px, 7vw, 28px);
     line-height: 1.15; font-weight: 800; letter-spacing: -0.03em;
     color: var(--cm-wheel-text);
@@ -132,6 +126,7 @@ const OFFER_CSS = `
   .cm-seg-light { fill: var(--cm-seg-light); }
   .cm-seg-dark  { fill: var(--cm-seg-dark); }
   .cm-seg-sep   { stroke: var(--cm-seg-line); stroke-width: 1.2; }
+  .cm-seg-label.alt { fill: var(--cm-seg-label-alt); }
   .cm-seg-label { fill: var(--cm-seg-label); font-family: var(--cm-font); font-weight: 800; font-size: 17px; }
   .cm-rim       { fill: var(--cm-rim); }
   .cm-rim-inner { fill: none; stroke: var(--cm-rim-inner); stroke-width: 2.5; }
@@ -225,7 +220,7 @@ const OFFER_CSS = `
 `;
 
 const CONFIG = {
-  segments: [10, 30, 15, 50, 20, 40], // clockwise from top
+  segments: [10, 30, 15, 25, 20, 40], // clockwise from top
   offer: 40,
   monthly: PLAN_PRICING.monthly.price_inr, // single source of truth, never hardcoded
   daysInMonth: PLAN_PRICING.monthly.duration_days,
@@ -238,10 +233,9 @@ const CONFIG = {
   storageKey: "cm_offer_v1",
 };
 
-/* Signed-out fallback for the first payment: pinned at Rs 499 (the server pins 49900 paise
-   for signed-in users). The wheel graphic keeps its 40% segment, but no TEXT may claim
-   "40% off": the real 799 -> 499 discount is 37.5%, so text stays percent-free. */
-const GUEST_FIRST_MONTH_INR = 499;
+/* Signed-out fallback for the first payment: derived from the offer percent exactly as in the
+   owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
+const GUEST_FIRST_MONTH_INR = Math.round(CONFIG.monthly * (1 - CONFIG.offer / 100));
 
 export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
   const started = useRef(false);
@@ -255,19 +249,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     started.current = true;
 
     const $ = (id: string) => document.getElementById(id)!;
-    // Guest fallback: first month is pinned at Rs 499; signed-in amounts come from the server only.
+    // Guest fallback: first month from the offer percent; signed-in amounts come from the server only.
     const firstMonth = GUEST_FIRST_MONTH_INR;
-    const inr = (n: number) => "₹" + n.toLocaleString("en-IN");
     const fill = (k: string, v: string) =>
       document.querySelectorAll(`[data-cm="${k}"]`).forEach((el) => (el.textContent = v));
     // Displayed offer values. When the user is signed in, the server's issued offer replaces these.
     let current = { offer: CONFIG.offer, firstMonth, regular: CONFIG.monthly, offerId: null as string | null };
     const applyValues = (v: typeof current) => {
-      fill("win-amount", inr(v.firstMonth));
-      fill("regular", inr(v.regular));
-      fill("final", inr(v.firstMonth));
-      fill("perday", inr(Math.round(v.firstMonth / CONFIG.daysInMonth)));
-      fill("perday-regular", inr(Math.round(v.regular / CONFIG.daysInMonth)));
+      fill("offer", String(v.offer));
     };
     applyValues(current);
 
@@ -330,14 +319,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         } catch (e) {}
       };
       return {
-        tap(ms = 12) {
+        tap(ms = 25) {
           canVibrate ? navigator.vibrate(ms) : tapIOS();
         },
         tick() {
-          canVibrate ? navigator.vibrate(6) : tapIOS();
+          canVibrate ? navigator.vibrate(14) : tapIOS();
         },
         success() {
-          if (canVibrate) navigator.vibrate([40, 60, 40, 60, 120]);
+          if (canVibrate) navigator.vibrate([70, 70, 70, 70, 250]);
           else
         [0, 110, 220, 380].forEach((d) => {
           const t = setTimeout(tapIOS, d);
@@ -373,7 +362,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         [x1, y1] = pt(R_SEG, a0 + SLICE);
       const flip = mid > 90 && mid < 270 ? 180 : 0;
       const path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("class", i % 2 ? "cm-seg-dark" : "cm-seg-light");
+      path.setAttribute("class", i % 2 ? "cm-seg-light" : "cm-seg-dark");
       path.setAttribute(
         "d",
         `M0 0 L${f(x0)} ${f(y0)} A${R_SEG} ${R_SEG} 0 0 1 ${f(x1)} ${f(y1)} Z`
@@ -382,7 +371,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       const g = document.createElementNS(SVG_NS, "g");
       g.setAttribute("transform", `rotate(${mid})`);
       const text = document.createElementNS(SVG_NS, "text");
-      text.setAttribute("class", "cm-seg-label");
+      text.setAttribute("class", i % 2 ? "cm-seg-label alt" : "cm-seg-label");
       text.setAttribute("x", "0");
       text.setAttribute("y", String(-R_LABEL));
       text.setAttribute("text-anchor", "middle");
@@ -454,8 +443,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       wheelSheet.classList.add("show");
       runBulbs(600);
     }
+    // Only closes after the spin (via Claim, or when the offer expires)
     function closeWheel() {
-      if (spinning) return;
+      if (!spun || spinning) return;
       wheelSheet.classList.remove("show");
       scrim.classList.remove("show");
       document.body.classList.remove("cm-locked");
@@ -471,14 +461,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       scrim2.classList.remove("show");
     };
 
-    const cmCloseEl = $("cmClose");
-    const onCloseClick = () => {
-      haptic.tap();
-      closeWheel();
-    };
-    scrim.addEventListener("click", closeWheel);
     scrim2.addEventListener("click", closeResult);
-    cmCloseEl.addEventListener("click", onCloseClick);
 
     function swipeToClose(el: HTMLElement, onClose: () => void) {
       let y0: number | null = null;
@@ -508,7 +491,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         el.removeEventListener("touchend", onTouchEnd);
       });
     }
-    swipeToClose(wheelSheet, closeWheel);
     swipeToClose(resultSheet, closeResult);
 
     /* Tell the page the offer was claimed (the pricing page listens for this) */
@@ -578,7 +560,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     cmBarBtnEl.addEventListener("click", onBarClick);
 
     const onClaimClick = () => {
-      haptic.tap(15);
+      haptic.tap(35);
       if (CONFIG.checkoutUrl) {
         location.href = CONFIG.checkoutUrl;
         return;
@@ -606,16 +588,16 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         return;
       }
       spun = spinning = true;
-      haptic.tap(18);
+      haptic.tap(35);
       spinBtn.disabled = true;
       spinBtn.textContent = "Spinning…";
-      $("cmClose").style.visibility = "hidden";
       runBulbs(110);
 
       const idx = CONFIG.segments.indexOf(CONFIG.offer);
       const mid = idx * SLICE + SLICE / 2;
-      // Deterministic: the wheel lands dead-center on the server-fixed offer segment.
-      const jitter = 0;
+      // Random jitter as in the owner's HTML; the wheel still lands inside the server-fixed offer
+      // segment. CSPRNG, not Math.random (repo token guard).
+      const jitter = (rand() - 0.5) * SLICE * 0.6;
       const start = angle;
       const target = start - (start % 360) + CONFIG.fullTurns * 360 + (360 - mid) + jitter;
       const dur = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1200 : CONFIG.spinMs;
@@ -633,7 +615,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           pointer.classList.remove("tick");
           void pointer.getBoundingClientRect();
           pointer.classList.add("tick");
-          if (now - lastBuzz > 45) {
+          if (now - lastBuzz > 60) {
             haptic.tick();
             lastBuzz = now;
           }
@@ -651,7 +633,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         confetti();
         spinBtn.disabled = false;
         spinBtn.textContent = "Claim my discount";
-        $("cmClose").style.visibility = "";
       }, 450);
     };
 
@@ -685,7 +666,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           spun = spinning = false;
           spinBtn.disabled = false;
           spinBtn.textContent = "Spin";
-          $("cmClose").style.visibility = "";
           runBulbs(600);
           toast.error("Couldn't create your offer right now. Please try again.");
           return;
@@ -833,7 +813,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       wheel.style.transform = "rotate(0deg)";
       spinBtn.disabled = false;
       spinBtn.textContent = "Spin";
-      $("cmClose").style.visibility = "";
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
       closeResult();
       document.dispatchEvent(new CustomEvent("cm:offer-reset"));
@@ -843,9 +822,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     (window as any).CareermonkeOffer = { open: openWheel, reset };
 
     return () => {
-      scrim.removeEventListener("click", closeWheel);
       scrim2.removeEventListener("click", closeResult);
-      cmCloseEl.removeEventListener("click", onCloseClick);
       swipeDisposers.forEach((dispose) => dispose());
       cmBarBtnEl.removeEventListener("click", onBarClick);
       cmClaimBtnEl.removeEventListener("click", onClaimClick);
@@ -879,7 +856,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       <div className="cm-bar" id="cmBar" role="status">
         <div className="cm-bar-live">
           <div className="cm-bar-label">
-            Offer expires in
+            <span data-cm="offer"></span>% off expires in
           </div>
           <div className="cm-clock">
             <div>
@@ -894,7 +871,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </div>
         </div>
         <div className="cm-bar-expired">
-          Your offer has expired
+          Your <span data-cm="offer"></span>% offer has expired
         </div>
         <button className="cm-bar-btn" id="cmBarBtn" type="button">
           Get my plan
@@ -902,10 +879,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       </div>
       <div className="cm-scrim" id="cmScrim"></div>
       <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
-        <div className="cm-handle"></div>
-        <button className="cm-close" id="cmClose" type="button" aria-label="Close">
-          ×
-        </button>
         <h2 className="cm-title" id="cmTitle">
           Spin to unlock your <em>personal plan!</em>
         </h2>
@@ -928,22 +901,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         <div className="cm-win-box">
           <div className="cm-win-label">You won a discount</div>
           <div className="cm-win-amount">
-            <span data-cm="win-amount"></span>
+            <span data-cm="offer"></span>% off
           </div>
-          <div className="cm-win-note">It will be applied automatically</div>
+          <div className="cm-win-note">Applied automatically to every plan</div>
         </div>
-        <div className="cm-perday">
-          <strong data-cm="perday"></strong>
-          <span>/day</span>
-          <s data-cm="perday-regular"></s>
-        </div>
-        <p className="cm-renews">
-          You pay <b data-cm="final"></b> today, then{" "}
-          <b>
-            <span data-cm="regular"></span>/month
-          </b>{" "}
-          after the first month.
-        </p>
         <p className="cm-timer-line">
           ⏱ Offer expires in <span data-cm="clock"></span>
         </p>

@@ -5,8 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Owner's pricing design (4 Dec): mobile per-day framing + spin-to-unlock offer.
-// The discount is UI/state only: checkout mocks must never see a discounted amount.
+// Owner's pricing design (5 Dec): mobile per-day framing + spin-to-unlock offer.
+// A claimed offer takes 40% off the first period of every plan: weekly 499 -> 299,
+// monthly 799 -> 479, quarterly 1,799 -> 1,079.
 const mockHandleProCheckout = vi.fn();
 const mockOpenSubscription = vi.fn();
 vi.mock("@/lib/billing/checkout", () => ({
@@ -77,12 +78,12 @@ describe("pricing offer + mobile per-day design", () => {
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
     const text = picker.textContent!;
-    expect(text).toContain("₹57/day");
-    expect(text).toContain("₹399/wk");
+    expect(text).toContain("₹71/day");
+    expect(text).toContain("₹499/wk");
     expect(text).toContain("₹27/day");
     expect(text).toContain("₹799/mo");
-    expect(text).toContain("₹24/day");
-    expect(text).toContain("₹2,199/3 mo");
+    expect(text).toContain("₹20/day");
+    expect(text).toContain("₹1,799/3 mo");
   });
 
   it("mobile card shows the billed line and big per-day price for the selected plan", async () => {
@@ -96,32 +97,52 @@ describe("pricing offer + mobile per-day design", () => {
     });
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
     expect(weekly.textContent).toContain("/week · billed weekly");
-    expect(weekly.textContent).toContain("₹57");
+    expect(weekly.textContent).toContain("₹71");
   });
 
-  it("spin to win shows the timer bar and discounts only the monthly display", async () => {
+  it("spin to win shows the timer bar and discounts every plan's first period", async () => {
     await spinToWin();
     expect(container.querySelector("#cmResultSheet")!.className).toContain("show");
     expect(container.querySelector("#cmBar")!.className).toContain("show");
     expect(container.querySelector("#cmResultSheet")!.textContent).toContain("You won a discount");
-    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("₹499");
-    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("₹17");
-    // 799 -> 499 is 37.5%, so no text may claim a percent figure; the wheel graphic keeps its segments.
-    expect(container.querySelector("#cmResultSheet")!.textContent).not.toContain("%");
-    expect(container.querySelector("#cmBar")!.textContent).not.toContain("%");
+    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("40% off");
+    expect(container.querySelector("#cmResultSheet")!.textContent).toContain("Applied automatically to every plan");
+    expect(container.querySelector("#cmBar")!.textContent).toContain("40% off expires in");
     const saved = JSON.parse(localStorage.getItem("cm_offer_v1")!);
     expect(saved.offer).toBe(40);
     expect(saved.expiresAt).toBeGreaterThan(Date.now());
 
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).toContain("Offer applied");
+    expect(card.textContent).toContain("40% off applied");
     expect(card.textContent).toContain("then ₹799/month");
     expect(card.textContent).toContain("first month");
-    expect(card.textContent).toContain("₹17");
-    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹499");
+    expect(card.textContent).toContain("₹479");
+    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
-    expect(picker.textContent).toContain("₹17/day");
-    expect(picker.textContent).toContain("₹499/mo");
+    expect(picker.textContent).toContain("−40%");
+    expect(picker.textContent).toContain("₹16/day"); // monthly 479/30
+    expect(picker.textContent).toContain("₹479");
+    expect(picker.textContent).toContain("₹43/day"); // weekly 299/7
+    expect(picker.textContent).toContain("₹299");
+    expect(picker.textContent).toContain("₹12/day"); // quarterly 1079/90
+    expect(picker.textContent).toContain("₹1,079");
+
+    // Weekly and quarterly cards get the same first-period treatment.
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="weekly"]')!.click();
+    });
+    const weekly = container.querySelector('[data-plan-card="weekly"]')!;
+    expect(weekly.textContent).toContain("first week");
+    expect(weekly.textContent).toContain("40% off applied");
+    expect(weekly.textContent).toContain("then ₹499/week");
+    expect(weekly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Weekly · ₹299");
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="quarterly"]')!.click();
+    });
+    const quarterly = container.querySelector('[data-plan-card="quarterly"]')!;
+    expect(quarterly.textContent).toContain("first 3 months");
+    expect(quarterly.textContent).toContain("then ₹1,799 every 3 months");
+    expect(quarterly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Quarterly · ₹1,079");
 
     // Guests must sign in before the claim is honored: claim navigates to login, no checkout fired.
     await act(async () => {
@@ -130,7 +151,7 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(200);
     });
-    expect(card.textContent).toContain("Offer applied");
+    expect(card.textContent).toContain("40% off applied");
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
     expect(mockOpenSubscription).not.toHaveBeenCalled();
   });
@@ -142,7 +163,7 @@ describe("pricing offer + mobile per-day design", () => {
     });
     const bar = container.querySelector("#cmBar")!;
     expect(bar.className).toContain("expired");
-    expect(bar.textContent).toContain("Your offer has expired");
+    expect(bar.textContent).toContain("Your 40% offer has expired");
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).not.toContain("40% off applied");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly");
@@ -165,7 +186,7 @@ describe("pricing offer + mobile per-day design", () => {
     });
     expect(container.querySelector("#cmBar")!.className).toContain("show");
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).toContain("Offer applied");
+    expect(card.textContent).toContain("40% off applied");
     // The wheel does not auto-open for a returning visitor.
     await act(async () => {
       vi.advanceTimersByTime(2000);
@@ -213,7 +234,7 @@ describe("signed-in offer (server API)", () => {
       expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       serverNow: new Date(Date.now()).toISOString(),
       regularPaise: 79900,
-      discountedPaise: 49900,
+      discountedPaise: 47900,
       ...over,
     },
   });
@@ -263,9 +284,9 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmBar")!.className).toContain("show");
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).toContain("Offer applied");
+    expect(card.textContent).toContain("40% off applied");
     expect(card.textContent).toContain("then ₹799/month");
-    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹499");
+    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
   });
 
   it("used offer: no wheel, no discount", async () => {
@@ -300,8 +321,8 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/billing/offer", expect.objectContaining({ method: "POST", headers: { Authorization: "Bearer tok-1" } }));
     const sheet = container.querySelector("#cmResultSheet")!;
     expect(sheet.className).toContain("show");
-    expect(sheet.textContent).toContain("₹499");
-    expect(sheet.textContent).toContain("₹17");
+    expect(sheet.textContent).toContain("40% off");
+    expect(sheet.textContent).toContain("Applied automatically to every plan");
     expect(container.querySelector("#cmBar")!.className).toContain("show");
     await act(async () => {
       container.querySelector<HTMLButtonElement>("#cmClaimBtn")!.click();
@@ -344,7 +365,7 @@ describe("signed-in offer (server API)", () => {
       await Promise.resolve();
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).toContain("Offer applied");
+    expect(card.textContent).toContain("40% off applied");
     // No auto-renew consent checkbox while the offer covers the first month.
     expect(card.querySelector('[data-testid="autorenew-consent-checkbox"]')).toBeNull();
     await act(async () => {
@@ -368,14 +389,14 @@ describe("signed-in offer (server API)", () => {
       await Promise.resolve();
     });
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).toContain("Offer applied");
+    expect(card.textContent).toContain("40% off applied");
     await act(async () => {
       card.querySelector<HTMLButtonElement>("button[data-plan-code]")!.click();
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(card.textContent).not.toContain("Offer applied");
+    expect(card.textContent).not.toContain("40% off applied");
     expect(card.textContent).toContain("₹799");
     expect(container.querySelector("#cmBar")!.className).not.toContain("show");
   });

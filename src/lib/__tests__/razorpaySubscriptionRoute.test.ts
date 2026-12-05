@@ -504,8 +504,8 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
     });
 
     describe.each([
-      { planCode: "weekly", envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", planId: "plan_weekly_rzp_399", period: "weekly", interval: 1, amount: 39900, totalCount: 52 },
-      { planCode: "quarterly", envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", planId: "plan_quarterly_rzp_2199", period: "monthly", interval: 3, amount: 219900, totalCount: 4 },
+      { planCode: "weekly", envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", planId: "plan_weekly_rzp_399", period: "weekly", interval: 1, amount: 49900, totalCount: 52 },
+      { planCode: "quarterly", envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", planId: "plan_quarterly_rzp_2199", period: "monthly", interval: 3, amount: 179900, totalCount: 4 },
     ])("$planCode auto-renew", ({ planCode, envVar, planId, period, interval, amount, totalCount }) => {
       const planResponse = { id: planId, entity: "plan", period, interval, item: { amount, currency: "INR" } };
 
@@ -629,9 +629,9 @@ describe("Auto-Renew Subscription Route & Handlers (Flat Rs 799)", () => {
 
   describe("One pending mandate per user across plans (Next.js & Netlify)", () => {
     const plans: Record<string, any> = {
-      plan_w: { period: "weekly", interval: 1, item: { amount: 39900, currency: "INR" } },
+      plan_w: { period: "weekly", interval: 1, item: { amount: 49900, currency: "INR" } },
       plan_m: { period: "monthly", interval: 1, item: { amount: 79900, currency: "INR" } },
-      plan_q: { period: "monthly", interval: 3, item: { amount: 219900, currency: "INR" } },
+      plan_q: { period: "monthly", interval: 3, item: { amount: 179900, currency: "INR" } },
     };
     let created: any[] = [];
     let cancelled: string[] = [];

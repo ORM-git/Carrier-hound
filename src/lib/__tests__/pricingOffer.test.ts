@@ -10,7 +10,7 @@ const row = (o: Record<string, unknown> = {}) => ({
 });
 const admin = (r: any, err: any = null) => ({ rpc: async () => ({ data: r ? [r] : [], error: err }) });
 const REG = PLAN_DEFINITIONS.monthly.price_paise; // catalog price, whatever it is
-const OFF = discountedPaise(REG, 40); // = OFFER_FIRST_PAYMENT_PAISE while the owner-pinned amount is set
+const OFF = discountedPaise(REG, 40); // derived: round(799 x 0.6) = 479 (owner, 5 Dec)
 const monthly = { type: "plan", code: "monthly", amount_paise: REG };
 
 describe("discountedPaise", () => {
@@ -19,10 +19,12 @@ describe("discountedPaise", () => {
     expect(discountedPaise(79900, 40, null)).toBe(47900);
     expect(discountedPaise(49900, 10, null)).toBe(44900);
   });
-  it("the owner-pinned first payment is the default (499 against the 799 catalog)", () => {
-    expect(OFFER_FIRST_PAYMENT_PAISE).toBe(49900);
-    expect(discountedPaise(79900, 40)).toBe(49900);
-    expect(OFF).toBe(49900);
+  it("no pinned amount (owner, 5 Dec): the 40% is derived per plan - 799 -> 479, 499 -> 299, 1799 -> 1079", () => {
+    expect(OFFER_FIRST_PAYMENT_PAISE).toBeNull();
+    expect(discountedPaise(79900, 40)).toBe(47900);
+    expect(discountedPaise(49900, 40)).toBe(29900);
+    expect(discountedPaise(179900, 40)).toBe(107900);
+    expect(OFF).toBe(47900);
   });
   it("a pinned first-payment amount wins, and must be below the regular price", () => {
     expect(discountedPaise(79900, 40, 47900)).toBe(47900);
@@ -35,7 +37,7 @@ describe("discountedPaise", () => {
     expect(() => discountedPaise(79900, 0, null)).toThrow();
     expect(() => discountedPaise(0, 40, null)).toThrow();
     expect(() => discountedPaise(79.5, 40, null)).toThrow();
-    expect(() => discountedPaise(49900, 40)).toThrow(); // pinned amount not below a 499 regular price
+    expect(() => discountedPaise(49900, 40, 49900)).toThrow(); // pinned amount not below the regular price
   });
 });
 
@@ -44,12 +46,18 @@ describe("validateOfferForOrder", () => {
     const r = await validateOfferForOrder(admin(row()), "u1", ID, monthly);
     expect(r).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: REG, amountPaise: OFF });
   });
+  it("accepts the same offer for the weekly and quarterly first period too (owner, 5 Dec)", async () => {
+    const weekly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "weekly", amount_paise: 49900 });
+    expect(weekly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 49900, amountPaise: 29900 });
+    const quarterly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "quarterly", amount_paise: 179900 });
+    expect(quarterly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 179900, amountPaise: 107900 });
+  });
   it("refuses expired, used, wrong id, missing offer, wrong plan, addon, bad id, and rpc errors", async () => {
     expect(await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_EXPIRED" });
     expect(await validateOfferForOrder(admin(row({ consumed: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_USED" });
     expect(await validateOfferForOrder(admin(row({ id: "22222222-2222-4222-8222-222222222222" })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
     expect(await validateOfferForOrder(admin(null), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
-    expect(await validateOfferForOrder(admin(row()), "u1", ID, { ...monthly, code: "weekly", amount_paise: 39900 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
+    expect(await validateOfferForOrder(admin(row()), "u1", ID, { ...monthly, code: "yearly", amount_paise: 39900 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
     expect(await validateOfferForOrder(admin(row()), "u1", ID, { type: "addon", code: "x", amount_paise: 5000 })).toMatchObject({ ok: false, code: "OFFER_PLAN_MISMATCH" });
     expect(await validateOfferForOrder(admin(row()), "u1", "not-an-id", monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
     expect(await validateOfferForOrder(admin(row()), "u1", undefined, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });

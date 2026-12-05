@@ -7,9 +7,9 @@ const planFetch = (plan: any) => (async () => new Response(JSON.stringify(plan),
 
 describe("auto-renew plan mapping", () => {
   it("maps each prepaid plan to its Razorpay period, interval, ~1 year cap and price", () => {
-    expect(AUTORENEW_PLANS.weekly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", period: "weekly", interval: 1, totalCount: 52, amountPaise: 39900 });
+    expect(AUTORENEW_PLANS.weekly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_WEEKLY", period: "weekly", interval: 1, totalCount: 52, amountPaise: 49900 });
     expect(AUTORENEW_PLANS.monthly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_MONTHLY", period: "monthly", interval: 1, totalCount: 12, amountPaise: 79900 });
-    expect(AUTORENEW_PLANS.quarterly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", period: "monthly", interval: 3, totalCount: 4, amountPaise: 219900 });
+    expect(AUTORENEW_PLANS.quarterly).toMatchObject({ envVar: "RAZORPAY_AUTORENEW_PLAN_QUARTERLY", period: "monthly", interval: 3, totalCount: 4, amountPaise: 179900 });
   });
 
   it("takes amounts from PLAN_PRICING so prices change in one place", () => {
@@ -32,13 +32,13 @@ describe("validateRazorpayPlan against the expected plan", () => {
   it("accepts a matching quarterly plan (monthly x3) and rejects interval 1", async () => {
     const ok = await validateRazorpayPlan("plan_q", "k", "s", {
       expected: AUTORENEW_PLANS.quarterly,
-      fetchFn: planFetch({ period: "monthly", interval: 3, item: inr(219900) }),
+      fetchFn: planFetch({ period: "monthly", interval: 3, item: inr(179900) }),
     });
     expect(ok.valid).toBe(true);
 
     const bad = await validateRazorpayPlan("plan_q", "k", "s", {
       expected: AUTORENEW_PLANS.quarterly,
-      fetchFn: planFetch({ period: "monthly", interval: 1, item: inr(219900) }),
+      fetchFn: planFetch({ period: "monthly", interval: 1, item: inr(179900) }),
     });
     expect(bad).toMatchObject({ valid: false, code: "INVALID_PLAN_INTERVAL" });
   });
@@ -46,7 +46,7 @@ describe("validateRazorpayPlan against the expected plan", () => {
   it("rejects a weekly plan configured with the wrong period", async () => {
     const res = await validateRazorpayPlan("plan_w", "k", "s", {
       expected: AUTORENEW_PLANS.weekly,
-      fetchFn: planFetch({ period: "monthly", interval: 1, item: inr(39900) }),
+      fetchFn: planFetch({ period: "monthly", interval: 1, item: inr(49900) }),
     });
     expect(res).toMatchObject({ valid: false, code: "INVALID_PLAN_PERIOD" });
   });

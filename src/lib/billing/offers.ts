@@ -1,19 +1,24 @@
-// Server-issued pricing-page offer: a percentage off the FIRST payment only (the Monthly one-time order).
-// The server owns the percent and the expiry; the client only displays them. Later payments and renewals are
-// always the regular catalog price. DB access goes through service-role rpc functions (migration 20261204a).
+// Server-issued pricing-page offer: a percentage off the FIRST payment only, on any of the three paid plans
+// (owner, 5 Dec 2026: weekly/monthly/quarterly first period). The server owns the percent and the expiry; the
+// client only displays them. Later payments and renewals are always the regular catalog price. DB access goes
+// through service-role rpc functions (migration 20261204a).
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
 /** The wheel slice the owner chose. Fixed on the server, never taken from the request. */
 export const OFFER_PERCENT = 40;
 /**
- * Exact first-payment amount in paise, pinned by the owner (4 Dec 2026): Rs 499 against the Rs 799 regular
- * Monthly price. null = derive from OFFER_PERCENT with whole-rupee rounding instead.
- * It must stay below the regular price; the Razorpay-side offer (subscription path) must be set to the same amount.
+ * First-payment amount in paise. null = derive from OFFER_PERCENT with whole-rupee rounding for the plan
+ * being ordered (owner, 5 Dec 2026: the 40% offer applies to the first period of EVERY plan - weekly 499
+ * -> 299, monthly 799 -> 479, quarterly 1,799 -> 1,079). The earlier Rs 499 monthly pin (4 Dec) is superseded.
  */
-export const OFFER_FIRST_PAYMENT_PAISE: number | null = 49900;
+export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
 export const OFFER_MINUTES = 10;
+/** Issue-time plan label stored on the row (the DB constraint allows only 'monthly'). The offer itself is
+ *  percent-based and applies to the first period of any plan (owner, 5 Dec 2026). */
 export const OFFER_PLAN_CODE = "monthly" as const;
+/** Plans the offer can discount: the first period of any of the three paid plans. */
+export const OFFER_PLAN_CODES = ["weekly", "monthly", "quarterly"] as const;
 export const ALLOWED_OFFER_PERCENTS = [10, 15, 20, 30, 40, 50] as const;
 
 export type OfferStatus = "active" | "expired" | "used";
@@ -128,7 +133,9 @@ export async function validateOfferForOrder(
   pricing: { type: string; code: string; amount_paise: number },
 ): Promise<OfferCheck> {
   if (typeof offerId !== "string" || !/^[0-9a-f-]{36}$/i.test(offerId)) return { ok: false, code: "OFFER_INVALID", status: 409 };
-  if (pricing.type !== "plan" || pricing.code !== OFFER_PLAN_CODE) return { ok: false, code: "OFFER_PLAN_MISMATCH", status: 409 };
+  if (pricing.type !== "plan" || !(OFFER_PLAN_CODES as readonly string[]).includes(pricing.code)) {
+    return { ok: false, code: "OFFER_PLAN_MISMATCH", status: 409 };
+  }
   const lookup = await getOffer(supabaseAdmin, userId);
   if (!lookup.ok) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
   const row = lookup.row;

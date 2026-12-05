@@ -25,11 +25,15 @@ import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan } from "@/lib/billing/own
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
+// List copy from the owner's pricing HTML (5 Dec 2026), kept exactly.
 const JOB_LISTING_FEATURES = [
-  "Unlimited browsing of verified unindexed remote jobs",
+  "Hidden roles you won't find on job boards",
+  "Fewer applicants per role, so you stand out",
+  "Better odds of hearing back for interviews",
+  "Send your application straight to the people hiring",
+  "Every listing checked to be a genuine opening",
   "Filters for role, location and job type",
   "Salary data where available",
-  "Direct apply links to employer career pages",
 ];
 
 const policyLinks = [
@@ -41,11 +45,13 @@ const policyLinks = [
 
 // Owner's mobile pricing design (4 Dec): per-day framing and billed line on the card.
 // Prices always come from the plan config; only the framing is mobile-only.
-const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short: string }> = {
-  weekly: { unit: "/week", billed: "billed weekly", short: "/wk" },
-  monthly: { unit: "/month", billed: "billed monthly", short: "/mo" },
-  quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo" },
+const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short: string; first: string; renew: string }> = {
+  weekly: { unit: "/week", billed: "billed weekly", short: "/wk", first: "first week", renew: "/week" },
+  monthly: { unit: "/month", billed: "billed monthly", short: "/mo", first: "first month", renew: "/month" },
+  quarterly: { unit: "/3 mo", billed: "billed every 3 months", short: "/3 mo", first: "first 3 months", renew: " every 3 months" },
 };
+// Owner's 5 Dec pricing HTML: a claimed offer takes its percent off the first period of every plan.
+const offerPriceINR = (priceInr: number, percent: number) => Math.round(priceInr * (1 - percent / 100));
 const perDayINR = (priceInr: number, days: number) =>
   `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
 
@@ -125,8 +131,8 @@ export default function PricingPage() {
   // Mobile plan picker: Monthly (middle tier) preselected; selecting never starts checkout.
   const [selectedPlan, setSelectedPlan] = useState<string>("monthly");
 
-  // Spin-to-unlock offer (owner's design): claimed discount is UI/state only.
-  // It never changes what the payment server charges.
+  // Spin-to-unlock offer (owner's design): a claimed offer discounts the first period of any plan;
+  // the payment server re-validates the offerId and computes the charge.
   type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
   const [offer, setOffer] = useState<ClaimedOffer | null>(null);
   useEffect(() => {
@@ -314,7 +320,7 @@ export default function PricingPage() {
       phCapture("payment_started", { plan: planCode, mode: "one_time" });
       await handleProCheckout({
         planCode,
-        offerId: planCode === "monthly" && offer ? offer.offerId || undefined : undefined,
+        offerId: offer ? offer.offerId || undefined : undefined,
         onOfferRejected: (code) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
           // Server rejected the offer at order creation: drop the local offer state.
@@ -420,13 +426,13 @@ export default function PricingPage() {
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
             const durationDays = PLAN_PRICING[plan.id].duration_days;
-            const discounted = plan.id === "monthly" && offer;
-            const tabPrice = discounted ? offer.firstMonth : plan.price;
+            const discounted = !!offer;
+            const tabPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
             return (
               <label
                 key={plan.id}
                 className={cnTokens(
-                  "rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
+                  "relative rounded-xl border px-2 py-2 flex flex-col items-center justify-center text-center cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#2563EB] has-[:focus-visible]:ring-offset-2",
                   selectedPlan === plan.id
                     ? "border-2 border-[#2563EB] bg-[#EFF6FF] px-[7px] py-[7px] text-[#090E34] dark:bg-slate-900 dark:text-white"
                     : "border-[#E2E8F0] bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
@@ -440,12 +446,23 @@ export default function PricingPage() {
                   onChange={() => setSelectedPlan(plan.id)}
                   className="sr-only"
                 />
+                {discounted && (
+                  <span className="absolute -top-[9px] right-2 rounded-full bg-[#D4F73A] px-[7px] py-1 text-[11px] font-bold leading-none text-[#0B0B0B]">
+                    −{offer.offer}%
+                  </span>
+                )}
                 <span className={cnTokens("text-sm leading-[normal] font-semibold", selectedPlan === plan.id ? "text-[#090E34] dark:text-white" : "text-[#334155] dark:text-slate-300")}>{plan.name}</span>
                 <span className="text-[13px] leading-[normal] font-semibold text-[#090E34] dark:text-white">
                   {perDayINR(tabPrice, durationDays)}/day
                 </span>
                 <span className="text-xs leading-[normal] text-[#64748B] dark:text-slate-400">
-                  {formatPriceINR(tabPrice)}{MOBILE_PLAN_DISPLAY[plan.id].short}
+                  {discounted ? (
+                    <>
+                      <s>{formatPriceINR(plan.price)}</s> {formatPriceINR(tabPrice)}
+                    </>
+                  ) : (
+                    <>{formatPriceINR(tabPrice)}{MOBILE_PLAN_DISPLAY[plan.id].short}</>
+                  )}
                 </span>
               </label>
             );
@@ -471,14 +488,19 @@ export default function PricingPage() {
                 "flex flex-col rounded-2xl p-6 sm:p-8 bg-white dark:bg-slate-950 min-w-0",
                 selectedPlan !== plan.id && "max-md:hidden",
                 isPopular
-                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 max-md:shadow-none"
+                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 max-md:border-[#D4F73A] max-md:shadow-[0_10px_30px_rgba(140,170,0,0.18)]"
                   : "border border-slate-200 dark:border-slate-800 max-md:border-2 max-md:border-[#2563EB]"
               )}
             >
+              {isPopular && (
+                <div className="md:hidden -mx-6 -mt-6 mb-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                  ❤️ Recommended for you
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2 min-h-[28px] max-md:min-h-0">
                 <h2 className="text-xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
                 {isPopular && (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
+                  <span className="max-md:hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
                     Most popular
                   </span>
                 )}
@@ -486,15 +508,15 @@ export default function PricingPage() {
 
               {/* Mobile (<md): owner's per-day framing. The discount shown here is display only; checkout charges the configured price. */}
               {(() => {
-                const discounted = plan.id === "monthly" && offer;
-                const shownPrice = discounted ? offer.firstMonth : plan.price;
+                const discounted = !!offer;
+                const shownPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
                 return (
                   <div className="md:hidden mt-4">
                     <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] border-b border-[#E2E8F0] dark:border-slate-800">
                       {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
                       <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
                       <span className="text-sm text-[#64748B] dark:text-slate-400">
-                        {discounted ? "first month" : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
+                        {discounted ? MOBILE_PLAN_DISPLAY[plan.id].first : `${MOBILE_PLAN_DISPLAY[plan.id].unit} \u00B7 ${MOBILE_PLAN_DISPLAY[plan.id].billed}`}
                       </span>
                     </div>
                     <div className="mt-[14px] flex items-baseline gap-2.5 flex-wrap">
@@ -506,8 +528,8 @@ export default function PricingPage() {
                     </div>
                     {discounted && (
                       <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
-                        <span className="text-[#2563EB] font-semibold">Offer applied</span>
-                        {` \u00B7 then ${formatPriceINR(offer.regular)}/month`}
+                        <span className="text-[#2563EB] font-semibold">{offer.offer}% off applied</span>
+                        {` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`}
                       </p>
                     )}
                   </div>
@@ -587,8 +609,8 @@ export default function PricingPage() {
                   >
                     {planLocked ? (
                       <>Buy {plan.name}</>
-                    ) : plan.id === "monthly" && offer && !planUpgrade ? (
-                      `Buy Monthly \u00B7 ${formatPriceINR(offer.firstMonth)}`
+                    ) : offer && !planUpgrade ? (
+                      `Buy ${plan.name} \u00B7 ${formatPriceINR(offerPriceINR(plan.price, offer.offer))}`
                     ) : planUpgrade ? (
                       "Upgrade"
                     ) : (
@@ -615,6 +637,16 @@ export default function PricingPage() {
           );
         })}
       </section>
+
+      {/* Owner's pricing HTML (5 Dec): proof line under the plan card, mobile framing. */}
+      <p className="md:hidden max-w-[520px] mx-auto w-full mt-[18px] px-1 flex items-start gap-2.5 text-[15px] leading-[22px] font-medium text-[#090E34] dark:text-white">
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[22px] w-[22px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="12" cy="12" r="10" />
+          <circle cx="12" cy="12" r="6" />
+          <circle cx="12" cy="12" r="2" />
+        </svg>
+        <span>It takes 98% of our users 3 months to find their dream job</span>
+      </p>
 
       {/* FAQ */}
       <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl max-md:max-w-[520px] mx-auto">

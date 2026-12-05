@@ -36,8 +36,8 @@ export const PLAN_PRICING: Record<"weekly" | "monthly" | "quarterly", PlanPricin
     code: "weekly",
     name: "Weekly",
     duration_days: 7,
-    price_paise: 39900,
-    price_inr: 399,
+    price_paise: 49900,
+    price_inr: 499,
   },
   monthly: {
     code: "monthly",
@@ -50,8 +50,8 @@ export const PLAN_PRICING: Record<"weekly" | "monthly" | "quarterly", PlanPricin
     code: "quarterly",
     name: "Quarterly",
     duration_days: 90,
-    price_paise: 219900,
-    price_inr: 2199,
+    price_paise: 179900,
+    price_inr: 1799,
   },
 } as const;
 
