@@ -593,7 +593,7 @@ function prepareAnswers(answers: OnboardingAnswers): PreparedAnswers {
 }
 
 /**
- * Recency points (0 / 1 / 3 / 5) the scorer gives a job at `now`, using the scorer's own date fallback.
+ * Recency points (continuous 0-5 decay, halving every 7 days) the scorer gives a job at `now`, using the scorer's own date fallback.
  * Shared with scoreInputRevision so a score's time-dependent state is part of its revision.
  */
 export function recencyPoints(
@@ -604,11 +604,11 @@ export function recencyPoints(
   if (!dateStr) return 0;
   const postTime = new Date(dateStr).getTime();
   if (isNaN(postTime)) return 0;
-  const ageHours = (now - postTime) / (1000 * 60 * 60);
-  if (ageHours <= 24) return 5;
-  if (ageHours <= 24 * 7) return 3;
-  if (ageHours <= 24 * 30) return 1;
-  return 0;
+  const ageHours = Math.max(0, (now - postTime) / (1000 * 60 * 60));
+  // Continuous decay from the exact age (owner, 6 Dec), not 0/1/3/5 buckets: identical sums made whole
+  // rows of near-identical cards show the same score. 5 pts fresh, halving every 7 days (~2.5 at a week,
+  // ~1.1 at two weeks, ~0.3 at a month). Kept fractional here; rounded only at the display clamp.
+  return 5 * Math.pow(0.5, ageHours / (24 * 7));
 }
 
 /** `now`: the response's reference instant; pass the same one to scoreInputRevision for the same row. */

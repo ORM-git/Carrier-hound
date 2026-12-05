@@ -71,13 +71,13 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       };
 
       const result = scoreJobRecommendation(perfectJob, defaultAnswers);
-      // Role match (40) + Remote worldwide (30) + Senior match (20) + Full-time (10) + Recency (5) = 100
+      // Role match (40) + Remote worldwide (30) + Senior match (20) + Full-time (10) + Recency (~4.96 at 2h) -> capped at 100
       expect(result.score).toBe(100);
       expect(result.breakdown.roleScore).toBe(40);
       expect(result.breakdown.locationScore).toBe(30);
       expect(result.breakdown.experienceScore).toBe(20);
       expect(result.breakdown.jobTypeScore).toBe(10);
-      expect(result.breakdown.recencyScore).toBe(5);
+      expect(result.breakdown.recencyScore).toBeCloseTo(4.96, 2); // 2h old: continuous decay from 5
     });
 
     it("penalizes mismatched seniority (e.g. entry seeker on senior role)", () => {
@@ -387,24 +387,24 @@ describe("Deterministic Recommendation Scoring Engine", () => {
           title: "Cloud Platform Specialist",
           category: "devops",
           remote: true,
-          posted_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(), // 3 days -> recency 3
+          posted_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(), // 3 days -> recency ~3.72 (continuous)
         },
         { roles: ["Cloud Architect"], categories: ["devops"], remotePreference: "remote" }
       );
       expect(oneTokenRes.breakdown.roleScore).toBe(35); // 20 + 15 category bonus
-      expect(oneTokenRes.breakdown.recencyScore).toBe(3);
+      expect(oneTokenRes.breakdown.recencyScore).toBeCloseTo(3.715, 2);
 
       const twoTokenRes = scoreJobRecommendation(
         {
           title: "React TypeScript Consultant",
           category: "engineering",
           remote: true,
-          posted_at: new Date(Date.now() - 15 * 24 * 3600 * 1000).toISOString(), // 15 days -> recency 1
+          posted_at: new Date(Date.now() - 15 * 24 * 3600 * 1000).toISOString(), // 15 days -> recency ~1.13 (continuous)
         },
         { roles: ["React TypeScript Engineer"], categories: ["engineering"], remotePreference: "remote" }
       );
       expect(twoTokenRes.breakdown.roleScore).toBe(40); // min(40, 32 + 15)
-      expect(twoTokenRes.breakdown.recencyScore).toBe(1);
+      expect(twoTokenRes.breakdown.recencyScore).toBeCloseTo(1.13, 2);
 
       // 3. Hybrid and Onsite work model branches
       const hybridMatch = scoreJobRecommendation(
