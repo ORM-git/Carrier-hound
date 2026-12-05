@@ -17,6 +17,7 @@ import { checkRequiredEnv } from "@/lib/api/envCheck";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
+import { measureRouteBudgetWhenEnabled } from "@/lib/api/routeBudget";
 
 import { createLogger } from "@/lib/observability/logger";
 import { evaluateCompanyProfileFreshness } from "@/lib/company-profile/enrichment";
@@ -184,6 +185,10 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 
 // GET: Unlocks a single job by id or returns filtered jobs for a verified Pro subscriber
 export async function GET(req: Request) {
+  return measureRouteBudgetWhenEnabled("/api/jobs/pro", () => getHandler(req));
+}
+
+async function getHandler(req: Request) {
   return withRouteSpan("/api/jobs/pro", req, async () => {
     const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
     try {

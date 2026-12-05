@@ -8,7 +8,7 @@ import { leanProListFields } from "@/lib/jobs/leanList";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
-import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { measureRouteBudgetWhenEnabled } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
@@ -1086,6 +1086,6 @@ async function getHandler(req: Request) {
 
 export async function GET(req: Request) {
   return withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req))
+    measureRouteBudgetWhenEnabled("/api/jobs/search", () => getHandler(req))
   );
 }

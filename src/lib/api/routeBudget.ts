@@ -1,4 +1,6 @@
 import { createLogger } from "@/lib/observability/logger";
+import { ROUTE_BUDGETS } from "@/config/routeBudgets";
+import { isFlagEnabled } from "@/lib/flags/flags";
 
 const log = createLogger({ context: { module: "api/routeBudget" } });
 
@@ -15,19 +17,10 @@ const log = createLogger({ context: { module: "api/routeBudget" } });
  * was not tracked at all and a slow endpoint was only noticed via complaints.
  */
 
-export const ROUTE_TIME_BUDGETS_MS: Record<string, number> = {
-  // AI generation: provider latency dominates; long but bounded.
-  "/api/ai": 30000,
-  // Public write endpoints.
-  "/api/early-access": 3000,
-  // Public read endpoints backed by the jobs table.
-  "/api/jobs/search": 2000,
-  // Personalized recommended feed: matching/scoring on top of the jobs read. PROPOSED budget.
-  "/api/jobs/recommended": 3000,
-  // Cheap public reads.
-  "/api/stats": 1000,
-  "/api/ticker": 1000,
-};
+/** Budgets in ms, from the one config file (src/config/routeBudgets.ts, each with its source). */
+export const ROUTE_TIME_BUDGETS_MS: Record<string, number> = Object.fromEntries(
+  Object.entries(ROUTE_BUDGETS).map(([route, b]) => [route, b.budgetMs])
+);
 
 /** Fallback budget for instrumented routes without an explicit entry. */
 export const DEFAULT_ROUTE_BUDGET_MS = 5000;
@@ -60,4 +53,17 @@ export async function measureRouteBudget<T>(route: string, fn: () => Promise<T>)
       // Never allow budget logging to fail or mask the route response.
     }
   }
+}
+
+export const ROUTE_BUDGET_SPANS_FLAG = "ROUTE_BUDGET_SPANS_ENABLED";
+
+/**
+ * Row 45: every route budget wrapper for job detail, onboarding save, account status AND (owner, 4 Dec) the earlier
+ * search, stats and ticker wrappers, behind ROUTE_BUDGET_SPANS_ENABLED (OFF). With the flag OFF those three no longer
+ * report ROUTE_BUDGET_EXCEEDED: the owner sets the flag ON together with the deploy.
+ * OFF: returns fn() itself (no timing, no log). ON: measureRouteBudget. Either way the result or the thrown error
+ * is passed through unchanged.
+ */
+export function measureRouteBudgetWhenEnabled<T>(route: string, fn: () => Promise<T>, env: Record<string, string | undefined> = process.env): Promise<T> {
+  return isFlagEnabled(ROUTE_BUDGET_SPANS_FLAG, env) ? measureRouteBudget(route, fn) : fn();
 }

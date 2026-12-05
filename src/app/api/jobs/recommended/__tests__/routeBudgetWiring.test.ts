@@ -19,9 +19,9 @@ describe("rows 45/74 recommended route timing wrapper (offline)", () => {
     expect(getRouteBudgetMs("/api/jobs/recommended")).toBe(3000);
   });
 
-  it("the search route wrapper is untouched", () => {
+  it("the search route wrapper keeps its span; its budget timer is behind ROUTE_BUDGET_SPANS_ENABLED (owner, 4 Dec)", () => {
     const search = fs.readFileSync("src/app/api/jobs/search/route.ts", "utf8");
     expect(search).toContain('withRouteSpan("/api/jobs/search", req, () =>');
-    expect(search).toContain('measureRouteBudget("/api/jobs/search", () => getHandler(req))');
+    expect(search).toContain('measureRouteBudgetWhenEnabled("/api/jobs/search", () => getHandler(req))');
   });
 });
