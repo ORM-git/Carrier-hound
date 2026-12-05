@@ -51,11 +51,11 @@ class JobSpyPlanTests(unittest.TestCase):
     """Scheduling layer: a disabled source is not planned, so it can never report completed with zero jobs."""
 
     def test_not_planned_while_every_configured_site_is_blocked(self):
-        self.assertEqual([p["id"] for p in run_ingestion.plan_sources({})], ["arbeitnow", "adzuna:in"])
+        self.assertEqual([p["id"] for p in run_ingestion.plan_sources({})], ["arbeitnow"])
 
     def test_planned_again_if_a_configured_site_is_unblocked(self):
         with patch.object(agg, "BLOCKED_JOBSPY_SITES", frozenset({"linkedin", "naukri"})):
-            self.assertEqual([p["id"] for p in run_ingestion.plan_sources({})], ["jobspy:india", "arbeitnow", "adzuna:in"])
+            self.assertEqual([p["id"] for p in run_ingestion.plan_sources({})], ["jobspy:india", "arbeitnow"])
 
     def test_explicit_jobspy_selection_takes_the_unknown_source_error_path_before_any_work(self):
         for token in (["jobspy"], ["india"], ["jobspy,arbeitnow"]):
@@ -83,7 +83,6 @@ class JobSpyPlanTests(unittest.TestCase):
             with patch.object(agg, "run_jobspy_scrape_in_subprocess", new_callable=AsyncMock) as proc, \
                     patch.object(run_ingestion, "load_dotenv_into_env", lambda: None), \
                     patch.object(run_ingestion, "fetch_arbeitnow", empty), \
-                    patch.object(run_ingestion, "fetch_adzuna", empty), \
                     patch.object(run_ingestion, "fetch_layer1_seed", empty):
                 report = asyncio.run(run_ingestion.run_master_ingestion(
                     sources=sources, cohort="non-workday" if sources is None else None, dry_run=True,
@@ -91,11 +90,12 @@ class JobSpyPlanTests(unittest.TestCase):
             proc.assert_not_awaited()
             ids = [s["source"] for s in report["sources"]]
             self.assertNotIn("jobspy:india", ids)
-            self.assertTrue({"arbeitnow", "adzuna:in"} <= set(ids), ids)
+            self.assertIn("arbeitnow", ids)
+            self.assertNotIn("adzuna:in", ids)
 
     def test_expiry_safeguards_unchanged(self):
         self.assertEqual(run_ingestion.PARTIAL_COVERAGE_SOURCES,
-                         frozenset({"workday", "amazon", "microsoft", "arbeitnow", "smartrecruiters", "jobspy", "adzuna"}))
+                         frozenset({"workday", "amazon", "microsoft", "arbeitnow", "smartrecruiters", "jobspy"}))
 
 
 if __name__ == "__main__":
