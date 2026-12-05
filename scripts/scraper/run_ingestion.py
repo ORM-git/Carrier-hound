@@ -386,7 +386,7 @@ async def run_master_ingestion(
                                 metrics: dict[str, Any] = metrics) -> Any:
                     t0 = time.monotonic()
                     try:
-                        return await fetch_workday_cxs(client, limiter, seed, max_pages=1, metrics=metrics)
+                        return await fetch_workday_cxs(client, limiter, seed, max_pages=wd_lim["max_pages"], metrics=metrics)
                     except WorkdayRateLimited as exc:
                         seen["retry_after"] = exc.retry_after
                         raise
@@ -808,7 +808,7 @@ async def run_master_ingestion(
                 "failed": sum(1 for r in workday_reports if not r["completed"]),
                 "deferred": len(wd_deferred),
                 "persisted": wd_persisted,
-                "request_cap": len(wd_chosen) * (fetchers_mod.WORKDAY_MAX_RETRIES + 1),  # 1 page/board, bounded retries
+                "request_cap": len(wd_chosen) * wd_lim["max_pages"] * (fetchers_mod.WORKDAY_MAX_RETRIES + 1),  # max_pages/board, bounded retries
                 "limits": wd_lim,
             },
             "guard_block_reason": guard_block_reason,

@@ -28,6 +28,7 @@ def _env_int(name: str, default: int, lo: int, hi: int) -> int:
 def limits() -> dict[str, int]:
     return {
         "max_boards": _env_int("WORKDAY_MAX_BOARDS_PER_RUN", 4, 1, 20),
+        "max_pages": _env_int("WORKDAY_MAX_PAGES_PER_BOARD", 1, 1, 25),
         "cold_start_boards": _env_int("WORKDAY_COLD_START_BOARDS", 1, 1, 20),
         "run_budget_seconds": _env_int("WORKDAY_RUN_BUDGET_SECONDS", 1200, 60, 4800),
         "min_interval_seconds": _env_int("WORKDAY_MIN_INTERVAL_SECONDS", 3 * 3600, 0, 7 * 86400),
