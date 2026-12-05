@@ -127,21 +127,23 @@ describe("pricing offer + mobile per-day design", () => {
     expect(picker.textContent).toContain("₹12/day"); // quarterly 1079/90
     expect(picker.textContent).toContain("₹1,079");
 
-    // Weekly and quarterly cards get the same first-period treatment.
+    // Weekly and quarterly cards get the same first-period treatment, but no
+    // renewal-style "then ..." line (owner, 5 Dec 16:44: that stays monthly-only).
     await act(async () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="weekly"]')!.click();
     });
     const weekly = container.querySelector('[data-plan-card="weekly"]')!;
     expect(weekly.textContent).toContain("first week");
     expect(weekly.textContent).toContain("40% off applied");
-    expect(weekly.textContent).toContain("then ₹499/week");
+    expect(weekly.textContent).not.toContain("then ₹499/week");
     expect(weekly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Weekly · ₹299");
     await act(async () => {
       container.querySelector<HTMLInputElement>('[data-testid="mobile-plan-picker"] input[value="quarterly"]')!.click();
     });
     const quarterly = container.querySelector('[data-plan-card="quarterly"]')!;
     expect(quarterly.textContent).toContain("first 3 months");
-    expect(quarterly.textContent).toContain("then ₹1,799 every 3 months");
+    expect(quarterly.textContent).toContain("40% off applied");
+    expect(quarterly.textContent).not.toContain("then ₹1,799 every 3 months");
     expect(quarterly.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Quarterly · ₹1,079");
 
     // Guests must sign in before the claim is honored: claim navigates to login, no checkout fired.

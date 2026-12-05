@@ -529,7 +529,7 @@ export default function PricingPage() {
                     {discounted && (
                       <p className="mt-1 text-sm leading-[normal] text-[#64748B] dark:text-slate-400">
                         <span className="text-[#2563EB] font-semibold">{offer.offer}% off applied</span>
-                        {` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`}
+                        {plan.id === "monthly" && ` \u00B7 then ${formatPriceINR(plan.price)}${MOBILE_PLAN_DISPLAY[plan.id].renew}`}
                       </p>
                     )}
                   </div>
