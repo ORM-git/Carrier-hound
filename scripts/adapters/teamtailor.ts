@@ -1,4 +1,5 @@
 import { SourceAdapter } from './types';
+import { decodeEntitiesDeep } from '../utils/xml-entities';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import {
@@ -16,7 +17,9 @@ import {
 function parseXmlTag(xml: string, tag: string): string {
   const regex = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
   const match = xml.match(regex);
-  return match ? match[1].trim() : '';
+  if (!match) return '';
+  const raw = match[1].trim();
+  return tag.toLowerCase() === 'description' ? raw : decodeEntitiesDeep(raw);
 }
 
 export class TeamtailorAdapter implements SourceAdapter {

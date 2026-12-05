@@ -68,6 +68,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
   { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
+  { envVar: "LOCK_LOCATION_SALARY_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Owner decision 5 Dec: /api/jobs/search and /api/jobs/recommended withhold location and salary (location \"\", salary \"\", salary_display/salary_original null, comp_masked true) from guests and Free; Pro keeps real values (comp_masked false). OFF = payloads unchanged. Guest shared cache entries are keyed by this state." },
   { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",

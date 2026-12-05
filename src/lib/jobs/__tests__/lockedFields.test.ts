@@ -1,0 +1,45 @@
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { withLockedFields, lockLocationSalaryEnabled } from "../lockedFields";
+
+const job = { id: "j1", location: "Berlin, Germany", salary: "$100k", salary_display: "$100k", salary_original: "$100k", country: "DE", remote: true, remoteScope: "eu" };
+
+describe("withLockedFields", () => {
+  it("flag off: the same object, any audience", () => {
+    expect(withLockedFields(job, false, false)).toBe(job);
+    expect(withLockedFields(job, false, true)).toBe(job);
+  });
+  it("flag on, non-paid: no real location or salary in the JSON, country/remote untouched", () => {
+    const out = withLockedFields(job, true, false);
+    const json = JSON.stringify(out);
+    expect(json).not.toContain("Berlin");
+    expect(json).not.toContain("100k");
+    expect(out).toMatchObject({ location: "", salary: "", salary_display: null, salary_original: null, comp_masked: true, country: "DE", remote: true, remoteScope: "eu" });
+  });
+  it("flag on, Pro: real values, comp_masked false", () => {
+    expect(withLockedFields(job, true, true)).toEqual({ ...job, comp_masked: false });
+  });
+  it("flag is strict true", () => {
+    expect(lockLocationSalaryEnabled("true")).toBe(true);
+    for (const v of [undefined, null, "", "1", "TRUE", "false"]) expect(lockLocationSalaryEnabled(v as any)).toBe(false);
+  });
+});
+
+describe("route wiring pins", () => {
+  const search = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
+  const rec = readFileSync("src/app/api/jobs/recommended/route.ts", "utf8");
+  it("search: single, Pro list and guest/Free list all go through withLockedFields", () => {
+    expect(search.match(/withLockedFields\(/g)!.length).toBe(3);
+  });
+  it("recommended: Pro and non-Pro mappings go through withLockedFields", () => {
+    expect(rec.match(/withLockedFields\(/g)!.length).toBe(2);
+  });
+  it("netlify twin: single, Pro list and guest/Free list go through withLockedFields, flag read from process.env", () => {
+    const n = readFileSync("netlify/functions/jobs-search.ts", "utf8");
+    expect(n.match(/withLockedFields\(/g)!.length).toBe(3);
+    expect(n).toContain("lockLocationSalaryEnabled(process.env[LOCK_LOCATION_SALARY_FLAG])");
+  });
+  it("guest shared cache key carries the lock state", () => {
+    expect(readFileSync("src/lib/cache/sharedResponseCache.ts", "utf8")).toContain("+lock");
+  });
+});

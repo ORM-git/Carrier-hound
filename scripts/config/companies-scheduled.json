@@ -12724,5 +12724,89 @@
     "type": "jsonld",
     "target": "infevo.ai/jobs",
     "enabled": true
+  },
+  {
+    "id": "zoho_recruit-avigna",
+    "name": "Avigna",
+    "type": "zoho_recruit",
+    "target": "avigna.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-innefu",
+    "name": "Innefu Labs",
+    "type": "zoho_recruit",
+    "target": "innefu.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-mindpooltech",
+    "name": "Mindpool Technologies Inc",
+    "type": "zoho_recruit",
+    "target": "mindpooltech.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-prescienceds",
+    "name": "Prescience Decision Solutions A Movate Company",
+    "type": "zoho_recruit",
+    "target": "prescienceds.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-synoriq",
+    "name": "Synoriq",
+    "type": "zoho_recruit",
+    "target": "synoriq.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-talkinglands",
+    "name": "TalkingLands",
+    "type": "zoho_recruit",
+    "target": "talkinglands.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-veltris",
+    "name": "BPK Technologies",
+    "type": "zoho_recruit",
+    "target": "veltris.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-anymindgroup-com",
+    "name": "AnyMind Group",
+    "type": "htmllist",
+    "target": "anymindgroup.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-nebius-com",
+    "name": "Nebius",
+    "type": "htmllist",
+    "target": "careers.nebius.com",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-oslohq-com",
+    "name": "Oslo HQ B2B Marketing & Technology",
+    "type": "jsonld",
+    "target": "oslohq.com/career",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-corsearch",
+    "name": "Corsearch",
+    "type": "teamtailor",
+    "target": "corsearch",
+    "enabled": true
+  },
+  {
+    "id": "personio-media-pioneer-publishing-ag",
+    "name": "Media Pioneer",
+    "type": "personio",
+    "target": "media-pioneer-publishing-ag",
+    "enabled": true
   }
 ]

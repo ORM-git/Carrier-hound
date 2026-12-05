@@ -11,6 +11,7 @@ import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationCl
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -132,6 +133,8 @@ async function getHandler(req: Request) {
 
     // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
     const sharedCache = await sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));
+    // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
+    const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
     if (sharedCache.hit) return sharedCache.hit;
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
@@ -339,7 +342,7 @@ async function getHandler(req: Request) {
       };
 
       return NextResponse.json({
-        jobs: [formatted],
+        jobs: [withLockedFields(formatted, lockOn, isPro)],
         totalCount: 1,
         hasNextPage: false,
         hasMore: false,
@@ -979,7 +982,7 @@ async function getHandler(req: Request) {
           row.companies?.canonical_domain ||
           row.companies?.domain ||
           null;
-        return {
+        return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
           company: row.company || row.companies?.name || "Verified Employer",
@@ -1016,11 +1019,11 @@ async function getHandler(req: Request) {
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
-        };
+        }, lockOn, true);
       }
 
       // Guest / Free preview format — ZERO paid data leakage
-      return {
+      return withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -1052,7 +1055,7 @@ async function getHandler(req: Request) {
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
-      };
+      }, lockOn, false);
     });
 
     return sharedCache.store(NextResponse.json({

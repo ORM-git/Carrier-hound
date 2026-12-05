@@ -14,6 +14,7 @@ import {
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "../../src/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "../../src/lib/jobs/jobFilters";
 import { safeLog } from "./_logger";
+import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "../../src/lib/jobs/lockedFields";
 
 function getSupabaseAdmin() {
   const supabaseUrl =
@@ -277,6 +278,8 @@ export function createHandler(deps: JobsSearchDeps = {}) {
     const preferredCurrency = params.currency || userSalaryCurrency || undefined;
     const normalizedUserCountries = normalizeUserCountries(userLocations);
 
+    // Owner decision 5 Dec (twin of src/app/api/jobs/search/route.ts): location and salary withheld from guests and Free; flag OFF = unchanged.
+    const lockOn = lockLocationSalaryEnabled(process.env[LOCK_LOCATION_SALARY_FLAG]);
     const selectColumns = (isPro && hasServiceKey)
       ? "*, companies(name, logo_url, category, canonical_domain, domain)"
       : hasServiceKey
@@ -411,7 +414,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         statusCode: 200,
         headers,
         body: JSON.stringify({
-          jobs: [formatted],
+          jobs: [withLockedFields(formatted, lockOn, isPro)],
           totalCount: 1,
           hasNextPage: false,
           hasMore: false,
@@ -916,7 +919,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
           row.companies?.canonical_domain ||
           row.companies?.domain ||
           null;
-        return {
+        return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
           company: row.company || row.companies?.name || "Verified Employer",
@@ -949,10 +952,10 @@ export function createHandler(deps: JobsSearchDeps = {}) {
           companyDomain: row.companies?.domain || null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
-        };
+        }, lockOn, true);
       }
 
-      return {
+      return withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -980,7 +983,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         postedAt: row.posted_at || row.created_at,
         logoUrl: null,
         logo_url: null,
-      };
+      }, lockOn, false);
     });
 
     return {

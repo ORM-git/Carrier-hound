@@ -18,6 +18,7 @@ import {
 } from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -124,6 +125,8 @@ async function getHandler(req: Request) {
     } catch {}
 
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+    // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
+    const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
     const hasServiceKey = Boolean(
       getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
@@ -691,7 +694,7 @@ async function getHandler(req: Request) {
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
-        return {
+        return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
           company: row.company || "Verified Employer",
@@ -727,11 +730,11 @@ async function getHandler(req: Request) {
           matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
-        };
+        }, lockOn, true);
       }
 
       // Guest / Free masked format — ZERO paid data leakage
-      return {
+      return withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -761,7 +764,7 @@ async function getHandler(req: Request) {
         matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
-      };
+      }, lockOn, false);
     });
 
     return respond({
