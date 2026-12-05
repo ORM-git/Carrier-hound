@@ -737,13 +737,16 @@ const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salar
  * Authoritative revision of a job's score inputs, stamped by every jobs API route (list and detail) from the
  * same jobs-table columns, so the client only reuses a feed score for a job whose inputs are unchanged.
  * Includes MATCH_SCORE_VERSION, so a scoring change also invalidates. Also includes the score's recency points at
- * `now` (the same reference instant the response scored this row at), so a job ageing across a recency boundary
- * gets a new revision exactly when its score changes, and never in between.
+ * `now` (the same reference instant the response scored this row at): recency is a continuous decay, and the
+ * revision moves with its integer contribution (round(recencyPoints)), so it is stable between refetches and a
+ * job ageing into another recency point gets a new revision. Because the displayed score rounds the total and
+ * the non-recency base can be fractional, the displayed score can differ by at most 1 point inside one recency
+ * step window without the revision moving; the drift self-heals at the next step.
  */
 export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number): string {
   const cols: readonly string[] = includePaidInputs ? [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS] : SCORE_INPUT_COLUMNS;
   // Recency is a continuous decay now, so hash its integer contribution: the revision stays stable between
-  // refetches (the score cache keeps working) and still moves when the job ages into another displayed point.
+  // refetches (the score cache keeps working) and moves when the job ages into another recency point.
   const inputs = [...cols.map((c) => row[c] ?? null), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
   return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}`;
 }
