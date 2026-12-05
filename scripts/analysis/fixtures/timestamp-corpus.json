@@ -1,0 +1,196 @@
+{
+ "contractVersion": "row38-ts-corpus-v1",
+ "note": "SYNTHETIC jobs-shaped rows (jobs table timestamp columns). fixture_expect is a test label the evaluator ignores. Reference now for this corpus: 2026-12-03T00:00:00Z. Not live data.",
+ "rows": [
+  {
+   "id": "clean-1",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": []
+  },
+  {
+   "id": "clean-no-posted",
+   "is_active": true,
+   "status": "active",
+   "posted_at": null,
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": []
+  },
+  {
+   "id": "clean-expired-delisted",
+   "is_active": false,
+   "status": "expired",
+   "posted_at": "2026-11-09T00:00:00Z",
+   "created_at": "2026-11-10T00:00:00Z",
+   "first_seen_at": "2026-11-10T00:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-11-20T00:00:00Z",
+   "expires_at": "2026-11-25T00:00:00Z",
+   "fixture_expect": []
+  },
+  {
+   "id": "clean-future-expiry",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": "2027-01-01T00:00:00Z",
+   "fixture_expect": []
+  },
+  {
+   "id": "v-unparseable",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "last Tuesday",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "unparseable_timestamp"
+   ]
+  },
+  {
+   "id": "v-future",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-12-05T00:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "future_timestamp"
+   ]
+  },
+  {
+   "id": "v-missing-first-seen",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": null,
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "missing_first_seen"
+   ]
+  },
+  {
+   "id": "v-last-before-first",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-11-29T09:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "last_seen_before_first_seen",
+    "created_after_last_seen",
+    "stale_but_listed"
+   ]
+  },
+  {
+   "id": "v-posted-after-first",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-30T12:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "posted_after_first_seen"
+   ]
+  },
+  {
+   "id": "v-created-after-last",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-12-02T21:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "created_after_last_seen"
+   ]
+  },
+  {
+   "id": "v-stamped",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-29T10:00:03Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "suspected_stamped_posted_at"
+   ]
+  },
+  {
+   "id": "v-missing-last-seen",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": null,
+   "expires_at": null,
+   "fixture_expect": [
+    "missing_last_seen_while_listed"
+   ]
+  },
+  {
+   "id": "v-stale",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-11-29T12:00:00Z",
+   "expires_at": null,
+   "fixture_expect": [
+    "stale_but_listed"
+   ]
+  },
+  {
+   "id": "v-expired-listed",
+   "is_active": true,
+   "status": "active",
+   "posted_at": "2026-11-28T09:00:00Z",
+   "created_at": "2026-11-29T10:00:00Z",
+   "first_seen_at": "2026-11-29T10:00:00Z",
+   "discovered_at": "2026-11-29T10:00:00Z",
+   "last_seen_at": "2026-12-02T20:00:00Z",
+   "expires_at": "2026-12-01T00:00:00Z",
+   "fixture_expect": [
+    "expired_but_listed"
+   ]
+  }
+ ]
+}
