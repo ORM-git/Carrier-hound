@@ -63,7 +63,12 @@ def norm_name(name: Any) -> str:
 
 
 def norm_domain(url: Any) -> str | None:
-    return ad.normalize_url(url)[1] if isinstance(url, str) and url.strip() else None
+    """Company website domain. A URL on an ATS host (jobs.ashbyhq.com/acme) says nothing about the company's own
+    site, so it has no domain: otherwise every board on the same ATS host would look like one company's domain."""
+    d = ad.normalize_url(url)[1] if isinstance(url, str) and url.strip() else None
+    if d and any(d == b or d.endswith("." + b) for b in ad.SUPPORTED_BASES):
+        return None
+    return d
 
 
 def _when(value: Any) -> datetime | None:
@@ -85,7 +90,7 @@ def check_registry(registry: Any, schema: str) -> list[dict]:
         raise DryRunError("registry must be a JSON list")
     ids, keys = set(), set()
     for i, e in enumerate(registry):
-        if not isinstance(e, dict) or set(e) != set(REGISTRY_FIELDS):
+        if not isinstance(e, dict) or set(e) not in (set(REGISTRY_FIELDS), set(REGISTRY_FIELDS) - {"country_hint"}):  # country_hint is optional: the planner never infers it
             raise DryRunError(f"registry[{i}] does not have exactly the fields {REGISTRY_FIELDS}")
         key = (e["ats"], str(e["token"]).casefold())
         if e["id"] in ids or key in keys:
