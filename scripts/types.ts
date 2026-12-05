@@ -24,6 +24,7 @@ export type SourceType =
   | 'htmllist'
   | 'kula'
   | 'embeddedjson'
+  | 'jsonapi'
   | 'wpjobs'
   | 'adzuna'
   | 'remotive'

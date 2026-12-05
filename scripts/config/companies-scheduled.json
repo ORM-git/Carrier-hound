@@ -12808,5 +12808,173 @@
     "type": "personio",
     "target": "media-pioneer-publishing-ag",
     "enabled": true
+  },
+  {
+    "id": "lever-cscgeneration-2",
+    "name": "CSC Generation",
+    "type": "lever",
+    "target": "cscgeneration-2",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-later",
+    "name": "Later",
+    "type": "greenhouse",
+    "target": "later",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-occamindustries",
+    "name": "Occam Industries",
+    "type": "greenhouse",
+    "target": "occamindustries",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-truecaller",
+    "name": "Truecaller",
+    "type": "greenhouse",
+    "target": "truecaller",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-bursonglobalcareers",
+    "name": "Burson",
+    "type": "greenhouse",
+    "target": "bursonglobalcareers",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-capitaltg",
+    "name": "Capital Technology Group",
+    "type": "greenhouse",
+    "target": "capitaltg",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-instawork",
+    "name": "Instawork",
+    "type": "greenhouse",
+    "target": "instawork",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-limrun",
+    "name": "Limrun",
+    "type": "greenhouse",
+    "target": "limrun",
+    "enabled": true
+  },
+  {
+    "id": "ashby-output",
+    "name": "Output Labs",
+    "type": "ashby",
+    "target": "output",
+    "enabled": true
+  },
+  {
+    "id": "ashby-circleback",
+    "name": "Circleback",
+    "type": "ashby",
+    "target": "circleback",
+    "enabled": true
+  },
+  {
+    "id": "ashby-griffin",
+    "name": "Griffin",
+    "type": "ashby",
+    "target": "griffin",
+    "enabled": true
+  },
+  {
+    "id": "ashby-prelim",
+    "name": "Prelim",
+    "type": "ashby",
+    "target": "prelim",
+    "enabled": true
+  },
+  {
+    "id": "ashby-outersignal",
+    "name": "OuterSignal",
+    "type": "ashby",
+    "target": "outersignal",
+    "enabled": true
+  },
+  {
+    "id": "rippling-logile",
+    "name": "Logile, Inc.",
+    "type": "rippling",
+    "target": "logile",
+    "enabled": true
+  },
+  {
+    "id": "keka-sarlaaviation",
+    "name": "Sarla Aviation",
+    "type": "keka",
+    "target": "sarlaaviation",
+    "enabled": true
+  },
+  {
+    "id": "bamboohr-optimusinformation",
+    "name": "Optimus Information",
+    "type": "bamboohr",
+    "target": "optimusinformation",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-indiagold",
+    "name": "indiagold",
+    "type": "zoho_recruit",
+    "target": "indiagold.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-wobot",
+    "name": "Wobot.ai",
+    "type": "jsonapi",
+    "target": "wobot.ai/careers|wobot.ai/api/careers/jobs?v=2",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-analyttica",
+    "name": "Analyttica Datalab",
+    "type": "jsonapi",
+    "target": "analyttica.com/careers|analyttica.com/api/jobs?status=Open",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-bobabhai",
+    "name": "Boba Bhai",
+    "type": "jsonapi",
+    "target": "www.bobabhai.com/careers|cc.bobabhai.com/api/careers/public/openings",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-duckduckgo",
+    "name": "DuckDuckGo",
+    "type": "jsonapi",
+    "target": "duckduckgo.com/hiring|duckduckgo.com/jobs.js",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-graphon",
+    "name": "Graphon Labs",
+    "type": "jsonapi",
+    "target": "jobs.graphon.ai|jobs.graphon.ai/v1/jobs",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-aalroot",
+    "name": "AALROOT",
+    "type": "jsonapi",
+    "target": "www.aalroot.com/careers|www.aalroot.com/careers.php",
+    "enabled": true
+  },
+  {
+    "id": "jsonapi-kalyanjewellers",
+    "name": "Kalyan Jewellers",
+    "type": "jsonapi",
+    "target": "careers.kalyanjewellers.company|careers.kalyanjewellers.company/v3/api/master/OnlineCandidate/CareerList?CandidateId=00000000-0000-0000-0000-000000000000",
+    "enabled": true
   }
 ]

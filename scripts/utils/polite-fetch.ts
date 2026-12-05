@@ -127,6 +127,14 @@ export function isForbiddenDomain(url: string): boolean {
 // different property (rippling.com marketing site disallows /api, ats.rippling.com does not; customer career sites;
 // iCIMS tenants such as careers-gale disallow everything).
 export const ROBOTS_OWN_HOSTS = new Set([
+  'analyttica.com',
+  'careers.kalyanjewellers.company',
+  'cc.bobabhai.com',
+  'duckduckgo.com',
+  'jobs.graphon.ai',
+  'wobot.ai',
+  'www.aalroot.com',
+  'www.bobabhai.com',
   'oslohq.com',
   'anymindgroup.com',
   'careers.nebius.com',
