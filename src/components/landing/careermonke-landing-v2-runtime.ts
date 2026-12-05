@@ -894,17 +894,14 @@ export function initCareerMonkeLandingV2(): () => void {
     tapeIv = window.setInterval(loadTape, 5 * 60 * 1000);
   }
 
-  /* ---------- sticky View Jobs bar (owner 2026-12-04: back as before; hidden while founder in view) ---------- */
+  /* ---------- sticky View Jobs bar (owner 2026-12-05: stays visible at the founder section too) ---------- */
   const STICKY_SHOW_AFTER = "#compare"; // show-point switch: e.g. "#founder" to start the bar later
   const sb = D.querySelector<HTMLElement>(".sb");
   const sbAfter = D.querySelector(STICKY_SHOW_AFTER);
-  const sbFounder = D.getElementById("founder");
   if (sb && sbAfter) {
     const sbCheck = () => {
       const past = sbAfter.getBoundingClientRect().top < window.innerHeight * 0.5;
-      const fr = sbFounder ? sbFounder.getBoundingClientRect() : null;
-      const founderInView = fr ? fr.top < window.innerHeight && fr.bottom > 0 : false;
-      sb.classList.toggle("on", past && !founderInView);
+      sb.classList.toggle("on", past);
     };
     on(window, "scroll", sbCheck, { passive: true });
     on(window, "resize", sbCheck);
