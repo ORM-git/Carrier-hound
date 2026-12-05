@@ -1,18 +1,18 @@
 # Ingest cron backup (ingest.yml)
 
 GitHub's `schedule:` trigger is best effort. Between 30 Nov and 3 Dec 2026 it fired `ingest.yml` only 4 times in about 3 days
-instead of every 4 hours. Two backups keep the cadence near 4 hours without double runs.
+instead of every 4 hours. From 5 Dec 2026 the owner wants an hourly run (a run takes about 45 minutes). Two backups keep the cadence near 1 hour without double runs.
 
 ## 1. In the workflow (this repo)
-- `schedule` now fires every 2 hours (`17 */2 * * *`).
+- `schedule` fires every hour (`17 * * * *`).
 - A `guard` job skips a scheduled fire when another run of `ingest.yml` has Ingest Jobs running or succeeded within the last
-  200 minutes. A run that only skipped does not count. Manual (`workflow_dispatch`) runs always go.
+  50 minutes. A run that only skipped does not count. Manual (`workflow_dispatch`) runs always go.
 - The concurrency group `ingest-pipeline` is unchanged, so two runs never write at once.
 - A skipped fire ends green with no ingest jobs and no cleanup.
 
 ## 2. Cloudflare Worker `workers/ingest-ts-trigger`
 - Cron `7,37 * * * *`. Reads recent runs of `ingest.yml` on `main`; if nothing is queued or running and the newest real run is
-  older than `STALE_MINUTES` (270), it calls `workflow_dispatch` once with `ref: main` and no inputs (same behaviour as the cron).
+  older than `STALE_MINUTES` (75; set in wrangler.toml, or override the variable in the Cloudflare dashboard without redeploying code), it calls `workflow_dispatch` once with `ref: main` and no inputs (same behaviour as the cron).
 - No HTTP surface (404). Never retries a failed dispatch inside a tick. The token is never logged.
 
 ### What the owner must create (once)
