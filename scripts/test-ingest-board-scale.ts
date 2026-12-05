@@ -120,7 +120,7 @@ export function validateBoardList(
       if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
       }
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !/^[a-z0-9_-]+$/i.test(target)) {
+      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !(ats === 'ashby' && /^[a-z0-9_.-]+$/i.test(target) && !target.includes('..')) && !/^[a-z0-9_-]+$/i.test(target)) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
       }
 
