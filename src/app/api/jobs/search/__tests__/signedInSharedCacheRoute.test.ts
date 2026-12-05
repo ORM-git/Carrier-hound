@@ -153,9 +153,10 @@ describe("Task 10: per-user fields are recomputed after the read", () => {
     const hit2 = await call(TOKENS.free2);
     expect(db.jobReads).toBe(reads); // rows came from the cache
     expect(hit2.text).toBe(off2.text); // matchScore, currency etc. are user 2's own
-    const s1 = JSON.parse((await call(TOKENS.free1)).text).jobs.map((j: any) => j.matchScore);
-    const s2 = JSON.parse(hit2.text).jobs.map((j: any) => j.matchScore);
-    expect(s1).not.toEqual(s2); // the two users really do score differently
+    // Free has no numeric score (owner, 5 Dec), so salary currency is the per-user field that must differ.
+    const s1 = JSON.parse((await call(TOKENS.free1)).text).jobs.map((j: any) => j.salary_display);
+    const s2 = JSON.parse(hit2.text).jobs.map((j: any) => j.salary_display);
+    expect(s1).not.toEqual(s2); // the two users really do get different per-user fields
   });
 
   it("stored entries contain no per-user field anywhere", async () => {
