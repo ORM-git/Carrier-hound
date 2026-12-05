@@ -1,0 +1,4 @@
+[
+  {"id": "ashby-hotelcloud", "name": "Hotel Cloud", "company": "Hotel Cloud", "ats": "ashby", "type": "ashby", "token": "hotelcloud",
+   "target": "hotelcloud", "country_hint": "GB", "enabled": true}
+]

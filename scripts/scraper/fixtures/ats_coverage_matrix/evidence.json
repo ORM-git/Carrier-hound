@@ -1,0 +1,6 @@
+[
+  {"source_row": 2, "provider": "greenhouse", "token": "acmerobotics", "board_url": "https://boards.greenhouse.io/acmerobotics",
+   "http_status": 200, "sample_job_count": 14, "evidence_kind": "fixture", "note": "synthetic"},
+  {"source_row": 9, "provider": "ashby", "token": "hotelcloud", "board_url": "https://jobs.ashbyhq.com/hotelcloud",
+   "http_status": 200, "sample_job_count": 3, "evidence_kind": "fixture", "note": "synthetic"}
+]
