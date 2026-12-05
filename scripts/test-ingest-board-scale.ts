@@ -36,7 +36,7 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs']);
 const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
 // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
 const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
@@ -50,7 +50,7 @@ const JSONAPI_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?\|
 const JSONLD_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
 // wpjobs targets are "host/<rest_base>" with the rest_base from a fixed list.
 const WPJOBS_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\/(awsm_job_openings|career|career-post|career_job|careers|cbt_job|current-openings|current_openings|fm_job-openings|folks_job|hs_job|job|job-listings|job-management|job-opening|job-openings|job-opning|job-posting|job_listing|job_opening|jobpost|jobs|metley_job|notus_job|open_position|position|qfc_job|quiety_job|royal_job|talentora_job|vacancies|vacancy)$/;
-const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor', 'smartrecruiters']);
+const BANNED_ATS = new Set(['workday', 'linkedin', 'indeed', 'glassdoor']);
 
 export interface ValidationReport {
   valid: boolean;
