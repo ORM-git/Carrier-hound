@@ -1,0 +1,390 @@
+{
+ "contractVersion": "row30-fact-provenance-corpus-v1",
+ "note": "SYNTHETIC employers. Each employerId names its case. Not live data.",
+ "employers": [
+  {
+   "employerId": "complete",
+   "facts": {
+    "website": {
+     "value": "https://acme.example/"
+    },
+    "headquarters": {
+     "value": "San Francisco, California, US"
+    },
+    "employee_count_range": {
+     "value": "250"
+    },
+    "founded_year": {
+     "value": "2011"
+    },
+    "linkedin_url": {
+     "value": "https://www.linkedin.com/company/acme"
+    },
+    "overview": {
+     "value": "Acme makes widgets"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "website",
+     "sourceField": "jsonld:Organization.url",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "headquarters",
+     "sourceField": "jsonld:Organization.headquarters",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "employee_count_range",
+     "sourceField": "jsonld:Organization.numberOfEmployees",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "founded_year",
+     "sourceField": "jsonld:Organization.foundingDate",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "linkedin_url",
+     "sourceField": "jsonld:Organization.sameAs",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "overview",
+     "sourceField": "html:meta[name=description]",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "numberOfEmployees": {
+       "@type": "QuantitativeValue",
+       "value": 250
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  },
+  {
+   "employerId": "complete-wikidata",
+   "facts": {
+    "website": {
+     "value": "https://globex.example/"
+    },
+    "employee_count_range": {
+     "value": "1001-5000"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "website",
+     "sourceField": "wikidata:P856",
+     "sourceUrl": "https://www.wikidata.org/wiki/Q1",
+     "sourceKind": "wikidata",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "employee_count_range",
+     "sourceField": "wikidata:P1128",
+     "sourceUrl": "https://www.wikidata.org/wiki/Q1",
+     "sourceKind": "wikidata",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": null
+  },
+  {
+   "employerId": "missing",
+   "facts": {
+    "website": {
+     "value": "https://acme.example/"
+    },
+    "headquarters": {
+     "value": "San Francisco, California, US"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "website",
+     "sourceField": "jsonld:Organization.url",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "numberOfEmployees": {
+       "@type": "QuantitativeValue",
+       "value": 250
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  },
+  {
+   "employerId": "incomplete",
+   "facts": {
+    "website": {
+     "value": "https://acme.example/"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "website",
+     "sourceField": "jsonld:Organization.url",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": null
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "numberOfEmployees": {
+       "@type": "QuantitativeValue",
+       "value": 250
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  },
+  {
+   "employerId": "dangling",
+   "facts": {
+    "headquarters": {
+     "value": "San Francisco"
+    },
+    "industry": {
+     "value": "Fintech"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "headquarters",
+     "sourceField": "jsonld:Organization.location",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    },
+    {
+     "factKey": "industry",
+     "sourceField": "jsonld:Organization.industry",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "numberOfEmployees": {
+       "@type": "QuantitativeValue",
+       "value": 250
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  },
+  {
+   "employerId": "snapshot-absent",
+   "facts": {
+    "employee_count_range": {
+     "value": "250"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "employee_count_range",
+     "sourceField": "jsonld:Organization.numberOfEmployees",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  },
+  {
+   "employerId": "value-mismatch",
+   "facts": {
+    "headquarters": {
+     "value": "Austin, Texas, US"
+    }
+   },
+   "provenance": [
+    {
+     "factKey": "headquarters",
+     "sourceField": "jsonld:Organization.headquarters",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "numberOfEmployees": {
+       "@type": "QuantitativeValue",
+       "value": 250
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  },
+  {
+   "employerId": "orphan",
+   "facts": {},
+   "provenance": [
+    {
+     "factKey": "founded_year",
+     "sourceField": "jsonld:Organization.foundingDate",
+     "sourceUrl": "https://acme.example/about",
+     "sourceKind": "official_site",
+     "retrievedAt": "2026-11-20T00:00:00Z"
+    }
+   ],
+   "snapshot": {
+    "url": "https://acme.example/about",
+    "jsonld": [
+     {
+      "@type": "Organization",
+      "name": "Acme",
+      "url": "https://acme.example/",
+      "foundingDate": "2011-05-01",
+      "headquarters": {
+       "@type": "PostalAddress",
+       "addressLocality": "San Francisco",
+       "addressRegion": "California",
+       "addressCountry": "US"
+      },
+      "numberOfEmployees": {
+       "@type": "QuantitativeValue",
+       "value": 250
+      },
+      "sameAs": [
+       "https://www.linkedin.com/company/acme",
+       "https://x.com/acme"
+      ]
+     }
+    ],
+    "metaDescription": "Acme makes widgets"
+   }
+  }
+ ]
+}
