@@ -14362,5 +14362,138 @@
     "type": "greenhouse",
     "target": "contentstack",
     "enabled": true
+  },
+  {
+    "id": "smartrecruiters-informagroupplc",
+    "name": "Informa",
+    "type": "smartrecruiters",
+    "target": "InformaGroupPlc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-colliers",
+    "name": "Colliers",
+    "type": "smartrecruiters",
+    "target": "Colliers",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-abbvie",
+    "name": "AbbVie",
+    "type": "smartrecruiters",
+    "target": "AbbVie",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-nielseniq",
+    "name": "NielsenIQ",
+    "type": "smartrecruiters",
+    "target": "NielsenIQ",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-appliedcloudcomputing",
+    "name": "Applied Cloud Computing",
+    "type": "smartrecruiters",
+    "target": "AppliedCloudComputing",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-blend360",
+    "name": "Blend360",
+    "type": "smartrecruiters",
+    "target": "Blend360",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ixigo",
+    "name": "ixigo",
+    "type": "smartrecruiters",
+    "target": "ixigo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-captainfresh",
+    "name": "Captain Fresh",
+    "type": "smartrecruiters",
+    "target": "CaptainFresh",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-iqeq",
+    "name": "IQ-EQ",
+    "type": "smartrecruiters",
+    "target": "IQEQ",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-xplor",
+    "name": "Xplor",
+    "type": "smartrecruiters",
+    "target": "Xplor",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-unacademy",
+    "name": "Unacademy",
+    "type": "smartrecruiters",
+    "target": "Unacademy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-renesaselectronics",
+    "name": "Renesas Electronics",
+    "type": "smartrecruiters",
+    "target": "RenesasElectronics",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-version1",
+    "name": "Version 1",
+    "type": "smartrecruiters",
+    "target": "Version1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-betsol",
+    "name": "BETSOL",
+    "type": "smartrecruiters",
+    "target": "BETSOL",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cdkglobal",
+    "name": "CDK Global",
+    "type": "smartrecruiters",
+    "target": "CDKGlobal",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-experian",
+    "name": "Experian",
+    "type": "smartrecruiters",
+    "target": "Experian",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-kenvue",
+    "name": "Kenvue",
+    "type": "smartrecruiters",
+    "target": "Kenvue",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-irissoftware",
+    "name": "IRIS Software",
+    "type": "smartrecruiters",
+    "target": "IRISSoftware",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cocusocial",
+    "name": "CocuSocial",
+    "type": "smartrecruiters",
+    "target": "CocuSocial",
+    "enabled": true
   }
 ]
