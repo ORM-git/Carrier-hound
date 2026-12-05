@@ -100,7 +100,6 @@ class Base(unittest.TestCase):
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", empty), \
                 patch.object(run_ingestion, "fetch_arbeitnow", empty), \
-                patch.object(run_ingestion, "fetch_adzuna", empty), \
                 patch.object(rate_limiter.asyncio, "sleep", no_sleep):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, dry_run=dry_run, allow_uncapped=not dry_run, no_expire=not expire or dry_run,
