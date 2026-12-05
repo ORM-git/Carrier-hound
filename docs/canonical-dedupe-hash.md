@@ -183,7 +183,6 @@ nothing, and needs no credentials.
 ## 8. Source-Specific Keys Still Required
 
 Names only; values live in the deployment's secret store and are never committed:
-- `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`: Layer 3 Adzuna only; without them that source returns no jobs (skipped).
 - `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`) and `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SERVICE_KEY`): only
   for `--write-to-database`; not needed for dry runs.
 - Greenhouse, Lever, Ashby, SmartRecruiters, Workday CXS, Amazon, Microsoft, Arbeitnow, JobSpy: public, no key.

@@ -290,8 +290,7 @@ class RunTests(unittest.TestCase):
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=(gh_rows, None))), \
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", AsyncMock(return_value=(jobspy_rows, None))),                 patch.object(run_ingestion.aggregators_mod, "BLOCKED_JOBSPY_SITES", frozenset()), \
-                patch.object(run_ingestion, "fetch_arbeitnow", empty), \
-                patch.object(run_ingestion, "fetch_adzuna", empty):
+                patch.object(run_ingestion, "fetch_arbeitnow", empty):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, dry_run=False, allow_uncapped=True, no_expire=False, allow_expire=True,
                 cohort="non-workday", transport=httpx.MockTransport(handle)))

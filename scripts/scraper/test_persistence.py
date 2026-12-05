@@ -118,7 +118,7 @@ class AdapterAuditTests(unittest.TestCase):
             found |= set(re.findall(r'source_type="([a-z_]+)"', (SCRAPER_DIR / name).read_text(encoding="utf-8")))
         found.discard("aggregator")  # signature default only; every caller passes its own vendor
         self.assertEqual(found - ALLOWED["source_type"], set())
-        self.assertGreaterEqual(len(found), 10)
+        self.assertGreaterEqual(len(found), 9)
 
     def test_every_adapter_output_passes_live_checks(self):
         titles = ["Software Engineering Intern", "Senior ML Engineer", "Cloud Architect", "Data Analyst",
@@ -143,27 +143,6 @@ class AdapterAuditTests(unittest.TestCase):
         self.assertEqual(rejected, [])
         self.assertEqual({r["salary_period"] for r in valid}, {None, "hourly"})
         self.assertEqual({r["job_type"] for r in valid}, {"internship", "full-time"})
-
-    def test_adzuna_response_states_no_period_so_it_stays_null(self):
-        from scripts.scraper.fetch_aggregators_and_india import fetch_adzuna
-        # Shape of a real Adzuna /jobs/{cc}/search response: salary_min/max (+ salary_is_predicted), no period field.
-        item = {"id": "4890001", "title": "Data Analyst", "company": {"display_name": "Acme"},
-                "redirect_url": "https://www.adzuna.in/land/ad/4890001", "location": {"display_name": "Bengaluru"},
-                "created": "2026-11-23T08:00:00Z", "salary_min": 600000.0, "salary_max": 900000.0,
-                "salary_is_predicted": "0", "description": "SQL and dashboards"}
-
-        def handle(req):
-            return httpx.Response(200, json={"count": 1, "results": [item]})
-
-        async def go():
-            async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-                return await fetch_adzuna(client, AsyncMock(), app_id="id", app_key="key", countries=("in",), roles=("Data Analyst",))
-
-        jobs, err = asyncio.run(go())
-        self.assertIsNone(err)
-        self.assertEqual((jobs[0]["salary_min"], jobs[0]["salary_max"]), (600000.0, 900000.0))
-        self.assertIsNone(jobs[0]["salary_period"], "period is not stated by Adzuna: never labelled yearly")
-        self.assertEqual(validate_job_row(jobs[0])[1], [])
 
     def test_amazon_prime_air_row_is_persistable(self):
         async def fake_request(*_a, **_k):
@@ -330,8 +309,7 @@ class RunTests(unittest.TestCase):
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=(rows, None))), \
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", empty), \
-                patch.object(run_ingestion, "fetch_arbeitnow", empty), \
-                patch.object(run_ingestion, "fetch_adzuna", empty):
+                patch.object(run_ingestion, "fetch_arbeitnow", empty):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, dry_run=dry_run, allow_uncapped=not dry_run, no_expire=not expire,
                 allow_expire=expire, cohort="non-workday", transport=httpx.MockTransport(handle)))

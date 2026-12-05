@@ -237,8 +237,7 @@ class ExpiryVetoTests(unittest.TestCase):
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=(rows, None))), \
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", empty), \
-                patch.object(run_ingestion, "fetch_arbeitnow", empty), \
-                patch.object(run_ingestion, "fetch_adzuna", empty):
+                patch.object(run_ingestion, "fetch_arbeitnow", empty):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=tmp.name, dry_run=False, allow_uncapped=True, no_expire=False, allow_expire=True,
                 cohort="non-workday", transport=httpx.MockTransport(pg)))
