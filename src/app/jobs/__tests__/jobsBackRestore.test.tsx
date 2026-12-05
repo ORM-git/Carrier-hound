@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-// Row 69: a guest taps a card (goes to the starting page), presses Back: the same loaded list and scroll offset come back.
-// Back is simulated the way the browser does it: the /jobs history entry keeps its state, the page mounts again.
+// Row 69, updated for the owner-ordered flow (5 Dec): a guest taps a card and now gets the in-place
+// upgrade screen instead of leaving /jobs. "Back to all jobs" must return to the same loaded rows
+// and the same scroll offset without asking the server for anything. The fresh-visit and
+// different-query cases keep guarding the mount-time snapshot restore.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -15,6 +17,10 @@ vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigatio
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+// Stubbed like radar/access.test.tsx so this suite stays about the back/restore flow.
+vi.mock("@/components/billing/ProUpgradeScreen", () => ({
+  default: () => <div data-testid="upgrade" />,
+}));
 
 import JobsPage from "@/app/jobs/page";
 
@@ -46,7 +52,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("guest Back from a card tap (row 69)", () => {
-  it("tap saves the list, Back remounts with the same rows, page and scroll offset and asks the server for nothing", async () => {
+  it("tap shows the upgrade screen, Back to all jobs returns to the same rows and scroll offset and asks the server for nothing", async () => {
     await visit();
     const before = cardTitles();
     expect(before.length).toBeGreaterThanOrEqual(50);
@@ -54,12 +60,13 @@ describe("guest Back from a card tap (row 69)", () => {
 
     await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
     await flush();
-    expect(h.router.push).toHaveBeenCalledWith("/");
-    expect(sessionStorage.getItem("cm_feed_back_v1")).toBeTruthy();
-    expect(window.history.state).toHaveProperty("cmFeedSnap");
+    // Owner, 5 Dec: the guest tap no longer leaves /jobs; the upgrade screen opens in place.
+    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    expect(h.router.push).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("cm_feed_back_v1")).toBeNull();
 
-    cleanup(); // leaving /jobs
-    await visit(); // Back: same history entry, state intact
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Back to all jobs" })); });
+    await flush();
     expect(h.calls.length).toBe(callsBefore); // no page-1 reload
     expect(cardTitles()).toEqual(before);
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 4000));
@@ -71,6 +78,7 @@ describe("guest Back from a card tap (row 69)", () => {
     await visit();
     await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
     await flush();
+    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
     cleanup();
     window.history.replaceState(null, "", "/jobs"); // a new navigation to /jobs: no tag on the entry
     h.calls = [];
@@ -80,13 +88,18 @@ describe("guest Back from a card tap (row 69)", () => {
   });
 
   it("a different query (filters changed) never restores the saved list", async () => {
-    await visit();
-    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
-    await flush();
-    cleanup();
-    const snap = JSON.parse(sessionStorage.getItem("cm_feed_back_v1")!);
-    snap.queryKey = "{\"other\":true}";
-    sessionStorage.setItem("cm_feed_back_v1", JSON.stringify(snap));
+    // The old guest-tap saver is gone with the flow change, so seed a snapshot for some other query
+    // directly: the mount-time guard must still refuse a snapshot whose queryKey does not match.
+    const { saveFeedSnapshot } = await import("@/lib/jobs/feedBackRestore");
+    saveFeedSnapshot({
+      queryKey: "{\"other\":true}",
+      rows: jobs(range(1, 25)),
+      loadedPage: 1,
+      hasNextPage: true,
+      totalCount: 100,
+      totalCountScope: "matched",
+      scrollY: 4000,
+    });
     h.calls = [];
     await visit();
     expect(h.calls[0]?.page).toBe(1);

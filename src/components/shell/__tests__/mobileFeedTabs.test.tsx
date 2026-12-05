@@ -34,9 +34,13 @@ describe("mobile jobs feed tab row (item 15)", () => {
     expect(html).not.toContain("sr-only sm:not-sr-only");
   });
 
-  it("jobs page: only the list view passes mobile tabs without External; the old mobile pill row and search input are gone", () => {
+  it("jobs page: only the list view passes mobile tabs; the old mobile pill row and search input are gone", () => {
     const page = readFileSync("src/app/jobs/page.tsx", "utf8");
-    expect(page).toContain('mobileTabs={isListView ? jobTabs.filter((tab) => tab.id !== "external") : undefined}');
+    // Owner order (5 Dec): the External tab was removed entirely, so the mobile feed gets jobTabs
+    // as-is and no external-tab filtering remains anywhere in the page.
+    expect(page).toContain("mobileTabs={isListView ? jobTabs : undefined}");
+    expect(page).not.toContain('tab.id !== "external"');
+    expect(page).not.toContain('id: "external"');
     expect(page).not.toContain("Mobile search bar (<640px)");
     expect(page).not.toContain("Mobile tabs (<640px)");
   });

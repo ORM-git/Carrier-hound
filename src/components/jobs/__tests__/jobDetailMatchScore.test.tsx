@@ -77,6 +77,42 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     expect(skill.textContent?.replace(/\s+/g, "")).toBe("0%Skill");
   });
 
+  it("desktop: each sub-score renders a bar whose value matches the number (Pro)", () => {
+    const d = computeFitDiagnostics(candidate(), toFitInput(job));
+    show({});
+    const desktop = screen.getByTestId("desktop-match-score");
+    const bars = within(desktop).getAllByRole("progressbar");
+    expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Experience Level sub-score",
+      "Skill sub-score",
+      "Role Match sub-score",
+    ]);
+    const expected = [
+      pct(d.breakdown.experienceScore, 15),
+      pct(d.breakdown.skillScore, 50),
+      pct(d.breakdown.titleScore, 25),
+    ];
+    bars.forEach((bar, i) => {
+      expect(Number(bar.getAttribute("aria-valuenow"))).toBe(expected[i]);
+      const fill = bar.firstElementChild as HTMLElement;
+      expect(fill.style.width).toBe(`${expected[i]}%`);
+    });
+  });
+
+  it("desktop: Free keeps masked values and every bar stays at 0 (no leak through the width)", () => {
+    show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
+    const desktop = screen.getByTestId("desktop-match-score");
+    for (const label of ["Experience Level", "Skill", "Role Match"]) {
+      expect(desktop.textContent).toContain(label);
+    }
+    const bars = within(desktop).getAllByRole("progressbar");
+    expect(bars).toHaveLength(3);
+    bars.forEach((bar) => {
+      expect(bar.getAttribute("aria-valuenow")).toBe("0");
+      expect((bar.firstElementChild as HTMLElement).style.width).toBe("0%");
+    });
+  });
+
   it("desktop breakdown is labelled Role Match, never Industry", () => {
     show({});
     const desktop = screen.getByTestId("desktop-match-score");

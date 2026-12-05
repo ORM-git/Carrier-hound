@@ -25,11 +25,11 @@ describe("mobile card score weight (item 19)", () => {
     expect(card).not.toContain("w-[54px] h-[30px]");
   });
 
-  it("the capsule is a solid CM-blue arc on a pale track with a bold percent; no-score cards keep the resume link", () => {
-    // The gradient exists only in the opt-in desktop circle; the capsule branch is a flat colour.
-    expect(ring.split('linearGradient id').length - 1).toBe(1);
-    expect(ring).toContain('{gradient && (');
-    expect(ring).toContain('light ? "#2563EB" : "#2DD4BF"');
+  it("the capsule is a solid arc on a pale track with a bold percent; no-score cards keep the resume link", () => {
+    // Every arc uses the Apply-button lime #d8ff49 (owner, 5 Dec), mobile capsule included.
+    expect(ring).not.toContain('linearGradient id');
+    expect(ring).not.toContain('{gradient && (');
+    expect(ring.split('stroke="#d8ff49"').length - 1).toBe(2);
     expect(ring).toContain('stroke={light ? "#E2E8F0" : "#1E293B"}');
     expect(ring).toContain('text-[0.62em]');
     expect(ring).toContain('font-extrabold');
@@ -49,11 +49,11 @@ describe("mobile card score weight (item 19)", () => {
     expect(card.split(glow).length - 1).toBe(2);
   });
 
-  it("desktop (laptop-only) match panel: full circle with a real-score CM-blue gradient arc; mobile capsule untouched", () => {
+  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; mobile capsule untouched", () => {
     const panel = card.slice(card.indexOf("Desktop Match Panel"), card.indexOf("PREVIEW SCORE"));
     expect(panel).toContain("<CircularMatchRing");
     expect(panel).toContain('shape="circle"');
-    expect(panel).toContain("gradient");
+    expect(panel).not.toMatch(/^\s*gradient\s*$/m);
     expect(panel).toContain("score={matchScore}");
     expect(panel).not.toContain("emerald");
     expect(panel).not.toContain("hidden md:block");

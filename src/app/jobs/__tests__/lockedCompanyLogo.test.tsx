@@ -16,6 +16,11 @@ vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigatio
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+// The non-Pro tap now mounts the upgrade screen (owner, 5 Dec); stub it like radar/access.test.tsx
+// does so this suite stays about identity leaks, not upgrade-screen rendering.
+vi.mock("@/components/billing/ProUpgradeScreen", () => ({
+  default: () => <div data-testid="upgrade" />,
+}));
 
 import JobsPage from "@/app/jobs/page";
 
@@ -160,12 +165,18 @@ describe("integrated jobs masking: guest and free (locked) vs Pro", () => {
     expect(leaks(accessibleText(body))).toEqual([]);
     expect(imgSrcRequests.filter((u) => leaks(u).length)).toEqual([]);
 
-    // Open the detail of a locked job: still nothing.
+    // Tap a locked job: for guest/free the tap shows the upgrade screen (owner, 5 Dec) instead of
+    // the detail. The upgrade surface exposes nothing either.
     fireEvent.click(screen.getAllByText("Fixture Locked Role 1")[0]);
     await flush();
+    expect(screen.getByTestId("upgrade")).toBeTruthy();
     expect(leaks(everything(body))).toEqual([]);
     expect(leaks(accessibleText(body))).toEqual([]);
     expect(imgSrcRequests.filter((u) => leaks(u).length)).toEqual([]);
+
+    // Back to the feed for the card-menu checks below.
+    fireEvent.click(screen.getByRole("button", { name: "Back to all jobs" }));
+    await flush();
 
     // Card menu actions that leave the page (share sheet, report email) do not carry the employer either.
     const shared: any[] = [];

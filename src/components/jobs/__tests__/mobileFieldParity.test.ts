@@ -14,11 +14,14 @@ function expectCanonicalMobileMode(source: string) {
 }
 
 describe("mobile field parity (item 20)", () => {
-  // Owner, 4 Dec: location and salary are hidden on cards for every audience.
-  it("mobile card keeps type, work model, seniority, early-applicant and CM arrival age; location and salary hidden", () => {
+  // Owner, 5 Dec: location and salary are back on cards for every audience; non-Pro gets blurred placeholders.
+  it("mobile card keeps location, type, work model, seniority, early-applicant, salary and CM arrival age (blurred placeholders for non-Pro)", () => {
     expectCanonicalMobileMode(card);
-    for (const s of ["formattedJobType", "{jobLevel}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.category"]) {
+    for (const s of ["locInfo.primary", "formattedJobType", "{jobLevel}", "Early applicant", "job.salary", "formatRelativeTime(arrivalAt)", "job.category"]) {
       expect(mobileCard).toContain(s);
+    }
+    for (const locked of ['aria-label="Location locked"', 'aria-label="Salary locked"']) {
+      expect(mobileCard).toContain(locked);
     }
     // The footer age is CM arrival (first_seen_at), never the employer posting time.
     expect(mobileCard).not.toContain("formatRelativeTime(job.postedAt)");
@@ -38,9 +41,9 @@ describe("mobile field parity (item 20)", () => {
     expect(() => expectCanonicalMobileMode(rebound)).toThrow();
   });
 
-  it("detail keeps skills, description, Company section and shows the rail (similar jobs, notes) below lg; salary hidden", () => {
+  it("detail keeps skills, description, Company section and shows the rail (similar jobs, notes) below lg; salary shown with original-currency note for Pro", () => {
     for (const s of ['id="company-section"', "Similar jobs", "tracker-notes-panel", 'testId="mobile-match-score"']) expect(detail).toContain(s);
-    expect(detail).not.toContain("job.salary_original");
+    expect(detail).toContain("job.salary_original");
     expect(detail).not.toContain("hidden lg:block lg:col-span-5");
   });
 });
