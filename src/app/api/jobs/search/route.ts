@@ -12,6 +12,8 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
+import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
+import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -361,6 +363,20 @@ async function getHandler(req: Request) {
     }
 
     const requiredYears = requiredYearsFromParams(searchParams);
+    // Experience bands (multi-select) as a years-overlap predicate. Flag OFF: param ignored. Same prerequisites as yearsMin/yearsMax.
+    const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+      ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
+      : null;
+    if (yearsBandsExpr && !hasServiceKey) {
+      return NextResponse.json(
+        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { status: 503 }
+      );
+    }
+    // Job Function v2: multi-select, resolved slugs, whole-word short hints. Flag OFF: the old single-slug branches below.
+    const jobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && category && category !== "all"
+      ? jobFunctionOrExpression(category)
+      : null;
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -383,6 +399,7 @@ async function getHandler(req: Request) {
     const hasActiveFilter = Boolean(
       hasFeedConstraints(feedConstraints) ||
       isRequiredYearsRangeActive(requiredYears) ||
+      Boolean(yearsBandsExpr) ||
       excludedSkillKeys.length > 0 ||
       (category && category !== "all") ||
       remoteOnly ||
@@ -436,8 +453,12 @@ async function getHandler(req: Request) {
         .eq("is_active", true)
         .eq("status", "active");
 
+      if (yearsBandsExpr) query = query.or(yearsBandsExpr);
+
       // Category filter matching getLiveJobs logic
-      if (category && category !== "all") {
+      if (jobFunctionExpr) {
+        query = query.or(jobFunctionExpr);
+      } else if (category && category !== "all") {
         const c = sanitizeSearchQuery(category).toLowerCase().trim();
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
