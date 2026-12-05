@@ -1,0 +1,19 @@
+{
+  "note": "Hand-derived from the planner rules and the fixtures in this folder at now=2026-12-01T06:00:00Z (policy: min 60, max 1440, step 2, minFetchHistory 5, cleanStreak 5, failures 3, empty 3, pause 6, cooldown 240, maxAge 720).",
+  "sources": {
+    "greenhouse:clean":         {"action": "decrease_interval", "recommended": 120,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "healthy, streak 8 >= 5, last complete 60 min <= 720: 240/2"},
+    "greenhouse:atmin":         {"action": "hold",              "recommended": 60,   "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "would decrease, 60/2 clamps to min 60"},
+    "greenhouse:failing":       {"action": "increase_interval", "recommended": 480,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "streak 0 and 4 incomplete >= 3: 240*2"},
+    "greenhouse:atmax":         {"action": "hold",              "recommended": 1440, "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "would increase, 1440*2 clamps to max 1440"},
+    "greenhouse:empty":         {"action": "increase_interval", "recommended": 240,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "4 empty_without_reported_total >= 3: 120*2"},
+    "greenhouse:short":         {"action": "hold",              "recommended": 240,  "evidenceStatus": "insufficient_evidence", "eligibility": "eligible", "why": "3 fetches < 5"},
+    "greenhouse:dead":          {"action": "pause_with_reason", "recommended": 240,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "0 complete, 8 incomplete >= 6"},
+    "greenhouse:mixed":         {"action": "hold",              "recommended": 240,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "streak 3 < 5 and not failing (streak > 0)"},
+    "greenhouse:stalecomplete": {"action": "hold",              "recommended": 240,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "streak 8 but last complete 1200 min > 720"},
+    "greenhouse:warned":        {"action": "hold",              "recommended": 240,  "evidenceStatus": "sufficient", "eligibility": "eligible", "why": "#973 missing_window warning"},
+    "smartrecruiters:clean":    {"action": "decrease_interval", "recommended": 180,  "evidenceStatus": "sufficient", "eligibility": "unsupported", "why": "streak 8, last complete 120 min: 360/2; capability unsupported"},
+    "ashby:a1":                 {"action": "hold",              "recommended": 360,  "evidenceStatus": "unverifiable_completeness", "eligibility": "unknown", "why": "single-response; ashby capability unknown"},
+    "lever:l1":                 {"action": "hold",              "recommended": 360,  "evidenceStatus": "unverifiable_completeness", "eligibility": "eligible", "why": "single-response; lever capability supported (eligibility is transport only)"},
+    "workable:w1":              {"action": "hold",              "recommended": 360,  "evidenceStatus": "insufficient_evidence", "eligibility": "unknown", "why": "#981 unknown (unsampled); workable not in the capability fixture -> unknown"}
+  }
+}

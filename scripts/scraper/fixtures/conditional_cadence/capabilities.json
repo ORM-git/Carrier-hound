@@ -1,0 +1,22 @@
+{
+  "contractVersion": "conditional-cadence-capabilities-v1",
+  "note": "SYNTHETIC capability fixture. Only this file says whether conditional GET is supported; nothing was probed.",
+  "providers": {
+    "ashby": {
+      "conditionalGet": "unknown",
+      "sourceNote": null
+    },
+    "greenhouse": {
+      "conditionalGet": "supported",
+      "sourceNote": "SYNTHETIC test note: listing responses carry ETag"
+    },
+    "lever": {
+      "conditionalGet": "supported",
+      "sourceNote": "SYNTHETIC test note: listing responses carry ETag"
+    },
+    "smartrecruiters": {
+      "conditionalGet": "unsupported",
+      "sourceNote": "SYNTHETIC test note: no validators on listing responses"
+    }
+  }
+}
