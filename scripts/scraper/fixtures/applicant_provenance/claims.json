@@ -1,0 +1,72 @@
+{
+  "contractVersion": "applicant-provenance-claims-v1",
+  "note": "SYNTHETIC claim rows for the manufacture guard.",
+  "rows": [
+    {
+      "rowId": "c1",
+      "provider": "smartrecruiters",
+      "field": "applicantCount",
+      "value": 12,
+      "provenance": {
+        "export": "scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json",
+        "payloadPath": "content[0].applicantCount"
+      }
+    },
+    {
+      "rowId": "c2",
+      "provider": "greenhouse",
+      "field": "applicantCount",
+      "value": 40
+    },
+    {
+      "rowId": "c3",
+      "provider": "smartrecruiters",
+      "field": "applicantCount",
+      "value": 99,
+      "provenance": {
+        "export": "scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json",
+        "payloadPath": "content[0].applicantCount"
+      }
+    },
+    {
+      "rowId": "c4",
+      "provider": "smartrecruiters",
+      "field": "deletionReason",
+      "value": "Synthetic role 1",
+      "provenance": {
+        "export": "scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json",
+        "payloadPath": "content[0].name"
+      }
+    },
+    {
+      "rowId": "c5",
+      "provider": "workable",
+      "field": "recruiterEasyApply",
+      "value": "Someone",
+      "provenance": {
+        "export": "scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json",
+        "payloadPath": "content[1].recruiterName"
+      }
+    },
+    {
+      "rowId": "c6",
+      "provider": "smartrecruiters",
+      "field": "recruiterEasyApply",
+      "value": "Test Recruiter",
+      "provenance": {
+        "export": "scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json",
+        "payloadPath": "content[5].recruiterName"
+      }
+    },
+    {
+      "rowId": "c7",
+      "provider": "smartrecruiters",
+      "field": "recruiterEasyApply",
+      "value": "Test Recruiter",
+      "provenance": {
+        "export": "scripts/scraper/fixtures/applicant_provenance/synthetic_test_export.json",
+        "payloadPath": "content[1].recruiterName"
+      }
+    }
+  ]
+}

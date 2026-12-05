@@ -1,0 +1,18 @@
+{
+  "note": "SYNTHETIC test export. Not a provider response; made up to exercise the evaluator.",
+  "content": [
+    {
+      "id": "s1",
+      "name": "Synthetic role 1",
+      "applicantCount": 12,
+      "is_active": true,
+      "closedReason": null
+    },
+    {
+      "id": "s2",
+      "name": "Synthetic role 2",
+      "applicantCount": null,
+      "recruiterName": "Test Recruiter"
+    }
+  ]
+}
