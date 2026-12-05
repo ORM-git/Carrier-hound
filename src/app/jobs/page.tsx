@@ -2190,6 +2190,19 @@ function JobsPageInner() {
     return out;
   }, [user, preferences, activeTab, dismissedSaved]);
 
+  // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
+  // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
+  // A control with its own explicit value is already listed above; never list the same control twice.
+  const savedFilterRows: Array<[string, string]> = (
+    [
+      ["Country", savedDisplay?.countryCode, selectedCountryCode],
+      ["Job type", savedDisplay?.jobType, selectedJobType],
+      ["Work model", savedDisplay?.workModel, selectedWorkModel || (remoteOnly ? "remote" : "")],
+    ] as Array<[string, string | undefined, string]>
+  )
+    .filter(([, saved, explicit]) => Boolean(saved) && !explicit)
+    .map(([label, saved]) => [`${label} (saved)`, saved as string] as [string, string]);
+
   const filterValues: JobFilterValues = useMemo(() => ({
     countryCode: selectedCountryCode,
     location: selectedLocation,
@@ -2838,13 +2851,19 @@ function JobsPageInner() {
                         </button>
                       )}
                     </div>
-                    {currentFilterRows.length === 0 ? (
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? (
                       <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
                     ) : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map(([label, value]) => (
                           <div key={label} className="flex items-start justify-between gap-3">
                             <dt className="text-[#475569] shrink-0">{label}</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate" title={value}>{value}</dd>
+                          </div>
+                        ))}
+                        {savedFilterRows.map(([label, value]) => (
+                          <div key={label} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0" title="From your saved preferences. It ranks your results; confirm it on the filter bar to filter strictly.">{label}</dt>
                             <dd className="font-semibold text-[#0F172A] text-right truncate" title={value}>{value}</dd>
                           </div>
                         ))}
