@@ -173,7 +173,7 @@ const SALARY_KEYS = ["salary", "salary_display", "salary_original"];
 /** Owner matrix: expected per audience. */
 const EXPECT = {
   guest: { salaryPresent: "", identity: false, scored: false },
-  free: { salaryPresent: SALARY, identity: false, scored: true },
+  free: { salaryPresent: SALARY, identity: false, scored: false }, // numeric score is Pro-only (owner, 5 Dec)
   pro: { salaryPresent: SALARY, identity: true, scored: true },
 } as const;
 
