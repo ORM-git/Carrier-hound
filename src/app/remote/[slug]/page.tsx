@@ -9,9 +9,9 @@ import { GUIDE_ARTICLES } from "@/data/guides/articles";
 import { Check, AlertCircle, ArrowRight, ChevronRight } from "lucide-react";
 
 interface PageProps {
-  params: {
+  params: Promise<{
     slug: string;
-  };
+  }>;
 }
 
 export const dynamicParams = false;
@@ -22,7 +22,8 @@ export function generateStaticParams() {
   }));
 }
 
-export function generateMetadata({ params }: PageProps) {
+export async function generateMetadata(props: PageProps) {
+  const params = await props.params;
   const article = GUIDE_ARTICLES[params.slug];
   if (!article) return { title: "Guide Not Found" };
 
@@ -32,7 +33,8 @@ export function generateMetadata({ params }: PageProps) {
   };
 }
 
-export default function GuideArticlePage({ params }: PageProps) {
+export default async function GuideArticlePage(props: PageProps) {
+  const params = await props.params;
   const article = GUIDE_ARTICLES[params.slug];
 
   if (!article) {

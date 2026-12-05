@@ -38,9 +38,6 @@ const nextConfig = {
     domains: [],
     unoptimized: true,
   },
-  experimental: {
-    instrumentationHook: false,
-  },
 };
 
 export default withSentryConfig(nextConfig, {
