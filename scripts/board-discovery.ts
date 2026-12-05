@@ -83,9 +83,12 @@ export interface DiscoveryStats {
 /**
  * Sanitizes and validates an ATS token string.
  */
-export function sanitizeToken(raw: string): string {
+export function sanitizeToken(raw: string, ats?: string): string {
   if (!raw || typeof raw !== 'string') return '';
-  const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  // Lever slugs are case-sensitive; ashby slugs may contain dots.
+  const base = raw.trim();
+  const cased = ats === 'lever' ? base : base.toLowerCase();
+  const cleaned = cased.replace(ats === 'ashby' ? /[^a-z0-9_.-]/g : ats === 'lever' ? /[^A-Za-z0-9_-]/g : /[^a-z0-9_-]/g, '');
   if (cleaned.length < 2 || cleaned.length > 64) return '';
   if (/^\d+$/.test(cleaned)) return ''; // Numeric-only tokens skipped
   return cleaned;
@@ -285,7 +288,7 @@ export async function verifyAtsToken(
   companyName: string | null;
   error?: string;
 }> {
-  const cleanTok = sanitizeToken(token);
+  const cleanTok = sanitizeToken(token, ats);
   if (!cleanTok) {
     return { verified: false, jobCount: 0, status: 400, companyName: null, error: 'Malformed token' };
   }
