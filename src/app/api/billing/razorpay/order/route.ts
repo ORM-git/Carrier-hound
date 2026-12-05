@@ -418,7 +418,7 @@ export async function POST(req: Request) {
           { status: offerCheck.status }
         );
       }
-      const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId);
+      const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId, pricing.code);
       if (!open.ok) {
         return NextResponse.json({ error: "Offer is temporarily unavailable", code: "OFFER_UNAVAILABLE" }, { status: 503 });
       }

@@ -1,7 +1,9 @@
-// Server-issued pricing-page offer: a percentage off the FIRST payment only, on any of the three paid plans
-// (owner, 5 Dec 2026: weekly/monthly/quarterly first period). The server owns the percent and the expiry; the
-// client only displays them. Later payments and renewals are always the regular catalog price. DB access goes
-// through service-role rpc functions (migration 20261204a).
+// Server-issued pricing-page offer: a percentage off the first period of each of the three paid plans
+// (owner, 5 Dec 2026: after a valid spin the discount shows on weekly, monthly and quarterly, and each plan
+// can be bought once at the discounted price inside the window). The server owns the percent and the expiry;
+// the client only displays them. Wheel eligibility is first-time payers only: consumed = a paid order before
+// the offer was issued (migration 20261205b). Later payments and renewals are always the regular catalog
+// price. DB access goes through service-role rpc functions (migrations 20261204a, 20261205b).
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
@@ -166,16 +168,19 @@ export interface OpenOfferOrderRow {
 export type OpenOfferOrder = { ok: true; exists: boolean; order: OpenOfferOrderRow | null } | { ok: false };
 
 /**
- * The created or paid order already linked to this offer, if any. One non-failed order per offer; the partial unique
- * index (migration 20261204c) is the hard guarantee. The routes REUSE an unpaid created order (same Razorpay order,
- * same amount) instead of refusing, so an abandoned checkout never locks the offer and a checkout the user is still
- * paying is never invalidated. A read error (for example the offer_id column is not applied yet) fails closed.
+ * The created or paid order already linked to this offer FOR THIS PLAN, if any. One non-failed order per offer
+ * per plan; the partial unique index over (offer_id, plan_code) (migration 20261205b) is the hard guarantee, so
+ * the three discounted plan checkouts can coexist while a second order for the same plan stays impossible.
+ * The routes REUSE an unpaid created order (same Razorpay order, same amount) instead of refusing, so an
+ * abandoned checkout never locks the plan and a checkout the user is still paying is never invalidated.
+ * A read error (for example the offer_id column is not applied yet) fails closed.
  */
-export async function findOpenOfferOrder(supabaseAdmin: any, offerId: string): Promise<OpenOfferOrder> {
+export async function findOpenOfferOrder(supabaseAdmin: any, offerId: string, planCode: string): Promise<OpenOfferOrder> {
   const { data, error } = await supabaseAdmin
     .from("payment_orders")
     .select("provider_order_id, amount_paise, currency, mode, status")
     .eq("offer_id", offerId)
+    .eq("plan_code", planCode)
     .in("status", ["created", "paid"])
     .limit(1);
   if (error) return { ok: false };
