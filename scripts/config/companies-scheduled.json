@@ -14628,5 +14628,320 @@
     "type": "smartrecruiters",
     "target": "SolviosTechnology1",
     "enabled": true
+  },
+  {
+    "id": "ashby-iceye",
+    "name": "ICEYE",
+    "type": "ashby",
+    "target": "iceye",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-phdata",
+    "name": "phData",
+    "type": "greenhouse",
+    "target": "phdata",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-yext",
+    "name": "Yext",
+    "type": "greenhouse",
+    "target": "yext",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-imc",
+    "name": "Imc",
+    "type": "greenhouse",
+    "target": "imc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-asymptotelabs",
+    "name": "Asymptote Labs",
+    "type": "ashby",
+    "target": "asymptotelabs",
+    "enabled": true
+  },
+  {
+    "id": "ashby-spoton",
+    "name": "SpotOn",
+    "type": "ashby",
+    "target": "spoton",
+    "enabled": true
+  },
+  {
+    "id": "ashby-chilipiper",
+    "name": "Chili Piper",
+    "type": "ashby",
+    "target": "chilipiper",
+    "enabled": true
+  },
+  {
+    "id": "lever-adunaglobal",
+    "name": "Aduna Global",
+    "type": "lever",
+    "target": "adunaglobal",
+    "enabled": true
+  },
+  {
+    "id": "ashby-phantom",
+    "name": "Phantom",
+    "type": "ashby",
+    "target": "phantom",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sycamore",
+    "name": "Sycamore",
+    "type": "ashby",
+    "target": "sycamore",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-method",
+    "name": "Method",
+    "type": "greenhouse",
+    "target": "method",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tailor",
+    "name": "Tailor",
+    "type": "ashby",
+    "target": "tailor",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-dominodatalab",
+    "name": "Domino Data Lab",
+    "type": "greenhouse",
+    "target": "dominodatalab",
+    "enabled": true
+  },
+  {
+    "id": "lever-crypto",
+    "name": "Crypto.com",
+    "type": "lever",
+    "target": "crypto",
+    "enabled": true
+  },
+  {
+    "id": "lever-dozee",
+    "name": "Dozee",
+    "type": "lever",
+    "target": "dozee",
+    "enabled": true
+  },
+  {
+    "id": "ashby-inbolt",
+    "name": "Inbolt",
+    "type": "ashby",
+    "target": "inbolt",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-levelaccess",
+    "name": "Level Access",
+    "type": "greenhouse",
+    "target": "levelaccess",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aurelian",
+    "name": "Aurelian",
+    "type": "ashby",
+    "target": "aurelian",
+    "enabled": true
+  },
+  {
+    "id": "lever-lyrahealth",
+    "name": "Lyra Health",
+    "type": "lever",
+    "target": "lyrahealth",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-couchbaseinc",
+    "name": "Couchbase",
+    "type": "greenhouse",
+    "target": "couchbaseinc",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-spauldingridge",
+    "name": "Spaulding Ridge",
+    "type": "greenhouse",
+    "target": "spauldingridge",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-flix",
+    "name": "Flix",
+    "type": "greenhouse",
+    "target": "flix",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-crunchyroll",
+    "name": "Crunchyroll",
+    "type": "greenhouse",
+    "target": "crunchyroll",
+    "enabled": true
+  },
+  {
+    "id": "ashby-paymentology",
+    "name": "Paymentology",
+    "type": "ashby",
+    "target": "paymentology",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-pathrobotics",
+    "name": "Path Robotics",
+    "type": "greenhouse",
+    "target": "pathrobotics",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-databento",
+    "name": "Databento",
+    "type": "greenhouse",
+    "target": "databento",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-tomorrow",
+    "name": "Tomorrow.io",
+    "type": "greenhouse",
+    "target": "tomorrow",
+    "enabled": true
+  },
+  {
+    "id": "ashby-bankjoy",
+    "name": "Bankjoy",
+    "type": "ashby",
+    "target": "bankjoy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ashby",
+    "name": "Ashby",
+    "type": "ashby",
+    "target": "ashby",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-enboarder",
+    "name": "Enboarder",
+    "type": "greenhouse",
+    "target": "enboarder",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-worldquant",
+    "name": "WorldQuant",
+    "type": "greenhouse",
+    "target": "worldquant",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-neweratech",
+    "name": "New Era Technology",
+    "type": "greenhouse",
+    "target": "neweratech",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-convoso",
+    "name": "Convoso",
+    "type": "greenhouse",
+    "target": "convoso",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-binance",
+    "name": "Binance",
+    "type": "greenhouse",
+    "target": "binance",
+    "enabled": true
+  },
+  {
+    "id": "ashby-thoughtworks",
+    "name": "Thoughtworks",
+    "type": "ashby",
+    "target": "thoughtworks",
+    "enabled": true
+  },
+  {
+    "id": "ashby-padlet",
+    "name": "Padlet",
+    "type": "ashby",
+    "target": "padlet",
+    "enabled": true
+  },
+  {
+    "id": "lever-omnidian",
+    "name": "Omnidian",
+    "type": "lever",
+    "target": "omnidian",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-guidepoint",
+    "name": "Guidepoint",
+    "type": "greenhouse",
+    "target": "guidepoint",
+    "enabled": true
+  },
+  {
+    "id": "ashby-airwallex",
+    "name": "Airwallex",
+    "type": "ashby",
+    "target": "airwallex",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-technologyadvice",
+    "name": "TechnologyAdvice",
+    "type": "greenhouse",
+    "target": "technologyadvice",
+    "enabled": true
+  },
+  {
+    "id": "ashby-larridin",
+    "name": "Larridin",
+    "type": "ashby",
+    "target": "larridin",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-agoda",
+    "name": "Agoda",
+    "type": "greenhouse",
+    "target": "agoda",
+    "enabled": true
+  },
+  {
+    "id": "ashby-oratomic",
+    "name": "Oratomic",
+    "type": "ashby",
+    "target": "oratomic",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mintlify",
+    "name": "Mintlify",
+    "type": "ashby",
+    "target": "mintlify",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-singlestore",
+    "name": "SingleStore",
+    "type": "greenhouse",
+    "target": "singlestore",
+    "enabled": true
   }
 ]
