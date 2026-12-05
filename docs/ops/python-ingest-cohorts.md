@@ -1,6 +1,6 @@
 # Python ingestion cohort owner verification
 
-Use this sequence after reviewing the code. The workflow itself remains scheduled every four hours and shares the `ingest-pipeline` lock with the TypeScript ingester; `cancel-in-progress: false` keeps active runs alive. GitHub cron is best-effort, so a missed slot is not proof of a code failure.
+Use this sequence after reviewing the code. The workflow itself remains scheduled every four hours and has its own `python-ingest-pipeline` lock (since 5 Dec 2026 it no longer waits for the hourly TypeScript ingester); `cancel-in-progress: false` keeps active runs alive. GitHub cron is best-effort, so a missed slot is not proof of a code failure.
 
 1. Review the exact PR head SHA, both source cohorts, the workflow checks and the report schema. Confirm the PR is merged and deployed to the default branch before relying on its schedule. Do not dispatch from a feature branch.
 2. Separately approve an owner-run manual workflow execution. The existing schedule and manual entry point retain write, production and expiry authority; each cohort has a separate source-failure veto and report. A failing cohort leaves the aggregate run red while the other cohort still executes.
@@ -27,7 +27,7 @@ To safeguard against dropped GitHub Actions cron events, an independent schedule
    - **Limitation & Follow-Up**: Full artifact report validation (downloading and parsing uploaded JSON artifacts to confirm database write counts) is not performed by the watchdog in this PR; this remains an intentional follow-up. Do not claim full report verification.
 3. **Attempt Cooldown (45 min) & Concurrency Gate**:
    - Both worker and workflow admission gate enforce a 45-minute bounded attempt cooldown. If a cohort attempt recently failed or completed, rapid re-dispatching is suppressed to prevent infinite retry loops.
-   - When dispatched, the workflow acquires the existing `concurrency: group: ingest-pipeline, cancel-in-progress: false` serialized lock.
+   - When dispatched, the workflow acquires the `concurrency: group: python-ingest-pipeline, cancel-in-progress: false` lock (python runs never overlap each other).
    - Inside the `plan` job, `scripts/scraper/watchdog_gate.py` re-evaluates requested cohorts after acquiring the lock. If all requested cohorts succeeded within 285 minutes, or if an attempt occurred within 45 minutes, it skips execution (`skip=true`).
    - If credentials, API responses, or cohort jobs cannot be verified (e.g. HTTP 401/403/429/timeout, empty jobs, malformed data), the gate fails closed (`skip=true`, exit 1) and never authorizes a production attempt. Verified first-run bootstrap (API 200 with zero runs) is admitted.
 4. **Retry-After & Ambiguous Dispatch Protection**:
