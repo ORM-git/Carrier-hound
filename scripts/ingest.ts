@@ -21,8 +21,8 @@ import type { FetchContext } from './adapters/types';
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
 const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
-async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
-  if (fetchEvidenceDisabled) return;
+async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<{ id: string | null; complete: boolean } | null> {
+  if (fetchEvidenceDisabled) return null;
   try {
     const evidence = buildSourceRunEvidence(input);
     let rpcTimer: ReturnType<typeof setTimeout> | undefined;
@@ -40,6 +40,7 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
     } finally {
       if (rpcTimer !== undefined) clearTimeout(rpcTimer); // never hold process exit open for the timeout
     }
+    if (persisted.ok) return { id: persisted.id, complete: evidence.completeness.complete === true };
     if (!persisted.ok) {
       console.warn(`   [Fetch Evidence] persist failed (non-fatal): ${persisted.error}`);
       if (/does not exist|PGRST202|42883|function not found/i.test(persisted.error)) {
@@ -50,10 +51,13 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
   } catch (e) {
     console.warn(`   [Fetch Evidence] evidence build failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
   }
+  return null;
 }
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
+import { runSeenHook, seenHookEnabled } from '@/lib/ingestion/seenHook';
+import type { ResolvedJob } from '@/lib/ingestion/seenMembership';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -543,7 +547,9 @@ export async function updateExistingJobs(
   stats: SourceStats,
   hasJobDescriptionsTable: boolean,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
-  chunkSize: number = 5
+  chunkSize: number = 5,
+  /** Row 35: called only for an update that succeeded (after any retry). Failed updates never call it. */
+  onUpdated?: (u: { id: string; item: any }) => void
 ): Promise<string | null> {
   let firstError: string | null = null;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
@@ -576,6 +582,7 @@ export async function updateExistingJobs(
 
         if (!updErr) {
           stats.updated++;
+          if (onUpdated) onUpdated({ id, item });
           if (hasJobDescriptionsTable && original?.description) {
             await supabase.from('job_descriptions').upsert({
               job_id: id,
@@ -864,8 +871,11 @@ async function main() {
       console.log(`   Fetched: ${stats.fetched} | Valid: ${stats.normalized} | Skipped: ${stats.skipped}`);
 
       // Row 78: persist this run's fetch evidence (best-effort; never blocks ingestion).
+      // Row 35: the evidence id/complete flag and the job ids written below feed the seen hook (off by default).
+      let seenEvidence: { id: string | null; complete: boolean } | null = null;
+      const seenResolved: ResolvedJob[] = [];
       if (supabase && !isDryRun) {
-        await recordSourceEvidence(supabase, {
+        seenEvidence = await recordSourceEvidence(supabase, {
           source: source.type, board: source.target, startedAt: sourceStartedAt,
           finishedAt: new Date().toISOString(),
           // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
@@ -988,6 +998,7 @@ async function main() {
 
             if (useLegacyUpsert && !upsertErr) {
               stats.inserted += jobsPayload.length;
+              for (const u of upsertedRows ?? []) seenResolved.push({ id: u.id, source: jobsPayload.find((p) => p.source_job_id === u.source_job_id)?.source ?? '', source_job_id: u.source_job_id });
 
               // If job_descriptions table exists, insert/upsert descriptions
               if (hasJobDescriptionsTable && upsertedRows && upsertedRows.length > 0) {
@@ -1037,6 +1048,7 @@ async function main() {
 
                 if (!insErr && insertedRows) {
                   stats.inserted += insertedRows.length;
+                  for (const u of insertedRows) seenResolved.push({ id: u.id, source: toInsert.find((t: any) => t.source_job_id === u.source_job_id)?.source ?? '', source_job_id: u.source_job_id });
                   if (hasJobDescriptionsTable) {
                     const descBatch = insertedRows
                       .map((r) => {
@@ -1065,6 +1077,7 @@ async function main() {
 
                     if (!singleErr && singleRow) {
                       stats.inserted++;
+                      seenResolved.push({ id: singleRow.id, source: (singleItem as any).source ?? '', source_job_id: singleRow.source_job_id });
                       if (hasJobDescriptionsTable) {
                         const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
                         if (original?.description) {
@@ -1085,7 +1098,9 @@ async function main() {
 
               // 2. Parallel Update for existing items (retried once; real failures are counted and logged)
               if (toUpdate.length > 0) {
-                const firstUpdateError = await updateExistingJobs(supabase, toUpdate, stats, hasJobDescriptionsTable);
+                const firstUpdateError = await updateExistingJobs(supabase, toUpdate, stats, hasJobDescriptionsTable, undefined, undefined,
+                  // Row 35: only successful updates are attributed; item.source is the existing row's source (hit.source).
+                  (u) => seenResolved.push({ id: u.id, source: u.item.source ?? '', source_job_id: u.item.source_job_id }));
                 if (firstUpdateError) {
                   console.warn(`   ⚠️ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);
                 }
@@ -1093,6 +1108,22 @@ async function main() {
             }
           }
           console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated).`);
+
+          // Row 35 seen hook: OFF unless the INGEST_SEEN_HOOK env var is exactly "1" (never set here). Disabled means no RPC and no reads.
+          // Successfully updated rows are attributed via onUpdated; failed or skipped updates stay unattributed (seen set incomplete).
+          if (supabase && seenHookEnabled(process.env)) {
+            try {
+              const seen = await runSeenHook(supabase as any, {
+                enabled: true, evidenceSource: source.type, fetchId: seenEvidence?.id ?? null, fetchComplete: seenEvidence?.complete === true,
+                at: new Date().toISOString(),
+                fetched: rawJobs.map((j: any) => ({ source: j.source, source_job_id: j.source_job_id })),
+                resolved: seenResolved, cap: 5000,
+              });
+              if (seen.ran) console.log(`   [Seen] ${JSON.stringify(seen.accounting)}`);
+            } catch (e: any) {
+              console.warn(`   [Seen] non-fatal: ${e?.message ?? e}`);
+            }
+          }
 
           // Board success tracking & Job Disappearance Detection for ATS boards
           if (isAts && supabase && !isDryRun) {

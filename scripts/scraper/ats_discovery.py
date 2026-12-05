@@ -147,8 +147,10 @@ def _vendor_base(host: str) -> str | None:
 
 def board_identity(ats: str, identifiers: dict) -> str:
     """Dedup key for a supported board, following the identity the existing code already persists:
-    - token vendors: fetchers.build_normalized_job stores source_id "<ats>:<token lowercased>" and
-      enrichment.build_source_id lowercases the same way, so acme/ACME are one board there; reuse that helper.
+    - token vendors: fetchers.build_normalized_job stores source_id as f"{source_type}:{company_slug}" with the
+      seed token's case KEPT (fetchers.py, "source_id" field), while enrichment.build_source_id and TS buildSourceId
+      lowercase. So acme/ACME are one board only where the lowercasing helper is used; readers that join on
+      jobs.source_id must compare case-insensitively.
     - Workday: fetch_workday_cxs stores "workday:{tenant}:{site}" with the site's case kept, so site case stays
       significant (tenant and cluster come from the host, already lowercased by detect_ats).
     Anything without such a rule keeps its exact identifiers."""

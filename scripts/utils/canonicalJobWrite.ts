@@ -97,14 +97,14 @@ export async function findExistingJobs<T extends JobIdentityRow>(
   const byLegacy = new Map<string, ExistingJobRef & { source_id?: string | null }>();
 
   if (opts.canonical) {
-    for (const [sourceId, ids] of groupIds(rows, (r) => r.source_id)) {
+    for (const [sourceId, ids] of Array.from(groupIds(rows, (r) => r.source_id))) {
       for (const row of await selectIn(supabase, "id, source, source_id, source_job_id", "source_id", sourceId, ids)) {
         byCanonical.set(`${row.source_id}\u0000${row.source_job_id}`, { id: row.id, source: row.source });
       }
     }
   }
   const legacyCols = opts.canonical ? "id, source, source_id, source_job_id" : "id, source, source_job_id";
-  for (const [source, ids] of groupIds(rows, (r) => r.source)) {
+  for (const [source, ids] of Array.from(groupIds(rows, (r) => r.source))) {
     for (const row of await selectIn(supabase, legacyCols, "source", source, ids)) {
       byLegacy.set(`${row.source}\u0000${row.source_job_id}`, row);
     }
@@ -130,8 +130,8 @@ export async function findExistingJobs<T extends JobIdentityRow>(
 export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Record<string, any>>(
   supabase: any,
   rows: T[],
-  opts: { allowUpdates: boolean }
-): Promise<{ inserted: number; updated: number; skippedExisting: number }> {
+  opts: { allowUpdates: boolean; /** Row 35: also return the job ids of every input row (existing or newly inserted). Off by default: no extra reads. */ returnIds?: boolean }
+): Promise<{ inserted: number; updated: number; skippedExisting: number; jobIds?: string[]; unattributed?: number }> {
   assertCanonicalSourceIds(rows);
   const existing = await findExistingJobs(supabase, rows, { canonical: true });
 
@@ -151,9 +151,22 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
     const { error } = await supabase.from("jobs").insert(inserts);
     if (error) throw new Error(`jobs canonical insert failed: ${error.message || error}`);
   }
-  return {
+  const result: { inserted: number; updated: number; skippedExisting: number; jobIds?: string[]; unattributed?: number } = {
     inserted: inserts.length,
     updated: opts.allowUpdates ? updates.length : 0,
     skippedExisting: opts.allowUpdates ? 0 : updates.length,
   };
+  if (opts.returnIds) {
+    // Existing rows keep their id; new rows are looked up again by identity after the insert. A row whose
+    // id cannot be recovered is counted in `unattributed`, never invented and never dropped silently.
+    const ids: string[] = updates.map((u) => String(u.id));
+    let unattributed = 0;
+    if (inserts.length > 0) {
+      const after = await findExistingJobs(supabase, inserts, { canonical: true });
+      after.forEach((hit) => { if (hit) ids.push(hit.id); else unattributed++; });
+    }
+    result.jobIds = ids;
+    result.unattributed = unattributed;
+  }
+  return result;
 }
