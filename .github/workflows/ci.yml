@@ -49,7 +49,7 @@ jobs:
 
       - name: Python scraper suites
         # Every scripts/scraper/test_*.py (engine, CLI safety, source fixes); test:all only runs the identity contract.
-        run: python -m pytest -q scripts/scraper/
+        run: python -m pytest -q scripts/scraper/ scripts/analysis/
 
       - name: Error Budget Policy Check
         run: npx tsx scripts/test-error-budget-policy.ts

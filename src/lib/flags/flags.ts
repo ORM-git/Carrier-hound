@@ -15,7 +15,9 @@
 
 /** "strict_true": only the exact string "true" turns it on (as the call sites do). */
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
-export type FlagRule = "strict_true" | "truthy_words";
+/** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
+/** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
+export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true";
 
 export interface FlagDefinition {
   envVar: string;
@@ -84,6 +86,21 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Row 84: adds sourced benefits/why-join/recruiter/easy-apply fields to the Pro job detail response (no UI reads them)." },
   { envVar: "SEARCH_SPONSORSHIP_FILTER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Task 11: lets /api/jobs/search?excludeSponsorshipNo=true drop jobs whose posting states no visa sponsorship (unstated kept). Needs migration 20261204e (#1150) first." },
+  // Read through getRuntimeEnv (Cloudflare env first, then process.env). Registered 5 Dec; call sites unchanged.
+  { envVar: "AI_STREAMING_ENABLED", rule: "one_or_true", defaultEnabled: false, scope: "server",
+    description: "/api/ai/stream answers 404 unless this is \"1\" or \"true\"." },
+  { envVar: "AI_UPSTREAM_STREAMING_ENABLED", rule: "one_or_true", defaultEnabled: false, scope: "server",
+    description: "/api/ai/stream asks the provider for a streamed completion and assembles it server-side before sanitizing." },
+  { envVar: "SHARED_RANKING_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 73: shared ranked-list cache on /api/jobs/recommended for signed-in users; needs RANKING_POOL_VERSION and is skipped while either continuation flag is on." },
+  { envVar: "TIER_CONTINUATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended widens through later tiers when the first pool runs short." },
+  { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
+  { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
+    description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
+  { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
+    description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
 ];
 
 export function getFlagDefinition(envVar: string): FlagDefinition | undefined {
@@ -103,6 +120,8 @@ export function isFlagEnabled(
   const raw = env[envVar];
   if (typeof raw !== "string") return def.defaultEnabled;
   if (def.rule === "strict_true") return raw === "true";
+  if (def.rule === "strict_one") return raw === "1";
+  if (def.rule === "one_or_true") return raw === "1" || raw === "true";
   const v = raw.trim().toLowerCase();
   return v === "true" || v === "1" || v === "yes" || v === "on";
 }
