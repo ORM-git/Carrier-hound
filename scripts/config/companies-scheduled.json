@@ -14495,5 +14495,138 @@
     "type": "smartrecruiters",
     "target": "CocuSocial",
     "enabled": true
+  },
+  {
+    "id": "smartrecruiters-altisource",
+    "name": "Altisource",
+    "type": "smartrecruiters",
+    "target": "Altisource",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ambientai",
+    "name": "Ambient.ai",
+    "type": "ashby",
+    "target": "ambient.ai",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-averydennison",
+    "name": "Avery Dennison",
+    "type": "smartrecruiters",
+    "target": "AveryDennison",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cavista",
+    "name": "Cavista",
+    "type": "smartrecruiters",
+    "target": "CAVISTA",
+    "enabled": true
+  },
+  {
+    "id": "lever-cesiumastro",
+    "name": "CesiumAstro",
+    "type": "lever",
+    "target": "CesiumAstro",
+    "enabled": true
+  },
+  {
+    "id": "lever-collectlyinc",
+    "name": "Collectly",
+    "type": "lever",
+    "target": "CollectlyInc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-credoai",
+    "name": "Credo AI",
+    "type": "ashby",
+    "target": "credo.ai",
+    "enabled": true
+  },
+  {
+    "id": "lever-instrumentl",
+    "name": "Instrumentl",
+    "type": "lever",
+    "target": "Instrumentl",
+    "enabled": true
+  },
+  {
+    "id": "ashby-iwocacouk",
+    "name": "iwoca",
+    "type": "ashby",
+    "target": "iwoca.co.uk",
+    "enabled": true
+  },
+  {
+    "id": "ashby-jerryai",
+    "name": "Jerry",
+    "type": "ashby",
+    "target": "Jerry.ai",
+    "enabled": true
+  },
+  {
+    "id": "lever-kingfishgroup",
+    "name": "Kingfish Group",
+    "type": "lever",
+    "target": "KingfishGroup",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mistralai",
+    "name": "Mistral AI",
+    "type": "ashby",
+    "target": "mistral.ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-careersmural",
+    "name": "Mural",
+    "type": "ashby",
+    "target": "careers.mural",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-necsws",
+    "name": "NEC Software Solutions",
+    "type": "smartrecruiters",
+    "target": "NECSWS",
+    "enabled": true
+  },
+  {
+    "id": "lever-onehouse",
+    "name": "Onehouse",
+    "type": "lever",
+    "target": "Onehouse",
+    "enabled": true
+  },
+  {
+    "id": "lever-osmind",
+    "name": "Osmind",
+    "type": "lever",
+    "target": "Osmind",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-petrobottechnologiespvtltd",
+    "name": "PetroBot Technologies",
+    "type": "smartrecruiters",
+    "target": "PetroBotTechnologiesPvtLtd",
+    "enabled": true
+  },
+  {
+    "id": "ashby-roadsurfercom",
+    "name": "Roadsurfer",
+    "type": "ashby",
+    "target": "roadsurfer.com",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-solviostechnology1",
+    "name": "Solvios",
+    "type": "smartrecruiters",
+    "target": "SolviosTechnology1",
+    "enabled": true
   }
 ]
