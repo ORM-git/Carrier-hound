@@ -443,7 +443,7 @@ export function createHandler(deps: BillingOrderDeps = {}) {
             body: JSON.stringify({ error: "This offer cannot be applied to this order", code: offerCheck.code }),
           };
         }
-        const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId);
+        const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId, pricing.code);
         if (!open.ok) {
           return {
             statusCode: 503,

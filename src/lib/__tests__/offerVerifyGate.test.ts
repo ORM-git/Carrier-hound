@@ -26,12 +26,25 @@ describe("checkOfferOrderStillPayable", () => {
 });
 
 describe("findOpenOfferOrder", () => {
-  const db = (data: any, error: any = null) => ({ from: () => ({ select: () => ({ eq: () => ({ in: () => ({ limit: async () => ({ data, error }) }) }) }) }) });
-  it("reports exists (with the row) / none / error", async () => {
+  // Tracks the eq filters so the test can prove the lookup is per offer AND per plan (migration 20261205b).
+  const db = (data: any, error: any = null, filters: Record<string, any> = {}) => ({
+    from: () => ({
+      select: () => {
+        const builder: any = {
+          eq: (field: string, value: any) => { filters[field] = value; return builder; },
+          in: () => ({ limit: async () => ({ data, error }) }),
+        };
+        return builder;
+      },
+    }),
+  });
+  it("reports exists (with the row) / none / error, scoped to the offer and the plan", async () => {
     const row = { provider_order_id: "o1", amount_paise: 49900, currency: "INR", mode: "test", status: "created" };
-    expect(await findOpenOfferOrder(db([row]), ID)).toEqual({ ok: true, exists: true, order: row });
-    expect(await findOpenOfferOrder(db([]), ID)).toEqual({ ok: true, exists: false, order: null });
-    expect(await findOpenOfferOrder(db(null, { message: "x" }), ID)).toEqual({ ok: false });
+    const filters: Record<string, any> = {};
+    expect(await findOpenOfferOrder(db([row], null, filters), ID, "weekly")).toEqual({ ok: true, exists: true, order: row });
+    expect(filters).toEqual({ offer_id: ID, plan_code: "weekly" });
+    expect(await findOpenOfferOrder(db([]), ID, "monthly")).toEqual({ ok: true, exists: false, order: null });
+    expect(await findOpenOfferOrder(db(null, { message: "x" }), ID, "monthly")).toEqual({ ok: false });
   });
 });
 
