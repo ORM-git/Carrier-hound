@@ -141,6 +141,20 @@ export default function SignupPage() {
         return;
       }
 
+      // GoTrue answers an already-registered address (including Google-only accounts) with an
+      // obfuscated user object and NO error, and sends no verification email: identities is an
+      // empty array. Showing "Check your inbox" there is a lie — nothing was created or sent.
+      if (data?.user && Array.isArray((data.user as { identities?: unknown[] }).identities) && (data.user as { identities: unknown[] }).identities.length === 0) {
+        setError(friendlyAuthError({ code: "user_already_exists" }, "signup"));
+        return;
+      }
+
+      if (!data?.user && !data?.session) {
+        // No error but also no user and no session: nothing was created or sent. Never fake success.
+        setError(friendlyAuthError(null, "signup"));
+        return;
+      }
+
       if (data?.session) {
         // Project has email confirmation off: continue through the shared post-auth routing.
         router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`);
