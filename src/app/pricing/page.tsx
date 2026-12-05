@@ -410,7 +410,7 @@ export default function PricingPage() {
           Plans and pricing
         </h1>
         <p className="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
-          <span className="sm:block">Full access to verified unindexed remote job listings.</span>{" "}
+          <span className="sm:block">Full access to verified jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden md:block whitespace-normal break-words sm:whitespace-nowrap">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
           </span>
