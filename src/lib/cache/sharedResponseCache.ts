@@ -81,8 +81,8 @@ export async function sharedSearchCache(req: Request, env: (name: string) => str
     const query = new URL(req.url).searchParams;
     if (query.has("id")) return PASS;
     const now = opts.now ?? Date.now;
-    // A body cached before the lock flag was turned on still holds real location/salary: the lock state is part of the key.
-    const want = { tier: "guest" as Tier, dataVersion, schemaVersion: env("LOCK_LOCATION_SALARY_ENABLED") === "true" ? `${SEARCH_RESPONSE_SCHEMA_VERSION}+lock` : SEARCH_RESPONSE_SCHEMA_VERSION };
+    // A body cached before the lock or salary-normalization flag was turned on holds different data: both states are part of the key.
+    const want = { tier: "guest" as Tier, dataVersion, schemaVersion: `${SEARCH_RESPONSE_SCHEMA_VERSION}${env("LOCK_LOCATION_SALARY_ENABLED") === "true" ? "+lock" : ""}${env("SALARY_MIN_NORMALIZED_ENABLED") === "true" ? "+salnorm" : ""}` };
     const key = buildResponseKey({ route: opts.route ?? "/api/jobs/search", query, countryScope: countryScope(query), ...want });
     const redis = opts.redis ?? getRedis({ url: env("UPSTASH_REDIS_REST_URL"), token: env("UPSTASH_REDIS_REST_TOKEN") });
     const body = readValue(await redis.get(key), want, now());
