@@ -88,6 +88,9 @@ export interface LiveJob {
   companyDomain?: string | null;
   salary_display?: string | null;
   salary_original?: string | null;
+  /** Server lock flag (backend lane): true on non-paid rows, whose location/salary arrive blank.
+   *  The blur placeholder renders from this flag and the plan, never from a field being present. */
+  comp_masked?: boolean | null;
   matchScore?: number | null;
   /** Server-stamped revision of this job's score inputs (scoreInputRevision); a feed score is reused only on a match. */
   scoreRevision?: string | null;
@@ -1010,9 +1013,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             : "Verified Employer",
           companyId: row.company_id || row.companyId || null,
           company_id: row.company_id || row.companyId || null,
-          location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+          location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
           date: formatPostedDate(row.posted_at || row.created_at),
           salary: "",
+          comp_masked: row.comp_masked === true,
           category: row.category || "engineering",
           role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
           top_keywords: resolvedKeywords,
@@ -1080,6 +1084,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                         job.salary_display = u.salary_display || null;
                         job.salary_original = u.salary_original || null;
                       }
+                      job.comp_masked = u.comp_masked === true;
                       if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
                       job.applyDestination = classifyApplyDestination(job.applyUrl);
                       // Lean batch (requested above): the server omits the description and sends the Experience buckets.
@@ -1240,11 +1245,12 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 id: job.id,
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
-                location: stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
+                location: job.comp_masked === true ? "" : stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
                 date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
                 salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
                 salary_display: job.salary_display || null,
                 salary_original: job.salary_original || null,
+                comp_masked: job.comp_masked === true,
                 category: stripHtmlAndExecutableMarkup(job.category || "engineering"),
                 role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
                 top_keywords: Array.isArray(job.top_keywords) && job.top_keywords.length > 0

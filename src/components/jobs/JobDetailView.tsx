@@ -22,7 +22,7 @@ import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
 import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
-import { workModelDetailLabel } from "@/lib/jobs/workModel";
+import { workModelDetailLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import type { CompanyFactKey } from "@/lib/company-profile/types";
@@ -31,10 +31,12 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Ban,
+  DollarSign,
   FileText,
   Heart,
   ExternalLink,
   Lock,
+  MapPin,
   Sparkles,
   ArrowRight,
   Check,
@@ -238,6 +240,13 @@ export default function JobDetailView({
   resumeState: resumeStateProp,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
+  // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
+  // placeholder so no real value ships in their DOM (owner, 5 Dec).
+  // Owner (5 Dec): location/salary stay blurred when the plan hides them OR the server masked the
+  // row (comp_masked), never inferred from the value being present. comp_masked gates only these
+  // two fields; the rest of the unlock (scores, sections) is untouched.
+  const canSeeLocation = isUnlocked && job.comp_masked !== true;
+  const canSeeSalary = isUnlocked && job.comp_masked !== true;
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
@@ -370,6 +379,7 @@ export default function JobDetailView({
   const languagesList = isUnlocked ? sections.languages : [];
 
   const detailWorkModel = workModelDetailLabel(job);
+  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel);
   const jobLevel = inferJobLevel(job.title);
   // "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" only counts when "experience" follows.
   const expMatch = job.description?.match(/(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of\s*experience|\s*experience|\s*exp\b)?)/i);
@@ -834,8 +844,17 @@ export default function JobDetailView({
               </p>
             )}
 
-            {/* Mobile fact list: one icon row per fact (job type, work model, level). Location and salary are hidden (owner, 4 Dec). Desktop chips/grid unchanged. */}
+            {/* Mobile fact list: one icon row per fact (location, job type, work model, level, salary). Location and salary
+                are listed for everyone; non-Pro sees a blurred placeholder instead of the real value (owner, 5 Dec). Desktop chips/grid match. */}
             <ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden flex flex-col gap-2.5">
+              {showLocation && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <MapPin className="w-4 h-4 text-[#64748B] shrink-0" />
+                {canSeeLocation ? (
+                  <span className="truncate">{job.location?.trim() || "Location unlisted"}</span>
+                ) : (
+                  <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                )}
+              </li>}
               {formatJobType(job.type) && (
                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                   <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
@@ -860,6 +879,16 @@ export default function JobDetailView({
                   <span className="truncate">{expText}</span>
                 </li>
               )}
+              <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
+                {canSeeSalary ? (
+                  <span className="whitespace-normal break-words min-w-0">
+                    {Boolean(job.salary && String(job.salary).trim()) ? job.salary : "Not disclosed"}
+                  </span>
+                ) : (
+                  <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
+                )}
+              </li>
             </ul>
 
             <div data-testid="overview-chips" className="max-md:hidden lg:hidden flex flex-wrap items-center gap-2 pt-1 pb-1">
@@ -891,6 +920,15 @@ export default function JobDetailView({
             <div className="max-md:hidden grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-2 pt-1 text-[14px]">
               {/* Col 1: job type, work model */}
               <div className="space-y-2">
+                {showLocation && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                  <MapPin className="w-4 h-4 text-[#0F172A] shrink-0" />
+                  {canSeeLocation ? (
+                    <span className="min-w-0 break-words">{job.location?.trim() || "Location unlisted"}</span>
+                  ) : (
+                    <span className="min-w-0 break-words filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                  )}
+                </div>}
+
                 {formatJobType(job.type) && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
@@ -910,6 +948,26 @@ export default function JobDetailView({
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <TrendingUp className="w-4 h-4 text-[#0F172A] shrink-0" />
                     <span className="min-w-0 break-words">{jobLevel}</span>
+                  </div>
+                )}
+
+                {canSeeSalary && Boolean(job.salary && String(job.salary).trim()) && (
+                  <div
+                    className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
+                    title={job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                  >
+                    <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
+                    <span className="min-w-0 break-words">{job.salary}</span>
+                    {job.salary_original && job.salary_original !== job.salary && (
+                      <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
+                    )}
+                  </div>
+                )}
+
+                {!canSeeSalary && (
+                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                    <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
+                    <span className="min-w-0 break-words filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                   </div>
                 )}
 

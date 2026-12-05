@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import React from "react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
+import AllFiltersDrawer from "../AllFiltersDrawer";
+import {
+  JOB_FUNCTION_PANES,
+  JOB_FUNCTION_VALUE_LABELS,
+  JOB_FUNCTION_VALUES,
+  UNMAPPED_JOB_FUNCTION_GROUPS,
+  jobFunctionLabel,
+} from "@/lib/jobs/jobFunctions";
+import { ONBOARDING_CATEGORIES } from "@/data/onboardingCategories";
+
+const base: JobFilterValues = { location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match" };
+
+const renderBar = (onChange = vi.fn(), over: Partial<JobFilterValues> = {}) => {
+  render(
+    <JobFilterBar
+      filters={{ ...base, ...over }}
+      onChange={onChange}
+      onClearAll={vi.fn()}
+      activeCount={0}
+      hiddenCount={0}
+      onOpenAllFilters={vi.fn()}
+      onOpenMobileFilters={vi.fn()}
+      isMobileFiltersOpen={false}
+      mobileFiltersTriggerRef={{ current: null }}
+      hasConfirmedResume={false}
+    />
+  );
+  return { onChange };
+};
+
+const openDrawer = (onApply = vi.fn(), over: Partial<JobFilterValues> = {}) => {
+  render(<AllFiltersDrawer isOpen onClose={vi.fn()} filters={{ ...base, ...over }} onApply={onApply} onResetAll={vi.fn()} activeCount={0} />);
+  return { onApply };
+};
+
+afterEach(() => cleanup());
+
+describe("canonical Job Function taxonomy", () => {
+  it("every pane and group comes from the onboarding taxonomy, and every pickable value has a display label", () => {
+    expect(JOB_FUNCTION_PANES.length).toBeGreaterThan(0);
+    const catIds = new Set(ONBOARDING_CATEGORIES.map((c) => c.id));
+    const subgroupNames = new Set(ONBOARDING_CATEGORIES.flatMap((c) => c.subgroups.map((s) => s.name)));
+    for (const pane of JOB_FUNCTION_PANES) {
+      expect(catIds.has(pane.id)).toBe(true);
+      for (const g of pane.groups) {
+        expect(subgroupNames.has(g.title)).toBe(true);
+        expect(g.roles.length).toBeGreaterThan(0);
+        expect(JOB_FUNCTION_VALUE_LABELS[g.value]).toBeTruthy();
+      }
+    }
+  });
+
+  it("subgroups with no resolvable category id are listed as unmapped and never offered", () => {
+    const unmapped = UNMAPPED_JOB_FUNCTION_GROUPS.map((u) => u.subgroup).sort();
+    expect(unmapped).toEqual([
+      "Client Success",
+      "Executive and Administrative",
+      "Hardware & Embedded Systems",
+      "Power & Systems",
+      "Strategy & Management",
+      "Technology Consulting",
+    ]);
+    const offeredGroups = new Set(JOB_FUNCTION_PANES.flatMap((p) => p.groups.map((g) => g.title)));
+    for (const u of unmapped) expect(offeredGroups.has(u)).toBe(false);
+  });
+
+  it("labels cover every canonical value and unknown values fall back to the raw string", () => {
+    for (const v of JOB_FUNCTION_VALUES) expect(jobFunctionLabel(v)).not.toBe(v);
+    expect(jobFunctionLabel("engineering")).toBe("Engineering & Software");
+    expect(jobFunctionLabel("something-custom")).toBe("something-custom");
+  });
+});
+
+describe("JobFilterBar Job Function picker", () => {
+  it("category popover offers the two-pane picker; a role pill plus Confirm submits the canonical category id", () => {
+    const { onChange } = renderBar();
+    fireEvent.click(screen.getByLabelText(/job category filter/i));
+    // Left pane lists categories from the taxonomy; the default pane shows its grouped role pills.
+    expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Backend Engineer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));
+  });
+
+  it("trigger and Active row chip show the canonical label, not the raw slug", () => {
+    renderBar(vi.fn(), { category: "engineering" });
+    expect(screen.getByLabelText(/job category filter/i).textContent).toContain("Engineering & Software");
+    expect(screen.getByText("Engineering & Software")).toBeTruthy();
+    expect(screen.queryByText("engineering")).toBeNull();
+  });
+
+  it("Level popover offers the full canonical list including Director / Executive", () => {
+    renderBar();
+    fireEvent.click(screen.getByLabelText(/level filter/i));
+    expect(screen.getByText("Director / Executive")).toBeTruthy();
+  });
+});
+
+describe("All Filters drawer Job Function picker and Experience band", () => {
+  it("the picker replaces the old category select and submits the same canonical value", () => {
+    const { onApply } = openDrawer();
+    expect(screen.queryByLabelText("Select job category")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Backend Engineer" }));
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));
+  });
+
+  it("category chip uses the canonical label and clears the value", () => {
+    openDrawer(vi.fn(), { category: "marketing" });
+    // The chips row shows the canonical label (the picker chip shows it too) and removes by name.
+    expect(screen.getAllByText("Marketing & Growth").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Marketing & Growth" }));
+    expect(screen.queryByRole("button", { name: "Remove Marketing & Growth" })).toBeNull();
+  });
+
+  it("Experience band sets a removable chip and Confirm carries it, matching the bar", () => {
+    const { onApply } = openDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "3-5 Years" }));
+    expect(screen.getByRole("button", { name: "Remove 3-5 Years" })).toBeTruthy();
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ experience: "3-5 Years" }));
+  });
+
+  it("Reset All returns sort to the default, matching the bar's Clear all scope", () => {
+    const { onApply } = openDrawer(vi.fn(), { sort: "newest", jobType: "contract" });
+    fireEvent.click(screen.getByText("Reset All"));
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ sort: "match", jobType: "" }));
+  });
+});

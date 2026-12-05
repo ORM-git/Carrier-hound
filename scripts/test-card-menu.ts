@@ -112,17 +112,20 @@ function run() {
   // -------------------------------------------------------------------------
   // 4. META GRID (3x2): SVG ICONS, SALARY WEIGHT & NO INVENTED DEFAULTS
   // -------------------------------------------------------------------------
-  // Owner, 4 Dec: location and salary cells are hidden on cards; remaining items keep their icons.
+  // Owner, 5 Dec: location and salary cells show on cards for every audience; non-Pro gets a blurred
+  // placeholder and real values never enter their DOM. Remaining items keep their icons.
   const hasMetaGridIcons = cardCode.includes("grid grid-cols-3 grid-rows-2") &&
     cardCode.includes("<Briefcase className=\"w-4 h-4 text-[#475569]") &&
     cardCode.includes("<Laptop className=\"w-4 h-4 text-[#475569]") &&
     cardCode.includes("<TrendingUp className=\"w-4 h-4 text-[#475569]") &&
-    !cardCode.includes("Location locked") &&
-    !cardCode.includes("Salary unlisted");
+    cardCode.includes("<MapPin className=\"w-4 h-4 text-[#475569]") &&
+    cardCode.includes("<DollarSign className=\"w-4 h-4 text-[#475569]") &&
+    cardCode.includes("aria-label=\"Location locked\"") &&
+    cardCode.includes("aria-label=\"Salary locked\"");
   if (!hasMetaGridIcons) {
-    failures.push("META GRID ICONS FAIL: Meta grid must have small SVG icon before every item (Briefcase, Laptop, TrendingUp) and no location/salary cells.");
+    failures.push("META GRID ICONS FAIL: Meta grid must have small SVG icon before every item (MapPin, Briefcase, DollarSign, Laptop, TrendingUp) with blurred location/salary placeholders for non-Pro.");
   } else {
-    console.log("  [PASS] Meta grid icons: Small SVG icon before every item (Briefcase, Laptop, TrendingUp); location/salary hidden");
+    console.log("  [PASS] Meta grid icons: Small SVG icon before every item (MapPin, Briefcase, DollarSign, Laptop, TrendingUp); location/salary shown, blurred placeholders for non-Pro");
   }
 
   const hasSalaryHighlight = cardCode.includes("font-semibold text-[#0F172A]");

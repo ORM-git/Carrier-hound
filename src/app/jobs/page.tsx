@@ -1,7 +1,7 @@
 "use client";
 
-import { NON_PRO_TAP_TARGET, shouldRedirectToPricing } from "@/lib/jobs/tapEntitlement";
-import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
+import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
+import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -27,6 +27,7 @@ import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
+import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
@@ -470,6 +471,7 @@ function JobsPageInner() {
   const filterDialogRef = useRef<HTMLDivElement | null>(null);
   const hasInitializedFromUrl = useRef(false);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
+  const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState<boolean>(false);
@@ -1945,20 +1947,17 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
-    // Owner, 4 Dec: guests and known-Free go straight to the starting page (NON_PRO_TAP_TARGET) when they tap a job; Pro opens the detail.
-    // While the plan is still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
-    if (shouldRedirectToPricing({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
-      // Row 69: remember the loaded list and place for this history entry, so Back returns here instead of page 1.
-      saveFeedSnapshot({
-        queryKey: lastQueryKeyRef.current,
-        rows: liveJobsRef.current,
-        loadedPage: loadedPageRef.current,
-        hasNextPage: hasNextPageRef.current,
-        totalCount,
-        totalCountScope,
-        scrollY: window.scrollY,
-      });
-      router.push(NON_PRO_TAP_TARGET);
+    // Owner, 5 Dec: guests and known-Free who tap a job see the same full-page upgrade screen that
+    // the Radar/Tracker nav taps show (ProUpgradeScreen); Pro opens the detail. While the plan is
+    // still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
+    if (shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
+      // Capture the list offset so "Back to all jobs" returns to the same scroll position,
+      // and open the upgrade screen from the top like the detail view does.
+      if (typeof window !== "undefined") {
+        scrollPositionRef.current = window.scrollY;
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      }
+      setJobTapUpgradeOpen(true);
       return;
     }
     const selectionToken = jobSelectionGateRef.current!.begin();
@@ -2008,6 +2007,15 @@ function JobsPageInner() {
         "",
         nextQuery ? `${window.location.pathname}?${nextQuery}` : window.location.pathname
       );
+      requestAnimationFrame(() => {
+        window.scrollTo(0, scrollPositionRef.current || 0);
+      });
+    }
+  };
+
+  const handleUpgradeBackToList = () => {
+    setJobTapUpgradeOpen(false);
+    if (typeof window !== "undefined") {
       requestAnimationFrame(() => {
         window.scrollTo(0, scrollPositionRef.current || 0);
       });
@@ -2378,6 +2386,24 @@ function JobsPageInner() {
                 </button>
               </div>
             </div>
+          ) : jobTapUpgradeOpen ? (
+            /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec) */
+            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="job-tap-upgrade-screen">
+              <div className="mb-3">
+                <button
+                  type="button"
+                  onClick={handleUpgradeBackToList}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white ring-1 ring-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] hover:bg-[#F1F5F9]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to all jobs</span>
+                </button>
+              </div>
+              <ProUpgradeScreen
+                title="Unlock Full Job Details"
+                subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
+              />
+            </div>
           ) : selectedJob ? (
             /* In-place job detail swap inside the same shell */
             <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto">
@@ -2674,8 +2700,8 @@ function JobsPageInner() {
                               job={job}
                               index={index}
                               isPro={isPro}
-                              locationVisible={Boolean(user)}
-                              salaryVisible={Boolean(user)}
+                              locationVisible={isPro}
+                              salaryVisible={isPro}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}

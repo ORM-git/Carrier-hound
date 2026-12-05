@@ -2,22 +2,23 @@ import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 
 // Mobile overview restyle: below md the header reads action row -> pills -> title -> meta line -> icon fact
-// list (one row per fact) -> match score cards. Owner, 4 Dec: location and salary rows are hidden for every
-// viewer. md+ keeps the overview chips and metadata grid unchanged.
+// list (one row per fact) -> match score cards. Owner, 5 Dec: location and salary rows are listed for every
+// viewer; non-Pro sees a blurred placeholder instead of the real value.
+// md+ keeps the overview chips and metadata grid with the same rows.
 const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
 const facts = detail.slice(detail.indexOf('data-testid="mobile-job-facts"'), detail.indexOf('data-testid="overview-chips"'));
 
 describe("mobile detail density", () => {
-  it("the fact list is mobile-only, one icon row per fact, with location and salary hidden", () => {
+  it("the fact list is mobile-only, one icon row per fact, with location and salary rows (blurred placeholders for non-Pro)", () => {
     expect(detail).toContain('<ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden');
-    for (const fact of ["detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}"]) {
+    for (const fact of ["job.location", "detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}", "job.salary", "Not disclosed"]) {
       expect(facts).toContain(fact);
     }
-    for (const gone of ["job.location", "Location locked", "job.salary", "Not disclosed"]) {
-      expect(facts).not.toContain(gone);
+    for (const locked of ['aria-label="Location locked"', 'aria-label="Salary locked"']) {
+      expect(facts).toContain(locked);
     }
     expect(detail).toContain("const detailWorkModel = workModelDetailLabel(job)");
-    expect(detail).not.toContain('data-testid="mobile-job-salary"');
+    expect(detail).toContain('data-testid="mobile-job-salary"');
   });
 
   it("the desktop presentations stay hidden below md and unchanged", () => {
