@@ -6,7 +6,7 @@ import BrandIcon from "@/components/BrandIcon";
 import JobFunctionBottomSheet from "./JobFunctionBottomSheet";
 import CountryPickerModal from "./CountryPickerModal";
 import { JOB_TYPE_OPTIONS, WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
-import { isWorkAuthComplete, parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
+import { parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
 
 const HELP_BUTTON_CLASS =
   "p-1 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0082FF] lg:focus-visible:ring-brand-500 transition-colors";
@@ -54,12 +54,9 @@ export default function OnboardingStep1({
   const [activeJobTrigger, setActiveJobTrigger] = useState<HTMLElement | null>(null);
   const [activeCountryTrigger, setActiveCountryTrigger] = useState<HTMLElement | null>(null);
 
-  // Form is valid only when all 4 required fields are filled
-  const isFormValid =
-    roles.length > 0 &&
-    employmentTypes.length > 0 &&
-    Boolean(country && country.trim().length > 0) &&
-    isWorkAuthComplete(workAuth);
+  // Location and Work Authorization are optional: users can continue without them
+  // and set them later in the Jobs filters. Only role and job type gate Continue.
+  const isFormValid = roles.length > 0 && employmentTypes.length > 0;
   const selectedWorkAuth = parseWorkAuth(workAuth) ?? [];
 
   // Rendered twice (mobile tree + desktop tree); the hidden copy is display:none so only one is focusable
@@ -202,7 +199,6 @@ export default function OnboardingStep1({
             {/* Location / Country */}
             <div>
               <label className="block text-sm font-bold text-zinc-900 dark:text-zinc-100 mb-2">
-                <span className="text-[#0020B0] dark:text-brand-400 font-bold mr-1">*</span>
                 Country / Location
               </label>
               <button
@@ -278,11 +274,10 @@ export default function OnboardingStep1({
             </div>
           </div>
 
-          {/* 5. Work Authorization / Sponsorship (Required, Never default to Authorized) */}
+          {/* 5. Work Authorization / Sponsorship (Optional, never default to Authorized) */}
           <div>
             <div className="flex items-center justify-between mb-1.5 md:mb-2.5">
               <label className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-                <span className="text-[#0020B0] dark:text-brand-400 font-bold mr-1">*</span>
                 Work Authorization
               </label>
               <button
@@ -533,7 +528,6 @@ export default function OnboardingStep1({
               {/* 3. Location & Remote (Side-by-side row matching Reference 1) */}
               <div className="space-y-2.5">
                 <div className="block text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                  <span className="text-red-500 dark:text-red-400 font-bold mr-1">*</span>
                   Location
                 </div>
 
@@ -606,11 +600,10 @@ export default function OnboardingStep1({
                 )}
               </div>
 
-              {/* 4. Work Authorization (Required per prompt contract) */}
+              {/* 4. Work Authorization (Optional) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-                    <span className="text-red-500 dark:text-red-400 font-bold mr-1">*</span>
                     Work Authorization
                   </div>
                   <button
