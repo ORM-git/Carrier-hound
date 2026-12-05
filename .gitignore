@@ -61,8 +61,6 @@ scripts/extract_docx.py
 supabase/.temp/
 reports/
 
-# Local agent instructions
-/AGENTS.md
 
 # Python
 __pycache__/
