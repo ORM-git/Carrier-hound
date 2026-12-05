@@ -26,7 +26,6 @@ export type SourceType =
   | 'embeddedjson'
   | 'jsonapi'
   | 'wpjobs'
-  | 'adzuna'
   | 'remotive'
   | 'arbeitnow'
   | 'remoteok'
