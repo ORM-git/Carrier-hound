@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC fixture. Elements follow Personio's documented XML feed (https://developer.personio.de/docs/retrieving-open-job-positions,
+     https://{company}.jobs.personio.de/xml; root workzag-jobs, child position). Values are made up. -->
+<workzag-jobs>
+  <position>
+    <id>2001</id>
+    <subcompany>Acme GmbH</subcompany>
+    <office>Berlin</office>
+    <department>Engineering</department>
+    <recruitingCategory>Tech</recruitingCategory>
+    <name>Platform Engineer</name>
+    <jobDescriptions>
+      <jobDescription><name>Your tasks</name><value><![CDATA[<p>Run our platform.</p>]]></value></jobDescription>
+      <jobDescription><name>Your profile</name><value><![CDATA[<p>Kubernetes experience.</p>]]></value></jobDescription>
+    </jobDescriptions>
+    <employmentType>permanent</employmentType>
+    <seniority>experienced</seniority>
+    <schedule>full-time</schedule>
+    <yearsOfExperience>2-5</yearsOfExperience>
+    <keywords>kubernetes,go</keywords>
+    <occupation>software_development</occupation>
+    <occupationCategory>it</occupationCategory>
+    <createdAt>2026-11-19T08:30:00+00:00</createdAt>
+  </position>
+  <position>
+    <id>2002</id>
+    <name>Working Student Marketing</name>
+    <jobDescriptions>
+      <jobDescription><name>About</name><value><![CDATA[<p>Support the team.</p>]]></value></jobDescription>
+    </jobDescriptions>
+    <employmentType>intern</employmentType>
+    <seniority>student</seniority>
+    <schedule>part-time</schedule>
+    <createdAt>2026-11-27T10:00:00+00:00</createdAt>
+  </position>
+</workzag-jobs>

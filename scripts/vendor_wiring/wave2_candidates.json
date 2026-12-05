@@ -1,0 +1,381 @@
+{
+  "contractVersion": "vendor-wiring-v1",
+  "status": "DRY_RUN_ONLY",
+  "wave": 2,
+  "allEnabled": false,
+  "source": "scripts/vendor_wiring/supplied/company_list_2026-12-01.json (owner-supplied)",
+  "counts": {
+    "supplied": 35,
+    "candidates": 13,
+    "excluded": 22,
+    "problems": 0
+  },
+  "candidates": [
+    {
+      "id": "personio-4401",
+      "name": "44.01",
+      "type": "personio",
+      "target": "4401",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 55,
+      "careersUrl": "https://4401.jobs.personio.de",
+      "personioHost": "de"
+    },
+    {
+      "id": "personio-bees-bears-gmbh",
+      "name": "Bees & Bears",
+      "type": "personio",
+      "target": "bees-bears-gmbh",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 1705,
+      "careersUrl": "https://bees-bears-gmbh.jobs.personio.com",
+      "personioHost": "com",
+      "note": "adapter tries .jobs.personio.de first, then .com"
+    },
+    {
+      "id": "personio-feld-energy",
+      "name": "feld.energy",
+      "type": "personio",
+      "target": "feld-energy",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 5051,
+      "careersUrl": "https://feld-energy.jobs.personio.com",
+      "personioHost": "com",
+      "note": "adapter tries .jobs.personio.de first, then .com"
+    },
+    {
+      "id": "personio-finexity-ag",
+      "name": "FINEXITY",
+      "type": "personio",
+      "target": "finexity-ag",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 5137,
+      "careersUrl": "https://finexity-ag.jobs.personio.de",
+      "personioHost": "de"
+    },
+    {
+      "id": "personio-hygh",
+      "name": "HYGH",
+      "type": "personio",
+      "target": "hygh",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 6630,
+      "careersUrl": "https://hygh.jobs.personio.de",
+      "personioHost": "de"
+    },
+    {
+      "id": "personio-realworld-one",
+      "name": "realworld one",
+      "type": "personio",
+      "target": "realworld-one",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 11705,
+      "careersUrl": "https://realworld-one.jobs.personio.de",
+      "personioHost": "de"
+    },
+    {
+      "id": "personio-condo-group",
+      "name": "Reneo",
+      "type": "personio",
+      "target": "condo-group",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 11886,
+      "careersUrl": "https://condo-group.jobs.personio.de/?language=de",
+      "personioHost": "de"
+    },
+    {
+      "id": "personio-turn2x",
+      "name": "Turn2x",
+      "type": "personio",
+      "target": "turn2x",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestPersonio",
+      "sheetRow": 14831,
+      "careersUrl": "https://turn2x.jobs.personio.com",
+      "personioHost": "com",
+      "note": "adapter tries .jobs.personio.de first, then .com"
+    },
+    {
+      "id": "recruitee-gigastorage",
+      "name": "GIGA Storage",
+      "type": "recruitee",
+      "target": "gigastorage",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestRecruitee",
+      "sheetRow": 5782,
+      "careersUrl": "https://gigastorage.recruitee.com"
+    },
+    {
+      "id": "recruitee-leydenjar",
+      "name": "LeydenJar Technologies",
+      "type": "recruitee",
+      "target": "leydenjar",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestRecruitee",
+      "sheetRow": 8075,
+      "careersUrl": "https://leydenjar.recruitee.com"
+    },
+    {
+      "id": "recruitee-medmehealth",
+      "name": "MedMe Health",
+      "type": "recruitee",
+      "target": "medmehealth",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestRecruitee",
+      "sheetRow": 8711,
+      "careersUrl": "https://medmehealth.recruitee.com"
+    },
+    {
+      "id": "recruitee-momomedical",
+      "name": "Momo Medical",
+      "type": "recruitee",
+      "target": "momomedical",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestRecruitee",
+      "sheetRow": 9131,
+      "careersUrl": "https://momomedical.recruitee.com"
+    },
+    {
+      "id": "recruitee-newlawbusinessmodel",
+      "name": "New Law Business Model (NLBM)",
+      "type": "recruitee",
+      "target": "newlawbusinessmodel",
+      "enabled": false,
+      "wave": 2,
+      "verdict": "covers_with_glue",
+      "glue": "glue.ts honestRecruitee",
+      "sheetRow": 9577,
+      "careersUrl": "https://newlawbusinessmodel.recruitee.com"
+    }
+  ],
+  "excluded": [
+    {
+      "company": "Codebase",
+      "vendor": "breezy",
+      "target": "codebase",
+      "sheetRow": 3060,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Cognition IP",
+      "vendor": "breezy",
+      "target": "cognition-ip",
+      "sheetRow": 3121,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Deako",
+      "vendor": "breezy",
+      "target": "deako",
+      "sheetRow": 3799,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Electra Vehicles, Inc.",
+      "vendor": "breezy",
+      "target": "electra-vehicles-inc",
+      "sheetRow": 4482,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Eureka Robotics",
+      "vendor": "breezy",
+      "target": "eurekarobotics",
+      "sheetRow": 4812,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Float Health",
+      "vendor": "breezy",
+      "target": "nursing-float-health",
+      "sheetRow": 5301,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Growthub",
+      "vendor": "breezy",
+      "target": "growthub-agency",
+      "sheetRow": 6082,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "HiOperator",
+      "vendor": "breezy",
+      "target": "hioperator",
+      "sheetRow": 6425,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "KaiPod Learning",
+      "vendor": "breezy",
+      "target": "kaipod-learning",
+      "sheetRow": 7488,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Manara",
+      "vendor": "breezy",
+      "target": "manara",
+      "sheetRow": 8492,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Mono",
+      "vendor": "breezy",
+      "target": "mono9eu",
+      "sheetRow": 9156,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "New Incentives",
+      "vendor": "breezy",
+      "target": "new-incentives",
+      "sheetRow": 9575,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "SINAI",
+      "vendor": "breezy",
+      "target": "sinai",
+      "sheetRow": 12939,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Solugen",
+      "vendor": "breezy",
+      "target": "solugen",
+      "sheetRow": 13198,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "VotingWorks",
+      "vendor": "breezy",
+      "target": "votingworks",
+      "sheetRow": 15529,
+      "reason": "vendor verdict gap: The feed the adapter reads is not in Breezy's reachable official docs, so its shape cannot be authored from documentation. Owner decision: supply a real /json sample (redacted) to confirm the contract, or use the documented v3 API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Blackbird Coffee",
+      "vendor": "teamtailor",
+      "target": "blackbirdcoffeeaps",
+      "sheetRow": 1938,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Coding Giants",
+      "vendor": "teamtailor",
+      "target": "gigancicodinggiants-1732891096",
+      "sheetRow": 3091,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Incision",
+      "vendor": "teamtailor",
+      "target": "incision",
+      "sheetRow": 6852,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Opply",
+      "vendor": "teamtailor",
+      "target": "opply-1682428990",
+      "sheetRow": 10230,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "PeakPath",
+      "vendor": "teamtailor",
+      "target": "peakpath",
+      "sheetRow": 10685,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Snappy Shopper",
+      "vendor": "teamtailor",
+      "target": "snappyshopper",
+      "sheetRow": 13123,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    },
+    {
+      "company": "Spiko",
+      "vendor": "teamtailor",
+      "target": "spiko",
+      "sheetRow": 13364,
+      "reason": "vendor verdict gap: The RSS feed the adapter reads is not in any reachable Teamtailor documentation, so its shape cannot be authored from documentation. Owner decision: supply a real jobs.rss sample (redacted) to confirm the contract, or use the documented API with an owner key. Adapter also fills USD/yearly/Unspecified defaults."
+    }
+  ],
+  "problems": [],
+  "validation": {
+    "validator": "scripts/test-ingest-board-scale.ts validateBoardList (loaded from source, minBoards 0, 1 shard)",
+    "typeNotAllowed": [
+      "Entry at index 0 (personio-4401) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 1 (personio-bees-bears-gmbh) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 2 (personio-feld-energy) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 3 (personio-finexity-ag) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 4 (personio-hygh) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 5 (personio-realworld-one) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 6 (personio-condo-group) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 7 (personio-turn2x) has invalid ATS type: \"personio\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 8 (recruitee-gigastorage) has invalid ATS type: \"recruitee\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 9 (recruitee-leydenjar) has invalid ATS type: \"recruitee\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 10 (recruitee-medmehealth) has invalid ATS type: \"recruitee\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 11 (recruitee-momomedical) has invalid ATS type: \"recruitee\" (allowed: greenhouse, ashby, lever)",
+      "Entry at index 12 (recruitee-newlawbusinessmodel) has invalid ATS type: \"recruitee\" (allowed: greenhouse, ashby, lever)"
+    ],
+    "bannedType": [
+      "Entry at index 8 (recruitee-gigastorage) uses explicitly banned/unsupported ATS: \"recruitee\"",
+      "Entry at index 9 (recruitee-leydenjar) uses explicitly banned/unsupported ATS: \"recruitee\"",
+      "Entry at index 10 (recruitee-medmehealth) uses explicitly banned/unsupported ATS: \"recruitee\"",
+      "Entry at index 11 (recruitee-momomedical) uses explicitly banned/unsupported ATS: \"recruitee\"",
+      "Entry at index 12 (recruitee-newlawbusinessmodel) uses explicitly banned/unsupported ATS: \"recruitee\""
+    ],
+    "notEnabled": [
+      "Entry at index 0 (personio-4401) is not marked enabled",
+      "Entry at index 1 (personio-bees-bears-gmbh) is not marked enabled",
+      "Entry at index 2 (personio-feld-energy) is not marked enabled",
+      "Entry at index 3 (personio-finexity-ag) is not marked enabled",
+      "Entry at index 4 (personio-hygh) is not marked enabled",
+      "Entry at index 5 (personio-realworld-one) is not marked enabled",
+      "Entry at index 6 (personio-condo-group) is not marked enabled",
+      "Entry at index 7 (personio-turn2x) is not marked enabled",
+      "Entry at index 8 (recruitee-gigastorage) is not marked enabled",
+      "Entry at index 9 (recruitee-leydenjar) is not marked enabled",
+      "Entry at index 10 (recruitee-medmehealth) is not marked enabled",
+      "Entry at index 11 (recruitee-momomedical) is not marked enabled",
+      "Entry at index 12 (recruitee-newlawbusinessmodel) is not marked enabled"
+    ],
+    "structural": [],
+    "reading": "structural must be empty; typeNotAllowed/bannedType are the owner decision to widen the scheduled allowlist (greenhouse, ashby, lever) and lift the recruitee ban; notEnabled is expected for enabled:false candidates"
+  }
+}
