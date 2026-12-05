@@ -4,14 +4,13 @@ import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./sheet-motion.css";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, ChevronDown, Plus, Search, Check, Lock } from "lucide-react";
+import { X, ChevronDown, Plus, Search, Check, Lock, HelpCircle } from "lucide-react";
 import type { UserPreferences } from "@/lib/auth/types";
 import { getUserPreferences } from "@/lib/auth/session";
 import { ONBOARDING_CATEGORIES, JOB_TYPE_OPTIONS, LOCATION_OPTIONS, WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { SUPPORTED_COUNTRIES, getCountryName } from "@/lib/countries";
 import {
   CANONICAL_EXPERIENCE_LEVELS,
-  EXPERIENCE_LEVEL_LABELS,
   formatExperienceLevels,
   isExperienceLevelFilterActive,
   parseExperienceLevels,
@@ -63,6 +62,26 @@ const DATE_OPTIONS: Array<{ id: DatePostedWindow | null; label: string }> = [
 const SALARY_MAX: Record<string, number> = { USD: 500000, EUR: 300000, GBP: 300000, INR: 10000000 };
 const SALARY_STEP: Record<string, number> = { USD: 5000, EUR: 5000, GBP: 5000, INR: 50000 };
 const CURRENCIES = ["USD", "INR", "EUR", "GBP"];
+
+// Sheet-local level labels matching the reference layout. The shared EXPERIENCE_LEVEL_LABELS stays
+// untouched: it feeds other surfaces (filter bar, drawer, welcome) outside this change.
+const SHEET_LEVEL_LABELS: Record<CanonicalExperienceLevel, string> = {
+  intern: "Intern/New Grad",
+  entry: "Entry Level",
+  mid: "Mid Level",
+  senior: "Senior Level",
+  lead: "Lead/Staff",
+  director: "Director/Executive",
+};
+// One-line definition behind each level's "?" button (same classifier the feed uses: title keywords).
+const SHEET_LEVEL_HELP: Record<CanonicalExperienceLevel, string> = {
+  intern: "Internships and new-graduate roles.",
+  entry: "Junior, entry and associate roles.",
+  mid: "Roles that ask none of the junior, senior or lead title words.",
+  senior: "Titles with \"Senior\" / \"Sr.\".",
+  lead: "Titles with Staff, Principal or Lead.",
+  director: "Director, VP, Head of, Chief titles.",
+};
 
 const PENDING_CONSTRAINT_STORAGE = "Waiting for a storage update on our side; this can't be saved yet.";
 const NOT_APPLIED = "Saved, but not applied to your feed yet: whether saved filters may hide jobs is still being decided.";
@@ -127,21 +146,21 @@ function FieldLabel({ id, children, help, action }: { id?: string; children: Rea
   );
 }
 
-function LabelClear({ show, label, onClear }: { show: boolean; label: string; onClear: () => void }) {
+function LabelClear({ show, label, onClear, text = "Clear" }: { show: boolean; label: string; onClear: () => void; text?: string }) {
   if (!show) return null;
   return (
     <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="ml-2 min-h-[44px] shrink-0 px-1 text-[12px] font-semibold text-[#2563EB]">
-      Clear
+      {text}
     </button>
   );
 }
 
-function FieldClear({ show, label, onClear }: { show: boolean; label: string; onClear: () => void }) {
+function FieldClear({ show, label, onClear, text = "Clear" }: { show: boolean; label: string; onClear: () => void; text?: string }) {
   if (!show) return <div className="clear-both" />;
   return (
     <>
       <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="float-right -my-3 min-h-[44px] px-1 text-[12px] font-semibold text-[#2563EB]">
-        Clear
+        {text}
       </button>
       <div className="clear-both" />
     </>
@@ -160,18 +179,18 @@ const CHIP_STRIP_LIMIT = 6; // reference: first six selections, then "+N"
 function CheckOption({ checked, onChange, children, disabled }: { checked: boolean; onChange: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <label
-      className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border px-3 text-[13px] transition focus-within:ring-2 focus-within:ring-[#2563EB] ${
+      className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-2 text-[13px] transition focus-within:ring-2 focus-within:ring-[#2563EB] ${
         checked ? "border-transparent bg-[#F1F5F9] font-medium text-[#0F172A]" : "border-transparent bg-[#F1F5F9] text-[#334155] hover:bg-[#E8EDF5]"
       } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
     >
       <input type="checkbox" className="sr-only" checked={checked} onChange={onChange} disabled={disabled} />
       <span
         aria-hidden="true"
-        className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border ${checked ? "border-[#2563EB] bg-[#2563EB] text-white" : "border-[#CBD5E1] bg-white"}`}
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${checked ? "border-[#2563EB] bg-[#2563EB] text-white" : "border-[#CBD5E1] bg-white"}`}
       >
         {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
       </span>
-      <span className="min-w-0 break-words">{children}</span>
+      <span className="min-w-0">{children}</span>
     </label>
   );
 }
@@ -305,6 +324,8 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const [chipsExpanded, setChipsExpanded] = useState(false);
   const [roleQuery, setRoleQuery] = useState("");
   const [openCategory, setOpenCategory] = useState<string | null>(null);
+  const [levelHelp, setLevelHelp] = useState<CanonicalExperienceLevel | null>(null);
+  const [locationAddOpen, setLocationAddOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -412,6 +433,8 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     setRolePickerOpen(false);
     setRoleQuery("");
     setOpenCategory(null);
+    setLevelHelp(null);
+    setLocationAddOpen(false);
     setSaveError(null);
     setShowErrors(false);
     // Hydrate only on open; committed changing while open must not wipe the draft.
@@ -533,7 +556,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     ...(constraintsAvailable ? draft.excludedTitles.map((t) => ({ kind: "excluded" as const, text: `Not: ${t}${notAppliedTag}` })) : []),
     ...draft.employmentTypes.map((t) => ({ kind: "type" as const, text: JOB_TYPE_OPTIONS.find((o) => o.id === t)?.label || t })),
     ...draft.workModels.map((m) => ({ kind: "work-model" as const, text: WORK_MODEL_LABELS[m] })),
-    ...(isExperienceLevelFilterActive(draft.experienceLevel) ? selectedLevels.map((l) => ({ kind: "level" as const, text: EXPERIENCE_LEVEL_LABELS[l] })) : []),
+    ...(isExperienceLevelFilterActive(draft.experienceLevel) ? selectedLevels.map((l) => ({ kind: "level" as const, text: SHEET_LEVEL_LABELS[l] })) : []),
     ...(advancedAvailable ? draft.preferredSkills.map((t) => ({ kind: "skill" as const, text: `Skill: ${t}${preferredSkillsApplied ? "" : " (saved, not applied)"}` })) : []),
     ...(advancedAvailable ? draft.excludedSkills.map((t) => ({ kind: "skill" as const, text: `Not skill: ${t}${excludedSkillsApplied ? "" : " (saved, not applied)"}` })) : []),
     ...(yearsActive ? [{ kind: "years" as const, text: `Years: ${describeRange(yearsRange)}${notAppliedTag}` }] : []),
@@ -702,7 +725,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               aria-busy={pending}
               className="flex h-11 min-w-[88px] shrink-0 items-center justify-center rounded-full bg-[#2563EB] px-5 text-[13px] max-[359px]:min-w-[72px] max-[359px]:px-4 font-bold text-white shadow-sm transition hover:bg-[#1D4ED8] disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
             >
-              {pending ? "Saving…" : "Update"}
+              <span className="uppercase tracking-wide">{pending ? "Saving…" : "Update"}</span>
             </button>
             <button
               ref={closeRef}
@@ -791,7 +814,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 {constraintsAvailable && !constraintsApplied && <NotAppliedNote />}
 
                 <fieldset>
-                  <legend className="float-left mb-[13px] text-[13px] font-bold text-[#0F172A]">Job type</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0F172A]">Job type</legend>
                     <FieldClear show={draft.employmentTypes.length > 0} label="job type" onClear={() => set("employmentTypes", [])} />
                   <div className="grid grid-cols-2 gap-2">
                     {JOB_TYPE_OPTIONS.map((o) => (
@@ -803,7 +826,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </fieldset>
 
                 <fieldset>
-                  <legend className="float-left mb-[13px] text-[13px] font-bold text-[#0F172A]">Work model</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0F172A]">Work model</legend>
                     <FieldClear show={draft.workModels.length > 0} label="work model" onClear={() => set("workModels", [])} />
                   <div className="grid grid-cols-3 gap-2">
                     {WORK_MODELS.map((m) => (
@@ -831,70 +854,101 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </fieldset>
 
                 <div>
-                  <label htmlFor="pref-country" className="block text-[13px] font-bold text-[#0F172A]">Country</label>
-                  <select
-                    id="pref-country"
-                    value={draft.countryCode}
-                    onChange={(e) => set("countryCode", e.target.value)}
-                    className="mt-2 h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-[14px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
-                  >
-                    {!SUPPORTED_COUNTRIES.some((c) => c.code === committedCountry) && committedCountry && (
-                      <option value={committedCountry}>{getCountryName(committedCountry) || committedCountry} (saved)</option>
-                    )}
-                    {SUPPORTED_COUNTRIES.map((c) => (
-                      <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Not set (worldwide)"}</option>
-                    ))}
-                  </select>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="pref-country" className="text-[13px] font-bold text-[#0F172A]">Location</label>
+                    <select
+                      id="pref-country"
+                      value={draft.countryCode}
+                      onChange={(e) => set("countryCode", e.target.value)}
+                      className="h-11 max-w-[60%] rounded-xl border border-[#CBD5E1] bg-white px-3 text-[14px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                    >
+                      {!SUPPORTED_COUNTRIES.some((c) => c.code === committedCountry) && committedCountry && (
+                        <option value={committedCountry}>{getCountryName(committedCountry) || committedCountry} (saved)</option>
+                      )}
+                      {SUPPORTED_COUNTRIES.map((c) => (
+                        <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Not set (worldwide)"}</option>
+                      ))}
+                    </select>
+                  </div>
                   {draft.countryCode !== committedCountry && draft.locations.length > 0 && (
                     <p className="mt-1.5 text-[12px] text-[#92400E]">Your cities below are kept. Remove any that are outside {countryName || "your new choice"}.</p>
                   )}
+                  {draft.locations.length > 0 && !locationAddOpen && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {draft.locations.map((v) => (
+                        <Pill key={v} onRemove={() => set("locations", draft.locations.filter((x) => x !== v))} removeLabel={`Remove ${v}`}>
+                          {v}
+                        </Pill>
+                      ))}
+                    </div>
+                  )}
+                  {locationAddOpen ? (
+                    <div className="mt-2">
+                      <TagInput
+                        label="Add cities or regions"
+                        values={draft.locations}
+                        onChange={(v) => set("locations", v)}
+                        placeholder="Search or type a city"
+                        suggestions={Array.from(new Set([...(draft.countryCode === "IN" || !draft.countryCode ? LOCATION_OPTIONS : []), ...legacyLocations]))}
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setLocationAddOpen(true)}
+                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#93C5FD] px-3 text-[13px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                    >
+                      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      Add
+                    </button>
+                  )}
                 </div>
-
-                <TagInput
-                  label="Cities or regions"
-                  help="Ranks jobs in these places higher."
-                  values={draft.locations}
-                  onChange={(v) => set("locations", v)}
-                  placeholder="Search or type a city"
-                  suggestions={Array.from(new Set([...(draft.countryCode === "IN" || !draft.countryCode ? LOCATION_OPTIONS : []), ...legacyLocations]))}
-                />
-                <PendingControl label="Search radius" reason="This control isn't enabled yet." />
 
                 <fieldset>
                   <legend className="mb-2 text-[13px] font-bold text-[#0F172A]">Experience level</legend>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {CANONICAL_EXPERIENCE_LEVELS.map((lvl) => (
-                      <label
+                      <div
                         key={lvl}
-                        className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-transparent bg-[#F1F5F9] px-3 text-[13px] focus-within:ring-2 focus-within:ring-[#2563EB] ${
+                        className={`flex min-h-[44px] items-center rounded-lg border border-transparent bg-[#F1F5F9] pl-3 pr-1 text-[13px] focus-within:ring-2 focus-within:ring-[#2563EB] ${
                           selectedLevels.includes(lvl) ? "font-medium text-[#0F172A]" : "text-[#334155]"
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 accent-[#2563EB]"
-                          checked={selectedLevels.includes(lvl)}
-                          onChange={() => toggleLevel(lvl)}
-                        />
-                        {EXPERIENCE_LEVEL_LABELS[lvl]}
-                      </label>
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch py-2">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 shrink-0 accent-[#2563EB]"
+                            checked={selectedLevels.includes(lvl)}
+                            onChange={() => toggleLevel(lvl)}
+                          />
+                          <span className="min-w-0">
+                            {/* Wrap only after a slash or space (wbr adds no text, so names/labels stay exact). */}
+                            {SHEET_LEVEL_LABELS[lvl].split("/").map((part, i) =>
+                              i === 0 ? part : <React.Fragment key={i}>/<wbr />{part}</React.Fragment>
+                            )}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          aria-label={`About ${SHEET_LEVEL_LABELS[lvl]}`}
+                          aria-expanded={levelHelp === lvl}
+                          onClick={() => setLevelHelp(levelHelp === lvl ? null : lvl)}
+                          className="flex h-11 w-8 shrink-0 items-center justify-center rounded-full text-[#64748B] hover:text-[#2563EB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                        >
+                          <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     ))}
                   </div>
-                  {selectedLevels.length > 0 && (
-                    <button type="button" onClick={() => set("experienceLevel", "")} className="mt-1.5 min-h-[44px] text-[12px] font-semibold text-[#2563EB]">
-                      Clear level
-                    </button>
-                  )}
-                  <p className="mt-1 text-[12px] text-[#64748B]">{constraintsApplied
-                      ? "Pick any levels. Your feed shows jobs matching any selected level, using title words like “Senior”. A level you pick while browsing overrides this."
-                      : "Pick any levels. Jobs matching any selected level rank higher, using title words like “Senior”. Saved levels rank jobs only for now."}</p>
+                  {levelHelp && <p className="mt-1.5 text-[12px] text-[#64748B]">{SHEET_LEVEL_HELP[levelHelp]}</p>}
+                  {!constraintsApplied && <NotAppliedNote />}
                 </fieldset>
                 {advancedAvailable ? (
                   <div>
                     <YearsRangeControl
                       value={yearsRange}
                       onChange={(r) => setDraft((d) => ({ ...d, requiredYearsMin: r ? r.min : null, requiredYearsMax: r ? r.max : null }))}
-                      action={<LabelClear show={yearsActive} label="years of experience" onClear={() => setDraft((d) => ({ ...d, requiredYearsMin: null, requiredYearsMax: null }))} />}
+                      action={<LabelClear show={yearsActive} label="years of experience" onClear={() => setDraft((d) => ({ ...d, requiredYearsMin: null, requiredYearsMax: null }))} text="Clear All" />}
                     />
                     <p className="mt-1 text-[12px] text-[#64748B]">
                       {constraintsApplied
@@ -907,24 +961,24 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 )}
 
                 <fieldset>
-                  <legend className="float-left mb-[13px] text-[13px] font-bold text-[#0F172A]">Date posted</legend>
-                    <FieldClear show={constraintsAvailable && draft.datePosted !== null} label="date posted" onClear={() => set("datePosted", null)} />
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0F172A]">Date posted</legend>
+                    <FieldClear show={constraintsAvailable && draft.datePosted !== null} label="date posted" onClear={() => set("datePosted", null)} text="Clear All" />
                   {constraintsAvailable ? (
                     <>
                       <div className="grid grid-cols-2 gap-2">
-                        {DATE_OPTIONS.map((o) => (
+                        {DATE_OPTIONS.filter((o) => o.id !== null).map((o) => (
                           <label
-                            key={o.id ?? "any"}
+                            key={o.id}
                             className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-transparent bg-[#F1F5F9] px-3 text-[13px] focus-within:ring-2 focus-within:ring-[#2563EB] ${
                               draft.datePosted === o.id ? "font-medium text-[#0F172A]" : "text-[#334155]"
                             }`}
                           >
-                            <input type="radio" name="pref-date" className="h-4 w-4 accent-[#2563EB]" checked={draft.datePosted === o.id} onChange={() => set("datePosted", o.id)} />
+                            <input type="radio" name="pref-date" className="h-4 w-4 accent-[#2563EB]" checked={draft.datePosted === o.id} onChange={() => set("datePosted", o.id)} onClick={() => { if (draft.datePosted === o.id) set("datePosted", null); }} />
                             {o.label}
                           </label>
                         ))}
                       </div>
-                      <p className="mt-1.5 text-[12px] text-[#64748B]">Jobs whose source gives no posting date are left out while a window is set.</p>
+                      {draft.datePosted !== null && <p className="mt-1.5 text-[12px] text-[#64748B]">Jobs whose source gives no posting date are left out while a window is set.</p>}
                       {!constraintsApplied && <NotAppliedNote />}
                     </>
                   ) : (

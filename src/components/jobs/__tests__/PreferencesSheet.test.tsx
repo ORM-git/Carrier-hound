@@ -72,17 +72,18 @@ describe("PreferencesSheet", () => {
   it("experience level is a six-way multi-select; all six saves as no filter, Clear empties it", async () => {
     const { onSave } = setup({ experienceLevel: "senior" });
     openGroup("Basic");
-    const boxes = () => screen.getAllByRole("checkbox").filter((b) => ["Intern / New Grad", "Entry Level", "Mid Level", "Senior Level", "Staff / Principal / Lead", "Director / Executive"].includes((b.closest("label")?.textContent || "").trim()));
+    const boxes = () => screen.getAllByRole("checkbox").filter((b) => ["Intern/New Grad", "Entry Level", "Mid Level", "Senior Level", "Lead/Staff", "Director/Executive"].includes((b.closest("label")?.textContent || "").trim()));
     expect(boxes()).toHaveLength(6);
     expect((screen.getByRole("checkbox", { name: "Senior Level" }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Director / Executive" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Director/Executive" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Entry Level" }));
     await act(async () => update());
     expect(lastSaved(onSave).experienceLevel).toBe("entry,senior,director");
-    for (const n of ["Intern / New Grad", "Mid Level", "Staff / Principal / Lead"]) fireEvent.click(screen.getByRole("checkbox", { name: n }));
+    for (const n of ["Intern/New Grad", "Mid Level", "Lead/Staff"]) fireEvent.click(screen.getByRole("checkbox", { name: n }));
     await act(async () => update());
     expect(lastSaved(onSave).experienceLevel).toBe("intern,entry,mid,senior,lead,director");
-    fireEvent.click(screen.getByRole("button", { name: "Clear level" }));
+    // No bulk clear on this section (reference layout): unchecking every box empties the selection.
+    for (const b of boxes()) fireEvent.click(b);
     expect(boxes().every((b) => !(b as HTMLInputElement).checked)).toBe(true);
     await act(async () => update());
     expect(lastSaved(onSave).experienceLevel).toBeUndefined();
@@ -463,7 +464,8 @@ describe("PreferencesSheet", () => {
     expect(screen.queryByLabelText("Only show these companies")).toBeNull(); // shown as pending, not an input
     expect(screen.getByText("Company stage (Early, Growth, Late, Public)")).toBeTruthy();
     openGroup("Basic");
-    expect(screen.getByText("Search radius")).toBeTruthy();
+    // No search-radius control: it has no backend, so it is not shown at all (owner, 5 Dec).
+    expect(screen.queryByText("Search radius")).toBeNull();
     // without storage, work model is single-select
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
     expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(false);
