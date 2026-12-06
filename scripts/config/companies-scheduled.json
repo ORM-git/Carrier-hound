@@ -50085,13 +50085,6 @@
     "enabled": true
   },
   {
-    "id": "breezy-ignite-hr-solutions-and-our-clients",
-    "name": "Ignite HR Solutions and our Clients",
-    "type": "breezy",
-    "target": "ignite-hr-solutions",
-    "enabled": true
-  },
-  {
     "id": "breezy-idea-peddler",
     "name": "Idea Peddler",
     "type": "breezy",
@@ -52676,7 +52669,7 @@
   },
   {
     "id": "breezy-ice-cream-insurance-broker",
-    "name": "Ice Cream Insurance Broker",
+    "name": "Sunday",
     "type": "breezy",
     "target": "sunday",
     "enabled": true
