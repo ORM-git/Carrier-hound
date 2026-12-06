@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { CmpTable } from "@/components/CmpTable";
 import { FaqGuidesItem } from "@/components/FaqItems";
 import { GUIDE_ARTICLES } from "@/data/guides/articles";
@@ -268,7 +267,6 @@ export default function GuideArticlePage({ params }: PageProps) {
         </div>
       </main>
 
-      <Footer isGuide={true} />
     </div>
   );
 }
