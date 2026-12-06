@@ -29,6 +29,17 @@ export type TzProvenance =
   | "naive-datetime-assumed-utc" // ISO datetime with no offset: assumed UTC, true source tz unknown
   | "exact-instant"; // number (ms epoch) or Date object: already an exact instant
 
+/** Every allowed value, for the persisted column's CHECK constraint parity (20261206i). */
+export const TZ_PROVENANCE_VALUES: readonly TzProvenance[] = [
+  "missing",
+  "invalid",
+  "unsupported-format",
+  "explicit-offset",
+  "date-only-utc",
+  "naive-datetime-assumed-utc",
+  "exact-instant",
+];
+
 export interface DateWithProvenance {
   iso: string | null;
   tzProvenance: TzProvenance;

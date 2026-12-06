@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DATE_PROVENANCE_VERSION,
+  TZ_PROVENANCE_VALUES,
   normalizeDateWithProvenance,
 } from "../dateProvenance";
 
@@ -96,6 +97,30 @@ describe("row 38 date timezone provenance (offline contract, unwired)", () => {
       const r = normalizeDateWithProvenance(v);
       expect(r.iso).toBeNull();
       expect(r.tzProvenance).toBe("unsupported-format");
+    }
+  });
+});
+
+describe("TZ_PROVENANCE_VALUES (20261206i CHECK-constraint parity)", () => {
+  it("lists exactly the seven contract values", () => {
+    expect([...TZ_PROVENANCE_VALUES].sort()).toEqual([
+      "date-only-utc",
+      "exact-instant",
+      "explicit-offset",
+      "invalid",
+      "missing",
+      "naive-datetime-assumed-utc",
+      "unsupported-format",
+    ]);
+  });
+
+  it("every normalizeDateWithProvenance outcome is a listed value", () => {
+    const samples: Array<string | number | Date | null | undefined> = [
+      null, undefined, "", "not a date", "2026-11-01", "2026-11-01 10:30:00",
+      "2026-11-01T10:30:00Z", "2026-11-01T10:30:00+05:30", 1730000000000, new Date(1730000000000),
+    ];
+    for (const s of samples) {
+      expect(TZ_PROVENANCE_VALUES).toContain(normalizeDateWithProvenance(s).tzProvenance);
     }
   });
 });
