@@ -30,6 +30,7 @@ vi.mock("@/lib/auth/onboarding", async () => {
 const auth = {
   signInWithPassword: vi.fn(),
   signUp: vi.fn(),
+  setSession: vi.fn(async () => ({ data: {}, error: null })),
   resend: vi.fn(),
   resetPasswordForEmail: vi.fn(),
   updateUser: vi.fn(),
@@ -46,7 +47,17 @@ import LoginPage from "@/app/login/page";
 import SignupPage from "@/app/signup/page";
 import ResetPasswordPage from "@/app/auth/reset-password/page";
 
-const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+// /api/auth/signup is simulated here: it refuses without termsAccepted, otherwise relays the (mocked) SDK signUp answer in the route's JSON shape.
+const fetchMock = vi.fn(async (url: unknown, init?: { body?: string }) => {
+  if (String(url) === "/api/auth/signup") {
+    const body = JSON.parse(init?.body ?? "{}");
+    if (body.termsAccepted !== true) return new Response(JSON.stringify({ error: { code: "terms_not_accepted", status: 400 } }), { status: 400 });
+    const r = await auth.signUp({ email: body.email, password: body.password, options: { emailRedirectTo: body.emailRedirectTo } });
+    if (r?.error) return new Response(JSON.stringify({ error: r.error }), { status: r.error.status ?? 400 });
+    return new Response(JSON.stringify({ user: r?.data?.user ?? null, session: r?.data?.session ?? null }), { status: 200 });
+  }
+  return new Response("{}", { status: 200 });
+});
 const err = (code: string, status = 400, message = code) => ({ data: { user: null, session: null }, error: { code, status, message } });
 const deferred = <T,>() => {
   let resolve!: (v: T) => void;
@@ -61,6 +72,7 @@ async function mount(el: React.ReactElement, url: string) {
 }
 const typeInto = (id: string, value: string) => fireEvent.change(document.getElementById(id)!, { target: { value } });
 const submit = (testid: string) => fireEvent.click(screen.getByTestId(testid).querySelector('button[type="submit"]')!);
+const tick = () => fireEvent.click(screen.getByTestId("signup-terms-checkbox"));
 const banner = () => screen.queryByTestId("auth-error-banner")?.textContent?.trim() ?? null;
 const forbiddenCalls = () => [auth.signInWithOtp, auth.linkIdentity, auth.verifyOtp].map((f) => f.mock.calls.length).reduce((a, b) => a + b, 0);
 
@@ -202,10 +214,37 @@ describe("/login password sign-in", () => {
 });
 
 describe("/signup password sign-up", () => {
+  it("terms checkbox is required: button disabled and nothing is sent until it is ticked", async () => {
+    await mount(<SignupPage />, "/signup");
+    typeInto("signup-email", "new@example.test");
+    typeInto("signup-password", "long-enough-pw");
+    const btn = screen.getByTestId("signup-auth-card").querySelector('button[type="submit"]') as HTMLButtonElement;
+    const box = screen.getByTestId("signup-terms-checkbox") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(btn.disabled).toBe(true);
+    fireEvent.submit(btn.closest("form")!);
+    expect(banner()).toBe("Please tick the box to confirm you have read the Terms & Conditions and Privacy Policy.");
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/auth/signup", expect.anything());
+    expect(auth.signUp).not.toHaveBeenCalled();
+    tick();
+    expect(btn.disabled).toBe(false);
+  });
+
+  it("Google signup also needs the box ticked first", async () => {
+    await mount(<SignupPage />, "/signup");
+    fireEvent.click(screen.getByRole("button", { name: /Sign up with Google/ }));
+    expect(banner()).toMatch(/Please tick the box/);
+    expect(auth.signInWithOAuth).not.toHaveBeenCalled();
+    tick();
+    fireEvent.click(screen.getByRole("button", { name: /Sign up with Google/ }));
+    await waitFor(() => expect(auth.signInWithOAuth).toHaveBeenCalled());
+  });
+
   it("short password is rejected client-side with no SDK call", async () => {
     await mount(<SignupPage />, "/signup");
     typeInto("signup-email", "new@example.test");
     typeInto("signup-password", "short");
+    tick();
     submit("signup-auth-card");
     expect(banner()).toBe("Use at least 8 characters for your password.");
     expect(auth.signUp).not.toHaveBeenCalled();
@@ -217,6 +256,7 @@ describe("/signup password sign-up", () => {
     await mount(<SignupPage />, "/signup?next=%2Fjobs%2Fsaved");
     typeInto("signup-email", "new@example.test");
     typeInto("signup-password", "long-enough-pw");
+    tick();
     submit("signup-auth-card");
     await waitFor(() => expect(screen.getByTestId("auth-email-sent")).toBeTruthy());
     expect(auth.signUp).toHaveBeenCalledWith({
@@ -237,6 +277,7 @@ describe("/signup password sign-up", () => {
     await mount(<SignupPage />, "/signup");
     typeInto("signup-email", "google-only@example.test");
     typeInto("signup-password", "long-enough-pw");
+    tick();
     submit("signup-auth-card");
     await waitFor(() => expect(banner()).toBe("We couldn't create an account with this email. If you already have one, sign in instead."));
     expect(screen.queryByTestId("auth-email-sent")).toBeNull();
@@ -248,6 +289,7 @@ describe("/signup password sign-up", () => {
     await mount(<SignupPage />, "/signup");
     typeInto("signup-email", "new@example.test");
     typeInto("signup-password", "long-enough-pw");
+    tick();
     submit("signup-auth-card");
     await waitFor(() => expect(banner()).toBe("Something went wrong. Please try again."));
     expect(screen.queryByTestId("auth-email-sent")).toBeNull();
@@ -259,6 +301,7 @@ describe("/signup password sign-up", () => {
     await mount(<SignupPage />, "/signup");
     typeInto("signup-email", "new@example.test");
     typeInto("signup-password", "long-enough-pw");
+    tick();
     submit("signup-auth-card");
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/auth/callback?returnTo=%2Fonboarding"));
     expect(replace).toHaveBeenCalledTimes(1);
@@ -274,6 +317,7 @@ describe("/signup password sign-up", () => {
     await mount(<SignupPage />, "/signup");
     typeInto("signup-email", "new@example.test");
     typeInto("signup-password", "long-enough-pw");
+    tick();
     submit("signup-auth-card");
     await waitFor(() => expect(banner()).toBe(message));
     expect(screen.queryByTestId("auth-email-sent")).toBeNull();
@@ -334,14 +378,14 @@ describe("/auth/reset-password", () => {
 
 describe("owner item 3: no e-mail sign-in link on /login or /signup", () => {
   it.each([
-    ["login", () => <LoginPage />, "/login", "login-auth-card", "Sign in"],
-    ["signup", () => <SignupPage />, "/signup", "signup-auth-card", "Sign up"],
-  ])("%s offers only Continue with Google and email + password", async (_n, el, url, card, submitLabel) => {
+    ["login", () => <LoginPage />, "/login", "login-auth-card", "Sign in", "Sign in with Google"],
+    ["signup", () => <SignupPage />, "/signup", "signup-auth-card", "Create account", "Sign up with Google"],
+  ])("%s offers only Google and email + password (no Apple, no link sign-in)", async (_n, el, url, card, submitLabel, googleLabel) => {
     await mount(el(), url);
     const root = screen.getByTestId(card);
     expect(root.textContent).not.toMatch(/sign-in link|magic link|email me a link|one-time code/i);
     const buttons = Array.from(root.querySelectorAll("button")).map((b) => (b.getAttribute("aria-label") || b.textContent || "").trim());
-    expect(buttons).toContain("Continue with Google");
+    expect(buttons).toContain(googleLabel);
     expect(buttons).toContain(submitLabel);
     expect(root.querySelector('input[type="email"]')).toBeTruthy();
     expect(root.querySelector('input[type="password"]')).toBeTruthy();

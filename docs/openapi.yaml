@@ -42,6 +42,27 @@ paths:
                 email: { type: string, maxLength: 320 }
       responses:
         "204": { description: Telemetry accepted or silently discarded }
+  /api/auth/signup:
+    post:
+      tags: [analytics]
+      summary: Email and password signup with server-enforced Terms consent
+      description: >-
+        Refuses with 400 terms_not_accepted unless termsAccepted is true, then signs the user up and records the
+        accepted Terms version and time in the user's metadata. Size-capped (4 KB). Responses are private, no-store.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, termsAccepted]
+              properties:
+                email: { type: string, maxLength: 320 }
+                password: { type: string }
+                termsAccepted: { type: boolean }
+      responses:
+        "200": { description: Signup accepted (same shape as the Supabase signUp response) }
+        "400": { description: Invalid request or terms_not_accepted }
+        "413": { description: Payload too large }
   /api/account/delete:
     post:
       tags: [account]

@@ -11,6 +11,8 @@ import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { validateEmail, validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
+import "@/styles/sora-local.css";
+import "@/styles/auth-sheet.css";
 import { X, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 
 function GoogleIcon() {
@@ -36,6 +38,8 @@ function GoogleIcon() {
   );
 }
 
+const TERMS_REQUIRED_MESSAGE = "Please tick the box to confirm you have read the Terms & Conditions and Privacy Policy.";
+
 export default function SignupPage() {
   const router = useRouter();
 
@@ -46,6 +50,8 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [password, setPassword] = useState("");
   const [emailSent, setEmailSent] = useState(false);
+  // Owner order 6 Dec: signup is blocked until the user confirms they read the Terms and Privacy Policy.
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   // Set when /auth/callback sent the user here because their confirmation link was unusable:
   // they already signed up, so offer an email-only resend instead of a second signup.
@@ -117,6 +123,10 @@ export default function SignupPage() {
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = email.trim();
+    if (!termsAccepted) {
+      setError(TERMS_REQUIRED_MESSAGE);
+      return;
+    }
     const validationError = validateEmail(cleanEmail) || validateNewPassword(password);
     if (validationError) {
       setError(validationError);
@@ -128,15 +138,23 @@ export default function SignupPage() {
     trackFunnelEvent("signup_started", { path: "/signup" });
 
     try {
+      // Server-enforced consent: /api/auth/signup refuses unless termsAccepted is true, then signs the user up.
       const supabase = createClient();
-      const { data, error: signUpError } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: { emailRedirectTo: verifyRedirectUrl() },
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail, password, termsAccepted: true, emailRedirectTo: verifyRedirectUrl() }),
       });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok && !body?.error) {
+        setError(friendlyAuthError(null, "signup"));
+        return;
+      }
+      const signUpError = body?.error ?? null;
+      const data = { user: body?.user ?? null, session: body?.session ?? null } as { user: { identities?: unknown[] } | null; session: { access_token: string; refresh_token: string } | null };
 
       if (signUpError) {
-        setError(friendlyAuthError(signUpError, "signup"));
+        setError(signUpError.code === "terms_not_accepted" ? TERMS_REQUIRED_MESSAGE : friendlyAuthError(signUpError, "signup"));
         return;
       }
 
@@ -155,7 +173,8 @@ export default function SignupPage() {
       }
 
       if (data?.session) {
-        // Project has email confirmation off: continue through the shared post-auth routing.
+        // Project has email confirmation off: store the session in the browser, then continue through the shared post-auth routing.
+        await supabase.auth.setSession({ access_token: data.session.access_token, refresh_token: data.session.refresh_token });
         router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`);
         return;
       }
@@ -226,6 +245,10 @@ export default function SignupPage() {
 
   // Real Supabase Google OAuth
   const handleGoogle = async () => {
+    if (!termsAccepted) {
+      setError(TERMS_REQUIRED_MESSAGE);
+      return;
+    }
     setGoogleLoading(true);
     setError("");
     trackFunnelEvent("signup_started", { path: "/signup", metadata: { method: "google" } });
@@ -275,23 +298,19 @@ export default function SignupPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-title"
-          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto z-[71] w-full max-w-full sm:max-w-[488px] m-0 sm:mx-auto bg-white rounded-t-[20px] rounded-b-none sm:rounded-[24px] border border-[#E5E7EB] border-b-0 sm:border-b pt-8 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[48px] sm:px-[32px] sm:pb-[32px] my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))] overflow-y-auto space-y-5 animate-auth-modal"
+          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto cm-auth z-[71] w-full max-w-full sm:max-w-[420px] m-0 sm:mx-auto bg-white rounded-t-[22px] rounded-b-none sm:rounded-[24px] pt-[30px] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-9 sm:px-8 sm:pb-7 my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))] overflow-y-auto animate-auth-modal"
         >
           {/* Top-right dark circular close control */}
           <Link
             href="/"
             aria-label="Close and return to home"
-            className="absolute top-3 right-3 sm:top-5 sm:right-5 w-8 h-8 rounded-full bg-[#1E293B] hover:bg-[#0F172A] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 z-10"
+            className="au-x"
           >
-            <X className="w-4 h-4 text-white" aria-hidden="true" />
+            <X className="w-[14px] h-[14px] text-white" aria-hidden="true" />
           </Link>
 
           {/* Heading: centred 24px light text, brand bold inline */}
-          <div className="text-center pt-2 sm:pt-0">
-            <h1 id="auth-title" className="text-[24px] leading-tight text-[#0F172A] font-light tracking-tight">
-              Sign up for free to <span className="font-bold whitespace-nowrap">Career Monke</span>
-            </h1>
-          </div>
+          <h1 id="auth-title" className="au-h">Join <b>Career Monke</b> free</h1>
 
           {/* Readable red-tinted error notification banner */}
           {error && (
@@ -299,7 +318,7 @@ export default function SignupPage() {
               data-testid="auth-error-banner"
               id="signup-error-msg"
               role="alert"
-              className="bg-[#FEF2F2] border border-[#FECACA] rounded-[8px] p-3 flex items-start gap-2.5 text-[14px] text-[#B91C1C]"
+              className="bg-[#FEF2F2] border border-[#FECACA] rounded-[8px] p-3 mb-3 flex items-start gap-2.5 text-[14px] text-[#B91C1C]"
             >
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#DC2626]" />
               <span className="leading-snug">{error}</span>
@@ -346,7 +365,7 @@ export default function SignupPage() {
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="au-f">
               {linkRecovery && (
                 <form
                   data-testid="link-recovery-resend"
@@ -386,7 +405,7 @@ export default function SignupPage() {
                 type="button"
                 onClick={handleGoogle}
                 disabled={googleLoading || loading}
-                className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-white hover:bg-[#F9FAFB] active:bg-[#F3F4F6] text-[#1F2937] text-[14px] font-medium transition-colors flex items-center justify-center gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 disabled:opacity-60"
+                className="au-so"
               >
                 {googleLoading ? (
                   <>
@@ -396,21 +415,17 @@ export default function SignupPage() {
                 ) : (
                   <>
                     <GoogleIcon />
-                    <span>Continue with Google</span>
+                    <span>Sign up with Google</span>
                   </>
                 )}
               </button>
 
               {/* Plain small grey "OR", no horizontal divider lines */}
-              <div className="text-center py-0.5">
-                <span className="text-[12px] font-normal text-[#9CA3AF] tracking-wide">
-                  OR
-                </span>
-              </div>
+              <div className="au-or" aria-hidden="true">OR</div>
 
               {/* Email input: 48px high, #F7F8F9 fill, 8px radius, 14px text, placeholder "Email", accessible sr-only label */}
-              <form onSubmit={handleEmailSubmit} className="space-y-4" noValidate>
-                <div className="space-y-3">
+              <form onSubmit={handleEmailSubmit} className="au-f" noValidate>
+                <div className="au-f">
                   <label htmlFor="signup-email" className="sr-only">
                     Email
                   </label>
@@ -427,9 +442,10 @@ export default function SignupPage() {
                     placeholder="Email"
                     autoComplete="email"
                     required
-                    className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-[#F7F8F9] px-4 text-[14px] text-[#0F172A] placeholder-[#9CA3AF] transition-all focus:border-[#2563EB] focus:ring-2 focus:ring-[#93C5FD] focus:bg-white focus:outline-none"
+                    className="au-field"
                   />
                   <PasswordInput
+                    variant="sheet"
                     id="signup-password"
                     value={password}
                     onChange={(v) => {
@@ -442,12 +458,36 @@ export default function SignupPage() {
                     describedBy={error ? "signup-error-msg" : undefined}
                   />
                 </div>
+                <label className="au-chk" htmlFor="signup-terms">
+                  <input
+                    id="signup-terms"
+                    data-testid="signup-terms-checkbox"
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => {
+                      setTermsAccepted(e.target.checked);
+                      if (error) setError("");
+                    }}
+                    required
+                  />
+                  <span>
+                    I have read and agree to the{" "}
+                    <Link href="/terms-and-conditions" target="_blank" rel="noopener noreferrer">
+                      Terms &amp; Conditions
+                    </Link>{" "}
+                    and{" "}
+                    <Link href="/privacy-policy" target="_blank" rel="noopener noreferrer">
+                      Privacy Policy
+                    </Link>
+                  </span>
+                </label>
+
 
                 {/* Primary button: 48px high, 8px radius, our blue #2563EB, white semibold text */}
                 <button
                   type="submit"
-                  disabled={loading || googleLoading}
-                  className="w-full h-[48px] min-h-[48px] rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[14px] font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1 disabled:opacity-60"
+                  disabled={loading || googleLoading || !termsAccepted}
+                  className="au-go"
                 >
                   {loading ? (
                     <>
@@ -455,23 +495,10 @@ export default function SignupPage() {
                       <span>Creating account…</span>
                     </>
                   ) : (
-                    <span>Sign up</span>
+                    <span>Create account</span>
                   )}
                 </button>
               </form>
-
-              {/* Terms and Privacy Policy below primary action (desktop only) */}
-              <p className="hidden sm:block text-[12px] text-center text-[#6B7280]">
-                By continuing, you agree to our{" "}
-                <Link href="/terms-and-conditions" className="underline hover:text-[#374151]">
-                  Terms
-                </Link>{" "}
-                and{" "}
-                <Link href="/privacy-policy" className="underline hover:text-[#374151]">
-                  Privacy Policy
-                </Link>
-                .
-              </p>
             </div>
           )}
 
@@ -480,30 +507,14 @@ export default function SignupPage() {
               - Desktop: full-width 48px light-grey filled box (#F3F4F5), 8px radius, border-transparent
               - Regular text with bold blue Sign in link
           */}
-          <div className="w-full h-[48px] min-h-[48px] rounded-[8px] bg-white border border-[#E5E7EB] sm:bg-[#F3F4F5] sm:border-transparent flex items-center justify-center text-[14px] text-[#4B5563]">
-            <span>Already have an account? </span>
+          <p className="au-sw">
+            <span>Already a member?</span>{" "}
             <Link
               href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}
-              className="ml-1 font-bold text-[#2563EB] hover:text-[#1D4ED8] underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded"
             >
               Sign in
             </Link>
-          </div>
-
-          {/* Terms and Privacy Policy below switch box (mobile only) */}
-          {!emailSent && (
-            <p className="sm:hidden text-[12px] text-center text-[#6B7280] pt-1">
-              By continuing, you agree to our{" "}
-              <Link href="/terms-and-conditions" className="underline hover:text-[#374151]">
-                Terms
-              </Link>{" "}
-              and{" "}
-              <Link href="/privacy-policy" className="underline hover:text-[#374151]">
-                Privacy Policy
-              </Link>
-              .
-            </p>
-          )}
+          </p>
         </div>
       </main>
     </div>
