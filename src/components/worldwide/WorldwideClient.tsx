@@ -3,7 +3,6 @@
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { WORLDWIDE_COMPANIES, WorldwideCompany } from "@/data/companies";
 import { ArrowRight, Search, Globe2, Building } from "lucide-react";
 
@@ -29,7 +28,6 @@ export default function WorldwideClient({
           <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
           <p className="text-xs font-semibold text-slate-500">Loading verified jobs feed...</p>
         </main>
-        <Footer />
       </div>
     );
   }
@@ -125,7 +123,6 @@ export default function WorldwideClient({
         </div>
       </main>
 
-      <Footer />
     </div>
   );
 }
