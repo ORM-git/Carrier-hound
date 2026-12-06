@@ -78,6 +78,7 @@ import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
 import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExperience';
+import { remoteTimezoneIngestColumns } from '../src/lib/jobs/remoteTimezoneConstraint';
 import { remoteEligibilityDecision } from '../src/lib/jobs/remoteEligibilityDecision';
 import { normalizeDateWithProvenance } from '../src/lib/jobs/dateProvenance';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
@@ -278,6 +279,7 @@ let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), 
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
+let hasRemoteTimezoneColumn = false; // 20261206q (row 19 timezone), NOT APPLIED until the owner applies it; probed
 let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
 let hasDateProvenanceColumn = false; // 20261206i (checklist #38), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
@@ -369,6 +371,8 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
     hasSeniorityExperienceColumns = !senExpErr;
     const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
+    const { error: rtzErr } = await supabase.from('jobs').select('remote_timezone_constraint').limit(1);
+    hasRemoteTimezoneColumn = !rtzErr;
     hasEligibleCountriesColumn = !eligErr;
     const { error: dateProvErr } = await supabase.from('jobs').select('posted_at_tz_provenance').limit(1);
     hasDateProvenanceColumn = !dateProvErr;
@@ -1022,6 +1026,9 @@ async function main() {
                 const remoteDecision = remoteEligibilityDecision(j);
                 row.remote_eligibility = remoteDecision.remote_eligibility;
                 if (hasEligibleCountriesColumn) row.eligible_countries = remoteDecision.eligible_countries;
+                if (hasRemoteTimezoneColumn) {
+                  try { Object.assign(row, remoteTimezoneIngestColumns(j as never)); } catch (tzErr) { console.warn(`   ⚠️ timezone constraint extraction failed (non-fatal): ${(tzErr as Error)?.message || tzErr}`); }
+                }
                 row.seniority = j.seniority || 'unknown';
                 row.salary_period = j.salary_period || null;
                 if (companyId) row.company_id = companyId;
