@@ -79,6 +79,7 @@ import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../s
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
 import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExperience';
 import { remoteEligibilityDecision } from '../src/lib/jobs/remoteEligibilityDecision';
+import { normalizeDateWithProvenance } from '../src/lib/jobs/dateProvenance';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
@@ -276,6 +277,7 @@ let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until t
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
 let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
+let hasDateProvenanceColumn = false; // 20261206i (checklist #38), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
@@ -361,12 +363,12 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
 
     const { error: empIdErr } = await supabase.from('jobs').select('employer_identity').limit(1);
     hasEmployerIdentityColumn = !empIdErr;
-
     const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
     hasSeniorityExperienceColumns = !senExpErr;
     const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
     hasEligibleCountriesColumn = !eligErr;
-
+    const { error: dateProvErr } = await supabase.from('jobs').select('posted_at_tz_provenance').limit(1);
+    hasDateProvenanceColumn = !dateProvErr;
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
       hasSupplementalColumns = !supErr;
@@ -391,7 +393,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}`);
 }
 
 /**
@@ -985,6 +987,8 @@ async function main() {
                 currency: j.currency || 'USD',
                 category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
+                // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
+                ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
                 last_seen_at: new Date().toISOString(),
                 is_active: true,
                 status: 'active',
