@@ -12,8 +12,8 @@ export interface BrandIconProps {
 
 /**
  * Career Monke Brand Logo & Mascot Icon
- * - "full": Final brand wordmark ("career monke", 534x232, wide blue logo).
- * - "new" / "legacy": Mascot monkey head square icon for round buttons, avatars, and app rails.
+ * - "full": Final brand wordmark (4000x854, wide blue logo with monkey-face o).
+ * - "new" / "legacy": Monkey-face square icon (the o of the new wordmark) for round buttons, avatars, and app rails.
  */
 export default function BrandIcon({
   className = "w-6 h-6",
@@ -24,13 +24,13 @@ export default function BrandIcon({
   variant = "legacy",
 }: BrandIconProps) {
   if (variant === "full") {
-    // The final wordmark is wide (534x232, ratio ~2.30), so width derives from the
+    // The final wordmark is wide (4000x854, ratio ~4.68), so width derives from the
     // requested height: every call site keeps its height and the wordmark is not squashed.
     const h = height || 80;
-    const w = Math.round(h * (534 / 232));
+    const w = Math.round(h * (4000 / 854));
     return (
       <Image
-        src="/careermonke-logo-v2.png"
+        src="/careermonke-logo-final.png"
         alt="Career Monke"
         width={w}
         height={h}
