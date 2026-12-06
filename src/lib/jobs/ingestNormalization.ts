@@ -5,6 +5,10 @@
  */
 import { normalizeSalary } from "../salary/normalize";
 import { extractSkillRequirements, type SkillRequirements } from "./skillRequirements";
+import {
+  normalizeEducationLanguageRequirements,
+  type NormalizedEducationLanguageRequirements,
+} from "./educationLanguageNormalization";
 
 export interface IngestNormalizationInput {
   salary_min?: number | null;
@@ -39,5 +43,28 @@ export function ingestNormalizationColumns(job: IngestNormalizationInput): Inges
     salary_conversion_assumed: n.annualMin !== null || n.annualMax !== null ? n.conversionAssumed : null,
     skill_requirements,
     skill_requirements_version: skill_requirements.extractorVersion,
+  };
+}
+
+/**
+ * Checklist #28 persistence slice: normalized education/language requirements (owner SQL 20261206e).
+ * Compact by construction: the extractor reads headed bullets only, so no prose is duplicated.
+ */
+export function educationLanguageIngestColumns(job: {
+  description?: string | null;
+  source?: string | null;
+  source_job_id?: string | number | null;
+}): {
+  education_language_requirements: NormalizedEducationLanguageRequirements;
+  education_language_requirements_version: string;
+} {
+  const education_language_requirements = normalizeEducationLanguageRequirements({
+    description: job.description,
+    source: job.source ?? null,
+    sourceRowId: job.source_job_id ?? null,
+  });
+  return {
+    education_language_requirements,
+    education_language_requirements_version: education_language_requirements.contractVersion,
   };
 }
