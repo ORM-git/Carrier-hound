@@ -248,11 +248,22 @@ describe("A3 row 47: no employer identity reaches guest or Free bodies", () => {
 describe("A4 saved-feed constraints are enforced for signed-in users (enforce build set)", () => {
   const SINGLE: Array<[string, Record<string, string | string[]>, string[]]> = [
     ["excludeTitle", { excludeTitle: "platform" }, [IDA, IDB]],
-    ["includeCompany", { includeCompany: "acmeqxid corp" }, [IDA]],
     ["excludeCompany", { excludeCompany: "ACMEQXID CORP" }, [IDB, IDC]],
     ["datePosted 24h (IDC is 48h old)", { datePosted: "24h" }, [IDA, IDB]],
     ["all combined (AND)", CONSTRAINT_QS, [IDA]],
   ];
+  // Owner, 6 Dec: includeCompany is paid-only (it unmasks a locked employer). Free: ignored, full set.
+  // Pro: still enforced.
+  it.each(ROUTE_NAMES)("%s / free: includeCompany is ignored - full set, not the 1 matching row", async (route) => {
+    const { status, body } = await ROUTES[route]("free", { includeCompany: "acmeqxid corp" });
+    expect(status).toBe(200);
+    expect(ids(body)).toEqual([...ALL].sort());
+  });
+  it.each(ROUTE_NAMES)("%s / pro: includeCompany still filters to the named company", async (route) => {
+    const { status, body } = await ROUTES[route]("pro", { includeCompany: "acmeqxid corp" });
+    expect(status).toBe(200);
+    expect(ids(body)).toEqual([IDA]);
+  });
   it.each(CELLS.filter(([, t]) => t !== "guest").flatMap(([r, t]) => SINGLE.map(([n, qs, want]) => [r, t, n, qs, want] as const)))(
     "%s / %s: %s", async (route, tier, _n, qs, want) => {
       const { status, body } = await ROUTES[route](tier, qs);
@@ -260,27 +271,43 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
       expect(ids(body)).toEqual([...want].sort());
     });
 
-  it.each(ROUTE_NAMES)("%s: company constraints without the service key fail closed (503), never broaden", async (route) => {
+  it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free (degraded empty)", async (route) => {
+    // The route no longer 503s on includeCompany for non-Pro (the constraint is dropped before the
+    // service-key gate); the jobs_public fallback cannot express company constraints at all, so it
+    // fails closed as a degraded empty result. Either way the hidden employer cannot shape the set.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     const { status, body } = await ROUTES[route]("free", { includeCompany: "Acmeqxid Corp" });
+    expect(status).toBe(200);
+    expect(body.jobs).toEqual([]);
+  });
+
+  it.each(ROUTE_NAMES)("%s: open company constraints (excludeCompany) without the service key still fail closed (503), never broaden", async (route) => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const { status, body } = await ROUTES[route]("free", { excludeCompany: "Acmeqxid Corp" });
     expect(status).toBe(503);
     expect(body.jobs).toEqual([]);
   });
 });
 
 // FINDING F5 (new, row 47): the saved-feed company params are a second masked-employer oracle, on BOTH routes,
-// for guests and Free (#1037 F1 covered only ?company= on search). EVIDENCE pins today's behavior; POLICY is it.fails
-// and turns red when fixed: then flip it to it() and delete the evidence test. Fix is an owner decision (the
-// Preferences sheet lets Free users save company lists by name).
-const ORACLE = CELLS.filter(([, t]) => t !== "pro").flatMap(([r, t]) =>
-  (["includeCompany", "excludeCompany"] as const).map((param) => [r, t, param] as const));
+// for guests and Free (#1037 F1 covered only ?company= on search).
+// FIXED for includeCompany (owner, 6 Dec: it is paid-only, the server drops it for guests/Free) - its policy
+// assertion is a normal test now. excludeCompany stays open to everyone (owner, 6 Dec), so its oracle remains:
+// EVIDENCE pins today's behavior; POLICY is it.fails and turns red when fixed.
+const NON_PRO = CELLS.filter(([, t]) => t !== "pro");
+const OPEN_ORACLE = NON_PRO.map(([r, t]) => [r, t, "excludeCompany"] as const);
 describe("FINDING F5: non-Pro includeCompany/excludeCompany narrow results by masked employer name", () => {
-  it.each(ORACLE)("EVIDENCE %s / %s ?%s=<name>: result set depends on the hidden employer", async (route, tier, param) => {
+  it.each(NON_PRO)("FIXED POLICY %s / %s ?includeCompany=<name>: a masked attribute must not change the non-Pro result set", async (route, tier) => {
+    const a = ids((await ROUTES[route](tier, { includeCompany: "Acmeqxid Corp" })).body);
+    const b = ids((await ROUTES[route](tier, { includeCompany: "Borealqxid Corp" })).body);
+    expect(a).toEqual(b);
+  });
+  it.each(OPEN_ORACLE)("EVIDENCE %s / %s ?%s=<name>: result set depends on the hidden employer", async (route, tier, param) => {
     const a = ids((await ROUTES[route](tier, { [param]: "Acmeqxid Corp" })).body);
     const b = ids((await ROUTES[route](tier, { [param]: "Borealqxid Corp" })).body);
     expect(a).not.toEqual(b);
   });
-  it.fails.each(ORACLE)("POLICY %s / %s ?%s=<name>: a masked attribute must not change the non-Pro result set", async (route, tier, param) => {
+  it.fails.each(OPEN_ORACLE)("POLICY %s / %s ?%s=<name>: a masked attribute must not change the non-Pro result set", async (route, tier, param) => {
     const a = ids((await ROUTES[route](tier, { [param]: "Acmeqxid Corp" })).body);
     const b = ids((await ROUTES[route](tier, { [param]: "Borealqxid Corp" })).body);
     expect(a).toEqual(b);
