@@ -22659,13 +22659,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-hiringcafe",
-    "name": "HiringCafe",
-    "type": "ashby",
-    "target": "hiring-cafe",
-    "enabled": true
-  },
-  {
     "id": "ashby-hipp-health",
     "name": "Hipp Health",
     "type": "ashby",
@@ -26895,7 +26888,7 @@
   },
   {
     "id": "lever-jobscan-2",
-    "name": "Jobscan 2",
+    "name": "Jobscan",
     "type": "lever",
     "target": "jobscan-2",
     "enabled": true
@@ -27969,13 +27962,6 @@
     "name": "Alder Group",
     "type": "workable",
     "target": "alder-group",
-    "enabled": true
-  },
-  {
-    "id": "workable-alex-staff-agency",
-    "name": "Alex Staff Agency",
-    "type": "workable",
-    "target": "alex-staff-agency-careers",
     "enabled": true
   },
   {
