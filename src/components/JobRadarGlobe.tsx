@@ -12,6 +12,7 @@ import {
 } from "@/data/radarCities";
 import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
 import { createClient } from "@/lib/supabase/client";
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import PaywallModal from "@/components/PaywallModal";
 import CompanyLogo from "@/components/CompanyLogo";
 import {
@@ -2454,7 +2455,9 @@ export default function JobRadarGlobe() {
 
                     {/* Action Row */}
                     <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t border-slate-800/40">
-                      {job.verified ? (
+                      {/* Row 37: URL-only labeling. The badge says "direct" only when the apply URL itself
+                          lands on a recognised employer board, never from the ingest-time verified flag. */}
+                      {job.verified && classifyApplyDestination(job.applyUrl).kind === "employer_board" ? (
                         <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                           <span>Verified Direct Source</span>
