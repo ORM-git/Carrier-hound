@@ -42,7 +42,7 @@ function ControlRow({ k, env, override, onSave, disabled }: { k: string; env: bo
       {k === "ai_disabled" ? (
         <select className="border rounded px-2 py-1" value={val} onChange={(e) => setVal(e.target.value)}><option value="false">false</option><option value="true">true</option></select>
       ) : (
-        <input className="border rounded px-2 py-1 w-32" value={val} onChange={(e) => setVal(e.target.value)} inputMode="numeric" />
+        <input aria-label={LABELS[k] ?? k} className="border rounded px-2 py-1 w-32" value={val} onChange={(e) => setVal(e.target.value)} inputMode="numeric" />
       )}
       <button disabled={disabled} className="border rounded px-2 py-1 disabled:opacity-40" onClick={() => onSave(k, val)}>Set</button>
       <button disabled={disabled || override === undefined} className="border rounded px-2 py-1 disabled:opacity-40" onClick={() => onSave(k, null)}>Clear</button>

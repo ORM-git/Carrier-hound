@@ -33,10 +33,12 @@ export async function loadRuntimeControls(client: any, now: number = Date.now())
   try {
     if (client && typeof client.from === "function") {
       // Bounded wait: a slow read must never slow an AI request. On timeout the env values apply.
+      let readTimer: ReturnType<typeof setTimeout> | undefined;
       const res: any = await Promise.race([
         client.from("admin_runtime_controls").select("key,value"),
-        new Promise((resolve) => setTimeout(() => resolve({ data: null, error: { message: "timeout" } }), CONTROLS_READ_TIMEOUT_MS)),
+        new Promise((resolve) => { readTimer = setTimeout(() => resolve({ data: null, error: { message: "timeout" } }), CONTROLS_READ_TIMEOUT_MS); }),
       ]);
+      if (readTimer !== undefined) clearTimeout(readTimer);
       const rows = res && !res.error && Array.isArray(res.data) ? res.data : [];
       for (const r of rows) {
         const v = validateControl(String(r?.key), r?.value);
