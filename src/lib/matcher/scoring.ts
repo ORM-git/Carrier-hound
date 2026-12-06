@@ -200,6 +200,8 @@ export interface StandardJobScoringInput {
   salary?: string;
   apply_url?: string;
   applyUrl?: string;
+  /** Server-side paywall mask marker; true means location/salary are intentionally blanked. */
+  comp_masked?: boolean | null;
 }
 
 export const CATEGORY_LEVEL_WORDS = new Set([
