@@ -548,6 +548,7 @@ export async function updateExistingJobs(
   let firstError: string | null = null;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
+    const descRows: Array<{ job_id: string; description_text: string; updated_at: string }> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
         // An unknown source date must not erase a previously known posting date.
@@ -577,7 +578,7 @@ export async function updateExistingJobs(
         if (!updErr) {
           stats.updated++;
           if (hasJobDescriptionsTable && original?.description) {
-            await supabase.from('job_descriptions').upsert({
+            descRows.push({
               job_id: id,
               description_text: original.description,
               updated_at: new Date().toISOString(),
@@ -589,6 +590,16 @@ export async function updateExistingJobs(
         }
       })
     );
+    // One batched upsert per chunk instead of one request per row (pg_stat_statements: 1.78M single calls).
+    if (descRows.length > 0) {
+      // A duplicate job_id inside one batch makes Postgres reject the whole upsert: keep the last row per id.
+      const byJobId = new Map<string, (typeof descRows)[number]>();
+      for (const row of descRows) byJobId.set(row.job_id, row);
+      const { error: descErr } = (await supabase
+        .from('job_descriptions')
+        .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
+      if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
+    }
   }
   return firstError;
 }
@@ -1330,7 +1341,16 @@ async function main() {
   // Refresh planner statistics after the bulk load (Database row #73,
   // migration 20261106q). Fail-open: until the migration is applied the
   // function is missing - warn and skip without failing the run.
-  if (supabase && !isDryRun) {
+  // Full ANALYZE of jobs costs ~6s per call and runs once per shard (700 calls observed). Autovacuum
+  // already covers small loads, so only refresh stats when this run inserted a meaningful batch.
+  // INGEST_ANALYZE_MIN_INSERTS=0 restores the old always-analyze behavior.
+  const analyzeMinInserts = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
+  const analyzeThreshold = Number.isFinite(analyzeMinInserts) && analyzeMinInserts >= 0 ? analyzeMinInserts : 1000;
+  const shouldAnalyze = summary.totalInserted >= analyzeThreshold;
+  if (supabase && !isDryRun && !shouldAnalyze) {
+    console.log(`- Skipping post-ingest ANALYZE: ${summary.totalInserted} inserts < ${analyzeThreshold} (autovacuum covers it).`);
+  }
+  if (supabase && !isDryRun && shouldAnalyze) {
     try {
       const { error: analyzeError } = await supabase.rpc('analyze_after_ingest');
       if (analyzeError) {
