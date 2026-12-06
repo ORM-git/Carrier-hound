@@ -142,7 +142,7 @@ const mockJobs = [
     is_active: true,
     // Legitimate Pro-visible employer: a stored logo that loads from the static server. Row 44 hides logoless jobs
     // in the Pro feed, so a fixture without this would render an empty list.
-    companyLogoUrl: "/careermonke-logo-v2.png",
+    companyLogoUrl: "/careermonke-logo-final.png",
     companyDomain: "example.com",
   },
   {
@@ -165,7 +165,7 @@ const mockJobs = [
     is_active: true,
     // Legitimate Pro-visible employer: a stored logo that loads from the static server. Row 44 hides logoless jobs
     // in the Pro feed, so a fixture without this would render an empty list.
-    companyLogoUrl: "/careermonke-logo-v2.png",
+    companyLogoUrl: "/careermonke-logo-final.png",
     companyDomain: "example.com",
   },
   {
@@ -188,7 +188,7 @@ const mockJobs = [
     is_active: true,
     // Legitimate Pro-visible employer: a stored logo that loads from the static server. Row 44 hides logoless jobs
     // in the Pro feed, so a fixture without this would render an empty list.
-    companyLogoUrl: "/careermonke-logo-v2.png",
+    companyLogoUrl: "/careermonke-logo-final.png",
     companyDomain: "example.com",
   },
 ];

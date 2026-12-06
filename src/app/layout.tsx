@@ -28,7 +28,7 @@ const siteTitle = "Career Monke — Unindexed Jobs & Remote Career Discovery";
 const siteDescription =
   "Discover remote engineering, design, marketing, and data roles from verified employers.";
 
-const ogImageUrl = "https://careermonke.com/careermonke-logo-v2.png";
+const ogImageUrl = "https://careermonke.com/og-careermonke.png";
 
 export const metadata: Metadata = {
   title: siteTitle,
@@ -48,8 +48,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: ogImageUrl,
-        width: 534,
-        height: 232,
+        width: 1200,
+        height: 630,
         alt: siteTitle,
       },
     ],
