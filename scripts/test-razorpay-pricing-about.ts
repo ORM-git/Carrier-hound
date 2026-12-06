@@ -143,8 +143,8 @@ async function runTests() {
   ]) {
     const src = fs.readFileSync(path.join(rootDir, relFile), "utf-8");
     assert.ok(
-      src.includes('from "@/components/Footer"') && src.includes("<Footer />"),
-      `${relFile} must render the shared site Footer (which itself contains href="/about", verified above)`
+      !src.includes('from "@/components/Footer"') && !src.includes("<Footer"),
+      `${relFile} must not render the shared site Footer (removed, owner 6 Dec 2026)`
     );
   }
   console.log("  [PASS-LOCAL] Navbar and footer 'Pricing' and 'About Us' links verified across public pages.");
