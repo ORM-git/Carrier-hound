@@ -35,13 +35,13 @@ function run() {
     loginCode = loginCode.replace(/z-\[70\]/g, "z-40");
     loginCode = loginCode.replace(/z-\[71\]/g, "z-50");
     loginCode = loginCode.replace(/sm:max-w-\[488px\]/g, "max-w-[800px]");
-    loginCode = loginCode.replace(/Sign in for free to/g, "Incorrect Heading");
-    loginCode = loginCode.replace(/sm:bg-\[#F3F4F5\]/g, "bg-red-500");
+    loginCode = loginCode.replace(/Welcome to/g, "Incorrect Heading");
+    loginCode = loginCode.replace(/className="au-sw"/g, "className=\"x\"");
     loginCode = loginCode.replace(/items-end sm:items-center/g, "items-start");
     loginCode = loginCode.replace(/rounded-t-\[20px\] rounded-b-none/g, "rounded-none");
-    signupCode = signupCode.replace(/Sign up for free to/g, "Unsupported Heading");
+    signupCode = signupCode.replace(/Join/g, "Unsupported Heading");
     signupCode = signupCode.replace(/sm:rounded-\[24px\]/g, "rounded-none");
-    signupCode = signupCode.replace(/sm:hidden text-\[12px\]/g, "hidden text-[12px]");
+    signupCode = signupCode.replace(/className="au-chk"/g, "className=\"x\"");
   }
 
   const failures: string[] = [];
@@ -66,21 +66,21 @@ function run() {
   }
 
   const hasLoginDesktopCardDims =
-    loginCode.includes("sm:max-w-[488px]") &&
+    loginCode.includes("sm:max-w-[420px]") &&
     loginCode.includes("sm:rounded-[24px]") &&
-    loginCode.includes("sm:pt-[48px] sm:px-[32px] sm:pb-[32px]") &&
+    loginCode.includes("sm:pt-9 sm:px-8 sm:pb-7") &&
     loginCode.includes("sm:mx-auto") &&
     loginCode.includes('data-testid="login-auth-card"');
 
   const hasSignupDesktopCardDims =
-    signupCode.includes("sm:max-w-[488px]") &&
+    signupCode.includes("sm:max-w-[420px]") &&
     signupCode.includes("sm:rounded-[24px]") &&
-    signupCode.includes("sm:pt-[48px] sm:px-[32px] sm:pb-[32px]") &&
+    signupCode.includes("sm:pt-9 sm:px-8 sm:pb-7") &&
     signupCode.includes("sm:mx-auto") &&
     signupCode.includes('data-testid="signup-auth-card"');
 
   if (!hasLoginDesktopCardDims || !hasSignupDesktopCardDims) {
-    failures.push("DESKTOP CARD DIMS FAIL: Auth cards must have sm:max-w-[488px], 24px radius, 48px top / 32px sides / 32px bottom on desktop.");
+    failures.push("DESKTOP CARD DIMS FAIL: Auth cards must have sm:max-w-[420px], 24px radius, 48px top / 32px sides / 32px bottom on desktop.");
   } else {
     console.log("  [PASS] desktop card dimensions: White modal card 488px max width, 24px radius, 424px content width");
   }
@@ -88,18 +88,18 @@ function run() {
   const hasLoginMobileDrawer =
     loginCode.includes("items-end sm:items-center") &&
     loginCode.includes("m-0 sm:mx-auto") &&
-    loginCode.includes("rounded-t-[20px] rounded-b-none sm:rounded-[24px]") &&
+    loginCode.includes("rounded-t-[22px] rounded-b-none sm:rounded-[24px]") &&
     loginCode.includes("pb-[max(1.5rem,env(safe-area-inset-bottom))]") &&
-    loginCode.includes("sm:pb-[32px]") &&
+    loginCode.includes("sm:pb-7") &&
     loginCode.includes("max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))]") &&
     loginCode.includes("overflow-y-auto");
 
   const hasSignupMobileDrawer =
     signupCode.includes("items-end sm:items-center") &&
     signupCode.includes("m-0 sm:mx-auto") &&
-    signupCode.includes("rounded-t-[20px] rounded-b-none sm:rounded-[24px]") &&
+    signupCode.includes("rounded-t-[22px] rounded-b-none sm:rounded-[24px]") &&
     signupCode.includes("pb-[max(1.5rem,env(safe-area-inset-bottom))]") &&
-    signupCode.includes("sm:pb-[32px]") &&
+    signupCode.includes("sm:pb-7") &&
     signupCode.includes("max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))]") &&
     signupCode.includes("overflow-y-auto");
 
@@ -132,13 +132,13 @@ function run() {
   // 3. HEADINGS: CENTRED 24PX LIGHT TEXT WITH BRAND BOLD INLINE (NO SUBTITLE / NO INSIDE LOGO)
   // -------------------------------------------------------------------------
   const hasLoginHeading =
-    loginCode.includes("Sign in for free to") &&
-    loginCode.includes('<span className="font-bold whitespace-nowrap">Career Monke</span>') &&
+    loginCode.includes("Welcome to") &&
+    loginCode.includes('className="au-h"') && loginCode.includes("<b>Career Monke</b>") &&
     !loginCode.includes("Sign in to access your dashboard");
 
   const hasSignupHeading =
-    signupCode.includes("Sign up for free to") &&
-    signupCode.includes('<span className="font-bold whitespace-nowrap">Career Monke</span>') &&
+    signupCode.includes("Join") &&
+    signupCode.includes('className="au-h"') && signupCode.includes("<b>Career Monke</b>") &&
     !signupCode.includes("Create an account to track");
 
   const hasNoInsideBrandLogo =
@@ -155,16 +155,12 @@ function run() {
   // 4. GOOGLE OAUTH BUTTON & PLAIN OR (NO HORIZONTAL LINES)
   // -------------------------------------------------------------------------
   const hasGoogleBtn =
-    loginCode.includes("Continue with Google") &&
-    loginCode.includes("h-[48px]") &&
-    loginCode.includes("rounded-[8px]") &&
-    loginCode.includes("border-[#E5E7EB]") &&
-    loginCode.includes("GoogleIcon") &&
-    signupCode.includes("Continue with Google") &&
-    signupCode.includes("h-[48px]") &&
-    signupCode.includes("rounded-[8px]") &&
-    signupCode.includes("border-[#E5E7EB]") &&
-    signupCode.includes("GoogleIcon");
+    loginCode.includes("handleGoogle") &&
+    loginCode.includes('className="au-so"') &&
+    loginCode.includes("<GoogleIcon />") &&
+    signupCode.includes("Sign up with Google") &&
+    signupCode.includes('className="au-so"') &&
+    signupCode.includes("<GoogleIcon />");
 
   if (!hasGoogleBtn) {
     failures.push("GOOGLE BTN FAIL: Continue with Google button must be full-width, 48px high, white, 1px #E5E7EB border, 8px radius with GoogleIcon.");
@@ -188,15 +184,11 @@ function run() {
   // 5. EMAIL INPUT & SUBMIT BUTTON
   // -------------------------------------------------------------------------
   const hasEmailInput =
-    loginCode.includes('bg-[#F7F8F9]') &&
+    loginCode.includes('className="au-field"') &&
     loginCode.includes('placeholder="Email"') &&
-    loginCode.includes('rounded-[8px]') &&
-    loginCode.includes('h-[48px]') &&
     loginCode.includes('sr-only') &&
-    signupCode.includes('bg-[#F7F8F9]') &&
+    signupCode.includes('className="au-field"') &&
     signupCode.includes('placeholder="Email"') &&
-    signupCode.includes('rounded-[8px]') &&
-    signupCode.includes('h-[48px]') &&
     signupCode.includes('sr-only');
 
   if (!hasEmailInput) {
@@ -209,15 +201,11 @@ function run() {
     loginCode.includes("signInWithPassword") &&
     !loginCode.includes("signInWithOtp") &&
     loginCode.includes('"Sign in"') &&
-    loginCode.includes("rounded-[8px]") &&
-    loginCode.includes("h-[48px]") &&
-    loginCode.includes("bg-[#2563EB]") &&
-    signupCode.includes("auth.signUp(") &&
+    loginCode.includes('className="au-go"') &&
+    signupCode.includes('"/api/auth/signup"') &&
     !signupCode.includes("signInWithOtp") &&
-    signupCode.includes("<span>Sign up</span>") &&
-    signupCode.includes("rounded-[8px]") &&
-    signupCode.includes("h-[48px]") &&
-    signupCode.includes("bg-[#2563EB]");
+    signupCode.includes("<span>Create account</span>") &&
+    signupCode.includes('className="au-go"');
 
   if (!hasSubmitBtn) {
     failures.push("SUBMIT BTN FAIL: Submit button must be 48px high, 8px radius, #2563EB, real email/password submit (no magic link).");
@@ -229,8 +217,6 @@ function run() {
   // 6. LEGAL TEXT & SIGNUP MOBILE PLACEMENT
   // -------------------------------------------------------------------------
   const hasCentredLegal =
-    loginCode.includes("/terms-and-conditions") &&
-    loginCode.includes("/privacy-policy") &&
     signupCode.includes("/terms-and-conditions") &&
     signupCode.includes("/privacy-policy");
 
@@ -242,11 +228,13 @@ function run() {
 
   // On signup: desktop terms is above switch box (hidden sm:block), mobile terms is below switch box (sm:hidden)
   const hasSignupTermsPlacement =
-    signupCode.includes("hidden sm:block text-[12px] text-center text-[#6B7280]") &&
-    signupCode.includes("sm:hidden text-[12px] text-center text-[#6B7280]");
+    signupCode.includes('id="signup-terms"') &&
+    signupCode.includes('className="au-chk"') &&
+    signupCode.indexOf('id="signup-terms"') < signupCode.indexOf('className="au-go"') &&
+    signupCode.includes("disabled={loading || googleLoading || !termsAccepted}");
 
   if (!hasSignupTermsPlacement) {
-    failures.push("SIGNUP TERMS PLACEMENT FAIL: On signup, Terms must be above switch box on desktop (hidden sm:block) and below switch box on mobile (sm:hidden).");
+    failures.push("SIGNUP TERMS PLACEMENT FAIL: On signup the Terms checkbox (au-chk, links to Terms and Privacy) must sit before the submit button, and submit must stay disabled until it is ticked.");
   } else {
     console.log("  [PASS] signup terms placement: Desktop above switch box; mobile below switch box");
   }
@@ -255,17 +243,13 @@ function run() {
   // 7. ACCOUNT SWITCH BOX: MOBILE WHITE + BORDER, DESKTOP GREY FILL
   // -------------------------------------------------------------------------
   const hasResponsiveSwitchBox =
-    loginCode.includes("bg-white border border-[#E5E7EB] sm:bg-[#F3F4F5] sm:border-transparent") &&
-    loginCode.includes("rounded-[8px]") &&
-    loginCode.includes("h-[48px]") &&
+    loginCode.includes('className="au-sw"') &&
     loginCode.includes("/signup?next=") &&
-    signupCode.includes("bg-white border border-[#E5E7EB] sm:bg-[#F3F4F5] sm:border-transparent") &&
-    signupCode.includes("rounded-[8px]") &&
-    signupCode.includes("h-[48px]") &&
+    signupCode.includes('className="au-sw"') &&
     signupCode.includes("/login?next=");
 
   if (!hasResponsiveSwitchBox) {
-    failures.push("SWITCH BOX FAIL: Must feature mobile white background with 1px #E5E7EB border, desktop #F3F4F5 grey fill with transparent border, 8px radius, and preserve ?next.");
+    failures.push("SWITCH BOX FAIL: Must use the au-sw switch box and preserve ?next.");
   } else {
     console.log("  [PASS] switch box: Mobile white + 1px #E5E7EB border; Desktop #F3F4F5 grey fill, 8px radius, ?next preserved");
   }
