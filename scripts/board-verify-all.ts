@@ -150,7 +150,7 @@ export async function verifyAtsTokenWithMetrics(
   companyName: string | null;
   error?: string;
 }> {
-  const cleanTok = sanitizeToken(token);
+  const cleanTok = sanitizeToken(token, ats);
   if (!cleanTok) {
     return {
       verified: false,

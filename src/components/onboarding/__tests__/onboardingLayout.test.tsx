@@ -94,10 +94,10 @@ describe("OnboardingStep1 work authorization: {1}, {2}, {3}, {2,3}", () => {
   const pressed = () => [A, S, O].filter((l) => option(l).getAttribute("aria-pressed") === "true");
   const next = () => screen.getByTestId("btn-onboarding-step1-next-mobile") as HTMLButtonElement;
 
-  it("nothing is preselected and Next stays disabled until a valid set is chosen", () => {
+  it("nothing is preselected and Next stays enabled: work authorization is optional", () => {
     render(<Harness />);
     expect(pressed()).toEqual([]);
-    expect(next().disabled).toBe(true);
+    expect(next().disabled).toBe(false);
     fireEvent.click(option(S));
     expect(next().disabled).toBe(false);
   });
@@ -113,13 +113,13 @@ describe("OnboardingStep1 work authorization: {1}, {2}, {3}, {2,3}", () => {
     expect(pressed()).toEqual([O]);
     fireEvent.click(option(O));
     expect(pressed()).toEqual([]);
-    expect(next().disabled).toBe(true);
+    expect(next().disabled).toBe(false);
   });
 
-  it("an invalid saved combination shows nothing selected and does not complete the step", () => {
+  it("an invalid saved combination shows nothing selected; Next stays enabled (field is optional)", () => {
     render(<Harness initial={`${A} + ${S}`} />);
     expect(pressed()).toEqual([]);
-    expect(next().disabled).toBe(true);
+    expect(next().disabled).toBe(false);
   });
 
   it("a saved {2,3} reloads as both selected", () => {

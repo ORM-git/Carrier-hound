@@ -356,7 +356,9 @@ export function buildAtsApiUrl(
     | string,
   token: string
 ): string {
-  const cleanToken = encodeURIComponent(token.trim().toLowerCase());
+  // Lever slugs are case-sensitive (CesiumAstro 200, cesiumastro 404); every other ATS here is case-insensitive.
+  const trimmedToken = token.trim();
+  const cleanToken = encodeURIComponent(ats === 'lever' ? trimmedToken : trimmedToken.toLowerCase());
   if (ats === 'greenhouse') {
     return `https://boards-api.greenhouse.io/v1/boards/${cleanToken}/jobs?content=true&pay_transparency=true`;
   }

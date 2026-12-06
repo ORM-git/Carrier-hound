@@ -49,7 +49,8 @@ export class LeverAdapter implements SourceAdapter {
   readonly type = 'lever';
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
-    const slug = source.target.trim().toLowerCase();
+    // Lever company slugs are case-sensitive (e.g. CesiumAstro 200, cesiumastro 404): keep the configured case.
+    const slug = source.target.trim();
     const limit = 100;
     let skip = 0;
     const allJobs: LeverJob[] = [];

@@ -303,6 +303,542 @@
         "site": "Cisco_Careers",
         "canonical_domain": "cisco.com",
         "category": "MNC_BIGTECH"
+      },
+      {
+        "slug": "allegion",
+        "name": "Allegion",
+        "tenant": "allegion",
+        "wd_cluster": "wd5",
+        "site": "careers",
+        "canonical_domain": "allegion.com"
+      },
+      {
+        "slug": "alcon",
+        "name": "Alcon",
+        "tenant": "alcon",
+        "wd_cluster": "wd5",
+        "site": "careers_alcon",
+        "canonical_domain": "alcon.com"
+      },
+      {
+        "slug": "alkami",
+        "name": "Alkami",
+        "tenant": "alkami",
+        "wd_cluster": "wd12",
+        "site": "Alkami",
+        "canonical_domain": "alkami.com"
+      },
+      {
+        "slug": "alteryx",
+        "name": "Alteryx",
+        "tenant": "alteryx",
+        "wd_cluster": "wd108",
+        "site": "AlteryxCareers",
+        "canonical_domain": "alteryx.com"
+      },
+      {
+        "slug": "argotecgroup",
+        "name": "Argotec",
+        "tenant": "argotecgroup",
+        "wd_cluster": "wd502",
+        "site": "ArgotecCareers",
+        "canonical_domain": "argotecgroup.com"
+      },
+      {
+        "slug": "astreya",
+        "name": "Astreya",
+        "tenant": "astreya",
+        "wd_cluster": "wd5",
+        "site": "life-at-astreya-opportunities",
+        "canonical_domain": "astreya.com"
+      },
+      {
+        "slug": "bakerhughes",
+        "name": "Baker Hughes",
+        "tenant": "bakerhughes",
+        "wd_cluster": "wd5",
+        "site": "BakerHughes",
+        "canonical_domain": "bakerhughes.com"
+      },
+      {
+        "slug": "bentleysystems",
+        "name": "Bentley Systems",
+        "tenant": "bentleysystems",
+        "wd_cluster": "wd5",
+        "site": "bentley",
+        "canonical_domain": "bentley.com"
+      },
+      {
+        "slug": "cerence",
+        "name": "Cerence",
+        "tenant": "cerence",
+        "wd_cluster": "wd5",
+        "site": "Cerence",
+        "canonical_domain": "cerence.com"
+      },
+      {
+        "slug": "cisive",
+        "name": "Cisive",
+        "tenant": "cisive",
+        "wd_cluster": "wd108",
+        "site": "Cisive",
+        "canonical_domain": "cisive.com"
+      },
+      {
+        "slug": "comscore",
+        "name": "Comscore",
+        "tenant": "comscore",
+        "wd_cluster": "wd5",
+        "site": "External",
+        "canonical_domain": "comscore.com"
+      },
+      {
+        "slug": "dayone",
+        "name": "DayOne",
+        "tenant": "dayone",
+        "wd_cluster": "wd102",
+        "site": "external",
+        "canonical_domain": "dayonedc.com"
+      },
+      {
+        "slug": "eisneramper",
+        "name": "EisnerAmper",
+        "tenant": "eisneramper",
+        "wd_cluster": "wd1",
+        "site": "EisnerAmper_External",
+        "canonical_domain": "careers.eisneramper.com"
+      },
+      {
+        "slug": "extremenetworks",
+        "name": "Extreme Networks",
+        "tenant": "extremenetworks",
+        "wd_cluster": "wd503",
+        "site": "Extreme_Networks",
+        "canonical_domain": "extremenetworks.com"
+      },
+      {
+        "slug": "flywire",
+        "name": "Flywire",
+        "tenant": "flywire",
+        "wd_cluster": "wd108",
+        "site": "flywirecareers",
+        "canonical_domain": "flywire.com"
+      },
+      {
+        "slug": "genpact",
+        "name": "Genpact",
+        "tenant": "genpact",
+        "wd_cluster": "wd108",
+        "site": "External_Careers",
+        "canonical_domain": "genpact.com"
+      },
+      {
+        "slug": "gtt",
+        "name": "GTT",
+        "tenant": "gtt",
+        "wd_cluster": "wd3",
+        "site": "external",
+        "canonical_domain": "gtt.net"
+      },
+      {
+        "slug": "heidelberg",
+        "name": "Heidelberg",
+        "tenant": "heidelberg",
+        "wd_cluster": "wd502",
+        "site": "careersHEIDELBERG",
+        "canonical_domain": "heidelberg.com"
+      },
+      {
+        "slug": "infios",
+        "name": "Infios",
+        "tenant": "infios",
+        "wd_cluster": "wd502",
+        "site": "infios",
+        "canonical_domain": "infios.com"
+      },
+      {
+        "slug": "innocap",
+        "name": "Innocap",
+        "tenant": "innocap",
+        "wd_cluster": "wd10",
+        "site": "Innocap-External-Career-Site",
+        "canonical_domain": "innocap.com"
+      },
+      {
+        "slug": "merative",
+        "name": "Merative",
+        "tenant": "merative",
+        "wd_cluster": "wd12",
+        "site": "External_Career_Site",
+        "canonical_domain": "merative.com"
+      },
+      {
+        "slug": "msd",
+        "name": "Merck",
+        "tenant": "msd",
+        "wd_cluster": "wd5",
+        "site": "SearchJobs",
+        "canonical_domain": "jobs.merck.com"
+      },
+      {
+        "slug": "oanda",
+        "name": "OANDA",
+        "tenant": "oanda",
+        "wd_cluster": "wd10",
+        "site": "External",
+        "canonical_domain": "oanda.com"
+      },
+      {
+        "slug": "onemagnify",
+        "name": "OneMagnify",
+        "tenant": "onemagnify",
+        "wd_cluster": "wd5",
+        "site": "OneMagnify_Careers",
+        "canonical_domain": "onemagnify.com"
+      },
+      {
+        "slug": "optiv",
+        "name": "Optiv",
+        "tenant": "optiv",
+        "wd_cluster": "wd5",
+        "site": "Optiv_Careers",
+        "canonical_domain": "optiv.com"
+      },
+      {
+        "slug": "productlifegroup",
+        "name": "ProductLife Group",
+        "tenant": "productlifegroup",
+        "wd_cluster": "wd116",
+        "site": "Careers",
+        "canonical_domain": "productlifegroup.com"
+      },
+      {
+        "slug": "proofpoint",
+        "name": "Proofpoint",
+        "tenant": "proofpoint",
+        "wd_cluster": "wd5",
+        "site": "proofpointcareers",
+        "canonical_domain": "proofpoint.com"
+      },
+      {
+        "slug": "qiagen",
+        "name": "QIAGEN",
+        "tenant": "qiagen",
+        "wd_cluster": "wd502",
+        "site": "QIAGEN",
+        "canonical_domain": "qiagen.com"
+      },
+      {
+        "slug": "qualys",
+        "name": "Qualys",
+        "tenant": "qualys",
+        "wd_cluster": "wd5",
+        "site": "Careers",
+        "canonical_domain": "qualys.com"
+      },
+      {
+        "slug": "redhat",
+        "name": "Red Hat",
+        "tenant": "redhat",
+        "wd_cluster": "wd5",
+        "site": "jobs",
+        "canonical_domain": "redhat.com"
+      },
+      {
+        "slug": "amlrightsource",
+        "name": "AML RightSource",
+        "tenant": "amlrightsource",
+        "wd_cluster": "wd1",
+        "site": "amlrightsource",
+        "canonical_domain": "amlrightsource.com"
+      },
+      {
+        "slug": "arcticwolf",
+        "name": "Arctic Wolf",
+        "tenant": "arcticwolf",
+        "wd_cluster": "wd1",
+        "site": "External",
+        "canonical_domain": "arcticwolf.com"
+      },
+      {
+        "slug": "aveva",
+        "name": "Aveva",
+        "tenant": "aveva",
+        "wd_cluster": "wd3",
+        "site": "AVEVA_careers",
+        "canonical_domain": "aveva.com"
+      },
+      {
+        "slug": "barrywehmiller",
+        "name": "Barry-Wehmiller",
+        "tenant": "barrywehmiller",
+        "wd_cluster": "wd1",
+        "site": "BWCareers",
+        "canonical_domain": "bwdesigngroup.com"
+      },
+      {
+        "slug": "bpinternational",
+        "name": "BP",
+        "tenant": "bpinternational",
+        "wd_cluster": "wd3",
+        "site": "bpCareers",
+        "canonical_domain": "careers.bp.com"
+      },
+      {
+        "slug": "broadridge",
+        "name": "Broadridge",
+        "tenant": "broadridge",
+        "wd_cluster": "wd5",
+        "site": "Careers",
+        "canonical_domain": "broadridge.com"
+      },
+      {
+        "slug": "browserstack",
+        "name": "BrowserStack",
+        "tenant": "browserstack",
+        "wd_cluster": "wd3",
+        "site": "External",
+        "canonical_domain": "browserstack.com"
+      },
+      {
+        "slug": "carrier",
+        "name": "Carrier",
+        "tenant": "carrier",
+        "wd_cluster": "wd5",
+        "site": "jobs",
+        "canonical_domain": "jobs.carrier.com"
+      },
+      {
+        "slug": "cloudera",
+        "name": "Cloudera",
+        "tenant": "cloudera",
+        "wd_cluster": "wd5",
+        "site": "External_Career",
+        "canonical_domain": "cloudera.com"
+      },
+      {
+        "slug": "crowdstrike",
+        "name": "CrowdStrike",
+        "tenant": "crowdstrike",
+        "wd_cluster": "wd5",
+        "site": "crowdstrikecareers",
+        "canonical_domain": "crowdstrike.com"
+      },
+      {
+        "slug": "baxter",
+        "name": "Baxter",
+        "tenant": "baxter",
+        "wd_cluster": "wd1",
+        "site": "baxter",
+        "canonical_domain": "jobs.baxter.com"
+      },
+      {
+        "slug": "dbs",
+        "name": "DBS",
+        "tenant": "dbs",
+        "wd_cluster": "wd3",
+        "site": "DBS_Careers",
+        "canonical_domain": "dbs.com"
+      },
+      {
+        "slug": "devoted",
+        "name": "Devoted Health",
+        "tenant": "devoted",
+        "wd_cluster": "wd1",
+        "site": "Devoted",
+        "canonical_domain": "devoted.com"
+      },
+      {
+        "slug": "doubleverify",
+        "name": "DoubleVerify",
+        "tenant": "doubleverify",
+        "wd_cluster": "wd5",
+        "site": "DV_Careers",
+        "canonical_domain": "doubleverify.com"
+      },
+      {
+        "slug": "elanco",
+        "name": "Elanco",
+        "tenant": "elanco",
+        "wd_cluster": "wd5",
+        "site": "External_Career",
+        "canonical_domain": "elanco.com"
+      },
+      {
+        "slug": "ensemblehp",
+        "name": "Ensemble Health Partners",
+        "tenant": "ensemblehp",
+        "wd_cluster": "wd5",
+        "site": "EnsembleHealthPartnersCareers",
+        "canonical_domain": "ensemblehealthpartners.com"
+      },
+      {
+        "slug": "fnz",
+        "name": "FNZ",
+        "tenant": "fnz",
+        "wd_cluster": "wd3",
+        "site": "fnz_careers",
+        "canonical_domain": "fnz.com"
+      },
+      {
+        "slug": "freseniusmedicalcare",
+        "name": "Fresenius Medical Care",
+        "tenant": "freseniusmedicalcare",
+        "wd_cluster": "wd3",
+        "site": "fme",
+        "canonical_domain": "jobs.freseniusmedicalcare.com"
+      },
+      {
+        "slug": "galderma",
+        "name": "Galderma",
+        "tenant": "galderma",
+        "wd_cluster": "wd3",
+        "site": "External",
+        "canonical_domain": "galderma.com"
+      },
+      {
+        "slug": "georgfischer",
+        "name": "Georg Fischer",
+        "tenant": "georgfischer",
+        "wd_cluster": "wd103",
+        "site": "GeorgFischer_Careers",
+        "canonical_domain": "georgfischer.com"
+      },
+      {
+        "slug": "boeing",
+        "name": "Boeing",
+        "tenant": "boeing",
+        "wd_cluster": "wd1",
+        "site": "EXTERNAL_CAREERS",
+        "canonical_domain": "jobs.boeing.com"
+      },
+      {
+        "slug": "infobip",
+        "name": "Infobip",
+        "tenant": "infobip",
+        "wd_cluster": "wd3",
+        "site": "InfobipCareers",
+        "canonical_domain": "infobip.com"
+      },
+      {
+        "slug": "jabil",
+        "name": "Jabil",
+        "tenant": "jabil",
+        "wd_cluster": "wd5",
+        "site": "Jabil_Careers",
+        "canonical_domain": "careers.jabil.com"
+      },
+      {
+        "slug": "jadeglobal",
+        "name": "Jade Global",
+        "tenant": "jadeglobal",
+        "wd_cluster": "wd5",
+        "site": "Jade_Careers",
+        "canonical_domain": "jadeglobal.com"
+      },
+      {
+        "slug": "jll",
+        "name": "JLL",
+        "tenant": "jll",
+        "wd_cluster": "wd1",
+        "site": "jllcareers",
+        "canonical_domain": "jll.com"
+      },
+      {
+        "slug": "kiongroup",
+        "name": "KION Group",
+        "tenant": "kiongroup",
+        "wd_cluster": "wd3",
+        "site": "KIONGroup",
+        "canonical_domain": "kiongroup.com"
+      },
+      {
+        "slug": "kone",
+        "name": "KONE",
+        "tenant": "kone",
+        "wd_cluster": "wd3",
+        "site": "Careers",
+        "canonical_domain": "kone.com"
+      },
+      {
+        "slug": "lseg",
+        "name": "LSEG",
+        "tenant": "lseg",
+        "wd_cluster": "wd3",
+        "site": "Careers",
+        "canonical_domain": "lseg.com"
+      },
+      {
+        "slug": "guidehouse",
+        "name": "Guidehouse",
+        "tenant": "guidehouse",
+        "wd_cluster": "wd1",
+        "site": "External",
+        "canonical_domain": "guidehouse.com"
+      },
+      {
+        "slug": "mavenir",
+        "name": "Mavenir",
+        "tenant": "mavenir",
+        "wd_cluster": "wd1",
+        "site": "Mavenir_Careers",
+        "canonical_domain": "mavenir.com"
+      },
+      {
+        "slug": "medtronic",
+        "name": "Medtronic",
+        "tenant": "medtronic",
+        "wd_cluster": "wd1",
+        "site": "MedtronicCareers",
+        "canonical_domain": "medtronic.com"
+      },
+      {
+        "slug": "novartis",
+        "name": "Novartis",
+        "tenant": "novartis",
+        "wd_cluster": "wd3",
+        "site": "Novartis_Careers",
+        "canonical_domain": "novartis.com"
+      },
+      {
+        "slug": "omnissa",
+        "name": "Omnissa",
+        "tenant": "omnissa",
+        "wd_cluster": "wd501",
+        "site": "Omnissa_External_Career_Site",
+        "canonical_domain": "omnissa.com"
+      },
+      {
+        "slug": "pitneybowes",
+        "name": "Pitney Bowes",
+        "tenant": "pitneybowes",
+        "wd_cluster": "wd1",
+        "site": "PBCareers",
+        "canonical_domain": "pitneybowes.com"
+      },
+      {
+        "slug": "pluralsight",
+        "name": "Pluralsight",
+        "tenant": "pluralsight",
+        "wd_cluster": "wd1",
+        "site": "Careers",
+        "canonical_domain": "pluralsight.com"
+      },
+      {
+        "slug": "porch",
+        "name": "Porch",
+        "tenant": "porch",
+        "wd_cluster": "wd1",
+        "site": "careers",
+        "canonical_domain": "porchgroup.com"
+      },
+      {
+        "slug": "reliaquest",
+        "name": "ReliaQuest",
+        "tenant": "reliaquest",
+        "wd_cluster": "wd5",
+        "site": "ReliaQuest_Careers",
+        "canonical_domain": "reliaquest.com"
       }
     ],
     "amazon": {

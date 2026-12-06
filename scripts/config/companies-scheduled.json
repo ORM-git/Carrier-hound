@@ -14362,5 +14362,586 @@
     "type": "greenhouse",
     "target": "contentstack",
     "enabled": true
+  },
+  {
+    "id": "smartrecruiters-informagroupplc",
+    "name": "Informa",
+    "type": "smartrecruiters",
+    "target": "InformaGroupPlc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-colliers",
+    "name": "Colliers",
+    "type": "smartrecruiters",
+    "target": "Colliers",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-abbvie",
+    "name": "AbbVie",
+    "type": "smartrecruiters",
+    "target": "AbbVie",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-nielseniq",
+    "name": "NielsenIQ",
+    "type": "smartrecruiters",
+    "target": "NielsenIQ",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-appliedcloudcomputing",
+    "name": "Applied Cloud Computing",
+    "type": "smartrecruiters",
+    "target": "AppliedCloudComputing",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-blend360",
+    "name": "Blend360",
+    "type": "smartrecruiters",
+    "target": "Blend360",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ixigo",
+    "name": "ixigo",
+    "type": "smartrecruiters",
+    "target": "ixigo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-captainfresh",
+    "name": "Captain Fresh",
+    "type": "smartrecruiters",
+    "target": "CaptainFresh",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-iqeq",
+    "name": "IQ-EQ",
+    "type": "smartrecruiters",
+    "target": "IQEQ",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-xplor",
+    "name": "Xplor",
+    "type": "smartrecruiters",
+    "target": "Xplor",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-unacademy",
+    "name": "Unacademy",
+    "type": "smartrecruiters",
+    "target": "Unacademy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-renesaselectronics",
+    "name": "Renesas Electronics",
+    "type": "smartrecruiters",
+    "target": "RenesasElectronics",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-version1",
+    "name": "Version 1",
+    "type": "smartrecruiters",
+    "target": "Version1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-betsol",
+    "name": "BETSOL",
+    "type": "smartrecruiters",
+    "target": "BETSOL",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cdkglobal",
+    "name": "CDK Global",
+    "type": "smartrecruiters",
+    "target": "CDKGlobal",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-experian",
+    "name": "Experian",
+    "type": "smartrecruiters",
+    "target": "Experian",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-kenvue",
+    "name": "Kenvue",
+    "type": "smartrecruiters",
+    "target": "Kenvue",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-irissoftware",
+    "name": "IRIS Software",
+    "type": "smartrecruiters",
+    "target": "IRISSoftware",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cocusocial",
+    "name": "CocuSocial",
+    "type": "smartrecruiters",
+    "target": "CocuSocial",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-altisource",
+    "name": "Altisource",
+    "type": "smartrecruiters",
+    "target": "Altisource",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ambientai",
+    "name": "Ambient.ai",
+    "type": "ashby",
+    "target": "ambient.ai",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-averydennison",
+    "name": "Avery Dennison",
+    "type": "smartrecruiters",
+    "target": "AveryDennison",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cavista",
+    "name": "Cavista",
+    "type": "smartrecruiters",
+    "target": "CAVISTA",
+    "enabled": true
+  },
+  {
+    "id": "lever-cesiumastro",
+    "name": "CesiumAstro",
+    "type": "lever",
+    "target": "CesiumAstro",
+    "enabled": true
+  },
+  {
+    "id": "lever-collectlyinc",
+    "name": "Collectly",
+    "type": "lever",
+    "target": "CollectlyInc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-credoai",
+    "name": "Credo AI",
+    "type": "ashby",
+    "target": "credo.ai",
+    "enabled": true
+  },
+  {
+    "id": "lever-instrumentl",
+    "name": "Instrumentl",
+    "type": "lever",
+    "target": "Instrumentl",
+    "enabled": true
+  },
+  {
+    "id": "ashby-iwocacouk",
+    "name": "iwoca",
+    "type": "ashby",
+    "target": "iwoca.co.uk",
+    "enabled": true
+  },
+  {
+    "id": "ashby-jerryai",
+    "name": "Jerry",
+    "type": "ashby",
+    "target": "Jerry.ai",
+    "enabled": true
+  },
+  {
+    "id": "lever-kingfishgroup",
+    "name": "Kingfish Group",
+    "type": "lever",
+    "target": "KingfishGroup",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mistralai",
+    "name": "Mistral AI",
+    "type": "ashby",
+    "target": "mistral.ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-careersmural",
+    "name": "Mural",
+    "type": "ashby",
+    "target": "careers.mural",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-necsws",
+    "name": "NEC Software Solutions",
+    "type": "smartrecruiters",
+    "target": "NECSWS",
+    "enabled": true
+  },
+  {
+    "id": "lever-onehouse",
+    "name": "Onehouse",
+    "type": "lever",
+    "target": "Onehouse",
+    "enabled": true
+  },
+  {
+    "id": "lever-osmind",
+    "name": "Osmind",
+    "type": "lever",
+    "target": "Osmind",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-petrobottechnologiespvtltd",
+    "name": "PetroBot Technologies",
+    "type": "smartrecruiters",
+    "target": "PetroBotTechnologiesPvtLtd",
+    "enabled": true
+  },
+  {
+    "id": "ashby-roadsurfercom",
+    "name": "Roadsurfer",
+    "type": "ashby",
+    "target": "roadsurfer.com",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-solviostechnology1",
+    "name": "Solvios",
+    "type": "smartrecruiters",
+    "target": "SolviosTechnology1",
+    "enabled": true
+  },
+  {
+    "id": "ashby-iceye",
+    "name": "ICEYE",
+    "type": "ashby",
+    "target": "iceye",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-phdata",
+    "name": "phData",
+    "type": "greenhouse",
+    "target": "phdata",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-yext",
+    "name": "Yext",
+    "type": "greenhouse",
+    "target": "yext",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-imc",
+    "name": "Imc",
+    "type": "greenhouse",
+    "target": "imc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-asymptotelabs",
+    "name": "Asymptote Labs",
+    "type": "ashby",
+    "target": "asymptotelabs",
+    "enabled": true
+  },
+  {
+    "id": "ashby-spoton",
+    "name": "SpotOn",
+    "type": "ashby",
+    "target": "spoton",
+    "enabled": true
+  },
+  {
+    "id": "ashby-chilipiper",
+    "name": "Chili Piper",
+    "type": "ashby",
+    "target": "chilipiper",
+    "enabled": true
+  },
+  {
+    "id": "lever-adunaglobal",
+    "name": "Aduna Global",
+    "type": "lever",
+    "target": "adunaglobal",
+    "enabled": true
+  },
+  {
+    "id": "ashby-phantom",
+    "name": "Phantom",
+    "type": "ashby",
+    "target": "phantom",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sycamore",
+    "name": "Sycamore",
+    "type": "ashby",
+    "target": "sycamore",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-method",
+    "name": "Method",
+    "type": "greenhouse",
+    "target": "method",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tailor",
+    "name": "Tailor",
+    "type": "ashby",
+    "target": "tailor",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-dominodatalab",
+    "name": "Domino Data Lab",
+    "type": "greenhouse",
+    "target": "dominodatalab",
+    "enabled": true
+  },
+  {
+    "id": "lever-crypto",
+    "name": "Crypto.com",
+    "type": "lever",
+    "target": "crypto",
+    "enabled": true
+  },
+  {
+    "id": "lever-dozee",
+    "name": "Dozee",
+    "type": "lever",
+    "target": "dozee",
+    "enabled": true
+  },
+  {
+    "id": "ashby-inbolt",
+    "name": "Inbolt",
+    "type": "ashby",
+    "target": "inbolt",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-levelaccess",
+    "name": "Level Access",
+    "type": "greenhouse",
+    "target": "levelaccess",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aurelian",
+    "name": "Aurelian",
+    "type": "ashby",
+    "target": "aurelian",
+    "enabled": true
+  },
+  {
+    "id": "lever-lyrahealth",
+    "name": "Lyra Health",
+    "type": "lever",
+    "target": "lyrahealth",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-couchbaseinc",
+    "name": "Couchbase",
+    "type": "greenhouse",
+    "target": "couchbaseinc",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-spauldingridge",
+    "name": "Spaulding Ridge",
+    "type": "greenhouse",
+    "target": "spauldingridge",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-flix",
+    "name": "Flix",
+    "type": "greenhouse",
+    "target": "flix",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-crunchyroll",
+    "name": "Crunchyroll",
+    "type": "greenhouse",
+    "target": "crunchyroll",
+    "enabled": true
+  },
+  {
+    "id": "ashby-paymentology",
+    "name": "Paymentology",
+    "type": "ashby",
+    "target": "paymentology",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-pathrobotics",
+    "name": "Path Robotics",
+    "type": "greenhouse",
+    "target": "pathrobotics",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-databento",
+    "name": "Databento",
+    "type": "greenhouse",
+    "target": "databento",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-tomorrow",
+    "name": "Tomorrow.io",
+    "type": "greenhouse",
+    "target": "tomorrow",
+    "enabled": true
+  },
+  {
+    "id": "ashby-bankjoy",
+    "name": "Bankjoy",
+    "type": "ashby",
+    "target": "bankjoy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ashby",
+    "name": "Ashby",
+    "type": "ashby",
+    "target": "ashby",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-enboarder",
+    "name": "Enboarder",
+    "type": "greenhouse",
+    "target": "enboarder",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-worldquant",
+    "name": "WorldQuant",
+    "type": "greenhouse",
+    "target": "worldquant",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-neweratech",
+    "name": "New Era Technology",
+    "type": "greenhouse",
+    "target": "neweratech",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-convoso",
+    "name": "Convoso",
+    "type": "greenhouse",
+    "target": "convoso",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-binance",
+    "name": "Binance",
+    "type": "greenhouse",
+    "target": "binance",
+    "enabled": true
+  },
+  {
+    "id": "ashby-thoughtworks",
+    "name": "Thoughtworks",
+    "type": "ashby",
+    "target": "thoughtworks",
+    "enabled": true
+  },
+  {
+    "id": "ashby-padlet",
+    "name": "Padlet",
+    "type": "ashby",
+    "target": "padlet",
+    "enabled": true
+  },
+  {
+    "id": "lever-omnidian",
+    "name": "Omnidian",
+    "type": "lever",
+    "target": "omnidian",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-guidepoint",
+    "name": "Guidepoint",
+    "type": "greenhouse",
+    "target": "guidepoint",
+    "enabled": true
+  },
+  {
+    "id": "ashby-airwallex",
+    "name": "Airwallex",
+    "type": "ashby",
+    "target": "airwallex",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-technologyadvice",
+    "name": "TechnologyAdvice",
+    "type": "greenhouse",
+    "target": "technologyadvice",
+    "enabled": true
+  },
+  {
+    "id": "ashby-larridin",
+    "name": "Larridin",
+    "type": "ashby",
+    "target": "larridin",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-agoda",
+    "name": "Agoda",
+    "type": "greenhouse",
+    "target": "agoda",
+    "enabled": true
+  },
+  {
+    "id": "ashby-oratomic",
+    "name": "Oratomic",
+    "type": "ashby",
+    "target": "oratomic",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mintlify",
+    "name": "Mintlify",
+    "type": "ashby",
+    "target": "mintlify",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-singlestore",
+    "name": "SingleStore",
+    "type": "greenhouse",
+    "target": "singlestore",
+    "enabled": true
   }
 ]

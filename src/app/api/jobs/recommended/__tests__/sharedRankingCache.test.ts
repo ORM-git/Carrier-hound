@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
 
@@ -143,9 +144,9 @@ describe("flag on: #978 contract behavior", () => {
   it("miss writes a #978 ranked-list value; a hit serves the same response without the pool query", async () => {
     const miss = await call("pageSize=3");
     const [setCall] = state.redisCalls.filter((c) => c.startsWith("set "));
-    expect(setCall).toMatch(/^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-1\.f:aud-free$/);
+    expect(setCall).toMatch(new RegExp("^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free$"));
     const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
-    expect(stored).toMatchObject({ contractVersion: "shared-cache-contract-v1", ttlSeconds: 300, scoredAt: NOW.toISOString(), revisions: { poolVersion: "wave-1", scoreRevision: "1.f", salaryAudience: "free" } });
+    expect(stored).toMatchObject({ contractVersion: "shared-cache-contract-v1", ttlSeconds: 300, scoredAt: NOW.toISOString(), revisions: { poolVersion: "wave-1", scoreRevision: MATCH_SCORE_VERSION + ".f", salaryAudience: "free" } });
     expect(stored.jobIds).toHaveLength(miss.body.totalCount);
     state.jobQueries = [];
     const hit = await call("pageSize=3");

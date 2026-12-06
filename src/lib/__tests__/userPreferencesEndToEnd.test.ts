@@ -192,13 +192,21 @@ describe("user preferences end to end (migration 20261117 applied)", () => {
     expect(parseWorkAuth((await getUserPreferences(USER_ID)).workAuth)).toEqual(ids);
   });
 
-  it.each(["", "authorized + other", "unknown", 42, ["authorized"]])("API rejects invalid authorization and preserves saved choice %j", async (bad) => {
+  it.each(["authorized + other", "unknown", 42, ["authorized"]])("API rejects invalid authorization and preserves saved choice %j", async (bad) => {
     const ok = await POST(onboardingRequest({ ...VALID_BODY, workAuth: "other" }));
     expect(ok.status).toBe(200);
     const before = (await row()).work_auth;
     const response = await POST(onboardingRequest({ ...VALID_BODY, workAuth: bad }));
     expect(response.status).toBe(400);
     expect((await row()).work_auth).toBe(before);
+  });
+
+  it("an empty work authorization is a skip, not an error: accepted and stored as null", async () => {
+    const ok = await POST(onboardingRequest({ ...VALID_BODY, workAuth: "other" }));
+    expect(ok.status).toBe(200);
+    const response = await POST(onboardingRequest({ ...VALID_BODY, workAuth: "" }));
+    expect(response.status).toBe(200);
+    expect((await row()).work_auth).toBeNull();
   });
 
   it("new account: getter returns blank values and seeds nothing into the DB", async () => {
