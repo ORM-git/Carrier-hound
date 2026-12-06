@@ -73,3 +73,64 @@ let singleton: GuestRankedListCache | null = null;
 export function guestRankedListCache(): GuestRankedListCache {
   return (singleton ??= new GuestRankedListCache());
 }
+
+/**
+ * Redis tier (the 3.3s -> ~1.3s continuation-page patch): the in-process singleton above only
+ * survives within one warm serverless instance, so a guest's page 2 lands on a cold instance and
+ * misses. Upstash Redis (src/lib/cache/redis.ts) is shared across instances. This store reads
+ * in-process first, falls through to Redis, and writes back to both; with no Upstash env the
+ * adapter is the fail-open Noop and behaviour reduces to the in-process cache. Guests only: the
+ * route never constructs a key for a signed-in user (answers/eligibility/entitlement change the
+ * ranking), so signed-in and paid traffic never touches this store.
+ */
+
+import { getRedis, type RedisAdapter } from "@/lib/cache/redis";
+
+export const GUEST_RANKED_LIST_REDIS_TTL_SECONDS = GUEST_RANKED_LIST_TTL_MS / 1000;
+export const GUEST_RANKED_LIST_REDIS_PREFIX = "cm:guest-ranked:v1:";
+
+export interface GuestRankedListStore {
+  get(key: string): Promise<string[] | null>;
+  set(key: string, ids: string[]): Promise<void>;
+}
+
+function parseIds(raw: string | null): string[] | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null; // Corrupt cache bytes are a miss, never a request error.
+  }
+  if (!Array.isArray(parsed) || parsed.some((x) => typeof x !== "string")) return null;
+  return parsed as string[];
+}
+
+export function createGuestRankedListStore(opts: { redis?: RedisAdapter; memory?: GuestRankedListCache } = {}): GuestRankedListStore {
+  const redis = opts.redis ?? getRedis();
+  const memory = opts.memory ?? guestRankedListCache();
+  return {
+    async get(key) {
+      const local = memory.get(key);
+      if (local) return local;
+      const ids = parseIds(await redis.get(GUEST_RANKED_LIST_REDIS_PREFIX + key));
+      if (ids) memory.set(key, ids); // Backfill the instance-local tier for follow-up pages.
+      return ids;
+    },
+    async set(key, ids) {
+      memory.set(key, ids);
+      // Fail-open: a Redis write failure still leaves the in-process tier populated.
+      await redis.set(GUEST_RANKED_LIST_REDIS_PREFIX + key, JSON.stringify(ids), { exSeconds: GUEST_RANKED_LIST_REDIS_TTL_SECONDS });
+    },
+  };
+}
+
+let storeSingleton: GuestRankedListStore | null = null;
+export function guestRankedListStore(): GuestRankedListStore {
+  return (storeSingleton ??= createGuestRankedListStore());
+}
+
+/** Test helper: drop the memoized store (and its memoized Redis adapter). */
+export function resetGuestRankedListStoreForTests(): void {
+  storeSingleton = null;
+}

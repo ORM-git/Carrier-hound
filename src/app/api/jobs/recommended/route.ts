@@ -24,7 +24,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { guestRankedListCache, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
+import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
@@ -547,7 +547,10 @@ async function getHandler(req: Request) {
         .map(([k, v]) => `${k}=${v}`)
         .join("&");
       guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)) });
-      cachedIds = guestRankedListCache().get(guestCacheKey);
+      const guestStore = createGuestRankedListStore({
+        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
+      });
+      cachedIds = await guestStore.get(guestCacheKey);
     }
 
     // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
@@ -625,7 +628,9 @@ async function getHandler(req: Request) {
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
     if (guestCacheKey && !cachedIds) {
-      guestRankedListCache().set(guestCacheKey, cappedJobs.map((j: any) => j.id));
+      await createGuestRankedListStore({
+        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
+      }).set(guestCacheKey, cappedJobs.map((j: any) => j.id));
     }
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
