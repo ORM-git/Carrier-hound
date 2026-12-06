@@ -29,6 +29,7 @@
  *   No new tables/columns, do NOT depend on consecutive_misses migration. Skip closed-job logic in live-write.
  */
 
+import { orderSalaryRange } from '../src/lib/jobs/salaryRangeOrder';
 import { enqueueBoardCompanyLogo } from '../src/lib/companies/logoQueue';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -1533,8 +1534,8 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         apply_url: j.apply_url,
         source_url: j.source_url || j.apply_url,
         salary_text: j.salary_text,
-        salary_min: j.salary_min,
-        salary_max: j.salary_max,
+        salary_min: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).min,
+        salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
         currency: j.currency || 'USD',
         category: j.category,
         posted_at: j.posted_at || null,
