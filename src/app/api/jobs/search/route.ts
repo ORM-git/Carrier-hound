@@ -613,11 +613,14 @@ async function getHandler(req: Request) {
       if (hasServiceKey) {
         // Owner, 6 Dec: company matching in free-text search unmasks a locked employer, so it is
         // paid-only. For guests/Free the company term (and the FTS vector, which embeds company)
-        // is dropped; title/location/category/description matching is unchanged.
+        // is dropped. The non-Pro clause keeps the effective FTS-era behavior minus company:
+        // title/location substring matching only (search-perf-A already dropped the unindexed
+        // description/category ILIKE from the non-Pro keyword path; re-adding them would reopen
+        // the description identity oracle, privacyIdentityMatrix F2).
         const legacyOr = (term: string) =>
           isPro
             ? `title.ilike.%${term}%,company.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`
-            : `title.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`;
+            : `title.ilike.%${term}%,location.ilike.%${term}%`;
         if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
           // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
           // (zero recall regression). One-shot legacy fallback below if the column is absent.
