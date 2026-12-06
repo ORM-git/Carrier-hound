@@ -266,6 +266,7 @@ export class AshbyAdapter implements SourceAdapter {
           company: companyName,
           company_slug: slug,
           location,
+          locations: allLocs,
           country_code: countryCode,
           remote,
           remote_scope: remoteScope,

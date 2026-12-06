@@ -52,6 +52,8 @@ export interface NormalizedJob {
   company_slug?: string;
   company_id?: string | null;
   location: string;
+  /** Row 20: every location the source states for this vacancy, primary first. Set only from explicit source fields. */
+  locations?: string[];
   country_code?: string | null;
   remote: boolean;
   remote_scope?: 'remote' | 'hybrid' | 'onsite' | 'any';
