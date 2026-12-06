@@ -142,9 +142,12 @@ describe("row 73: wiring", () => {
   it("flag registered server-side, default OFF", () => {
     expect(getFlagDefinition(SHARED_RESPONSE_CACHE_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
   });
-  it("search route: lookup after the rate limit, store only on the final list response", () => {
+  it("search route: lookup read starts in parallel with the rate limit but is only used after it passes; store only on the final list response", () => {
     const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    const lookup = src.indexOf("const sharedCache = await sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));");
+    const start = src.indexOf("const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));");
+    expect(start).toBeGreaterThan(-1);
+    expect(start).toBeLessThan(src.indexOf("await checkSharedRateLimit("));
+    const lookup = src.indexOf("const sharedCache = await sharedCachePromise;");
     expect(lookup).toBeGreaterThan(src.indexOf("if (!ipLimit.allowed)"));
     expect(lookup).toBeLessThan(src.indexOf('const authHeader = req.headers.get("authorization")'));
     expect(src.match(/sharedCache\.store\(/g)).toHaveLength(1);
