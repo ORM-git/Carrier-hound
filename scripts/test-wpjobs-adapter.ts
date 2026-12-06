@@ -26,6 +26,7 @@ const BASES: Record<string, { body: any; pages?: string }> = {
     ],
   },
   "https://cust.example/wp-json/wp/v2/jobpost?per_page=100&_embed=1": { body: [post({ id: 11, link: "https://cust.example/jobpost/qa/" })] },
+  "https://ent.example/wp-json/wp/v2/jobpost?per_page=100&_embed=1": { body: [post({ id: 21, title: { rendered: "Marketing &#038; Growth Lead &#8211; Pune" }, link: "https://ent.example/jobpost/m/", meta: { _job_location: "R&amp;D Hub" } })] },
   "https://empty.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: [] },
   "https://big.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: [post({})], pages: "2" },
   "https://broken.example/wp-json/wp/v2/job-listings?per_page=100&_embed=1": { body: { code: "rest_no_route" } },
@@ -58,6 +59,9 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "wpjobs" a
   assert.strictEqual(wpm.find((j) => j.title === "Remote Role")!.remote, true);
 
   assert.strictEqual((await new WpJobsAdapter().fetchJobs(src("C", "cust.example/jobpost"))).length, 1, "employer-specific post type from the fixed list works");
+  const ent = await new WpJobsAdapter().fetchJobs(src("Ent", "ent.example/jobpost"));
+  assert.strictEqual(ent[0].title, "Marketing & Growth Lead \u2013 Pune", "HTML entities in titles are decoded");
+  assert.strictEqual(ent[0].location, "R&D Hub");
   assert.deepStrictEqual(await new WpJobsAdapter().fetchJobs(src("E", "empty.example/job-listings")), [], "a valid empty list is an empty board");
   await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("B", "big.example/job-listings")), /more than 100/, "pagination is a loud failure");
   await assert.rejects(() => new WpJobsAdapter().fetchJobs(src("X", "broken.example/job-listings")), /not a post list/, "an error body must throw, never return []");
