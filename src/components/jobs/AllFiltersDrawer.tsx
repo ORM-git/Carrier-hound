@@ -3,7 +3,7 @@
 import { normalizeExplicitYears, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import SavedPrioritiesNote from "./SavedPrioritiesNote";
-import { X, ChevronRight, ChevronDown, Search, Building, Plus, Eraser } from "lucide-react";
+import { X, ChevronRight, ChevronDown, Search, Building, Plus, Eraser, Lock } from "lucide-react";
 import { JobFilterValues } from "./JobFilterBar";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
@@ -51,6 +51,8 @@ interface AllFiltersDrawerProps {
   yearsControl?: { ready: boolean; tabSupported: boolean; checking?: boolean; saved?: { min: number | null; max: number | null } | null };
   /** Called each time the drawer opens so the page can refresh its (fail-closed) readiness before a years choice is made. */
   onYearsRecheck?: () => void;
+  /** Owner, 6 Dec: include-company is paid-only (it unmasks a locked employer). False shows a lock note. */
+  isPro?: boolean;
 }
 
 export default function AllFiltersDrawer({
@@ -64,6 +66,7 @@ export default function AllFiltersDrawer({
   savedPriorities,
   yearsControl,
   onYearsRecheck,
+  isPro = true,
 }: AllFiltersDrawerProps) {
   const [draft, setDraft] = useState<JobFilterValues>(filters);
   const [activeSection, setActiveSection] = useState<SectionId>("basic");
@@ -790,7 +793,17 @@ export default function AllFiltersDrawer({
               </div>
               {listsEnabled && (
                 <div className={CARD}>
-                  {textList("includedCompanies")}
+                  {isPro ? (
+                    textList("includedCompanies")
+                  ) : (
+                    <div className="space-y-2">
+                      <span className={LABEL}>{LIST_LABELS.includedCompanies}</span>
+                      <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Pro feature</span>
+                      </div>
+                    </div>
+                  )}
                   {textList("excludedCompanies")}
                 </div>
               )}

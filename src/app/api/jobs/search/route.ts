@@ -360,6 +360,9 @@ async function getHandler(req: Request) {
 
     // Saved feed constraints (Preferences sheet). Company ones need jobs.company: fail rather than broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
+    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
+    if (!isPro) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -564,8 +567,9 @@ async function getHandler(req: Request) {
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // Company filter (server-side)
-    if (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
+    // ignored - filtering by employer would unmask the locked company.
+    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
@@ -607,20 +611,26 @@ async function getHandler(req: Request) {
     if (cleanQuery) {
       const parts = cleanQuery.split(" ").filter((p) => p.length >= 2);
       if (hasServiceKey) {
-        if (shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
+        // Owner, 6 Dec: company matching in free-text search unmasks a locked employer, so it is
+        // paid-only. For guests/Free the company term (and the FTS vector, which embeds company)
+        // is dropped. The non-Pro clause keeps the effective FTS-era behavior minus company:
+        // title/location substring matching only (search-perf-A already dropped the unindexed
+        // description/category ILIKE from the non-Pro keyword path; re-adding them would reopen
+        // the description identity oracle, privacyIdentityMatrix F2).
+        const legacyOr = (term: string) =>
+          isPro
+            ? `title.ilike.%${term}%,company.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`
+            : `title.ilike.%${term}%,location.ilike.%${term}%`;
+        if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
           // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
           // (zero recall regression). One-shot legacy fallback below if the column is absent.
           query = query.or(ftsOrClause(cleanQuery));
         } else if (parts.length > 1) {
           for (const p of parts) {
-            query = query.or(
-              `title.ilike.%${p}%,company.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%,description.ilike.%${p}%`
-            );
+            query = query.or(legacyOr(p));
           }
         } else {
-          query = query.or(
-            `title.ilike.%${cleanQuery}%,company.ilike.%${cleanQuery}%,location.ilike.%${cleanQuery}%,category.ilike.%${cleanQuery}%,description.ilike.%${cleanQuery}%`
-          );
+          query = query.or(legacyOr(cleanQuery));
         }
       } else {
         // jobs_public lacks company and description columns

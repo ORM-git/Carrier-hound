@@ -2371,7 +2371,7 @@ function JobsPageInner() {
           tabs={jobTabs}
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search by title or company"
+          searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
           isPro={isPro}
           hidePlanPill
@@ -2522,6 +2522,7 @@ function JobsPageInner() {
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
+                  isPro={isPro}
                 />
 
                 <AllFiltersDrawer
@@ -2550,6 +2551,7 @@ function JobsPageInner() {
                       ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
                       : undefined
                   }
+                  isPro={isPro}
                 />
 
                 <PhoneVideoFilters
@@ -2561,6 +2563,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   triggerRef={filtersTriggerRef}
+                  isPro={isPro}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}

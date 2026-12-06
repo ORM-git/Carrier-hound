@@ -61,6 +61,8 @@ interface JobFilterBarProps {
   mobileFiltersTriggerRef: React.Ref<HTMLButtonElement>;
   allFiltersTriggerRef?: React.Ref<HTMLButtonElement>;
   hasConfirmedResume: boolean;
+  /** Owner, 6 Dec: the company filter is paid-only (it unmasks a locked employer). False shows a lock. */
+  isPro?: boolean;
   /**
    * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
    * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
@@ -91,6 +93,7 @@ export default function JobFilterBar({
   mobileFiltersTriggerRef,
   allFiltersTriggerRef,
   hasConfirmedResume,
+  isPro = true,
   savedDisplay,
 }: JobFilterBarProps) {
   // Popover state
@@ -1078,7 +1081,21 @@ export default function JobFilterBar({
             )}
           </div>
 
-          {/* 10. Company Chip & Popover */}
+          {/* 10. Company Chip & Popover (paid-only; owner, 6 Dec) */}
+          {!isPro ? (
+            <div className="relative chip-company">
+              <button
+                type="button"
+                disabled
+                aria-label="Company filter: Pro feature"
+                title="Company filter is a Pro feature"
+                className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                <span className="whitespace-nowrap">Company</span>
+              </button>
+            </div>
+          ) : (
           <div className={`relative chip-company ${filters.company ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["company"] = el; }}
@@ -1144,6 +1161,7 @@ export default function JobFilterBar({
               </div>
             )}
           </div>
+          )}
 
           {/* Hidden Jobs Toggle Chip */}
           <button

@@ -32,7 +32,10 @@
  *       "" for a job that HAS a salary, so the UI shows "Not disclosed" (search/route.ts:216 vs
  *       jobs_public view, service.ts:1318-1325).
  * When a finding is fixed its it.fails turns red: flip it to it() and delete the evidence test.
- * F2 on description is fixed (search-perf-A) and already flipped; F1, F2 on company, F3 are still open.
+ * F2 on description is fixed (search-perf-A) and already flipped; F1 and F2 on company are fixed on
+ * the search-list surface (owner decision 6 Dec: company filter / includeCompany / company matching in
+ * free-text search are paid-only, server-enforced in /api/jobs/search) and flipped; the netlify-list
+ * surface is not yet locked, so those cases plus F3 stay open.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac, createHash } from "node:crypto";
@@ -292,11 +295,19 @@ const ORACLES: Array<[string, string, Record<string, string>, Record<string, str
 const ORACLE_SURFACES = ["search list", "netlify list"];
 const ALL_ORACLE_CASES = ORACLES.flatMap(([name, , a, b, tiers]) =>
   ORACLE_SURFACES.flatMap((s) => tiers.map((t) => [name, s, t, a, b] as const)));
-// F2 keyword-on-description is FIXED (the unindexed description ILIKE was dropped from the non-Pro keyword search):
-// its policy assertion is a normal test now. The other oracles are still open and stay as it.fails + EVIDENCE.
-const FIXED_ORACLE = "F2 keyword on description";
-const FIXED_CASES = ALL_ORACLE_CASES.filter((c) => c[0] === FIXED_ORACLE);
-const ORACLE_CASES = ALL_ORACLE_CASES.filter((c) => c[0] !== FIXED_ORACLE);
+// FIXED: F2 keyword-on-description on both surfaces (search-perf-A dropped the unindexed description
+// ILIKE from the non-Pro keyword search), and on the search-list surface F1 company filter + F2
+// keyword-on-company
+// (owner decision 6 Dec: the company filter, includeCompany and company matching in free-text search are
+// paid-only, server-enforced in /api/jobs/search - a non-Pro company param/keyword no longer narrows the
+// result set). Their policy assertions are normal tests now. Still open (it.fails + EVIDENCE): the same
+// company oracles on the netlify-list surface (netlify/functions/jobs-search.ts is not yet locked) and
+// F3 guest salaryMin on both surfaces.
+const FIXED_ORACLES = ["F1 company filter", "F2 keyword on company"];
+const isFixedCase = (c: (typeof ALL_ORACLE_CASES)[number]) =>
+  c[0] === "F2 keyword on description" || (c[1] === "search list" && FIXED_ORACLES.includes(c[0]));
+const FIXED_CASES = ALL_ORACLE_CASES.filter(isFixedCase);
+const ORACLE_CASES = ALL_ORACLE_CASES.filter((c) => !isFixedCase(c));
 
 describe("FINDINGS F1-F3: non-Pro filters on masked company / description / salary act as oracles", () => {
   it.each(ORACLE_CASES)("EVIDENCE %s on %s / %s: result set narrows to the matching job (current behavior)", async (_n, surface, tier, a, b) => {
@@ -313,7 +324,7 @@ describe("FINDINGS F1-F3: non-Pro filters on masked company / description / sala
   it.each(FIXED_CASES)("FIXED POLICY %s on %s / %s: masked attribute must not change the non-Pro result set", async (_n, surface, tier, a, b) => {
     const [ra, rb] = [await SURFACES[surface](tier, a), await SURFACES[surface](tier, b)];
     expect(ids(ra)).toEqual(ids(rb));
-    expect(ids(ra)).not.toEqual([IDA]); // a description-only keyword no longer narrows to the matching job
+    expect(ids(ra)).not.toEqual([IDA]); // the masked-attribute filter no longer narrows to the matching job
   });
 });
 
