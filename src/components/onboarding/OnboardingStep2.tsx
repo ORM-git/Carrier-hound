@@ -515,13 +515,8 @@ export default function OnboardingStep2({
         <aside className="w-[42%] xl:w-[40%] bg-gradient-to-br from-brand-50/90 via-brand-50/70 to-brand-100/50 dark:from-zinc-950 dark:via-brand-900/20 dark:to-zinc-900 border-r border-brand-100/80 dark:border-zinc-800/80 flex flex-col justify-between p-12 sticky top-0 h-screen flex-shrink-0">
           <div>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-white dark:bg-zinc-800 border border-brand-500/20 shadow-xs flex items-center justify-center p-2 text-brand-600">
-                <BrandIcon className="w-6 h-6" />
-              </div>
               <div>
-                <span className="text-base font-black tracking-tight text-zinc-900 dark:text-white">
-                  Career Monke
-                </span>
+                <BrandIcon variant="full" height={36} className="h-9 w-auto" />
                 <span className="block text-[11px] font-semibold text-brand-700 dark:text-brand-400">
                   Profile & Resume
                 </span>

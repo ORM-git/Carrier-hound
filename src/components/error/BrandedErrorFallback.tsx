@@ -44,10 +44,7 @@ export default function BrandedErrorFallback({
         className="inline-flex items-center gap-2 text-blue-600 mb-8 group"
         aria-label="Career Monke Home"
       >
-        <div className="w-10 h-10 rounded-full bg-white border border-blue-100 flex items-center justify-center shadow-sm">
-          <BrandIcon className="w-7 h-7" />
-        </div>
-        <span className="text-2xl font-bold tracking-tight text-blue-600">Career Monke</span>
+        <BrandIcon variant="full" height={40} className="h-10 w-auto" priority />
       </Link>
 
       <div className="max-w-md w-full text-center space-y-4">

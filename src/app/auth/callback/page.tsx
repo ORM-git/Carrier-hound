@@ -258,8 +258,8 @@ export default function AuthCallbackPage() {
         variant="surface"
         className="w-full max-w-sm p-8 text-center space-y-4 shadow-tk-sm border border-line"
       >
-        <div className="w-14 h-14 rounded-tk-xl bg-surface-muted border border-line flex items-center justify-center mx-auto p-2">
-          <BrandIcon className="w-10 h-10" />
+        <div className="flex items-center justify-center mx-auto">
+          <BrandIcon variant="full" height={40} className="h-10 w-auto" priority />
         </div>
         {failed ? (
           <div className="space-y-3" role="alert" data-testid="auth-callback-error">

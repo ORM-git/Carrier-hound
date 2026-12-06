@@ -104,12 +104,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                 aria-label="Career Monke Jobs"
                 className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
-                <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center p-0.5 border border-[#E2E8F0] shadow-xs shrink-0">
-                  <BrandIcon className="w-6 h-6" />
-                </div>
-                <span className="text-[17px] font-bold text-[#090E34] tracking-tight truncate">
-                  Career <span className="text-[#2563EB]">Monke</span>
-                </span>
+                <BrandIcon variant="full" height={32} className="h-8 w-auto" />
               </Link>
 
               <button
