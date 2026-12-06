@@ -11,6 +11,8 @@ import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/on
 import { getSiteUrl } from "@/lib/siteUrl";
 import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
+import "@/styles/sora-local.css";
+import "@/styles/auth-sheet.css";
 import { X, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 
 function GoogleIcon() {
@@ -232,23 +234,19 @@ export default function LoginPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-title"
-          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto z-[71] w-full max-w-full sm:max-w-[488px] m-0 sm:mx-auto bg-white rounded-t-[20px] rounded-b-none sm:rounded-[24px] border border-[#E5E7EB] border-b-0 sm:border-b pt-8 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-[48px] sm:px-[32px] sm:pb-[32px] my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))] overflow-y-auto space-y-5 animate-auth-modal"
+          className="fixed bottom-0 left-0 right-0 sm:relative sm:bottom-auto sm:left-auto sm:right-auto cm-auth z-[71] w-full max-w-full sm:max-w-[420px] m-0 sm:mx-auto bg-white rounded-t-[22px] rounded-b-none sm:rounded-[24px] pt-[30px] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pt-9 sm:px-8 sm:pb-7 my-0 sm:my-4 max-h-[92vh] sm:max-h-[calc(100vh_-_8rem_-_var(--cm-cookie-notice-height,0px))] overflow-y-auto animate-auth-modal"
         >
           {/* Top-right dark circular close control */}
           <Link
             href="/"
             aria-label="Close and return to home"
-            className="absolute top-3 right-3 sm:top-5 sm:right-5 w-8 h-8 rounded-full bg-[#1E293B] hover:bg-[#0F172A] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 z-10"
+            className="au-x"
           >
-            <X className="w-4 h-4 text-white" aria-hidden="true" />
+            <X className="w-[14px] h-[14px] text-white" aria-hidden="true" />
           </Link>
 
           {/* Heading: centred 24px light text, brand bold inline */}
-          <div className="text-center pt-2 sm:pt-0">
-            <h1 id="auth-title" className="text-[24px] leading-tight text-[#0F172A] font-light tracking-tight">
-              Sign in for free to <span className="font-bold whitespace-nowrap">Career Monke</span>
-            </h1>
-          </div>
+          <h1 id="auth-title" className="au-h">Welcome to <b>Career Monke</b></h1>
 
           {/* Readable red-tinted error notification banner */}
           {error && (
@@ -256,7 +254,7 @@ export default function LoginPage() {
               data-testid="auth-error-banner"
               id="login-error-msg"
               role="alert"
-              className="bg-[#FEF2F2] border border-[#FECACA] rounded-[8px] p-3 flex items-start gap-2.5 text-[14px] text-[#B91C1C]"
+              className="bg-[#FEF2F2] border border-[#FECACA] rounded-[8px] p-3 mb-3 flex items-start gap-2.5 text-[14px] text-[#B91C1C]"
             >
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#DC2626]" />
               <span className="leading-snug">{error}</span>
@@ -309,13 +307,13 @@ export default function LoginPage() {
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="au-f">
               {/* Google button: full width, 48px high, white, 1px #E5E7EB border, 8px radius */}
               <button
                 type="button"
                 onClick={handleGoogle}
                 disabled={googleLoading || loading}
-                className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-white hover:bg-[#F9FAFB] active:bg-[#F3F4F6] text-[#1F2937] text-[14px] font-medium transition-colors flex items-center justify-center gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 disabled:opacity-60"
+                className="au-so"
               >
                 {googleLoading ? (
                   <>
@@ -325,26 +323,22 @@ export default function LoginPage() {
                 ) : (
                   <>
                     <GoogleIcon />
-                    <span>Continue with Google</span>
+                    <span>Sign in with Google</span>
                   </>
                 )}
               </button>
 
               {/* Plain small grey "OR", no horizontal divider lines */}
-              <div className="text-center py-0.5">
-                <span className="text-[12px] font-normal text-[#9CA3AF] tracking-wide">
-                  OR
-                </span>
-              </div>
+              <div className="au-or" aria-hidden="true">OR</div>
 
               {/* Email input: 48px high, #F7F8F9 fill, 8px radius, 14px text, placeholder "Email", accessible sr-only label */}
-              <form onSubmit={mode === "forgot" ? handleResetRequest : handleEmailSubmit} className="space-y-4" noValidate>
+              <form onSubmit={mode === "forgot" ? handleResetRequest : handleEmailSubmit} className="au-f" noValidate>
                 {mode === "forgot" && (
                   <p className="text-[13px] text-[#4B5563] text-center">
                     Enter your email and we&apos;ll send you a link to reset your password.
                   </p>
                 )}
-                <div className="space-y-3">
+                <div className="au-f">
                   <label htmlFor="login-email" className="sr-only">
                     Email
                   </label>
@@ -361,10 +355,11 @@ export default function LoginPage() {
                     placeholder="Email"
                     autoComplete="email"
                     required
-                    className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-[#F7F8F9] px-4 text-[14px] text-[#0F172A] placeholder-[#9CA3AF] transition-all focus:border-[#2563EB] focus:ring-2 focus:ring-[#93C5FD] focus:bg-white focus:outline-none"
+                    className="au-field"
                   />
                   {mode === "signin" && (
                     <PasswordInput
+                    variant="sheet"
                       id="login-password"
                       value={password}
                       onChange={(v) => {
@@ -382,7 +377,7 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={loading || googleLoading}
-                  className="w-full h-[48px] min-h-[48px] rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-[14px] font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1 disabled:opacity-60"
+                  className="au-go"
                 >
                   {loading ? (
                     <>
@@ -394,32 +389,17 @@ export default function LoginPage() {
                   )}
                 </button>
 
-                <div className="text-center">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode(mode === "forgot" ? "signin" : "forgot");
-                      setError("");
-                    }}
-                    className="min-h-[44px] px-3 text-[13px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-                  >
-                    {mode === "forgot" ? "Back to sign in" : "Forgot password?"}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode(mode === "forgot" ? "signin" : "forgot");
+                    setError("");
+                  }}
+                  className="au-fp"
+                >
+                  {mode === "forgot" ? "Back to sign in" : "Forgot password?"}
+                </button>
               </form>
-
-              {/* Terms and Privacy Policy below primary action */}
-              <p className="text-[12px] text-center text-[#6B7280]">
-                By continuing, you agree to our{" "}
-                <Link href="/terms-and-conditions" className="underline hover:text-[#374151]">
-                  Terms
-                </Link>{" "}
-                and{" "}
-                <Link href="/privacy-policy" className="underline hover:text-[#374151]">
-                  Privacy Policy
-                </Link>
-                .
-              </p>
             </div>
           )}
 
@@ -428,15 +408,14 @@ export default function LoginPage() {
               - Desktop: full-width 48px light-grey filled box (#F3F4F5), 8px radius, border-transparent
               - Regular text with bold blue Sign up link
           */}
-          <div className="w-full h-[48px] min-h-[48px] rounded-[8px] bg-white border border-[#E5E7EB] sm:bg-[#F3F4F5] sm:border-transparent flex items-center justify-center text-[14px] text-[#4B5563]">
-            <span>Don&apos;t have an account? </span>
+          <p className="au-sw">
+            <span>Not a member?</span>{" "}
             <Link
               href={next ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}
-              className="ml-1 font-bold text-[#2563EB] hover:text-[#1D4ED8] underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded"
             >
-              Sign up
+              Sign up now
             </Link>
-          </div>
+          </p>
         </div>
       </main>
     </div>
