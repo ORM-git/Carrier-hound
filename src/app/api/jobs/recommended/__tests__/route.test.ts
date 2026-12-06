@@ -1847,6 +1847,33 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     expect(body.jobs.length).toBe(25);
   });
 
+  // Free-text search (owner, 6 Dec): company matching in the search box is paid-only.
+  // "Masters" appears only in the company name "Frontend Masters Inc" (id 11111111-...), never in a title/description.
+  const MASTERS_ID = "11111111-1111-4111-8111-111111111111";
+
+  it("guest: free-text search does not match company", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=Masters"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.map((j: any) => j.id)).not.toContain(MASTERS_ID);
+  });
+
+  it("Free user: free-text search does not match company", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=Masters", "tok-free-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(false);
+    expect(body.jobs.map((j: any) => j.id)).not.toContain(MASTERS_ID);
+  });
+
+  it("Pro user: free-text search matches company", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=Masters", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(true);
+    expect(body.jobs.map((j: any) => j.id)).toContain(MASTERS_ID);
+  });
+
   it("Pro user: includeCompany filters to the named company only", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`, "tok-pro-with-answers"));
     expect(res.status).toBe(200);

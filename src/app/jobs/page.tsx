@@ -2371,7 +2371,7 @@ function JobsPageInner() {
           tabs={jobTabs}
           searchValue={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search by title or company"
+          searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
           isPro={isPro}
           hidePlanPill

@@ -611,20 +611,23 @@ async function getHandler(req: Request) {
     if (cleanQuery) {
       const parts = cleanQuery.split(" ").filter((p) => p.length >= 2);
       if (hasServiceKey) {
-        if (shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
+        // Owner, 6 Dec: company matching in free-text search unmasks a locked employer, so it is
+        // paid-only. For guests/Free the company term (and the FTS vector, which embeds company)
+        // is dropped; title/location/category/description matching is unchanged.
+        const legacyOr = (term: string) =>
+          isPro
+            ? `title.ilike.%${term}%,company.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`
+            : `title.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`;
+        if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
           // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
           // (zero recall regression). One-shot legacy fallback below if the column is absent.
           query = query.or(ftsOrClause(cleanQuery));
         } else if (parts.length > 1) {
           for (const p of parts) {
-            query = query.or(
-              `title.ilike.%${p}%,company.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%,description.ilike.%${p}%`
-            );
+            query = query.or(legacyOr(p));
           }
         } else {
-          query = query.or(
-            `title.ilike.%${cleanQuery}%,company.ilike.%${cleanQuery}%,location.ilike.%${cleanQuery}%,category.ilike.%${cleanQuery}%,description.ilike.%${cleanQuery}%`
-          );
+          query = query.or(legacyOr(cleanQuery));
         }
       } else {
         // jobs_public lacks company and description columns

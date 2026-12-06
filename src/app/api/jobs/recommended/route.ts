@@ -463,7 +463,11 @@ async function getHandler(req: Request) {
       const cleanSearch = sanitizeSearchQuery(searchParam).trim();
       if (cleanSearch) {
         if (hasServiceKey) {
-          query = query.or(`title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`);
+          // Owner, 6 Dec: company matching in free-text search is paid-only (it unmasks a
+          // locked employer). Guests/Free keep title/description matching only.
+          query = query.or(isPro
+            ? `title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`
+            : `title.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`);
         } else {
           query = query.ilike("title", `%${cleanSearch}%`);
         }

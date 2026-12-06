@@ -142,4 +142,26 @@ describe("company filter plan gate (owner, 6 Dec)", () => {
   it("guest: company=all stays unfiltered", async () => {
     expect(await ids("?company=all")).toEqual(BOTH);
   });
+
+  // Free-text search (owner, 6 Dec): company matching in the search box is paid-only.
+  // "Acme" appears only as a company name, never in a title/description.
+  it("guest: free-text q does not match company", async () => {
+    expect(await ids("?q=Acme")).toEqual([]);
+  });
+
+  it("Free user: free-text q does not match company", async () => {
+    expect(await ids("?q=Acme", "tok-free")).toEqual([]);
+  });
+
+  it("Pro user: free-text q matches company", async () => {
+    expect(await ids("?q=Acme", "tok-pro")).toEqual([ACME.id]);
+  });
+
+  it("guest: multi-word free-text q does not match company", async () => {
+    expect(await ids("?q=Acme%20Corp")).toEqual([]);
+  });
+
+  it("guest: free-text q still matches title", async () => {
+    expect(await ids("?q=Engineer")).toEqual(BOTH);
+  });
 });
