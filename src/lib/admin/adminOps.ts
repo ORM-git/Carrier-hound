@@ -213,3 +213,41 @@ export async function adminDeleteUser(
   steps.auth_user = "deleted";
   return { ok: true, status: 200, steps };
 }
+
+// ---------- job and company lookups (read-only) ----------
+/** Keeps letters, digits, spaces and a few safe marks so the text can sit inside a PostgREST or() filter. */
+export function safeSearchTerm(raw: string | null | undefined): string {
+  return String(raw ?? "").replace(/[^A-Za-z0-9\u00C0-\u024F .&'-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+}
+
+export async function searchJobs(admin: any, q: { q?: string | null; active?: "true" | "false" | null; limit?: number }) {
+  const limit = Math.min(Math.max(q.limit ?? 50, 1), 100);
+  let query = admin
+    .from("jobs")
+    .select("id, title, company, company_id, source, source_type, source_job_id, location, is_active, status, posted_at, last_seen_at, apply_url")
+    .order("last_seen_at", { ascending: false })
+    .limit(limit);
+  const term = safeSearchTerm(q.q);
+  if (term) query = query.or(`title.ilike.%${term}%,company.ilike.%${term}%`);
+  if (q.active === "true") query = query.eq("is_active", true);
+  if (q.active === "false") query = query.eq("is_active", false);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return { rows: (data || []) as any[], limit };
+}
+
+export async function listCompanies(admin: any, q: { q?: string | null; enabled?: "true" | "false" | null; limit?: number }) {
+  const limit = Math.min(Math.max(q.limit ?? 50, 1), 100);
+  let query = admin
+    .from("companies")
+    .select("id, name, slug, ats_type, careers_url, country_code, enabled, failure_count, last_success_at, last_failure_at, last_job_count")
+    .order("failure_count", { ascending: false })
+    .limit(limit);
+  const term = safeSearchTerm(q.q);
+  if (term) query = query.or(`name.ilike.%${term}%,slug.ilike.%${term}%`);
+  if (q.enabled === "true") query = query.eq("enabled", true);
+  if (q.enabled === "false") query = query.eq("enabled", false);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return { rows: (data || []) as any[], limit };
+}

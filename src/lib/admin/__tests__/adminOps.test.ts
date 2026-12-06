@@ -138,3 +138,32 @@ describe("adminDeleteUser", () => {
     expect(deleteUser).not.toHaveBeenCalled();
   });
 });
+
+import { safeSearchTerm, searchJobs, listCompanies } from "../adminOps";
+
+describe("job and company lookups", () => {
+  it("strips filter-breaking characters from search text", () => {
+    expect(safeSearchTerm("a,b)(c%_*d")).toBe("a b c d");
+    expect(safeSearchTerm(null)).toBe("");
+    expect(safeSearchTerm("x".repeat(200)).length).toBe(60);
+  });
+  const chain = (log: string[]) => {
+    const c: any = {};
+    for (const m of ["select", "order", "limit", "or", "eq"]) c[m] = (...a: unknown[]) => { log.push(`${m}:${a.join("|")}`); return c; };
+    c.then = (r: any) => r({ data: [{ id: "1" }], error: null });
+    return c;
+  };
+  it("searchJobs builds a bounded, sanitized query", async () => {
+    const log: string[] = [];
+    const out = await searchJobs({ from: () => chain(log) }, { q: "eng,ineer", active: "false", limit: 9999 });
+    expect(out.limit).toBe(100);
+    expect(log).toContain("limit:100");
+    expect(log).toContain("or:title.ilike.%eng ineer%,company.ilike.%eng ineer%");
+    expect(log).toContain("eq:is_active|false");
+  });
+  it("listCompanies filters by enabled", async () => {
+    const log: string[] = [];
+    await listCompanies({ from: () => chain(log) }, { enabled: "true" });
+    expect(log).toContain("eq:enabled|true");
+  });
+});
