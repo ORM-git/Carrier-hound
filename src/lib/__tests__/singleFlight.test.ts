@@ -15,72 +15,39 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-describe("singleFlight", () => {
-  it("runs the loader once for concurrent callers on the same key", async () => {
-    const d = deferred<number>();
-    let calls = 0;
-    const loader = () => {
-      calls++;
-      return d.promise;
-    };
-    const ps: Promise<number>[] = [];
-    for (let i = 0; i < 25; i++) ps.push(singleFlight("same", loader));
-    expect(calls).toBe(1);
-    expect(singleFlightPending()).toBe(1);
-    d.resolve(42);
-    const out = await Promise.all(ps);
-    out.forEach((v) => expect(v).toBe(42));
-    expect(singleFlightPending()).toBe(0);
-  });
-
-  it("does not coalesce different keys", async () => {
-    let calls = 0;
-    const a = deferred<string>();
-    const b = deferred<string>();
-    const pa = singleFlight("k-a", () => (calls++, a.promise));
-    const pb = singleFlight("k-b", () => (calls++, b.promise));
-    expect(calls).toBe(2);
-    a.resolve("a");
-    b.resolve("b");
-    expect(await pa).toBe("a");
-    expect(await pb).toBe("b");
-  });
-
-  it("starts a fresh loader after a settled load (not a cache)", async () => {
+describe("singleFlight (per-call pass-through, nothing shared across requests)", () => {
+  it("runs the loader for every caller, even concurrent ones on the same key", async () => {
     let calls = 0;
     const loader = async () => ++calls;
-    expect(await singleFlight("fresh", loader)).toBe(1);
-    expect(await singleFlight("fresh", loader)).toBe(2);
+    const results = await Promise.all([singleFlight("same", loader), singleFlight("same", loader), singleFlight("same", loader)]);
+    expect(calls).toBe(3);
+    expect(results).toEqual([1, 2, 3]);
+    expect(singleFlightPending()).toBe(0);
   });
 
-  it("propagates a rejection to every coalesced caller and never caches it", async () => {
+  it("a pending loader is not reused by a later caller", async () => {
     const d = deferred<number>();
     let calls = 0;
-    const loader = () => {
-      calls++;
-      return d.promise;
-    };
-    const p1 = singleFlight("boom", loader);
-    const p2 = singleFlight("boom", loader);
-    const r1 = p1.then(() => "ok", (e: Error) => e.message);
-    const r2 = p2.then(() => "ok", (e: Error) => e.message);
-    d.reject(new Error("db down"));
-    expect(await r1).toBe("db down");
-    expect(await r2).toBe("db down");
-    expect(calls).toBe(1);
-    expect(singleFlightPending()).toBe(0);
-    // next caller retries
+    const p1 = singleFlight("k", () => (calls++, d.promise));
+    const p2 = singleFlight("k", async () => (calls++, 2));
+    expect(calls).toBe(2);
+    expect(await p2).toBe(2);
+    d.resolve(1);
+    expect(await p1).toBe(1);
+  });
+
+  it("a failed loader rejects only its own caller and the next call starts fresh", async () => {
+    await expect(singleFlight("boom", async () => { throw new Error("nope"); })).rejects.toThrow("nope");
     expect(await singleFlight("boom", async () => 7)).toBe(7);
   });
 
-  it("turns a synchronous loader throw into a rejection and leaves nothing pending", async () => {
-    const before = singleFlightPending();
-    await expect(
-      singleFlight("sync-throw", () => {
-        throw new Error("sync");
-      })
-    ).rejects.toThrow("sync");
-    expect(singleFlightPending()).toBe(before);
+  it("a synchronous throw becomes a rejection", async () => {
+    await expect(singleFlight("sync-throw", () => { throw new Error("sync"); })).rejects.toThrow("sync");
+  });
+
+  it("holds no module-level promise store", () => {
+    const src = readFileSync(join(__dirname, "..", "cache", "singleFlight.ts"), "utf8");
+    expect(src).not.toMatch(/new Map|inflight/);
   });
 });
 
