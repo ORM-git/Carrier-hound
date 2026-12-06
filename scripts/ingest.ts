@@ -73,6 +73,7 @@ import {
 } from './utils/sanitizer';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
+import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
@@ -280,6 +281,7 @@ let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until t
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
 let hasRemoteTimezoneColumn = false; // 20261206q (row 19 timezone), NOT APPLIED until the owner applies it; probed
+let hasJobLocationsTable = false; // 20261206k (row 20), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
 let hasDateProvenanceColumn = false; // 20261206i (checklist #38), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
@@ -373,6 +375,8 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
     const { error: rtzErr } = await supabase.from('jobs').select('remote_timezone_constraint').limit(1);
     hasRemoteTimezoneColumn = !rtzErr;
+    const { error: jlErr } = await supabase.from('job_locations').select('job_id').limit(1);
+    hasJobLocationsTable = !jlErr;
     hasEligibleCountriesColumn = !eligErr;
     const { error: dateProvErr } = await supabase.from('jobs').select('posted_at_tz_provenance').limit(1);
     hasDateProvenanceColumn = !dateProvErr;
@@ -1203,6 +1207,19 @@ async function main() {
                 if (firstUpdateError) {
                   console.warn(`   ⚠️ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);
                 }
+              }
+            }
+
+            // Row 20: one job_locations row per source-stated location. Runs after this chunk's job writes; each job's id is
+            // resolved by identity. A failure here is logged and never fails the job write.
+            if (hasJobLocationsTable && supabase && !isDryRun) {
+              try {
+                const ids = await findExistingJobs(supabase, jobsPayload, { canonical: hasSourceIdColumn });
+                const items = jobsPayload.flatMap((_p, k) => (ids[k] ? [{ jobId: ids[k]!.id, job: batchChunk[k] as never }] : []));
+                const lr = await writeJobLocations(supabase, items);
+                if (lr.error) console.warn(`   ⚠️ job_locations write failed (non-fatal): ${lr.error}`);
+              } catch (jlWriteErr) {
+                console.warn(`   ⚠️ job_locations write failed (non-fatal): ${(jlWriteErr as Error)?.message || jlWriteErr}`);
               }
             }
           }
