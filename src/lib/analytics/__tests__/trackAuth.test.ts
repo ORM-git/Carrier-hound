@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readTrackSession } from "../trackAuth";
+import { readCookieTrackSession, readTrackSession } from "../trackAuth";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,8 +26,26 @@ describe("PageViewTracker wiring", () => {
   const src = readFileSync(join(process.cwd(), "src/components/analytics/PageViewTracker.tsx"), "utf8");
   it("keeps the consent gate before any send, and sends Bearer only when a token exists", () => {
     expect(src.indexOf("readCookieConsent()")).toBeGreaterThan(-1);
-    expect(src.indexOf("readCookieConsent()")).toBeLessThan(src.indexOf("readTrackSession("));
+    expect(src.indexOf("readCookieConsent()")).toBeLessThan(src.indexOf("readClientSession("));
     expect(src).toContain("Authorization: `Bearer ${session.accessToken}`");
     expect(src).toContain("!session?.accessToken && typeof navigator");
+  });
+});
+
+describe("readCookieTrackSession", () => {
+  const sess = JSON.stringify({ user: { id: "u1", last_sign_in_at: "2026-12-06T05:00:00Z" }, access_token: "tok", expires_at: NOW / 1000 + 600 });
+  const b64 = "base64-" + Buffer.from(sess).toString("base64url");
+  it("reads a combined base64 cookie", () => {
+    expect(readCookieTrackSession(`a=1; sb-ref-auth-token=${b64}`, NOW)).toMatchObject({ userId: "u1", accessToken: "tok", lastSignInAt: "2026-12-06T05:00:00Z" });
+  });
+  it("reads a chunked cookie in order, and plain JSON", () => {
+    const h = Math.floor(b64.length / 2);
+    expect(readCookieTrackSession(`sb-ref-auth-token.1=${b64.slice(h)}; sb-ref-auth-token.0=${b64.slice(0, h)}`, NOW)?.accessToken).toBe("tok");
+    expect(readCookieTrackSession(`sb-ref-auth-token=${encodeURIComponent(sess)}`, NOW)?.userId).toBe("u1");
+  });
+  it("returns null with no cookie, garbage, or an expired token", () => {
+    expect(readCookieTrackSession("a=1", NOW)).toBeNull();
+    expect(readCookieTrackSession("sb-ref-auth-token=zzz", NOW)).toBeNull();
+    expect(readCookieTrackSession(`sb-ref-auth-token=${b64}`, NOW + 3600_000)?.accessToken).toBeNull();
   });
 });

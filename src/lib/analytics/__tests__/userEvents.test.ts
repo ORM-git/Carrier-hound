@@ -11,7 +11,7 @@ const session = (extra: Record<string, unknown> = {}) =>
 const sent = () => (globalThis.fetch as any).mock.calls.flatMap((c: any[]) => JSON.parse(c[1].body).events);
 
 describe("client user events", () => {
-  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); __resetUserEventsForTests(); consent.on = true; globalThis.fetch = vi.fn(async () => new Response("{}")) as any; });
+  beforeEach(() => { document.cookie.split(";").forEach((c) => { const k = c.split("=")[0].trim(); if (k) document.cookie = `${k}=; Max-Age=0; path=/`; }); localStorage.clear(); sessionStorage.clear(); __resetUserEventsForTests(); consent.on = true; globalThis.fetch = vi.fn(async () => new Response("{}")) as any; });
   afterEach(() => { vi.restoreAllMocks(); });
 
   it("sends nothing and queues nothing without consent", () => {
@@ -50,6 +50,19 @@ describe("client user events", () => {
     session({ user: { id: "u1", last_sign_in_at: "2026-12-02T12:00:00Z" } });
     maybeTrackLogin(); flushUserEvents();
     expect(sent().filter((e: any) => e.type === "login")).toHaveLength(1);
+  });
+  it("cookie-only session (no sb-* in localStorage): flush still sends with the cookie token, and login is queued", () => {
+    const sess = { user: { id: "u9", last_sign_in_at: "2026-12-06T05:00:00Z", app_metadata: { provider: "email" } }, access_token: "cookie-tok", expires_at: Date.now() / 1000 + 600 };
+    const b64 = btoa(JSON.stringify(sess)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    document.cookie = `sb-ref-auth-token=base64-${b64}; path=/`;
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("sb-"))).toEqual([]);
+    maybeTrackLogin();
+    trackUserEvent("search", { query: "react" }); flushUserEvents();
+    const call = (globalThis.fetch as any).mock.calls[0];
+    expect(call[0]).toBe("/api/events");
+    expect(call[1].headers.Authorization).toBe("Bearer cookie-tok");
+    expect(sent().map((e: any) => e.type)).toEqual(["login", "search"]);
+    document.cookie = "sb-ref-auth-token=; Max-Age=0; path=/";
   });
   it("clicks on a job link are captured through the delegated listener", () => {
     session();
