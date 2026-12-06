@@ -1,3 +1,4 @@
+import { orderSalaryRange } from '../src/lib/jobs/salaryRangeOrder';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -112,8 +113,8 @@ export function getSupabaseClient(): SupabaseClient | null {
  */
 export function buildUpdatePayload(candidate: SalaryUpdateCandidate): SalaryFields {
   return {
-    salary_min: candidate.computed.salary_min,
-    salary_max: candidate.computed.salary_max,
+    salary_min: orderSalaryRange({ min: candidate.computed.salary_min, max: candidate.computed.salary_max }).min,
+    salary_max: orderSalaryRange({ min: candidate.computed.salary_min, max: candidate.computed.salary_max }).max,
     salary_text: candidate.computed.salary_text,
     currency: candidate.computed.currency || 'USD',
     salary_period: candidate.computed.salary_period,
@@ -577,8 +578,9 @@ export async function restoreFromCsv(
       const { error } = await supabase
         .from('jobs')
         .update({
-          salary_min: record.salary_min,
-          salary_max: record.salary_max,
+          // A backup taken from an inverted row must not restore the inversion (min <= max CHECK).
+          salary_min: orderSalaryRange({ min: record.salary_min, max: record.salary_max }).min,
+          salary_max: orderSalaryRange({ min: record.salary_min, max: record.salary_max }).max,
           salary_text: record.salary_text,
           currency: record.currency,
           salary_period: record.salary_period,

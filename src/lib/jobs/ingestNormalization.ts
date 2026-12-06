@@ -5,6 +5,7 @@
  */
 import { normalizeSalary } from "../salary/normalize";
 import { extractSkillRequirements, type SkillRequirements } from "./skillRequirements";
+import { orderSalaryRange } from "./salaryRangeOrder";
 import {
   normalizeEducationLanguageRequirements,
   type NormalizedEducationLanguageRequirements,
@@ -34,7 +35,8 @@ export function ingestNormalizationColumns(job: IngestNormalizationInput): Inges
   const hasSalary = job.salary_min != null || job.salary_max != null;
   // An unproven period is never annualized: the stored salary_period may be an adapter default.
   const stated = job.salary_period_stated === true;
-  const n = normalizeSalary({ min: job.salary_min, max: job.salary_max, currency: job.currency, period: stated ? job.salary_period : null });
+  const ordered = orderSalaryRange({ min: job.salary_min, max: job.salary_max });
+  const n = normalizeSalary({ min: ordered.min, max: ordered.max, currency: job.currency, period: stated ? job.salary_period : null });
   const skill_requirements = extractSkillRequirements({ description: job.description, skills: job.skills });
   return {
     salary_annual_min: n.annualMin,
