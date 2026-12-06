@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getRequestIp } from "@/lib/security/authMonitor";
+import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { validateEmail, validateNewPassword } from "@/lib/auth/passwordAuth";
 
 export const runtime = "edge";
@@ -59,10 +59,10 @@ export async function POST(req: Request) {
     if (!url || !anon) return fail(500, "server_misconfigured", "Something went wrong. Please try again.");
 
     // Forward the visitor's IP so Supabase's own per-IP signup limits stay per visitor, not per server.
-    const ip = getRequestIp(req);
+    const ip = getClientIpFromRequest(req);
     const supabase = createClient(url, anon, {
       auth: { persistSession: false, autoRefreshToken: false },
-      global: ip && ip !== "unknown" ? { headers: { "x-forwarded-for": ip } } : undefined,
+      global: ip && ip !== "anonymous-client" ? { headers: { "x-forwarded-for": ip } } : undefined,
     });
     const { data, error } = await supabase.auth.signUp({
       email,
