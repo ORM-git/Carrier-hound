@@ -34,8 +34,10 @@ export function guestRankedListKey(input: {
   targetTable: string;
   paramsSignature: string;
   answersHash: string;
+  /** Pool composition mode ("base" or "tc" when tier continuation is on), so a flag flip never serves the other mode's list. */
+  poolMode?: string;
 }): string {
-  return `${input.targetTable}|${input.answersHash}|${input.paramsSignature}`;
+  return `${input.targetTable}|${input.answersHash}|${input.poolMode ?? "base"}|${input.paramsSignature}`;
 }
 
 export class GuestRankedListCache {

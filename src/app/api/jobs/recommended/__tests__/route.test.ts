@@ -1801,6 +1801,50 @@ describe("guest ranked-list cache (continuation-page speed fix)", () => {
   });
 });
 
+describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () => {
+  afterEach(() => {
+    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
+    delete process.env.TIER_CONTINUATION_ENABLED;
+  });
+
+  it("guests still use the cache with TIER_CONTINUATION_ENABLED=true, keyed by the flag state", async () => {
+    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const U = (pg: number) => `http://localhost/api/jobs/recommended?page=${pg}&pageSize=25&tcprobe=1`;
+    const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
+
+    const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+    expect(r1.headers.get("X-CM-Guest-Cache")).toBe("miss");
+    const p1 = await r1.json();
+    expect(p1.jobs).toHaveLength(25);
+    expect(poolQueries()).toHaveLength(1);
+
+    const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"));
+    expect(r2.headers.get("X-CM-Guest-Cache")).toBe("hit");
+    const p2 = await r2.json();
+    expect(p2.jobs).toHaveLength(25);
+    expect(poolQueries()).toHaveLength(1); // page 2 served from the cache even with the flag on
+
+    const cachedIds = [...p1.jobs, ...p2.jobs].map((j: any) => j.id);
+    expect(new Set(cachedIds).size).toBe(50);
+
+    // Same pages, flag still on, cache off: identical ordering (continuation is a pass-through for guests).
+    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
+    state.queries = [];
+    const q1 = await (await recommendedRoute(req(U(1)))).json();
+    const q2 = await (await recommendedRoute(req(U(2)))).json();
+    expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
+
+    // Flag-state keying: a list cached under flag-on is not served when the flag flips off.
+    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
+    delete process.env.TIER_CONTINUATION_ENABLED;
+    state.queries = [];
+    const r3 = await recommendedRoute(req(U(2)));
+    expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");
+    expect(poolQueries()).toHaveLength(1); // flipped flag recomposed the pool instead of serving the tc list
+  });
+});
+
 describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filters ignored, paid unchanged", () => {
   // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed.
   const COMPANY = "Frontend Masters Inc";
