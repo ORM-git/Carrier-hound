@@ -1,0 +1,34 @@
+import { NextResponse } from "next/server";
+import { getSupabaseAdmin, isEmailInAdminList } from "@/lib/admin/auth";
+import { adminDeleteUser } from "@/lib/admin/adminOps";
+import { logAdminAction } from "@/lib/admin/auditLog";
+import { adminError, NO_STORE, requireAdmin } from "@/lib/admin/routeGuard";
+
+export const runtime = "edge";
+
+// Destructive. Needs the admin session, the target userId and the target's exact email as confirmation. Audited before and after.
+export async function POST(req: Request) {
+  const g = await requireAdmin(req);
+  if ("response" in g) return g.response;
+  try {
+    const body = await req.json().catch(() => ({}));
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const confirmEmail = typeof body?.confirmEmail === "string" ? body.confirmEmail : "";
+    // Fail closed: no destructive step runs unless the pre-delete audit row was written.
+    const audited = await logAdminAction({ adminUserId: g.user.id, action: "user.delete_requested", targetType: "user", targetId: userId, request: req });
+    if (!audited) return NextResponse.json({ error: "Audit log unavailable; delete refused" }, { status: 503, headers: NO_STORE });
+    const result = await adminDeleteUser(getSupabaseAdmin(), { userId, confirmEmail, actingAdminId: g.user.id, isProtectedEmail: isEmailInAdminList });
+    await logAdminAction({
+      adminUserId: g.user.id,
+      action: result.ok ? "user.delete" : "user.delete_failed",
+      targetType: "user",
+      targetId: userId,
+      metadata: { status: result.status, steps: result.steps ?? {} },
+      request: req,
+    });
+    if (!result.ok) return NextResponse.json({ error: result.error, steps: result.steps }, { status: result.status });
+    return NextResponse.json({ ok: true, userId, steps: result.steps });
+  } catch (err: any) {
+    return adminError(req, err, "Delete failed");
+  }
+}
