@@ -2,11 +2,9 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { validateEmail, validateNewPassword } from "@/lib/auth/passwordAuth";
+import { TERMS_VERSION } from "@/lib/auth/terms";
 
 export const runtime = "edge";
-
-/** Bumped when the Terms or Privacy Policy change in a way that needs fresh consent. */
-export const TERMS_VERSION = "2026-12-06";
 
 const NO_STORE = { "Cache-Control": "private, no-store" } as const;
 const MAX_BODY_BYTES = 4096;
