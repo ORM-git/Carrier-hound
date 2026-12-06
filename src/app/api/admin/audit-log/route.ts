@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/admin/auth";
 import { listAuditLog, clampInt } from "@/lib/admin/adminOps";
-import { adminError, NO_STORE, requireAdmin } from "@/lib/admin/routeGuard";
+import { adminError, NO_STORE } from "@/lib/admin/routeGuard";
+import { verifyAdminSession } from "@/lib/admin/auth";
 
 export const runtime = "edge";
 
 // Read-only viewer for admin_audit_log. No POST/PUT/DELETE exist; the table itself is append-only by trigger.
 export async function GET(req: Request) {
-  const g = await requireAdmin(req);
-  if ("response" in g) return g.response;
+  const auth = await verifyAdminSession(req);
+  if (!auth.isAdmin || !auth.user) {
+    return NextResponse.json({ error: "Forbidden: Admin access only." }, { status: 403 });
+  }
   const sp = new URL(req.url).searchParams;
   try {
     const result = await listAuditLog(getSupabaseAdmin(), {

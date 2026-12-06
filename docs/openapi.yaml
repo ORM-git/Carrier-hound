@@ -110,6 +110,62 @@ paths:
       responses:
         "200": { description: Rejected }
         "403": { description: Not an admin }
+  /api/admin/ai-usage:
+    get:
+      tags: [admin]
+      summary: AI usage counters and runtime limits
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Usage and limits payload }
+        "403": { description: Not an admin }
+  /api/admin/audit-log:
+    get:
+      tags: [admin]
+      summary: Admin audit log entries
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Audit log payload }
+        "403": { description: Not an admin }
+  /api/admin/billing:
+    get:
+      tags: [admin]
+      summary: Billing overview for admins (audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Billing overview payload }
+        "403": { description: Not an admin }
+  /api/admin/scrapers:
+    get:
+      tags: [admin]
+      summary: Scraper source health overview
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Scraper health payload }
+        "403": { description: Not an admin }
+  /api/admin/users/delete:
+    post:
+      tags: [admin]
+      summary: Delete a user (destructive, audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Deletion result }
+        "403": { description: Not an admin }
+  /api/admin/users/export:
+    get:
+      tags: [admin]
+      summary: Privacy export of one user's record (audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: User record JSON download }
+        "403": { description: Not an admin }
+  /api/admin/users/force-logout:
+    post:
+      tags: [admin]
+      summary: Revoke all sessions for a user (audited)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Sessions revoked }
+        "403": { description: Not an admin }
   /api/admin/replay:
     get:
       tags: [admin]
