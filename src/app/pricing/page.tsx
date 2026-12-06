@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
-import Footer from "@/components/Footer";
 import { cnTokens } from "@/components/ui/cn-tokens";
 import {
   PLANS,
@@ -697,7 +696,6 @@ export default function PricingPage() {
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
       <PricingOffer authReady={authReady} accessToken={accessToken} />
-      <Footer />
     </LoggedInAppShell>
   );
 }
