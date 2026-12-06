@@ -14,6 +14,9 @@
  * row #11) to rebuild bloated public-schema indexes; that step is fail-open
  * and skips with a warning until the migration is applied.
  *
+ * Also calls public.purge_row_change_history (migration 20261106c, Database rows
+ * #27/#36): 90-day row_change_history retention, fail-open until applied.
+ *
  * Also, only when RAW_SOURCE_SNAPSHOTS_ENABLED=true, calls
  * public.purge_raw_source_snapshots (migration 20261130a, row 25): deletes only
  * expired raw source snapshot rows, bounded per call. Fail-open like archival.
@@ -157,6 +160,47 @@ async function main() {
       });
     } catch (logErr) {
       console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
+    }
+  }
+
+  // Change-history retention (migration 20261106c, Database rows 27/36): purges row_change_history older than 90 days.
+  // Fail-open: skips with a note until the migration is applied, and never stops the other purge steps.
+  {
+    const chStart = Date.now();
+    const { data: chData, error: chError } = await supabase.rpc("purge_row_change_history", { dry_run: dry });
+    if (chError) {
+      if (/could not find|does not exist|function|PGRST202/i.test(chError.message)) {
+        console.log("- Skipping change-history purge: purge_row_change_history is not applied yet (migration 20261106c_change_history_triggers.sql).");
+      } else {
+        console.warn(`- Change-history purge RPC error (non-fatal): ${chError.message}`);
+      }
+      try {
+        if (!/could not find|does not exist|function|PGRST202/i.test(chError.message)) {
+          await supabase.from("cron_run_logs").insert({
+            job_type: "change_history_purge",
+            status: "failed",
+            error_message: chError.message.slice(0, 500),
+            started_at: new Date(chStart).toISOString(),
+            completed_at: new Date().toISOString(),
+          });
+        }
+      } catch (logErr) {
+        console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
+      }
+    } else {
+      const cr = ((chData || []) as PurgeRow[])[0];
+      if (cr) console.log(`Change history:  matched=${cr.rows_matched}  deleted=${cr.rows_deleted}  cutoff=${cr.cutoff}`);
+      try {
+        await supabase.from("cron_run_logs").insert({
+          job_type: "change_history_purge",
+          status: "success",
+          started_at: new Date(chStart).toISOString(),
+          completed_at: new Date().toISOString(),
+          metadata: { dry_run: dry, results: chData },
+        });
+      } catch (logErr) {
+        console.warn(`- cron_run_logs insert failed (non-fatal): ${logErr}`);
+      }
     }
   }
 
