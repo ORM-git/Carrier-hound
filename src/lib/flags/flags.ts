@@ -82,6 +82,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Min-salary filter in /api/jobs/search and /api/jobs/recommended compares USD-per-year against each row's own currency and period (static FX table). OFF = raw salary_min >= value, as before." },
   { envVar: "BOARD_SELF_HEAL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Scheduled ingestion: per-board retry with backoff on transient errors, auto-quarantine after N consecutive failed runs, periodic re-probe. State is in ingest_runs.per_source_counts.coverage.board_health. One failing board never stops another." },
+  { envVar: "ROUTE_BUDGET_SPANS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 45: log-only ROUTE_BUDGET_EXCEEDED timing on /api/jobs/pro, /api/onboarding, /api/account/status, /api/jobs/search, /api/stats and /api/ticker. Never changes a response." },
   { envVar: "ENABLE_SERVER_TRACING", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Enables manual server and edge distributed tracing spans via Sentry SDK." },
   { envVar: "SUPPLEMENTAL_JOB_FIELDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

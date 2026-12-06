@@ -3,6 +3,7 @@ import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
+import { measureRouteBudgetWhenEnabled } from "@/lib/api/routeBudget";
 
 const log = createLogger({ context: { route: "/api/account/status" } });
 
@@ -32,6 +33,10 @@ function isMissingTombstoneTable(err: any): boolean {
 }
 
 export async function GET(req: Request) {
+  return measureRouteBudgetWhenEnabled("/api/account/status", () => getHandler(req));
+}
+
+async function getHandler(req: Request) {
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();

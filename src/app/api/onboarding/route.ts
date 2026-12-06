@@ -4,6 +4,7 @@ import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 import { UserPreferences } from "@/lib/auth/types";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
+import { measureRouteBudgetWhenEnabled } from "@/lib/api/routeBudget";
 import { COUNTRY_CODE_TO_NAME, SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { COUNTRY_MIGRATION, isMissingCountryColumnError } from "@/lib/auth/countryColumns";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
@@ -68,6 +69,10 @@ function jsonResponse(data: any, status: number = 200): NextResponse {
 }
 
 export async function POST(req: Request) {
+  return measureRouteBudgetWhenEnabled("/api/onboarding", () => postHandler(req));
+}
+
+async function postHandler(req: Request) {
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();

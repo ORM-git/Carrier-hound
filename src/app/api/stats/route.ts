@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { countRetainedJobsToday } from "@/lib/api/retainedJobsToday";
 import { newTodayField } from "@/lib/api/newTodayFirstSeen";
-import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { measureRouteBudgetWhenEnabled } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
@@ -254,6 +254,6 @@ async function getHandler(req: Request) {
 
 export async function GET(req: Request) {
   return withRouteSpan("/api/stats", req, () =>
-    measureRouteBudget("/api/stats", () => getHandler(req))
+    measureRouteBudgetWhenEnabled("/api/stats", () => getHandler(req))
   );
 }

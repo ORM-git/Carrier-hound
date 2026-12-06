@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { measureRouteBudgetWhenEnabled } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
@@ -432,5 +432,5 @@ async function getHandler(req: Request) {
 }
 
 export async function GET(req: Request) {
-  return measureRouteBudget("/api/ticker", () => getHandler(req));
+  return measureRouteBudgetWhenEnabled("/api/ticker", () => getHandler(req));
 }
