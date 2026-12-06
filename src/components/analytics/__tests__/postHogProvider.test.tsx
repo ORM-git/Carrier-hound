@@ -38,6 +38,7 @@ vi.mock("@/lib/supabase/client", () => ({
 }));
 
 import PostHogProvider from "../PostHogProvider";
+import { __resetSignInOnceForTests } from "@/lib/analytics/signInOnce";
 
 const flush = () => act(async () => {});
 
@@ -56,6 +57,8 @@ beforeEach(() => {
   facade.afterLoadAndIdle.mockResolvedValue(undefined);
   facade.initPostHog.mockResolvedValue({ fake: "client" });
   mocks.unsubscribe.mockReset();
+  localStorage.clear();
+  __resetSignInOnceForTests();
 });
 afterEach(cleanup);
 
@@ -108,10 +111,39 @@ describe("PostHogProvider", () => {
   it("a just-created user signing in is recorded as signup_completed", async () => {
     render(<PostHogProvider />);
     await flush();
-    const freshUser = { id: "u-new", created_at: new Date(Date.now() - 30_000).toISOString() };
+    const t = new Date(Date.now() - 30_000).toISOString();
+    const freshUser = { id: "u-new", created_at: t, last_sign_in_at: t };
     act(() => authCb?.("SIGNED_IN", { user: freshUser }));
     expect(facade.phIdentify).toHaveBeenCalledWith("u-new");
     expect(facade.phCapture).toHaveBeenCalledWith("signup_completed");
+  });
+
+  it("repeated SIGNED_IN for the same sign-in (refocus, session recovery) records login once", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    const user = {
+      id: "u-old",
+      created_at: new Date(Date.now() - 86400_000 * 30).toISOString(),
+      last_sign_in_at: new Date(Date.now() - 60_000).toISOString(),
+    };
+    for (let i = 0; i < 3; i++) act(() => authCb?.("SIGNED_IN", { user }));
+    expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(1);
+    // a genuinely newer sign-in is recorded again
+    act(() => authCb?.("SIGNED_IN", { user: { ...user, last_sign_in_at: new Date().toISOString() } }));
+    expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(2);
+  });
+
+  it("signup_completed fires once for a new account, and not for a young account logging in again later", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    const created = new Date(Date.now() - 5 * 60_000).toISOString();
+    const first = { id: "u-new", created_at: created, last_sign_in_at: created };
+    for (let i = 0; i < 3; i++) act(() => authCb?.("SIGNED_IN", { user: first }));
+    expect(facade.phCapture.mock.calls.filter((c) => c[0] === "signup_completed")).toHaveLength(1);
+    // 5 minutes old but this is a later sign-in (last_sign_in_at moved on): a login, not a signup
+    act(() => authCb?.("SIGNED_IN", { user: { ...first, last_sign_in_at: new Date().toISOString() } }));
+    expect(facade.phCapture.mock.calls.filter((c) => c[0] === "signup_completed")).toHaveLength(1);
+    expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(1);
   });
 
   it("sign-out resets the anonymous identity, and unmount unsubscribes", async () => {
