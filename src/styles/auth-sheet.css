@@ -1,0 +1,28 @@
+/* Sign-in / sign-up sheet. Values copied from the owner's design snapshot (5 Dec): .au-* rules. Scoped to .cm-auth. */
+.cm-auth{font-family:'Inter',system-ui,sans-serif;color:#0B1437;box-shadow:0 -12px 40px -16px rgba(11,20,55,.4)}
+@media(min-width:600px){.cm-auth{box-shadow:0 30px 60px -20px rgba(11,20,55,.5)}}
+.cm-auth .au-x{position:absolute;top:14px;right:14px;width:32px;height:32px;border:0;border-radius:50%;background:#0B1437;color:#fff;display:grid;place-items:center;cursor:pointer}
+.cm-auth .au-h{margin:6px 0 22px;text-align:center;font:400 24px/1.25 'Sora',sans-serif;letter-spacing:-.02em;color:#0B1437}
+.cm-auth .au-h b{font-weight:700}
+.cm-auth .au-f{display:grid;gap:10px}
+.cm-auth .au-so{display:flex;align-items:center;justify-content:center;gap:10px;height:48px;border:1.5px solid #E1E7F3;border-radius:12px;background:#fff;font:600 15px 'Inter',sans-serif;color:#0B1437;cursor:pointer}
+.cm-auth .au-so:hover{border-color:#C9D3EA;background:#F7F9FE}
+.cm-auth .au-so:disabled,.cm-auth .au-go:disabled{opacity:.6;cursor:default}
+.cm-auth .au-or{display:flex;align-items:center;gap:12px;margin:6px 0;color:#8A94AE;font-size:12px;font-weight:600;letter-spacing:.06em}
+.cm-auth .au-or::before,.cm-auth .au-or::after{content:'';flex:1;height:1px;background:#E8EEF8}
+.cm-auth .au-in{position:relative}
+.cm-auth .au-in input,.cm-auth input.au-field{box-sizing:border-box;width:100%;height:48px;padding:0 14px;border:1.5px solid transparent;border-radius:12px;background:#F3F5FA;font:400 15px 'Inter',sans-serif;color:#0B1437;outline:none}
+.cm-auth .au-in input::placeholder,.cm-auth input.au-field::placeholder{color:#8A94AE}
+.cm-auth .au-in input:focus,.cm-auth input.au-field:focus{border-color:#1C41BA;background:#fff}
+.cm-auth .au-in input.au-pw{padding-right:48px}
+.cm-auth .au-eye{position:absolute;right:6px;top:6px;width:36px;height:36px;border:0;border-radius:9px;background:none;color:#5A6482;display:grid;place-items:center;cursor:pointer}
+.cm-auth .au-go{display:flex;align-items:center;justify-content:center;gap:8px;height:50px;margin-top:4px;border:0;border-radius:12px;background:#D8FF49;color:#0B1437;font:700 16px 'Sora',sans-serif;cursor:pointer}
+.cm-auth .au-go:hover:not(:disabled){background:#C6F02E}
+.cm-auth .au-go:active:not(:disabled){background:#B3E019}
+.cm-auth .au-fp{justify-self:center;margin-top:6px;border:0;background:none;font:600 14px 'Inter',sans-serif;color:#1C41BA;cursor:pointer}
+.cm-auth .au-sw{margin:14px 0 0;padding:14px;border:1.5px solid #E8EEF8;border-radius:12px;text-align:center;font-size:14px;color:#3A4566}
+.cm-auth .au-sw a{border:0;background:none;padding:0;font:700 14px 'Inter',sans-serif;color:#0B1437;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.cm-auth .au-chk{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.4;color:#3A4566;cursor:pointer}
+.cm-auth .au-chk input{flex:none;width:18px;height:18px;margin-top:1px;accent-color:#1C41BA;cursor:pointer}
+.cm-auth .au-chk a{color:#1C41BA;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.cm-auth :is(.au-x,.au-so,.au-eye,.au-go,.au-fp,.au-sw a):focus-visible,.cm-auth .au-chk input:focus-visible{outline:2px solid #1C41BA;outline-offset:2px}

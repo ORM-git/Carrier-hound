@@ -11,11 +11,44 @@ type Props = {
   placeholder?: string;
   describedBy?: string;
   invalid?: boolean;
+  /** "sheet" = the sign-in/sign-up sheet design (src/styles/auth-sheet.css). Default is unchanged. */
+  variant?: "default" | "sheet";
 };
 
 /** Auth-sheet password field (same 48px / #F7F8F9 styling as the email input) with a show/hide toggle. */
-export default function PasswordInput({ id, value, onChange, autoComplete, placeholder = "Password", describedBy, invalid }: Props) {
+export default function PasswordInput({ id, value, onChange, autoComplete, placeholder = "Password", describedBy, invalid, variant = "default" }: Props) {
   const [visible, setVisible] = useState(false);
+  if (variant === "sheet") {
+    return (
+      <div className="au-in">
+        <label htmlFor={id} className="sr-only">
+          {placeholder}
+        </label>
+        <input
+          id={id}
+          className="au-pw"
+          type={visible ? "text" : "password"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          required
+        />
+        <button
+          type="button"
+          className="au-eye"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? "Hide password" : "Show password"}
+          aria-pressed={visible}
+          aria-controls={id}
+        >
+          {visible ? <EyeOff className="w-5 h-5" aria-hidden="true" /> : <Eye className="w-5 h-5" aria-hidden="true" />}
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="relative">
       <label htmlFor={id} className="sr-only">

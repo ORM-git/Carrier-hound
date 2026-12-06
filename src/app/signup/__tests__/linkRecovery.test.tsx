@@ -48,7 +48,7 @@ describe("signup link-recovery state", () => {
 
   it("is absent on a normal signup page", async () => {
     render(<Signup />);
-    await waitFor(() => expect(screen.getByText(/Sign up for free/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Join/)).toBeTruthy());
     expect(screen.queryByTestId("link-recovery-resend")).toBeNull();
   });
 });
