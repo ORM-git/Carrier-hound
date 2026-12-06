@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import JobPreview from "@/components/JobPreview";
 import { FaqGuidesItem } from "@/components/FaqItems";
 import { ROLE_GUIDES } from "@/data/guides/roles";
@@ -405,7 +404,6 @@ export default function RoleTitlesPage({ params }: PageProps) {
         </div>
       </main>
 
-      <Footer isGuide={true} />
     </div>
   );
 }
