@@ -374,8 +374,8 @@ async function runRegressionTests() {
     from(table: string) {
       if (table === 'job_descriptions') {
         return {
-          upsert: async (row: any) => {
-            descUpserts.push(row.job_id);
+          upsert: async (rows: any) => {
+            for (const row of Array.isArray(rows) ? rows : [rows]) descUpserts.push(row.job_id);
             return { error: null };
           },
         };

@@ -53,7 +53,7 @@ check(
 );
 check(
   "call is guarded to live runs (not --dry)",
-  /if \(supabase && !isDryRun\) \{\s*try \{\s*const \{ error: analyzeError \}/.test(ingest)
+  /if \(supabase && !isDryRun && shouldAnalyze\) \{\s*try \{\s*const \{ error: analyzeError \}/.test(ingest)
 );
 check(
   "ingest skips ANALYZE cleanly until migration applied",
