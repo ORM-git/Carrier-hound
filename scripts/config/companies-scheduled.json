@@ -45001,5 +45001,2511 @@
     "type": "bamboohr",
     "target": "meniga",
     "enabled": true
+  },
+  {
+    "id": "teamtailor-aider",
+    "name": "AIDER",
+    "type": "teamtailor",
+    "target": "aider",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-interreg-volunteer-youth-ivy",
+    "name": "Interreg Volunteer Youth (IVY)",
+    "type": "teamtailor",
+    "target": "aebr",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-again",
+    "name": "Again",
+    "type": "teamtailor",
+    "target": "again",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-123-pousse",
+    "name": "123 POUSSE",
+    "type": "teamtailor",
+    "target": "123pousse",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-accessiway",
+    "name": "Accessiway",
+    "type": "teamtailor",
+    "target": "accessiway",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aaf-dinair",
+    "name": "AAF/Dinair",
+    "type": "teamtailor",
+    "target": "aafdinair",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-energi",
+    "name": "Å Energi",
+    "type": "teamtailor",
+    "target": "aenergi",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-above-agency",
+    "name": "Above Agency",
+    "type": "teamtailor",
+    "target": "above",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aicom-spa",
+    "name": "AICOM SPA",
+    "type": "teamtailor",
+    "target": "aicomspa-1736851116",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-advokatfirman-delphi",
+    "name": "Advokatfirman Delphi",
+    "type": "teamtailor",
+    "target": "advokatfirmandelphi",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-airtificial",
+    "name": "AIRTIFICIAL",
+    "type": "teamtailor",
+    "target": "airtificial",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-abax",
+    "name": "ABAX",
+    "type": "teamtailor",
+    "target": "abax",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-the-acorn-group",
+    "name": "The Acorn Group",
+    "type": "teamtailor",
+    "target": "acorngroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-adventus",
+    "name": "Adventus",
+    "type": "teamtailor",
+    "target": "adventus",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-4c-associates",
+    "name": "4C Associates",
+    "type": "teamtailor",
+    "target": "4cassociates",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-73-strings",
+    "name": "73 Strings",
+    "type": "teamtailor",
+    "target": "73strings",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-acumetis",
+    "name": "Acumetis",
+    "type": "teamtailor",
+    "target": "acumetis",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-adelagruppen",
+    "name": "Adelagruppen",
+    "type": "teamtailor",
+    "target": "adelagruppen-1680154387",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-advance",
+    "name": "Advance",
+    "type": "teamtailor",
+    "target": "advance-1705571921",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-pacera",
+    "name": "Pacera",
+    "type": "teamtailor",
+    "target": "aico",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-afnor-groupe",
+    "name": "AFNOR Groupe",
+    "type": "teamtailor",
+    "target": "afnorgroupe",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-agile-retail",
+    "name": "Agile Retail",
+    "type": "teamtailor",
+    "target": "agileretail",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-2care",
+    "name": "2Care",
+    "type": "teamtailor",
+    "target": "2care",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-adsmurai",
+    "name": "Adsmurai",
+    "type": "teamtailor",
+    "target": "adsmurai",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-adaptive-teams",
+    "name": "Adaptive Teams",
+    "type": "teamtailor",
+    "target": "adaptiveteams",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-amore-fantasia",
+    "name": "Amore Fantasia",
+    "type": "teamtailor",
+    "target": "amorefantasia-1743500586",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-a-lottex-oy",
+    "name": "A-Lottex",
+    "type": "teamtailor",
+    "target": "alottexoy",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-alp-azur-hotels",
+    "name": "ALP'AZUR HOTELS",
+    "type": "teamtailor",
+    "target": "alpazurhotels-1738160088",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ambea",
+    "name": "Ambea",
+    "type": "teamtailor",
+    "target": "ambea",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-l-bere-hospitality-group",
+    "name": "Líbere Hospitality Group",
+    "type": "teamtailor",
+    "target": "alliron",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-alfa-ecare",
+    "name": "Alfa eCare",
+    "type": "teamtailor",
+    "target": "alfaecare",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ani-kojayan-recrutement",
+    "name": "Ani Kojayan Recrutement",
+    "type": "teamtailor",
+    "target": "akrecrutement",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aleo",
+    "name": "Aleo",
+    "type": "teamtailor",
+    "target": "aleocare",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-wallmans-group",
+    "name": "Wallmans Group",
+    "type": "teamtailor",
+    "target": "aowallmansgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-approvalmax",
+    "name": "ApprovalMax",
+    "type": "teamtailor",
+    "target": "approvalmax",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-api-restauration",
+    "name": "Api Restauration",
+    "type": "teamtailor",
+    "target": "apirestauration-languedoc-restauration",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aputeam",
+    "name": "Aputeam",
+    "type": "teamtailor",
+    "target": "aputeam",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-apricot",
+    "name": "Apricot",
+    "type": "teamtailor",
+    "target": "apricot",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-amerikanska-gymnasiet",
+    "name": "Amerikanska Gymnasiet",
+    "type": "teamtailor",
+    "target": "amerikanskagymnasiet",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aktiv-assistans",
+    "name": "Aktiv Assistans",
+    "type": "teamtailor",
+    "target": "aktiviaassistans",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-all-response-media",
+    "name": "All Response Media",
+    "type": "teamtailor",
+    "target": "allresponsemedia",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aranya-ab",
+    "name": "Aranya",
+    "type": "teamtailor",
+    "target": "aranya",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ambit-iberia",
+    "name": "Ambit Iberia",
+    "type": "teamtailor",
+    "target": "ambit",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ardent-pub-group",
+    "name": "Ardent Pub Group",
+    "type": "teamtailor",
+    "target": "ardentpubgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-alk",
+    "name": "ALK",
+    "type": "teamtailor",
+    "target": "alk",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aleanza",
+    "name": "Aleanza",
+    "type": "teamtailor",
+    "target": "aleanzarecrutementdurable",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-applied-computing",
+    "name": "Applied Computing",
+    "type": "teamtailor",
+    "target": "appliedcomputing",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-alsema",
+    "name": "Alsema",
+    "type": "teamtailor",
+    "target": "alsema",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-appsilon",
+    "name": "Appsilon",
+    "type": "teamtailor",
+    "target": "appsilon-1739358905",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aq-engineering",
+    "name": "AQ Engineering",
+    "type": "teamtailor",
+    "target": "aqengineering",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-amendo",
+    "name": "Amendo",
+    "type": "teamtailor",
+    "target": "amendo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-academee-cfa",
+    "name": "Academee CFA",
+    "type": "teamtailor",
+    "target": "academee",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-asap-work",
+    "name": "asap.work",
+    "type": "teamtailor",
+    "target": "asapwork",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aro-systems",
+    "name": "Aro Systems",
+    "type": "teamtailor",
+    "target": "arosystems",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-association-le-mas",
+    "name": "Association Le MAS",
+    "type": "teamtailor",
+    "target": "associationlemas-1737022558-ea-orangerie",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-appsfactory",
+    "name": "Appsfactory",
+    "type": "teamtailor",
+    "target": "appsfactory",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-allen-motor-group",
+    "name": "Allen Motor Group",
+    "type": "teamtailor",
+    "target": "allenmotorgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-astek-sweden-ab",
+    "name": "Astek Sweden",
+    "type": "teamtailor",
+    "target": "astekswedenab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aqemia",
+    "name": "Aqemia",
+    "type": "teamtailor",
+    "target": "aqemia",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aswo",
+    "name": "ASWO",
+    "type": "teamtailor",
+    "target": "aswo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-afr-financement",
+    "name": "AFR Financement",
+    "type": "teamtailor",
+    "target": "afrfinancement",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-locala",
+    "name": "Locala",
+    "type": "teamtailor",
+    "target": "asklocala-1671530238",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-atlasformen",
+    "name": "Atlasformen",
+    "type": "teamtailor",
+    "target": "atlasformen",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-audencia",
+    "name": "Audencia",
+    "type": "teamtailor",
+    "target": "audencia",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-association-gammes",
+    "name": "Association Gammes",
+    "type": "teamtailor",
+    "target": "associationgammes",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-anicura-portugal",
+    "name": "Anicura Portugal",
+    "type": "teamtailor",
+    "target": "anicuraportugal",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aire-ancient-baths",
+    "name": "AIRE Ancient Baths",
+    "type": "teamtailor",
+    "target": "aireancientbath",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-assessit",
+    "name": "Assessit",
+    "type": "teamtailor",
+    "target": "assessit",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-atomos",
+    "name": "Atomos",
+    "type": "teamtailor",
+    "target": "atomoswealth",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-astrid-miyu",
+    "name": "Astrid & Miyu",
+    "type": "teamtailor",
+    "target": "astridmiyu",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ateme",
+    "name": "ATEME",
+    "type": "teamtailor",
+    "target": "ateme",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-assistansbolaget",
+    "name": "Assistansbolaget",
+    "type": "teamtailor",
+    "target": "assistansbolaget",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-automationsteknik",
+    "name": "Automationsteknik",
+    "type": "teamtailor",
+    "target": "automationsteknik",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-athletic-work",
+    "name": "Athletic Work",
+    "type": "teamtailor",
+    "target": "athleticwork",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-auto-safety-center",
+    "name": "Auto Safety Center",
+    "type": "teamtailor",
+    "target": "autosafetycenter",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-atecna",
+    "name": "Atecna",
+    "type": "teamtailor",
+    "target": "atecna",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-axpo-systems",
+    "name": "Axpo Systems AG",
+    "type": "teamtailor",
+    "target": "axposystemsag",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-abgi",
+    "name": "ABGi",
+    "type": "teamtailor",
+    "target": "abgi",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-jobyard-sverige-ab",
+    "name": "JobYard Sverige",
+    "type": "teamtailor",
+    "target": "auxilirecab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-awj-elteknik-ab",
+    "name": "AWJ Elteknik",
+    "type": "teamtailor",
+    "target": "awjelteknik",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-awiant",
+    "name": "Awiant",
+    "type": "teamtailor",
+    "target": "awiant",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-avisera",
+    "name": "Avisera",
+    "type": "teamtailor",
+    "target": "avisera",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-awaze",
+    "name": "Awaze",
+    "type": "teamtailor",
+    "target": "awaze-die-ferienhaus-agentur",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-babysam",
+    "name": "BabySam",
+    "type": "teamtailor",
+    "target": "babysam",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-audigny",
+    "name": "Audigny",
+    "type": "teamtailor",
+    "target": "audigny",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-autouncle",
+    "name": "AutoUncle",
+    "type": "teamtailor",
+    "target": "autouncle",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-avantas-as",
+    "name": "Avantas",
+    "type": "teamtailor",
+    "target": "avantas",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-atticus-advisory-solutions",
+    "name": "Atticus Advisory Solutions",
+    "type": "teamtailor",
+    "target": "atticusadvisorysolutions",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bambuser",
+    "name": "Bambuser",
+    "type": "teamtailor",
+    "target": "bambuser",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-anicura-group",
+    "name": "AniCura Group",
+    "type": "teamtailor",
+    "target": "anicuraglobal",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-barros-err-zuriz",
+    "name": "Barros & Errázuriz",
+    "type": "teamtailor",
+    "target": "barrosyerrazuriz",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-axjo-group",
+    "name": "Axjo Group",
+    "type": "teamtailor",
+    "target": "axjo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-avosano",
+    "name": "Avosano",
+    "type": "teamtailor",
+    "target": "avosano",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-barbri",
+    "name": "BARBRI",
+    "type": "teamtailor",
+    "target": "barbri",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-aurelia-metals",
+    "name": "Aurelia Metals",
+    "type": "teamtailor",
+    "target": "aureliametalslimited",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-axmed",
+    "name": "Axmed",
+    "type": "teamtailor",
+    "target": "axmed",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-groupe-artemys",
+    "name": "groupe Artemys",
+    "type": "teamtailor",
+    "target": "artemys",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-strix-televisjon",
+    "name": "Strix Televisjon",
+    "type": "teamtailor",
+    "target": "bergehus",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fastighets-ab-balder",
+    "name": "Fastighets AB Balder",
+    "type": "teamtailor",
+    "target": "balder",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bashor-children-s-home",
+    "name": "Bashor Children's Home",
+    "type": "teamtailor",
+    "target": "bashor",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bemsiq-ab",
+    "name": "Bemsiq",
+    "type": "teamtailor",
+    "target": "bemsiqab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-azqore",
+    "name": "Azqore SA",
+    "type": "teamtailor",
+    "target": "azqoresa",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-academic-work-sweden",
+    "name": "Academic Work Sweden",
+    "type": "teamtailor",
+    "target": "awsweden",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bearingpoint-czech-republic",
+    "name": "BearingPoint Czech Republic",
+    "type": "teamtailor",
+    "target": "bearingpointczechrepublic",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-better-business-norge",
+    "name": "Better Business Norge",
+    "type": "teamtailor",
+    "target": "betterbusiness",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-the-bishops-arms",
+    "name": "The Bishops Arms",
+    "type": "teamtailor",
+    "target": "bishopsarms",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-belenergia-s-p-a",
+    "name": "Belenergia S.p.a",
+    "type": "teamtailor",
+    "target": "belenergiaspa-1732013934",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-atlantique-automatismes-incendie",
+    "name": "Atlantique Automatismes Incendie",
+    "type": "teamtailor",
+    "target": "atlantiqueautomatismesincendie",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bohebon",
+    "name": "BOHEBON",
+    "type": "teamtailor",
+    "target": "bohebon-1736946265",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-black-nova-venture-capital",
+    "name": "Black Nova Venture Capital",
+    "type": "teamtailor",
+    "target": "blacknova-black-nova-portfolio",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bob-s-main-street-auto-towing",
+    "name": "Bob's Main Street Auto & Towing",
+    "type": "teamtailor",
+    "target": "bobsmainstreetauto",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bihr",
+    "name": "Bihr",
+    "type": "teamtailor",
+    "target": "bihr",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-blue-banana-brand",
+    "name": "Blue Banana Brand",
+    "type": "teamtailor",
+    "target": "bluebanana",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bankdata",
+    "name": "Bankdata",
+    "type": "teamtailor",
+    "target": "bankdata",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-beaumarly",
+    "name": "Beaumarly",
+    "type": "teamtailor",
+    "target": "beaumarly",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bearingpoint-austria",
+    "name": "BearingPoint Austria",
+    "type": "teamtailor",
+    "target": "bearingpointgmbh",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-betc",
+    "name": "BETC",
+    "type": "teamtailor",
+    "target": "betc",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bredvid",
+    "name": "Bredvid",
+    "type": "teamtailor",
+    "target": "bredvid",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-biotage",
+    "name": "Biotage",
+    "type": "teamtailor",
+    "target": "biotage-1708019070",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-biscuit-international-france",
+    "name": "Biscuit International France",
+    "type": "teamtailor",
+    "target": "biscuitinternationalvf",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bluesquare",
+    "name": "Bluesquare",
+    "type": "teamtailor",
+    "target": "bluesquare-jobs",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-b-rjessons",
+    "name": "Börjessons",
+    "type": "teamtailor",
+    "target": "borjessonkoncernen",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-borg-automotive",
+    "name": "BORG Automotive",
+    "type": "teamtailor",
+    "target": "borgautomotive",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-blackbird-coffee",
+    "name": "Blackbird Coffee",
+    "type": "teamtailor",
+    "target": "blackbirdcoffeeaps",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bloq-it",
+    "name": "Bloq.it",
+    "type": "teamtailor",
+    "target": "bloqit",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bolt-insight",
+    "name": "Bolt Insight",
+    "type": "teamtailor",
+    "target": "boltinsight",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bioserenity",
+    "name": "BIOSerenity",
+    "type": "teamtailor",
+    "target": "bioserenity-1743515112",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-brams-burgers",
+    "name": "Brams Burgers",
+    "type": "teamtailor",
+    "target": "brams",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-breathe-battery-technologies",
+    "name": "Breathe Battery Technologies",
+    "type": "teamtailor",
+    "target": "breathebatterytechnologies",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bremont-watch-company",
+    "name": "Bremont Watch Company",
+    "type": "teamtailor",
+    "target": "bremontwatchcompany-1747397724",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-brioches-fonteneau",
+    "name": "Brioches Fonteneau",
+    "type": "teamtailor",
+    "target": "briochesfonteneau",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-blurizon",
+    "name": "blurizon",
+    "type": "teamtailor",
+    "target": "blurizon",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-burgundy-partners",
+    "name": "Burgundy & Partners",
+    "type": "teamtailor",
+    "target": "burgundypartners",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bensons-for-beds",
+    "name": "Bensons for Beds",
+    "type": "teamtailor",
+    "target": "bensonforbeds-1745844029",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cab-group",
+    "name": "CAB Group",
+    "type": "teamtailor",
+    "target": "cabgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ca-business-digital",
+    "name": "CA Business Digital",
+    "type": "teamtailor",
+    "target": "cabusinessdigital",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bobobox",
+    "name": "Bobobox",
+    "type": "teamtailor",
+    "target": "bobobox",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-brumbrum-spa",
+    "name": "brumbrum SpA",
+    "type": "teamtailor",
+    "target": "brumbrumspa",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cambscuisine",
+    "name": "Cambscuisine",
+    "type": "teamtailor",
+    "target": "cambscuisine",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-big-bite",
+    "name": "Big Bite",
+    "type": "teamtailor",
+    "target": "bigbite",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-camatec",
+    "name": "Camatec",
+    "type": "teamtailor",
+    "target": "camatec",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-brown-s-hotel",
+    "name": "Brown's Hotel",
+    "type": "teamtailor",
+    "target": "brownshotel",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-brut-france",
+    "name": "Brut. France",
+    "type": "teamtailor",
+    "target": "brutfrance",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bunny-net",
+    "name": "bunny.net",
+    "type": "teamtailor",
+    "target": "bunnynet",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-camca",
+    "name": "CAMCA",
+    "type": "teamtailor",
+    "target": "camca",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-capalo-ai",
+    "name": "Capalo AI",
+    "type": "teamtailor",
+    "target": "capaloai",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-capto-hr",
+    "name": "Capto HR",
+    "type": "teamtailor",
+    "target": "captohrab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-busuu",
+    "name": "Busuu",
+    "type": "teamtailor",
+    "target": "busuu",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-bamford-collection",
+    "name": "Bamford Collection",
+    "type": "teamtailor",
+    "target": "bamfordcollection",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cabaia",
+    "name": "CABAIA",
+    "type": "teamtailor",
+    "target": "cabaia",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-tecknuovo",
+    "name": "Tecknuovo",
+    "type": "teamtailor",
+    "target": "careers-tecknuovo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cause-a-effet",
+    "name": "Cause A Effet",
+    "type": "teamtailor",
+    "target": "causeaeffet",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cbs-arena",
+    "name": "CBS Arena",
+    "type": "teamtailor",
+    "target": "cbsarena",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-torrecid",
+    "name": "Torrecid, S.A",
+    "type": "teamtailor",
+    "target": "cct",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-carcutter",
+    "name": "CarCutter",
+    "type": "teamtailor",
+    "target": "carcutter",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cebra",
+    "name": "CEBRA",
+    "type": "teamtailor",
+    "target": "cebra",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-brinch-partners",
+    "name": "Brinch & Partners",
+    "type": "teamtailor",
+    "target": "brinchpartners",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cambi",
+    "name": "Cambi",
+    "type": "teamtailor",
+    "target": "cambi",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-axians-portugal-group",
+    "name": "Axians Portugal Group",
+    "type": "teamtailor",
+    "target": "axiansgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cr-dit-agricole-titres",
+    "name": "Crédit Agricole Titres",
+    "type": "teamtailor",
+    "target": "catitres",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cares-as",
+    "name": "Cares",
+    "type": "teamtailor",
+    "target": "cares",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-chip",
+    "name": "Chip",
+    "type": "teamtailor",
+    "target": "chip",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-celene",
+    "name": "CELENE",
+    "type": "teamtailor",
+    "target": "celene",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-clavister",
+    "name": "Clavister",
+    "type": "teamtailor",
+    "target": "clavister",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ciliatech",
+    "name": "Ciliatech",
+    "type": "teamtailor",
+    "target": "ciliatech",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cerdia-international",
+    "name": "Cerdia International",
+    "type": "teamtailor",
+    "target": "cerdiainternationalgmbh",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-coca-cola-arena",
+    "name": "Coca-Cola Arena",
+    "type": "teamtailor",
+    "target": "cocacolaarena",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-clunetech",
+    "name": "CluneTech",
+    "type": "teamtailor",
+    "target": "clunetech-transfermate",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cofoco",
+    "name": "Cofoco",
+    "type": "teamtailor",
+    "target": "cofoco",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-birn-partners",
+    "name": "Birn+Partners",
+    "type": "teamtailor",
+    "target": "birnpartners",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-charcoalblue",
+    "name": "Charcoalblue",
+    "type": "teamtailor",
+    "target": "charcoalblue",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cedergrenska-ab",
+    "name": "Cedergrenska",
+    "type": "teamtailor",
+    "target": "cedergrenskaab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-collective-minds",
+    "name": "Collective Minds",
+    "type": "teamtailor",
+    "target": "collectivemindsradiology",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-codestone",
+    "name": "Codestone",
+    "type": "teamtailor",
+    "target": "codestone",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-coac",
+    "name": "coac",
+    "type": "teamtailor",
+    "target": "coacgmbh-1728891424",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-coligo-ab",
+    "name": "Coligo",
+    "type": "teamtailor",
+    "target": "coligoab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-community-care-trust-aotearoa",
+    "name": "Community Care Trust Aotearoa",
+    "type": "teamtailor",
+    "target": "communitycaretrust",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-all-good",
+    "name": "All Good S.A",
+    "type": "teamtailor",
+    "target": "coffeedesk",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-codra",
+    "name": "Codra",
+    "type": "teamtailor",
+    "target": "codra",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-colorifix",
+    "name": "Colorifix",
+    "type": "teamtailor",
+    "target": "colorifixlimited",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-creditspring",
+    "name": "Creditspring",
+    "type": "teamtailor",
+    "target": "creditspring",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-combine",
+    "name": "Combine",
+    "type": "teamtailor",
+    "target": "combine",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-coinpoker",
+    "name": "CoinPoker",
+    "type": "teamtailor",
+    "target": "coinpoker",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cvl-cosmetics",
+    "name": "CVL Cosmetics",
+    "type": "teamtailor",
+    "target": "cvlcosmetics",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-curifylabs",
+    "name": "CurifyLabs",
+    "type": "teamtailor",
+    "target": "curifylabs",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-crunchloop",
+    "name": "Crunchloop",
+    "type": "teamtailor",
+    "target": "crunchloop",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dafg-rds",
+    "name": "Dafgårds",
+    "type": "teamtailor",
+    "target": "dafgards",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-goodays",
+    "name": "Goodays",
+    "type": "teamtailor",
+    "target": "critizrjobs",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-damae-medical",
+    "name": "Damae Medical",
+    "type": "teamtailor",
+    "target": "damaemedical",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-delco-ab",
+    "name": "Delco",
+    "type": "teamtailor",
+    "target": "delco",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cybelangel",
+    "name": "CybelAngel",
+    "type": "teamtailor",
+    "target": "cybelangel",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-deco-proteste",
+    "name": "DECO PROteste",
+    "type": "teamtailor",
+    "target": "decoproteste-1597926189",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-construcciones-rubau",
+    "name": "CONSTRUCCIONES RUBAU",
+    "type": "teamtailor",
+    "target": "construccionsrubau",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cr-group-nordic-ab",
+    "name": "CR Group Nordic",
+    "type": "teamtailor",
+    "target": "cresiliens",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-code-camp",
+    "name": "Code Camp",
+    "type": "teamtailor",
+    "target": "codecamp",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dental-business-group-ab",
+    "name": "Dental Business Group",
+    "type": "teamtailor",
+    "target": "dentalbusinessgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cr-dit-agricole-mod-le",
+    "name": "Crédit Agricole (modèle)",
+    "type": "teamtailor",
+    "target": "demo-creditagricolecomptetestparametrage-1737445929",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dansk-industri",
+    "name": "Dansk Industri",
+    "type": "teamtailor",
+    "target": "danskindustri",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cretec",
+    "name": "Cretec",
+    "type": "teamtailor",
+    "target": "cretec",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-click-boat",
+    "name": "Click&Boat",
+    "type": "teamtailor",
+    "target": "clickboat",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-davant-france",
+    "name": "Davant France",
+    "type": "teamtailor",
+    "target": "davantfrance",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-densiq-group",
+    "name": "Densiq Group",
+    "type": "teamtailor",
+    "target": "densiqgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-convotis-iberia",
+    "name": "CONVOTIS Iberia",
+    "type": "teamtailor",
+    "target": "convotisiberia",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-crimson-academies",
+    "name": "Crimson Academies",
+    "type": "teamtailor",
+    "target": "crimsonacademy",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-inherent-cyber-ex-devensys",
+    "name": "inherent cyber (ex-devensys)",
+    "type": "teamtailor",
+    "target": "devensys",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-sweden-norway",
+    "name": "DFDS Sweden & Norway",
+    "type": "teamtailor",
+    "target": "dfdssweden",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-deezer",
+    "name": "Deezer",
+    "type": "teamtailor",
+    "target": "deezer",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-friendly-hr",
+    "name": "Friendly HR",
+    "type": "teamtailor",
+    "target": "davidantonijevic",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dardan-security",
+    "name": "Dardan Security",
+    "type": "teamtailor",
+    "target": "dardansecurity",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-deskeo",
+    "name": "Deskeo",
+    "type": "teamtailor",
+    "target": "deskeo-1668770516",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cruit-as",
+    "name": "Cruit",
+    "type": "teamtailor",
+    "target": "cruitas-1740141690",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-germany",
+    "name": "DFDS Germany",
+    "type": "teamtailor",
+    "target": "dfdsgermany",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cartrack",
+    "name": "Cartrack",
+    "type": "teamtailor",
+    "target": "cartrackasiacareerpage",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ckw",
+    "name": "CKW",
+    "type": "teamtailor",
+    "target": "ckw",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-d-edge",
+    "name": "D-EDGE",
+    "type": "teamtailor",
+    "target": "dedge-1743088149",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-t-rkiye",
+    "name": "DFDS Türkiye",
+    "type": "teamtailor",
+    "target": "dfdsturkey",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-digg",
+    "name": "Digg",
+    "type": "teamtailor",
+    "target": "digg",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-digital-prod",
+    "name": "Digital Prod",
+    "type": "teamtailor",
+    "target": "digitalprod-1748271766",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-centio",
+    "name": "Centio",
+    "type": "teamtailor",
+    "target": "centio",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-france",
+    "name": "DFDS France",
+    "type": "teamtailor",
+    "target": "dfdsfrance",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cromology",
+    "name": "Cromology",
+    "type": "teamtailor",
+    "target": "cromologygroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-santagostino",
+    "name": "SANTAGOSTINO",
+    "type": "teamtailor",
+    "target": "carrieresantagostino",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-spain",
+    "name": "DFDS Spain",
+    "type": "teamtailor",
+    "target": "dfdsspain",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-diaceutics",
+    "name": "Diaceutics",
+    "type": "teamtailor",
+    "target": "diaceutics-1692002119",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-netherlands",
+    "name": "DFDS Netherlands",
+    "type": "teamtailor",
+    "target": "dfdscontinent",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-denmark",
+    "name": "DFDS Denmark",
+    "type": "teamtailor",
+    "target": "dfdsdenmark",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dna-payments",
+    "name": "DNA Payments",
+    "type": "teamtailor",
+    "target": "dnapayments",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-delair",
+    "name": "Delair",
+    "type": "teamtailor",
+    "target": "delair",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-professionals",
+    "name": "DFDS Professionals",
+    "type": "teamtailor",
+    "target": "dfdsprofessionals",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dnp-photo-imaging-europe",
+    "name": "DNP Photo Imaging Europe",
+    "type": "teamtailor",
+    "target": "dnpphotoimagingeurope-1732191906",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dm-tak-ab",
+    "name": "DM TAK",
+    "type": "teamtailor",
+    "target": "dmtakab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-donor-development-strategies",
+    "name": "Donor Development Strategies",
+    "type": "teamtailor",
+    "target": "donordevelopmentstrategies",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ecobio",
+    "name": "Ecobio",
+    "type": "teamtailor",
+    "target": "ecobio",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dormy",
+    "name": "Dormy",
+    "type": "teamtailor",
+    "target": "dormy-1703084798",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-doodle",
+    "name": "Doodle",
+    "type": "teamtailor",
+    "target": "doodle",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-drivmedelsstation-preem-ab",
+    "name": "Drivmedelsstation Preem",
+    "type": "teamtailor",
+    "target": "drivmedelsstationpreemab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eko",
+    "name": "EKO",
+    "type": "teamtailor",
+    "target": "ekogruppensverigeab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-easpring-finland-new-materials-oy",
+    "name": "Easpring Finland New Materials",
+    "type": "teamtailor",
+    "target": "easpring",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-egide",
+    "name": "EGIDE",
+    "type": "teamtailor",
+    "target": "egide",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-effee",
+    "name": "Effee",
+    "type": "teamtailor",
+    "target": "effeeinduction",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dotdigital",
+    "name": "Dotdigital",
+    "type": "teamtailor",
+    "target": "dotdigital",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dolead",
+    "name": "Dolead",
+    "type": "teamtailor",
+    "target": "dolead",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eit-rawmaterials",
+    "name": "EIT RawMaterials",
+    "type": "teamtailor",
+    "target": "eitrawmaterialsgmbh",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-embodied-ai",
+    "name": "Embodied AI SA",
+    "type": "teamtailor",
+    "target": "embodiedai",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-electrify",
+    "name": "Electrify",
+    "type": "teamtailor",
+    "target": "electrify",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eduneo",
+    "name": "Eduneo",
+    "type": "teamtailor",
+    "target": "eduneo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds-uk-ireland",
+    "name": "DFDS UK & Ireland",
+    "type": "teamtailor",
+    "target": "dfdsukireland",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-duni-group",
+    "name": "Duni Group",
+    "type": "teamtailor",
+    "target": "dunigroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-embriq",
+    "name": "Embriq",
+    "type": "teamtailor",
+    "target": "embriq",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-emperor",
+    "name": "Emperor",
+    "type": "teamtailor",
+    "target": "emperor",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ecura-bpa",
+    "name": "Ecura BPA",
+    "type": "teamtailor",
+    "target": "ecura",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-elsa",
+    "name": "ELSA",
+    "type": "teamtailor",
+    "target": "elsa",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-edelmann-group",
+    "name": "Edelmann Group",
+    "type": "teamtailor",
+    "target": "edelmanngroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dotworld",
+    "name": "Dotworld",
+    "type": "teamtailor",
+    "target": "dotworld",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-elits",
+    "name": "ELITS",
+    "type": "teamtailor",
+    "target": "elits",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-energiot",
+    "name": "Energiot",
+    "type": "teamtailor",
+    "target": "energiot",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-elavate",
+    "name": "Elavate",
+    "type": "teamtailor",
+    "target": "elavate",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eos-saunatechnik",
+    "name": "EOS Saunatechnik",
+    "type": "teamtailor",
+    "target": "eossaunatechnikgmbh",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-enerlis",
+    "name": "Enerlis",
+    "type": "teamtailor",
+    "target": "enerlis-axioris",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-empet",
+    "name": "Empet",
+    "type": "teamtailor",
+    "target": "empet",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-european-sales-group",
+    "name": "European Sales Group",
+    "type": "teamtailor",
+    "target": "esg",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-robin",
+    "name": "Robin",
+    "type": "teamtailor",
+    "target": "eniro",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-edukatus-alliance",
+    "name": "Edukatus Alliance",
+    "type": "teamtailor",
+    "target": "edukatus",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-epiona-gruppe",
+    "name": "Epiona Gruppe",
+    "type": "teamtailor",
+    "target": "epionaholdinggmbh-1745582936",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-equalis-societa-cooperativa-sociale",
+    "name": "EQUALIS SOCIETA' COOPERATIVA SOCIALE",
+    "type": "teamtailor",
+    "target": "equalissocietacooperativasociale",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-epi-company",
+    "name": "Epi Company",
+    "type": "teamtailor",
+    "target": "epicompany",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eveo",
+    "name": "Eveo",
+    "type": "teamtailor",
+    "target": "eveo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-erik-olsson-fastighetsf-rmedling",
+    "name": "Erik Olsson Fastighetsförmedling",
+    "type": "teamtailor",
+    "target": "erikolsson",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-esade-faculty-positions",
+    "name": "ESADE Faculty Positions",
+    "type": "teamtailor",
+    "target": "esadefaculty",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ernstr-mgruppen",
+    "name": "Ernströmgruppen",
+    "type": "teamtailor",
+    "target": "ernstromgruppen",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ed-za",
+    "name": "Ed:Za",
+    "type": "teamtailor",
+    "target": "edzagroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-european-lifecare-group-united-kingdom",
+    "name": "European LifeCare Group - United Kingdom",
+    "type": "teamtailor",
+    "target": "europeanlifecaregroupuk",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eag",
+    "name": "EAG",
+    "type": "teamtailor",
+    "target": "empre",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eficode",
+    "name": "Eficode",
+    "type": "teamtailor",
+    "target": "eficode",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-epsor",
+    "name": "Epsor",
+    "type": "teamtailor",
+    "target": "epsor",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-estatement-group",
+    "name": "Estatement Group",
+    "type": "teamtailor",
+    "target": "estatementgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-equip-jardin",
+    "name": "Equip'jardin",
+    "type": "teamtailor",
+    "target": "equipjardin",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ergo",
+    "name": "ERGO",
+    "type": "teamtailor",
+    "target": "ergobaltics",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-evroc",
+    "name": "evroc",
+    "type": "teamtailor",
+    "target": "evrocab-1692891239",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-evat",
+    "name": "EVAT",
+    "type": "teamtailor",
+    "target": "evat",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fabric-group",
+    "name": "Fabric Group",
+    "type": "teamtailor",
+    "target": "fabricgroup-1734393624",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-engaged",
+    "name": "Engaged",
+    "type": "teamtailor",
+    "target": "engagedhr",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ersta-diakoni",
+    "name": "Ersta diakoni",
+    "type": "teamtailor",
+    "target": "erstadiakoni",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-falu-energi-vatten",
+    "name": "Falu Energi & Vatten",
+    "type": "teamtailor",
+    "target": "faluenergivatten-1647588880",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-esker",
+    "name": "Esker",
+    "type": "teamtailor",
+    "target": "esker-esker-france",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-enkv-assistans-ab",
+    "name": "ENKV Assistans",
+    "type": "teamtailor",
+    "target": "enkv",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-estreem",
+    "name": "ESTREEM",
+    "type": "teamtailor",
+    "target": "estreem",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-face2face-creatives-norge",
+    "name": "Face2face Creatives Norge",
+    "type": "teamtailor",
+    "target": "face2face-norge",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fair-group",
+    "name": "Fair Group",
+    "type": "teamtailor",
+    "target": "fairgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-evo-ressources",
+    "name": "Evo Ressources",
+    "type": "teamtailor",
+    "target": "evoressources",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-ferd",
+    "name": "Ferd",
+    "type": "teamtailor",
+    "target": "ferd",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-etm-group",
+    "name": "ETM Group",
+    "type": "teamtailor",
+    "target": "etmgroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eurexo-part-of-ced",
+    "name": "Eurexo part of CED",
+    "type": "teamtailor",
+    "target": "eurexobyced",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-dfds",
+    "name": "DFDS",
+    "type": "teamtailor",
+    "target": "dfds",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fairlo",
+    "name": "Fairlo",
+    "type": "teamtailor",
+    "target": "fairlo",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-feskek-rka",
+    "name": "Feskekörka",
+    "type": "teamtailor",
+    "target": "feskekorka",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fl-ktgroup",
+    "name": "FläktGroup",
+    "type": "teamtailor",
+    "target": "flaktgroupswedenab",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-evolve-today",
+    "name": "Evolve Today",
+    "type": "teamtailor",
+    "target": "evolvetoday",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-felyx",
+    "name": "Felyx",
+    "type": "teamtailor",
+    "target": "felyx-1732008592",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-expliseat",
+    "name": "Expliseat",
+    "type": "teamtailor",
+    "target": "expliseat",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fit-health-clubs",
+    "name": "FIT Health Clubs",
+    "type": "teamtailor",
+    "target": "fit-careers",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fightclub",
+    "name": "Fightclub",
+    "type": "teamtailor",
+    "target": "fightclub",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-everymatrix",
+    "name": "EveryMatrix",
+    "type": "teamtailor",
+    "target": "everymatrix",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-firesafe-as",
+    "name": "Firesafe",
+    "type": "teamtailor",
+    "target": "firesafeas",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-flatfair",
+    "name": "flatfair",
+    "type": "teamtailor",
+    "target": "flatfair-1648573742",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eyes-and-more-sterreich",
+    "name": "eyes and more Österreich",
+    "type": "teamtailor",
+    "target": "eyesandmoreosterreichgmbh",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-etraveli-group",
+    "name": "Etraveli Group",
+    "type": "teamtailor",
+    "target": "etraveligroup",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-cipal-schaubroeck",
+    "name": "Cipal Schaubroeck",
+    "type": "teamtailor",
+    "target": "cipalschaubroeck",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-etam",
+    "name": "Etam",
+    "type": "teamtailor",
+    "target": "etam",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-five-guys-international",
+    "name": "Five Guys International",
+    "type": "teamtailor",
+    "target": "fgeinternationalbvfiveguysnetherla",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-f-d-ration-nationale-du-cr-dit-agricole",
+    "name": "Fédération Nationale du Crédit Agricole",
+    "type": "teamtailor",
+    "target": "fnca",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-fantasiasmiguel",
+    "name": "Fantasiasmiguel",
+    "type": "teamtailor",
+    "target": "fantasiasmiguel",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-flower",
+    "name": "Flower",
+    "type": "teamtailor",
+    "target": "flower",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-five-guys",
+    "name": "Five Guys",
+    "type": "teamtailor",
+    "target": "fiveguys-1661932456",
+    "enabled": true
+  },
+  {
+    "id": "teamtailor-eyes-and-more",
+    "name": "eyes and more",
+    "type": "teamtailor",
+    "target": "eyesandmoregmbh-1681220218",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-advanced-schema",
+    "name": "Advanced Schema",
+    "type": "recruitee",
+    "target": "advanced",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-11-bit-studios",
+    "name": "11 bit studios",
+    "type": "recruitee",
+    "target": "11bitstudios",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-about-objects",
+    "name": "About Objects",
+    "type": "recruitee",
+    "target": "aboutobjects",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-adarga",
+    "name": "Adarga",
+    "type": "recruitee",
+    "target": "adarga",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-aajt",
+    "name": "AAJT",
+    "type": "recruitee",
+    "target": "aajt",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-germanzero-e-v",
+    "name": "GermanZero e.V",
+    "type": "recruitee",
+    "target": "germanzeroev",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-greenpeace-belgium",
+    "name": "Greenpeace Belgium",
+    "type": "recruitee",
+    "target": "greenpeacebelgium",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-ad-international",
+    "name": "AD International",
+    "type": "recruitee",
+    "target": "adinternationalbv",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-ad-le-express-mtl",
+    "name": "Adèle Express MTL",
+    "type": "recruitee",
+    "target": "adeleexpressfr",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-acomo-n-v",
+    "name": "ACOMO N.V",
+    "type": "recruitee",
+    "target": "acomo",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-addepto",
+    "name": "Addepto",
+    "type": "recruitee",
+    "target": "addepto",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-advancy-partners",
+    "name": "Advancy Partners",
+    "type": "recruitee",
+    "target": "advancy",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-academy-of-digital-industries",
+    "name": "Academy of Digital Industries",
+    "type": "recruitee",
+    "target": "academyofdigitalindustries",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-12build",
+    "name": "12Build",
+    "type": "recruitee",
+    "target": "12build",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-gutzeit-metallbau",
+    "name": "Gutzeit Metallbau",
+    "type": "recruitee",
+    "target": "gutzeitmetallbaugmbh",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-habilians",
+    "name": "HABILIANS",
+    "type": "recruitee",
+    "target": "habilians",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-abbate-gastro",
+    "name": "Abbate Gastro",
+    "type": "recruitee",
+    "target": "abbategastrogmbh",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-giga-storage",
+    "name": "GIGA STORAGE",
+    "type": "recruitee",
+    "target": "gigastorage",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-ace-of-performance",
+    "name": "ACE OF PERFORMANCE",
+    "type": "recruitee",
+    "target": "aceofperformance",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-greenpeace-in-central-and-eastern-europe",
+    "name": "Greenpeace in Central- and Eastern Europe",
+    "type": "recruitee",
+    "target": "greenpeacecee",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-all-dulles-area-muslim-society",
+    "name": "All Dulles Area Muslim Society",
+    "type": "recruitee",
+    "target": "adams",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-eight-advisory-sas",
+    "name": "EIGHT ADVISORY",
+    "type": "recruitee",
+    "target": "8advisory",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-global-jet-luxembourg",
+    "name": "Global Jet Luxembourg",
+    "type": "recruitee",
+    "target": "globaljetluxembourg",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-gemeente-lansingerland",
+    "name": "Gemeente Lansingerland",
+    "type": "recruitee",
+    "target": "gemeentelansingerland",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-accso-accelerated-solutions",
+    "name": "Accso – Accelerated Solutions",
+    "type": "recruitee",
+    "target": "accso",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-g-rard-bertrand",
+    "name": "Gérard Bertrand",
+    "type": "recruitee",
+    "target": "gerardbertrand",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-club-pierre-charron-marval",
+    "name": "Club Pierre Charron (MARVAL)",
+    "type": "recruitee",
+    "target": "groupemarval",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-gravity9",
+    "name": "gravity9",
+    "type": "recruitee",
+    "target": "gravity9",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-groupe-alpena",
+    "name": "Groupe ALPENA",
+    "type": "recruitee",
+    "target": "groupealpena",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-achmea",
+    "name": "ACHMEA",
+    "type": "recruitee",
+    "target": "achmeainnovationhub",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-abrio",
+    "name": "ABRIO",
+    "type": "recruitee",
+    "target": "abriogmbh",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-hainm-ller-gartengestaltung-e-k",
+    "name": "Hainmüller Gartengestaltung e.K",
+    "type": "recruitee",
+    "target": "hainmueller",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-groenhart-group",
+    "name": "Groenhart Group",
+    "type": "recruitee",
+    "target": "groenhart",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-60-seconds-to-napoli-holding",
+    "name": "60 seconds to napoli Holding",
+    "type": "recruitee",
+    "target": "60secondstonapoli",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-adam-smith-international",
+    "name": "Adam Smith International",
+    "type": "recruitee",
+    "target": "adamsmithinternational1",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-koninklijke-lemkes-groep",
+    "name": "Koninklijke Lemkes Groep",
+    "type": "recruitee",
+    "target": "royallemkes",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-griffin-funding",
+    "name": "Griffin Funding",
+    "type": "recruitee",
+    "target": "griffinfundinginc",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-halbersbacher-hospitality-group",
+    "name": "Halbersbacher Hospitality Group",
+    "type": "recruitee",
+    "target": "halbersbacherhospitalitygroup",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-global-wind-service",
+    "name": "Global Wind Service",
+    "type": "recruitee",
+    "target": "globalwindservice",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-g4s-greece",
+    "name": "G4S Greece",
+    "type": "recruitee",
+    "target": "greeceg4s",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-adesso",
+    "name": "adesso",
+    "type": "recruitee",
+    "target": "adesso1",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-gmk",
+    "name": "GMK",
+    "type": "recruitee",
+    "target": "gmk",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-gusti-leder",
+    "name": "Gusti Leder",
+    "type": "recruitee",
+    "target": "gustileder",
+    "enabled": true
   }
 ]
