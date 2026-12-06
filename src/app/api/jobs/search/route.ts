@@ -41,6 +41,7 @@ import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponse
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
+import { maybeUnionFallback } from "@/lib/jobs/retrieverUnion";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -928,6 +929,15 @@ async function getHandler(req: Request) {
       }
 
       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+    }
+
+    // Row 66: bounded fallback retriever merged in when page 1 of a keyword-only search is short (flag OFF: no-op).
+    // Runs before the rows-cache store, so a cache hit replays the merged page instead of re-running the fallback.
+    const union = rowsCache.hit ? null : await maybeUnionFallback({ env: (n) => getRuntimeEnv(n, cfEnv), searchParams, cleanQuery, page, cursorParam, pageSize,
+      hasServiceKey, isEligibilityFilterActive, rows, client: supabaseAdmin, table: targetTable, selectColumns, sortByMatch: sortByParam === "match", log });
+    if (union) {
+      rows = union.rows;
+      approximateTotalCount = Math.max(approximateTotalCount, rows.length);
     }
 
     if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });

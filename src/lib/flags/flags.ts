@@ -52,6 +52,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Emergency kill switch for AI routes." },
   { envVar: "__CAREERMONKE_LEGACY_CAP_FAIL_OPEN", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Restores the earlier fail-open behavior in the early-access mailer cap." },
+  { envVar: "SEARCH_RETRIEVER_UNION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Row 66: merge a bounded title any-word fallback retriever into page 1 of short keyword-only searches. No UI change." },
   { envVar: "__CAREERMONKE_LEGACY_DIGEST_SEND_EMPTY", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Restores the earlier behavior of sending an empty digest." },
   { envVar: "SEARCH_STABLE_PAGINATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
