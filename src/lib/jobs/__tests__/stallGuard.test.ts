@@ -9,45 +9,66 @@ describe("withStallGuard", () => {
     vi.useRealTimers();
   });
 
-  it("aborts after the timeout so a hung fetch stops waiting", () => {
-    const stall = withStallGuard(undefined);
-    expect(stall.signal.aborted).toBe(false);
+  it("aborts after the timeout so a hung fetch stops waiting", async () => {
+    let seen: AbortSignal | null = null;
+    const pending = withStallGuard(undefined, (signal) => {
+      seen = signal;
+      return new Promise<string>(() => {});
+    });
+    expect(seen!.aborted).toBe(false);
     vi.advanceTimersByTime(FEED_STALL_TIMEOUT_MS - 1);
-    expect(stall.signal.aborted).toBe(false);
+    expect(seen!.aborted).toBe(false);
     vi.advanceTimersByTime(1);
-    expect(stall.signal.aborted).toBe(true);
-    stall.clear();
+    expect(seen!.aborted).toBe(true);
+    pending.catch(() => {});
   });
 
-  it("clear() before the timeout keeps the signal un-aborted", () => {
-    const stall = withStallGuard(undefined);
-    stall.clear();
+  it("a run that finishes before the timeout keeps the signal un-aborted", async () => {
+    let seen: AbortSignal | null = null;
+    const result = await withStallGuard(undefined, (signal) => {
+      seen = signal;
+      return Promise.resolve("ok");
+    });
+    expect(result).toBe("ok");
     vi.advanceTimersByTime(FEED_STALL_TIMEOUT_MS * 2);
-    expect(stall.signal.aborted).toBe(false);
+    expect(seen!.aborted).toBe(false);
   });
 
-  it("passes a parent abort through immediately", () => {
+  it("passes a parent abort through immediately", async () => {
     const parent = new AbortController();
-    const stall = withStallGuard(parent.signal);
+    let seen: AbortSignal | null = null;
+    const pending = withStallGuard(parent.signal, (signal) => {
+      seen = signal;
+      return new Promise<string>(() => {});
+    });
     parent.abort("query changed");
-    expect(stall.signal.aborted).toBe(true);
-    expect(stall.signal.reason).toBe("query changed");
-    stall.clear();
+    expect(seen!.aborted).toBe(true);
+    expect(seen!.reason).toBe("query changed");
+    pending.catch(() => {});
   });
 
-  it("respects a parent signal that is already aborted", () => {
+  it("respects a parent signal that is already aborted", async () => {
     const parent = new AbortController();
     parent.abort("stale");
-    const stall = withStallGuard(parent.signal);
-    expect(stall.signal.aborted).toBe(true);
-    stall.clear();
+    let seen: AbortSignal | null = null;
+    const result = await withStallGuard(parent.signal, (signal) => {
+      seen = signal;
+      return Promise.resolve("done");
+    });
+    expect(result).toBe("done");
+    expect(seen!.aborted).toBe(true);
   });
 
-  it("does not abort the parent when the guard fires", () => {
+  it("does not abort the parent when the guard fires", async () => {
     const parent = new AbortController();
-    const stall = withStallGuard(parent.signal);
+    let seen: AbortSignal | null = null;
+    const pending = withStallGuard(parent.signal, (signal) => {
+      seen = signal;
+      return new Promise<string>(() => {});
+    });
     vi.advanceTimersByTime(FEED_STALL_TIMEOUT_MS);
-    expect(stall.signal.aborted).toBe(true);
+    expect(seen!.aborted).toBe(true);
     expect(parent.signal.aborted).toBe(false);
+    pending.catch(() => {});
   });
 });

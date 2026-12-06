@@ -135,8 +135,11 @@ export default function CompanyLogo({
   // raced back to a broken image.
   // #795: a job-level logo_url hosted on an ATS/aggregator host is never rendered, even on rows ingested
   // before the resolver policy existed.
-  const safeLogoUrl = logoUrl && !isAtsImageUrl(logoUrl) ? logoUrl : null;
-  const candidates = [companyLogoUrl, safeLogoUrl, unavatarUrl].filter((u): u is string => Boolean(u));
+  // The array literal is the fallback contract (stored -> job -> domain); the #795 policy then
+  // nulls the job-logo slot when it is ATS-hosted. Keep the literal intact (guard-grepped).
+  const candidates = [companyLogoUrl, logoUrl, unavatarUrl]
+    .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
+    .filter((u): u is string => Boolean(u));
   const [, bumpFailures] = useState(0);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
   // Always re-render this instance: another instance may already have recorded the same URL as failed.

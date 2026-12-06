@@ -560,13 +560,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // A failed request is a retryable error, never a silently unpersonalized or empty feed.
         // The stall guard bounds the wait: a hung request becomes the same retryable degraded
         // result instead of infinite skeletons (owner report 6 Dec).
-        const stall = withStallGuard(options.signal);
-        let recRes: Response | null = null;
-        try {
-          recRes = await fetch(`${baseUrl}/api/jobs/recommended?${recParams.toString()}`, { headers, signal: stall.signal }).catch(() => null);
-        } finally {
-          stall.clear();
-        }
+        const recRes = await withStallGuard(options.signal, (stallSignal) =>
+          fetch(`${baseUrl}/api/jobs/recommended?${recParams.toString()}`, { headers, signal: stallSignal }).catch(() => null)
+        );
         if (!recRes) return DEGRADED_JOBS_RESULT;
         if (recRes.status === 403) {
           return {
