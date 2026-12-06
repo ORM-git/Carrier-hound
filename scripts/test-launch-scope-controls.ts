@@ -804,7 +804,7 @@ async function runSuite() {
         // Reviewed admin-only labels (operator tooling behind verifyAdminSession, never user-facing):
         "AI usage", "AI usage and cost controls", "AI kill switch", "ON (AI disabled)",
         "AI kill switch (true = AI off)", "AI daily token cap", "AI max concurrency",
-        "The AI controls above can be edited here."]);
+        "The flag list is read-only (host environment, changes with a redeploy). The AI controls above can be edited here."]);
       const entries: string[] = [];
       const walkPages = (dir: string) => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
