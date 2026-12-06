@@ -15258,5 +15258,313 @@
     "type": "greenhouse",
     "target": "block",
     "enabled": true
+  },
+  {
+    "id": "greenhouse-accordion",
+    "name": "Accordion",
+    "type": "greenhouse",
+    "target": "accordion",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-albedo",
+    "name": "Albedo",
+    "type": "greenhouse",
+    "target": "albedo",
+    "enabled": true
+  },
+  {
+    "id": "lever-bazaarvoice",
+    "name": "Bazaarvoice",
+    "type": "lever",
+    "target": "bazaarvoice",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ben",
+    "name": "Ben",
+    "type": "ashby",
+    "target": "ben",
+    "enabled": true
+  },
+  {
+    "id": "lever-binance",
+    "name": "Binance",
+    "type": "lever",
+    "target": "binance",
+    "enabled": true
+  },
+  {
+    "id": "lever-bluematrix",
+    "name": "BlueMatrix",
+    "type": "lever",
+    "target": "BlueMatrix",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-c3iot",
+    "name": "C3iot",
+    "type": "greenhouse",
+    "target": "c3iot",
+    "enabled": true
+  },
+  {
+    "id": "lever-fampay",
+    "name": "FamPay",
+    "type": "lever",
+    "target": "fampay",
+    "enabled": true
+  },
+  {
+    "id": "ashby-firstprinciples",
+    "name": "FirstPrinciples",
+    "type": "ashby",
+    "target": "FirstPrinciples",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-liberis",
+    "name": "Liberis",
+    "type": "greenhouse",
+    "target": "liberis",
+    "enabled": true
+  },
+  {
+    "id": "lever-mytos",
+    "name": "Mytos",
+    "type": "lever",
+    "target": "mytos",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-pathai",
+    "name": "PathAI",
+    "type": "greenhouse",
+    "target": "pathai",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-payoneer",
+    "name": "Payoneer",
+    "type": "greenhouse",
+    "target": "payoneer",
+    "enabled": true
+  },
+  {
+    "id": "ashby-simple-ai",
+    "name": "Simple AI",
+    "type": "ashby",
+    "target": "simple-ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sphere",
+    "name": "Sphere",
+    "type": "ashby",
+    "target": "sphere",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-truveta",
+    "name": "Truveta",
+    "type": "greenhouse",
+    "target": "truveta",
+    "enabled": true
+  },
+  {
+    "id": "ashby-weave",
+    "name": "Weave",
+    "type": "ashby",
+    "target": "weave",
+    "enabled": true
+  },
+  {
+    "id": "lever-aeon",
+    "name": "Aeon",
+    "type": "lever",
+    "target": "aeon",
+    "enabled": true
+  },
+  {
+    "id": "lever-certik",
+    "name": "CertiK",
+    "type": "lever",
+    "target": "certik",
+    "enabled": true
+  },
+  {
+    "id": "lever-editorialist",
+    "name": "Editorialist",
+    "type": "lever",
+    "target": "editorialist",
+    "enabled": true
+  },
+  {
+    "id": "lever-glide",
+    "name": "Glide",
+    "type": "lever",
+    "target": "glide",
+    "enabled": true
+  },
+  {
+    "id": "lever-hush",
+    "name": "Hush",
+    "type": "lever",
+    "target": "hush",
+    "enabled": true
+  },
+  {
+    "id": "lever-innodata",
+    "name": "Innodata",
+    "type": "lever",
+    "target": "innodata",
+    "enabled": true
+  },
+  {
+    "id": "lever-layup",
+    "name": "Layup",
+    "type": "lever",
+    "target": "layup",
+    "enabled": true
+  },
+  {
+    "id": "lever-playbook",
+    "name": "Playbook",
+    "type": "lever",
+    "target": "playbook",
+    "enabled": true
+  },
+  {
+    "id": "lever-proper",
+    "name": "Proper",
+    "type": "lever",
+    "target": "proper",
+    "enabled": true
+  },
+  {
+    "id": "lever-resilinc",
+    "name": "Resilinc",
+    "type": "lever",
+    "target": "resilinc",
+    "enabled": true
+  },
+  {
+    "id": "lever-revi",
+    "name": "Revi",
+    "type": "lever",
+    "target": "revi",
+    "enabled": true
+  },
+  {
+    "id": "lever-skyways",
+    "name": "Skyways",
+    "type": "lever",
+    "target": "skyways",
+    "enabled": true
+  },
+  {
+    "id": "lever-tovala",
+    "name": "Tovala",
+    "type": "lever",
+    "target": "tovala",
+    "enabled": true
+  },
+  {
+    "id": "lever-vrchat",
+    "name": "VRChat",
+    "type": "lever",
+    "target": "vrchat",
+    "enabled": true
+  },
+  {
+    "id": "lever-wavicle-data-solutions",
+    "name": "Wavicle Data Solutions",
+    "type": "lever",
+    "target": "wavicledata",
+    "enabled": true
+  },
+  {
+    "id": "lever-cxnpl",
+    "name": "Cxnpl",
+    "type": "lever",
+    "target": "cxnpl",
+    "enabled": true
+  },
+  {
+    "id": "lever-cyderes",
+    "name": "Cyderes",
+    "type": "lever",
+    "target": "cyderes",
+    "enabled": true
+  },
+  {
+    "id": "lever-payjoy",
+    "name": "Payjoy",
+    "type": "lever",
+    "target": "payjoy",
+    "enabled": true
+  },
+  {
+    "id": "lever-pditechnologies",
+    "name": "Pditechnologies",
+    "type": "lever",
+    "target": "pditechnologies",
+    "enabled": true
+  },
+  {
+    "id": "lever-repurposeglobal",
+    "name": "Repurposeglobal",
+    "type": "lever",
+    "target": "repurposeglobal",
+    "enabled": true
+  },
+  {
+    "id": "lever-shakudo",
+    "name": "Shakudo",
+    "type": "lever",
+    "target": "shakudo",
+    "enabled": true
+  },
+  {
+    "id": "lever-termgrid",
+    "name": "Termgrid",
+    "type": "lever",
+    "target": "termgrid",
+    "enabled": true
+  },
+  {
+    "id": "lever-uvcyber",
+    "name": "Uvcyber",
+    "type": "lever",
+    "target": "uvcyber",
+    "enabled": true
+  },
+  {
+    "id": "lever-voltus",
+    "name": "Voltus",
+    "type": "lever",
+    "target": "voltus",
+    "enabled": true
+  },
+  {
+    "id": "lever-endpoint-clinical",
+    "name": "endpoint Clinical",
+    "type": "lever",
+    "target": "endpointclinical",
+    "enabled": true
+  },
+  {
+    "id": "lever-galepartners",
+    "name": "Galepartners",
+    "type": "lever",
+    "target": "galepartners",
+    "enabled": true
+  },
+  {
+    "id": "lever-mable",
+    "name": "Mable",
+    "type": "lever",
+    "target": "mable",
+    "enabled": true
   }
 ]
