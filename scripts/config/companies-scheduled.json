@@ -53555,5 +53555,2063 @@
     "type": "breezy",
     "target": "ymca-of-central-texas",
     "enabled": true
+  },
+  {
+    "id": "personio-1q-health",
+    "name": "1Q Health",
+    "type": "personio",
+    "target": "1qhealth",
+    "enabled": true
+  },
+  {
+    "id": "personio-360-materials",
+    "name": "360 materials",
+    "type": "personio",
+    "target": "360-services-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-3c-deutschland",
+    "name": "3C Deutschland",
+    "type": "personio",
+    "target": "3c-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "personio-2spicy-entertainment",
+    "name": "2Spicy Entertainment",
+    "type": "personio",
+    "target": "2spicy-entertainment-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-360volt",
+    "name": "360Volt",
+    "type": "personio",
+    "target": "360volt-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-aampere",
+    "name": "Aampere",
+    "type": "personio",
+    "target": "aampere",
+    "enabled": true
+  },
+  {
+    "id": "personio-3pc-gmbh-neue-kommunikation",
+    "name": "3pc GmbH Neue Kommunikation",
+    "type": "personio",
+    "target": "3pc",
+    "enabled": true
+  },
+  {
+    "id": "personio-1nce",
+    "name": "1NCE",
+    "type": "personio",
+    "target": "1nce",
+    "enabled": true
+  },
+  {
+    "id": "personio-7learnings",
+    "name": "7Learnings",
+    "type": "personio",
+    "target": "7learnings",
+    "enabled": true
+  },
+  {
+    "id": "personio-four-20-pharma",
+    "name": "Four 20 Pharma",
+    "type": "personio",
+    "target": "420pharma",
+    "enabled": true
+  },
+  {
+    "id": "personio-21dx",
+    "name": "21Dx",
+    "type": "personio",
+    "target": "21dx-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-360-treasury-systems",
+    "name": "360 Treasury Systems",
+    "type": "personio",
+    "target": "360t",
+    "enabled": true
+  },
+  {
+    "id": "personio-42watt",
+    "name": "42Watt",
+    "type": "personio",
+    "target": "42watt",
+    "enabled": true
+  },
+  {
+    "id": "personio-abf-apothekerin-eva-schreier-e-k",
+    "name": "ABF, Apothekerin Eva Schreier e.K.",
+    "type": "personio",
+    "target": "abf",
+    "enabled": true
+  },
+  {
+    "id": "personio-900grad-steuerberatung",
+    "name": "900Grad Steuerberatung",
+    "type": "personio",
+    "target": "900grad-steuerberatung",
+    "enabled": true
+  },
+  {
+    "id": "personio-acarius-steuerberatungsgesellschaft-mbh",
+    "name": "acarius Steuerberatungsgesellschaft mbH",
+    "type": "personio",
+    "target": "acarius-steuerberatungsgesellschaft-mbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-flzr",
+    "name": "FLZR",
+    "type": "personio",
+    "target": "1sp-agency",
+    "enabled": true
+  },
+  {
+    "id": "personio-aciturri-aeroengines-s-l-u",
+    "name": "ACITURRI AEROENGINES S.L.U.",
+    "type": "personio",
+    "target": "aciturri",
+    "enabled": true
+  },
+  {
+    "id": "personio-ackercompany",
+    "name": "AckerCompany",
+    "type": "personio",
+    "target": "acker",
+    "enabled": true
+  },
+  {
+    "id": "personio-academedia-education",
+    "name": "AcadeMedia Education",
+    "type": "personio",
+    "target": "academediaeducation-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-achtung-mary",
+    "name": "Achtung! Mary",
+    "type": "personio",
+    "target": "achtung",
+    "enabled": true
+  },
+  {
+    "id": "personio-gmbh",
+    "name": "GmbH",
+    "type": "personio",
+    "target": "accure",
+    "enabled": true
+  },
+  {
+    "id": "personio-acura-management-service",
+    "name": "Acura Management & Service",
+    "type": "personio",
+    "target": "acura-hq",
+    "enabled": true
+  },
+  {
+    "id": "personio-adeor",
+    "name": "Adeor",
+    "type": "personio",
+    "target": "adeor",
+    "enabled": true
+  },
+  {
+    "id": "personio-uab-ace-waves",
+    "name": "UAB Ace waves",
+    "type": "personio",
+    "target": "acewaves",
+    "enabled": true
+  },
+  {
+    "id": "personio-adi-solutions",
+    "name": "Adi Solutions",
+    "type": "personio",
+    "target": "adi-solutions-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-ad-agents",
+    "name": "Ad Agents",
+    "type": "personio",
+    "target": "adagents",
+    "enabled": true
+  },
+  {
+    "id": "personio-academia-holding",
+    "name": "Academia Holding",
+    "type": "personio",
+    "target": "academia-holding-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-adacor-hosting",
+    "name": "Adacor Hosting",
+    "type": "personio",
+    "target": "adacor-hosting-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-adbaker",
+    "name": "Adbaker",
+    "type": "personio",
+    "target": "adbaker-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-advancis-software-services",
+    "name": "Advancis Software & Services",
+    "type": "personio",
+    "target": "advancis",
+    "enabled": true
+  },
+  {
+    "id": "personio-adelholzener",
+    "name": "Adelholzener",
+    "type": "personio",
+    "target": "adelholzener",
+    "enabled": true
+  },
+  {
+    "id": "personio-adn-advanced-digital-network-distribution-gmbh-deutschland",
+    "name": "ADN® – Advanced Digital Network Distribution GmbH (Deutschland)",
+    "type": "personio",
+    "target": "adn",
+    "enabled": true
+  },
+  {
+    "id": "personio-adorsys-gmbh-co-kg",
+    "name": "adorsys GmbH & Co KG",
+    "type": "personio",
+    "target": "adorsys",
+    "enabled": true
+  },
+  {
+    "id": "personio-adragos-leipzig",
+    "name": "Adragos Leipzig",
+    "type": "personio",
+    "target": "adragos-leipzig",
+    "enabled": true
+  },
+  {
+    "id": "personio-aesir",
+    "name": "Aesir",
+    "type": "personio",
+    "target": "aesir",
+    "enabled": true
+  },
+  {
+    "id": "personio-aeyde",
+    "name": "Aeyde",
+    "type": "personio",
+    "target": "aeyde",
+    "enabled": true
+  },
+  {
+    "id": "personio-adsquare",
+    "name": "adsquare",
+    "type": "personio",
+    "target": "adsquare",
+    "enabled": true
+  },
+  {
+    "id": "personio-aequita-management-se",
+    "name": "AEQUITA Management SE",
+    "type": "personio",
+    "target": "aequita-management-se",
+    "enabled": true
+  },
+  {
+    "id": "personio-aerticket-conso",
+    "name": "AERTiCKET Conso",
+    "type": "personio",
+    "target": "aer-group",
+    "enabled": true
+  },
+  {
+    "id": "personio-agens-arbeitsmarktservice-ggmbh",
+    "name": "agens Arbeitsmarktservice gGmbH",
+    "type": "personio",
+    "target": "agens",
+    "enabled": true
+  },
+  {
+    "id": "personio-aerofoils",
+    "name": "Aerofoils",
+    "type": "personio",
+    "target": "aerofoils-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-aga",
+    "name": "AGA",
+    "type": "personio",
+    "target": "aga",
+    "enabled": true
+  },
+  {
+    "id": "personio-afilio",
+    "name": "Afilio",
+    "type": "personio",
+    "target": "afilio",
+    "enabled": true
+  },
+  {
+    "id": "personio-agora-energiewende",
+    "name": "Agora Energiewende",
+    "type": "personio",
+    "target": "agora-thinktanks",
+    "enabled": true
+  },
+  {
+    "id": "personio-wahl",
+    "name": "WAHL",
+    "type": "personio",
+    "target": "agrar-fachversand",
+    "enabled": true
+  },
+  {
+    "id": "personio-ahead",
+    "name": "Ahead",
+    "type": "personio",
+    "target": "ahead-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-ahorn-camp",
+    "name": "Ahorn Camp",
+    "type": "personio",
+    "target": "ahorn-camp",
+    "enabled": true
+  },
+  {
+    "id": "personio-ailo-it",
+    "name": "Ailo - IT",
+    "type": "personio",
+    "target": "ailo-it",
+    "enabled": true
+  },
+  {
+    "id": "personio-heilen-rieskamp-gmbh-steuerberatungsgesellschaft",
+    "name": "Heilen & Rieskamp GmbH Steuerberatungsgesellschaft",
+    "type": "personio",
+    "target": "ahw",
+    "enabled": true
+  },
+  {
+    "id": "personio-aily-labs-slu",
+    "name": "Aily Labs SLU",
+    "type": "personio",
+    "target": "ailylabs",
+    "enabled": true
+  },
+  {
+    "id": "personio-aimplas",
+    "name": "Aimplas",
+    "type": "personio",
+    "target": "aimplas",
+    "enabled": true
+  },
+  {
+    "id": "personio-airmo",
+    "name": "AIRMO",
+    "type": "personio",
+    "target": "airmo",
+    "enabled": true
+  },
+  {
+    "id": "personio-aktion-mensch-e-v",
+    "name": "Aktion Mensch e.V.",
+    "type": "personio",
+    "target": "aktion-mensch",
+    "enabled": true
+  },
+  {
+    "id": "personio-unicredit-s-p-a-sp-ka-akcyjna-ii-oddzia-w-polsce",
+    "name": "UniCredit S.p.A. Spółka Akcyjna II Oddział w Polsce",
+    "type": "personio",
+    "target": "aionbank",
+    "enabled": true
+  },
+  {
+    "id": "personio-afc-claims",
+    "name": "AFC Claims",
+    "type": "personio",
+    "target": "afc-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "personio-alteos",
+    "name": "Alteos",
+    "type": "personio",
+    "target": "alteos",
+    "enabled": true
+  },
+  {
+    "id": "personio-aktiv-schuh-handelsgesellschaft-mbh",
+    "name": "Aktiv-Schuh Handelsgesellschaft mbH",
+    "type": "personio",
+    "target": "aktiv-schuh-handelsgesellschaft-mbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-aktivbank",
+    "name": "Aktivbank",
+    "type": "personio",
+    "target": "aktivbank",
+    "enabled": true
+  },
+  {
+    "id": "personio-aliceandbob",
+    "name": "Aliceandbob",
+    "type": "personio",
+    "target": "aliceandbob",
+    "enabled": true
+  },
+  {
+    "id": "personio-aiya-europe",
+    "name": "Aiya Europe",
+    "type": "personio",
+    "target": "aiya-europe",
+    "enabled": true
+  },
+  {
+    "id": "personio-alqem",
+    "name": "alqem",
+    "type": "personio",
+    "target": "alqemgmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-allgeier-inovar",
+    "name": "Allgeier inovar",
+    "type": "personio",
+    "target": "allgeier-inovar-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-allsaved",
+    "name": "Allsaved",
+    "type": "personio",
+    "target": "allsaved",
+    "enabled": true
+  },
+  {
+    "id": "personio-bogucki-bogucki-gbr",
+    "name": "Bogucki & Bogucki GbR",
+    "type": "personio",
+    "target": "alltagshelden-24-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-aloha-living-immobilien",
+    "name": "Aloha Living Immobilien",
+    "type": "personio",
+    "target": "aloha-living-immobilien",
+    "enabled": true
+  },
+  {
+    "id": "personio-altendorf",
+    "name": "Altendorf",
+    "type": "personio",
+    "target": "altendorf",
+    "enabled": true
+  },
+  {
+    "id": "personio-altagramgroup",
+    "name": "Altagramgroup",
+    "type": "personio",
+    "target": "altagramgroup",
+    "enabled": true
+  },
+  {
+    "id": "personio-at",
+    "name": "AT",
+    "type": "personio",
+    "target": "alexander-thamm-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-alpha-industries-gmbh-co-kg",
+    "name": "Alpha Industries Gmbh Co Kg",
+    "type": "personio",
+    "target": "alpha-industries-gmbh-co-kg",
+    "enabled": true
+  },
+  {
+    "id": "personio-pets-premium",
+    "name": "pets Premium",
+    "type": "personio",
+    "target": "alphapet-ventures",
+    "enabled": true
+  },
+  {
+    "id": "personio-allane-se",
+    "name": "Allane SE",
+    "type": "personio",
+    "target": "allane",
+    "enabled": true
+  },
+  {
+    "id": "personio-almanac-hotels",
+    "name": "Almanac Hotels",
+    "type": "personio",
+    "target": "almanac-hotels",
+    "enabled": true
+  },
+  {
+    "id": "personio-anybill",
+    "name": "Anybill",
+    "type": "personio",
+    "target": "anybill",
+    "enabled": true
+  },
+  {
+    "id": "personio-alsterpavillon-betriebs",
+    "name": "Alsterpavillon Betriebs",
+    "type": "personio",
+    "target": "alsterpavillon",
+    "enabled": true
+  },
+  {
+    "id": "personio-amaranth-advisory",
+    "name": "Amaranth Advisory",
+    "type": "personio",
+    "target": "amaranth-advisory-1",
+    "enabled": true
+  },
+  {
+    "id": "personio-stiftung-alterswohnen-muttenz",
+    "name": "Stiftung Alterswohnen Muttenz",
+    "type": "personio",
+    "target": "alterswohnenmuttenz",
+    "enabled": true
+  },
+  {
+    "id": "personio-ambior",
+    "name": "Ambior",
+    "type": "personio",
+    "target": "ambior-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-amnesty-international-deutschland-e-v",
+    "name": "Amnesty International Deutschland e.V.",
+    "type": "personio",
+    "target": "amnesty-international-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "personio-ambelin",
+    "name": "ambelin",
+    "type": "personio",
+    "target": "ambelin-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-ambrosys",
+    "name": "Ambrosys",
+    "type": "personio",
+    "target": "ambrosys",
+    "enabled": true
+  },
+  {
+    "id": "personio-andersinnovations",
+    "name": "Andersinnovations",
+    "type": "personio",
+    "target": "andersinnovations",
+    "enabled": true
+  },
+  {
+    "id": "personio-anqa-it-security",
+    "name": "Anqa IT-Security",
+    "type": "personio",
+    "target": "anqa-itsecurity-de",
+    "enabled": true
+  },
+  {
+    "id": "personio-amplimind",
+    "name": "Amplimind",
+    "type": "personio",
+    "target": "amplimind",
+    "enabled": true
+  },
+  {
+    "id": "personio-aioi-nissay-dowa-insurance-company-of-europe-se",
+    "name": "Aioi Nissay Dowa Insurance Company of Europe SE",
+    "type": "personio",
+    "target": "and-e",
+    "enabled": true
+  },
+  {
+    "id": "personio-ampack",
+    "name": "Ampack",
+    "type": "personio",
+    "target": "ampack",
+    "enabled": true
+  },
+  {
+    "id": "personio-apheris",
+    "name": "Apheris",
+    "type": "personio",
+    "target": "apheris",
+    "enabled": true
+  },
+  {
+    "id": "personio-anton",
+    "name": "Anton",
+    "type": "personio",
+    "target": "anton",
+    "enabled": true
+  },
+  {
+    "id": "personio-antoni",
+    "name": "antoni",
+    "type": "personio",
+    "target": "antoni",
+    "enabled": true
+  },
+  {
+    "id": "personio-anvajo",
+    "name": "anvajo",
+    "type": "personio",
+    "target": "anvajo",
+    "enabled": true
+  },
+  {
+    "id": "personio-anhalt-logistics-gmbh-co-kg",
+    "name": "Anhalt Logistics GmbH & Co. KG",
+    "type": "personio",
+    "target": "anhalt",
+    "enabled": true
+  },
+  {
+    "id": "personio-aperitivos-snack",
+    "name": "Aperitivos Snack",
+    "type": "personio",
+    "target": "aperitivos-snack",
+    "enabled": true
+  },
+  {
+    "id": "personio-apc",
+    "name": "APC",
+    "type": "personio",
+    "target": "apc-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-diestadtpraxis-gbr",
+    "name": "diestadtpraxis GbR",
+    "type": "personio",
+    "target": "aphysioperformance",
+    "enabled": true
+  },
+  {
+    "id": "personio-apollo-private-wealth",
+    "name": "Apollo Private Wealth",
+    "type": "personio",
+    "target": "apollo-private-wealth",
+    "enabled": true
+  },
+  {
+    "id": "personio-arconsis-it-solutions",
+    "name": "arconsis IT-Solutions",
+    "type": "personio",
+    "target": "arconsis",
+    "enabled": true
+  },
+  {
+    "id": "personio-appliedai-initiative",
+    "name": "appliedAI Initiative",
+    "type": "personio",
+    "target": "appliedai",
+    "enabled": true
+  },
+  {
+    "id": "personio-arcus",
+    "name": "Arcus",
+    "type": "personio",
+    "target": "arcus",
+    "enabled": true
+  },
+  {
+    "id": "personio-hertz-flavors-makmur-indonesia",
+    "name": "Hertz Flavors Makmur Indonesia",
+    "type": "personio",
+    "target": "arethia",
+    "enabled": true
+  },
+  {
+    "id": "personio-arktis-it-solutions",
+    "name": "ARKTIS IT solutions",
+    "type": "personio",
+    "target": "arktis-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-idv",
+    "name": "IDV",
+    "type": "personio",
+    "target": "aracom",
+    "enabled": true
+  },
+  {
+    "id": "personio-apoprojekt",
+    "name": "apoprojekt",
+    "type": "personio",
+    "target": "apoprojekt",
+    "enabled": true
+  },
+  {
+    "id": "personio-aroundhome",
+    "name": "Aroundhome",
+    "type": "personio",
+    "target": "aroundhome",
+    "enabled": true
+  },
+  {
+    "id": "personio-dermacon",
+    "name": "Dermacon",
+    "type": "personio",
+    "target": "apraxon",
+    "enabled": true
+  },
+  {
+    "id": "personio-armira-beteiligungen-gmbh-co-kg",
+    "name": "Armira Beteiligungen GmbH & Co KG",
+    "type": "personio",
+    "target": "armira-beteiligungen-gmbh-co-kg",
+    "enabled": true
+  },
+  {
+    "id": "personio-artus-interactive",
+    "name": "Artus Interactive",
+    "type": "personio",
+    "target": "artus-interactive-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-ariadneio",
+    "name": "Ariadneio",
+    "type": "personio",
+    "target": "ariadneio",
+    "enabled": true
+  },
+  {
+    "id": "personio-realtainment",
+    "name": "Realtainment",
+    "type": "personio",
+    "target": "artnight-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-social-fashion-company",
+    "name": "Social Fashion Company",
+    "type": "personio",
+    "target": "armedangels",
+    "enabled": true
+  },
+  {
+    "id": "personio-arvana",
+    "name": "Arvana",
+    "type": "personio",
+    "target": "arvana",
+    "enabled": true
+  },
+  {
+    "id": "personio-arqis-partnerschaftsgesellschaft-mbb",
+    "name": "ARQIS Partnerschaftsgesellschaft mbB",
+    "type": "personio",
+    "target": "arqis",
+    "enabled": true
+  },
+  {
+    "id": "personio-arbeiter-samariter-bund-auxi-soziale-fahrdienst-ggmbh",
+    "name": "Arbeiter-Samariter-Bund-auxi soziale Fahrdienst gGmbH",
+    "type": "personio",
+    "target": "asbnurnbergerland",
+    "enabled": true
+  },
+  {
+    "id": "personio-asb-rettungsdienst-berlin-ggmbh",
+    "name": "ASB Rettungsdienst Berlin gGmbH",
+    "type": "personio",
+    "target": "asb-berlin",
+    "enabled": true
+  },
+  {
+    "id": "personio-asellerate",
+    "name": "Asellerate",
+    "type": "personio",
+    "target": "asellerate-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-arverio-baden-w-rttemberg",
+    "name": "Arverio Baden-Württemberg",
+    "type": "personio",
+    "target": "arverio",
+    "enabled": true
+  },
+  {
+    "id": "personio-aurora-konrad-g-schulz-gmbh-co-kg",
+    "name": "Aurora Konrad G. Schulz GmbH & Co. KG",
+    "type": "personio",
+    "target": "aurora",
+    "enabled": true
+  },
+  {
+    "id": "personio-arbeiter-samariter-bund-rv-vorpommern-greifswald-e-v",
+    "name": "Arbeiter-Samariter-Bund RV Vorpommern-Greifswald e.V.",
+    "type": "personio",
+    "target": "asb-rv-vg",
+    "enabled": true
+  },
+  {
+    "id": "personio-arbeiter-samariter-bund-rv-bergisch-land-e-v",
+    "name": "Arbeiter-Samariter-Bund RV Bergisch Land e.V.",
+    "type": "personio",
+    "target": "asb-rv-bergisch-land",
+    "enabled": true
+  },
+  {
+    "id": "personio-astrafy",
+    "name": "Astrafy",
+    "type": "personio",
+    "target": "astrafy",
+    "enabled": true
+  },
+  {
+    "id": "personio-atd-systemhaus",
+    "name": "ATD|Systemhaus",
+    "type": "personio",
+    "target": "atd-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-atania-gmbh-wirtschaftspr-fungsgesellschaft",
+    "name": "atania GmbH Wirtschaftsprüfungsgesellschaft",
+    "type": "personio",
+    "target": "atania",
+    "enabled": true
+  },
+  {
+    "id": "personio-autonomous-teaming-solutions-ats",
+    "name": "Autonomous Teaming Solutions ATS",
+    "type": "personio",
+    "target": "autonomous-teaming",
+    "enabled": true
+  },
+  {
+    "id": "personio-atg-entertainment",
+    "name": "ATG Entertainment",
+    "type": "personio",
+    "target": "atgde",
+    "enabled": true
+  },
+  {
+    "id": "personio-auvaria-technology-gmbh-at",
+    "name": "Auvaria Technology GmbH (AT)",
+    "type": "personio",
+    "target": "auvaria",
+    "enabled": true
+  },
+  {
+    "id": "personio-autohaus-royal",
+    "name": "Autohaus Royal",
+    "type": "personio",
+    "target": "autohaus-royal",
+    "enabled": true
+  },
+  {
+    "id": "personio-asz-gmbh-co-kg",
+    "name": "ASZ GmbH & Co. KG",
+    "type": "personio",
+    "target": "asz",
+    "enabled": true
+  },
+  {
+    "id": "personio-bioatl-ntica-s-de-r-l-n-i-f-hn05019007095973",
+    "name": "BIOATLÁNTICA, S. DE R.L. (N.I.F. HN05019007095973)",
+    "type": "personio",
+    "target": "atlantica-agrcola-s-a",
+    "enabled": true
+  },
+  {
+    "id": "personio-athereon-grc",
+    "name": "Athereon GRC",
+    "type": "personio",
+    "target": "athereon",
+    "enabled": true
+  },
+  {
+    "id": "personio-astro-und-feinwerktechnik-adlershof",
+    "name": "Astro- und Feinwerktechnik Adlershof",
+    "type": "personio",
+    "target": "astrofein",
+    "enabled": true
+  },
+  {
+    "id": "personio-mvz-ar-augenblick-rheinland",
+    "name": "MVZ AR Augenblick Rheinland",
+    "type": "personio",
+    "target": "augenblick-rheinland",
+    "enabled": true
+  },
+  {
+    "id": "personio-atmosfair-ggmbh",
+    "name": "atmosfair gGmbH",
+    "type": "personio",
+    "target": "atmosfair",
+    "enabled": true
+  },
+  {
+    "id": "personio-audi-zentrum-flensburg-vertriebs",
+    "name": "Audi Zentrum Flensburg Vertriebs",
+    "type": "personio",
+    "target": "audi-zentrum-flensburg",
+    "enabled": true
+  },
+  {
+    "id": "personio-awsi",
+    "name": "Awsi",
+    "type": "personio",
+    "target": "awsi",
+    "enabled": true
+  },
+  {
+    "id": "personio-aucuron-ag-wirtschaftspr-fungsgesellschaft-steuerberatungsgesellschaft-passau",
+    "name": "aucuron AG Wirtschaftsprüfungsgesellschaft Steuerberatungsgesellschaft, Passau",
+    "type": "personio",
+    "target": "aucuron-pa",
+    "enabled": true
+  },
+  {
+    "id": "personio-attocube-systems",
+    "name": "attocube systems",
+    "type": "personio",
+    "target": "attocube-systems-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-axenta",
+    "name": "Axenta",
+    "type": "personio",
+    "target": "axenta-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-attikon-advenius",
+    "name": "Attikon Advenius",
+    "type": "personio",
+    "target": "attikon-finanz-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-audi-motorsport",
+    "name": "Audi Motorsport",
+    "type": "personio",
+    "target": "audif1",
+    "enabled": true
+  },
+  {
+    "id": "personio-audi-formula-racing",
+    "name": "Audi Formula Racing",
+    "type": "personio",
+    "target": "audi-formula-racing",
+    "enabled": true
+  },
+  {
+    "id": "personio-mdt-software-usa",
+    "name": "MDT Software USA",
+    "type": "personio",
+    "target": "auvesy-mdt-holding-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-audi-business-innovation",
+    "name": "Audi Business Innovation",
+    "type": "personio",
+    "target": "audi-business-innovation-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-23-avantgarde-management",
+    "name": "23 Avantgarde Management",
+    "type": "personio",
+    "target": "avantgarde",
+    "enabled": true
+  },
+  {
+    "id": "personio-autohaus-kuhn-witte-gmbh-co-kg",
+    "name": "Autohaus Kuhn Witte Gmbh Co Kg",
+    "type": "personio",
+    "target": "autohaus-kuhn-witte-gmbh-co-kg",
+    "enabled": true
+  },
+  {
+    "id": "personio-beck-bauunternehmung-gmbh-co-kg",
+    "name": "Beck Bauunternehmung GmbH & Co. KG",
+    "type": "personio",
+    "target": "augustin-beck-gmbh-co-kg",
+    "enabled": true
+  },
+  {
+    "id": "personio-avega-tax-advisors-s-r-l",
+    "name": "AVEGA Tax Advisors S.à r.l.",
+    "type": "personio",
+    "target": "avega",
+    "enabled": true
+  },
+  {
+    "id": "personio-aug-prien-bauunternehmung-gmbh-co-kg-10",
+    "name": "AUG. PRIEN Bauunternehmung (GmbH & Co. KG) - 10",
+    "type": "personio",
+    "target": "augprien",
+    "enabled": true
+  },
+  {
+    "id": "personio-auxmoney",
+    "name": "auxmoney",
+    "type": "personio",
+    "target": "auxmoney-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-volk-versicherungsmakler",
+    "name": "Volk Versicherungsmakler",
+    "type": "personio",
+    "target": "aventus",
+    "enabled": true
+  },
+  {
+    "id": "personio-avenit",
+    "name": "avenit",
+    "type": "personio",
+    "target": "avenit-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-autohaus-bleker",
+    "name": "Autohaus Bleker",
+    "type": "personio",
+    "target": "autohaus-bleker-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-avat-automation",
+    "name": "AVAT Automation",
+    "type": "personio",
+    "target": "avat",
+    "enabled": true
+  },
+  {
+    "id": "personio-b2x-care-solutions",
+    "name": "B2X Care Solutions",
+    "type": "personio",
+    "target": "b2x",
+    "enabled": true
+  },
+  {
+    "id": "personio-wagner-informatik",
+    "name": "Wagner Informatik",
+    "type": "personio",
+    "target": "avelion-group",
+    "enabled": true
+  },
+  {
+    "id": "personio-b-plus",
+    "name": "b-plus",
+    "type": "personio",
+    "target": "b-plus",
+    "enabled": true
+  },
+  {
+    "id": "personio-baqend",
+    "name": "Baqend",
+    "type": "personio",
+    "target": "baqend",
+    "enabled": true
+  },
+  {
+    "id": "personio-aviloo",
+    "name": "Aviloo",
+    "type": "personio",
+    "target": "aviloo-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-ba-tax",
+    "name": "Ba Tax",
+    "type": "personio",
+    "target": "ba-tax-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-badener-kurbetriebe",
+    "name": "Badener Kurbetriebe",
+    "type": "personio",
+    "target": "badener-kurbetriebe",
+    "enabled": true
+  },
+  {
+    "id": "personio-balltec",
+    "name": "Balltec",
+    "type": "personio",
+    "target": "balltec",
+    "enabled": true
+  },
+  {
+    "id": "personio-bauwelt-glas-und-stahlprodukte-online",
+    "name": "Bauwelt Glas- und Stahlprodukte Online",
+    "type": "personio",
+    "target": "bauwelt-online",
+    "enabled": true
+  },
+  {
+    "id": "personio-backhaus-zoller-gmbh-co-kg",
+    "name": "Backhaus Zoller GmbH & Co.KG",
+    "type": "personio",
+    "target": "backhaus-zoller",
+    "enabled": true
+  },
+  {
+    "id": "personio-bartenbach",
+    "name": "Bartenbach",
+    "type": "personio",
+    "target": "bartenbach",
+    "enabled": true
+  },
+  {
+    "id": "personio-banauten",
+    "name": "Banauten",
+    "type": "personio",
+    "target": "banauten",
+    "enabled": true
+  },
+  {
+    "id": "personio-bca-autoauktionen",
+    "name": "BCA Autoauktionen",
+    "type": "personio",
+    "target": "bca-autoauktionen-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-basecamp",
+    "name": "Basecamp",
+    "type": "personio",
+    "target": "basecamp",
+    "enabled": true
+  },
+  {
+    "id": "personio-basebeyond",
+    "name": "Basebeyond",
+    "type": "personio",
+    "target": "basebeyond",
+    "enabled": true
+  },
+  {
+    "id": "personio-b-uerle-co-ambulanz-ohg",
+    "name": "Bäuerle & Co. Ambulanz oHG",
+    "type": "personio",
+    "target": "baeuerle",
+    "enabled": true
+  },
+  {
+    "id": "personio-bbis-berlin-brandenburg-international-school",
+    "name": "BBIS - Berlin Brandenburg International School",
+    "type": "personio",
+    "target": "bbis",
+    "enabled": true
+  },
+  {
+    "id": "personio-baan-dek",
+    "name": "Baan Dek",
+    "type": "personio",
+    "target": "baan-dek",
+    "enabled": true
+  },
+  {
+    "id": "personio-bauer-kirch",
+    "name": "Bauer Kirch",
+    "type": "personio",
+    "target": "bauer-kirch",
+    "enabled": true
+  },
+  {
+    "id": "personio-bauer",
+    "name": "BAUER",
+    "type": "personio",
+    "target": "bauer-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-berliner-b-der-betriebe-a-r",
+    "name": "Berliner Bäder-Betriebe AöR",
+    "type": "personio",
+    "target": "bbb",
+    "enabled": true
+  },
+  {
+    "id": "personio-roscher-m-hle",
+    "name": "Roscher Mühle",
+    "type": "personio",
+    "target": "bauck",
+    "enabled": true
+  },
+  {
+    "id": "personio-baseit",
+    "name": "Baseit",
+    "type": "personio",
+    "target": "baseit",
+    "enabled": true
+  },
+  {
+    "id": "personio-bears-with-benefits",
+    "name": "Bears With Benefits",
+    "type": "personio",
+    "target": "bears-with-benefits",
+    "enabled": true
+  },
+  {
+    "id": "personio-beaglesystems",
+    "name": "Beaglesystems",
+    "type": "personio",
+    "target": "beaglesystems",
+    "enabled": true
+  },
+  {
+    "id": "personio-baramundi-software",
+    "name": "baramundi software",
+    "type": "personio",
+    "target": "baramundi-software-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-beb-immobilien",
+    "name": "BEB+ Immobilien",
+    "type": "personio",
+    "target": "beb-immobilien-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-become-1",
+    "name": "become.1",
+    "type": "personio",
+    "target": "become-1-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bea",
+    "name": "BeA",
+    "type": "personio",
+    "target": "bea-1",
+    "enabled": true
+  },
+  {
+    "id": "personio-bbdo-germany",
+    "name": "BBDO Germany",
+    "type": "personio",
+    "target": "bbdo",
+    "enabled": true
+  },
+  {
+    "id": "personio-bdh-klinik-hessisch-oldendorf-ggmbh",
+    "name": "BDH-Klinik Hessisch Oldendorf gGmbH",
+    "type": "personio",
+    "target": "bdh-klinik-hessisch-oldendorf",
+    "enabled": true
+  },
+  {
+    "id": "personio-bettermarks",
+    "name": "Bettermarks",
+    "type": "personio",
+    "target": "bettermarks",
+    "enabled": true
+  },
+  {
+    "id": "personio-bees-bears",
+    "name": "Bees & Bears",
+    "type": "personio",
+    "target": "bees-bears-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bergauer",
+    "name": "Bergauer",
+    "type": "personio",
+    "target": "bergauer-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-beilmann-marketing",
+    "name": "Beilmann Marketing",
+    "type": "personio",
+    "target": "beilmann-marketing-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-md231-korbach-c-c-curtze-gmbh-co-kg",
+    "name": "(MD231 Korbach) C.C. Curtze GmbH & Co. KG",
+    "type": "personio",
+    "target": "bauenundleben",
+    "enabled": true
+  },
+  {
+    "id": "personio-berlin-space-technologies",
+    "name": "Berlin Space Technologies",
+    "type": "personio",
+    "target": "berlin-space-technologies",
+    "enabled": true
+  },
+  {
+    "id": "personio-bauer-schaltanlagen-gmbh-co-kg",
+    "name": "BAUER Schaltanlagen GmbH & Co. KG",
+    "type": "personio",
+    "target": "bauer-elektroanlagen",
+    "enabled": true
+  },
+  {
+    "id": "personio-bfgroup",
+    "name": "Bfgroup",
+    "type": "personio",
+    "target": "bfgroup",
+    "enabled": true
+  },
+  {
+    "id": "personio-berge-meer-touristik",
+    "name": "Berge & Meer Touristik",
+    "type": "personio",
+    "target": "berge-meer-touristik-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bell-flavors-fragrances",
+    "name": "Bell Flavors & Fragrances",
+    "type": "personio",
+    "target": "bell-flavors-fragrances-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bertram-elektrotechnik",
+    "name": "Bertram Elektrotechnik",
+    "type": "personio",
+    "target": "bertram",
+    "enabled": true
+  },
+  {
+    "id": "personio-berlinhaus-verwaltung",
+    "name": "Berlinhaus Verwaltung",
+    "type": "personio",
+    "target": "berlinhaus-verwaltung-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bestway-deutschland",
+    "name": "Bestway Deutschland",
+    "type": "personio",
+    "target": "bestway-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "personio-bettercallpaul",
+    "name": "BettercallPaul",
+    "type": "personio",
+    "target": "bettercallpaul",
+    "enabled": true
+  },
+  {
+    "id": "personio-augenklinik-universit-tsallee-bremen",
+    "name": "Augenklinik Universitätsallee Bremen",
+    "type": "personio",
+    "target": "bergmanclinics",
+    "enabled": true
+  },
+  {
+    "id": "personio-bewunder",
+    "name": "Bewunder",
+    "type": "personio",
+    "target": "bewunder",
+    "enabled": true
+  },
+  {
+    "id": "personio-schwalmtal",
+    "name": "Schwalmtal",
+    "type": "personio",
+    "target": "bethanien-kinderdoerfer",
+    "enabled": true
+  },
+  {
+    "id": "personio-biedenkapp-stahlbau",
+    "name": "Biedenkapp Stahlbau",
+    "type": "personio",
+    "target": "biedenkappstahlbau",
+    "enabled": true
+  },
+  {
+    "id": "personio-beyond-imaging-health",
+    "name": "Beyond Imaging Health",
+    "type": "personio",
+    "target": "beyond-imaging",
+    "enabled": true
+  },
+  {
+    "id": "personio-bildungshelden-ggmbh",
+    "name": "Bildungshelden Ggmbh",
+    "type": "personio",
+    "target": "bildungshelden-ggmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-blau-direkt",
+    "name": "blau direkt",
+    "type": "personio",
+    "target": "blaudirekt",
+    "enabled": true
+  },
+  {
+    "id": "personio-bfv",
+    "name": "Bfv",
+    "type": "personio",
+    "target": "bfv",
+    "enabled": true
+  },
+  {
+    "id": "personio-bliq",
+    "name": "Bliq",
+    "type": "personio",
+    "target": "bliq",
+    "enabled": true
+  },
+  {
+    "id": "personio-bc",
+    "name": "bc",
+    "type": "personio",
+    "target": "bike-components",
+    "enabled": true
+  },
+  {
+    "id": "personio-bioweg",
+    "name": "BIOWEG",
+    "type": "personio",
+    "target": "bioweg",
+    "enabled": true
+  },
+  {
+    "id": "personio-biesterfeld-spezialchemie",
+    "name": "Biesterfeld Spezialchemie",
+    "type": "personio",
+    "target": "biesterfeld",
+    "enabled": true
+  },
+  {
+    "id": "personio-bloomwell-group",
+    "name": "Bloomwell Group",
+    "type": "personio",
+    "target": "bloomwell",
+    "enabled": true
+  },
+  {
+    "id": "personio-bilendogmbh",
+    "name": "Bilendogmbh",
+    "type": "personio",
+    "target": "bilendogmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bik-e-v",
+    "name": "bik e.V.",
+    "type": "personio",
+    "target": "bik",
+    "enabled": true
+  },
+  {
+    "id": "personio-bit-capital",
+    "name": "BIT Capital",
+    "type": "personio",
+    "target": "bitcap",
+    "enabled": true
+  },
+  {
+    "id": "personio-bital",
+    "name": "Bital",
+    "type": "personio",
+    "target": "bital",
+    "enabled": true
+  },
+  {
+    "id": "personio-b-i-team-gesellschaft-f-r-softwareberatung-mbh",
+    "name": "B.i.Team Gesellschaft für Softwareberatung mbH",
+    "type": "personio",
+    "target": "biteam",
+    "enabled": true
+  },
+  {
+    "id": "personio-bls-beteiligungs",
+    "name": "BLS Beteiligungs",
+    "type": "personio",
+    "target": "bikeleasing",
+    "enabled": true
+  },
+  {
+    "id": "personio-bioconstruct",
+    "name": "Bioconstruct",
+    "type": "personio",
+    "target": "bioconstruct",
+    "enabled": true
+  },
+  {
+    "id": "personio-blackboat",
+    "name": "Blackboat",
+    "type": "personio",
+    "target": "blackboat",
+    "enabled": true
+  },
+  {
+    "id": "personio-bitterpower",
+    "name": "Bitterpower",
+    "type": "personio",
+    "target": "bitterpower-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bk-homecare",
+    "name": "BK HomeCare",
+    "type": "personio",
+    "target": "bk-homecare-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-biogeen-bga-drei-gmbh-co-kg",
+    "name": "biogeen BGA Drei GmbH & Co. KG",
+    "type": "personio",
+    "target": "biogeen",
+    "enabled": true
+  },
+  {
+    "id": "personio-bitgrip",
+    "name": "Bitgrip",
+    "type": "personio",
+    "target": "bitgrip-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bitop",
+    "name": "Bitop",
+    "type": "personio",
+    "target": "bitop",
+    "enabled": true
+  },
+  {
+    "id": "personio-blue-freight-service",
+    "name": "Blue Freight Service",
+    "type": "personio",
+    "target": "blue-freight-service",
+    "enabled": true
+  },
+  {
+    "id": "personio-blueocean-technology",
+    "name": "BlueOcean Technology",
+    "type": "personio",
+    "target": "blueocean-technologies-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-blueforte",
+    "name": "Blueforte",
+    "type": "personio",
+    "target": "blueforte",
+    "enabled": true
+  },
+  {
+    "id": "personio-boardwise",
+    "name": "Boardwise",
+    "type": "personio",
+    "target": "boardwise",
+    "enabled": true
+  },
+  {
+    "id": "personio-brandung",
+    "name": "Brandung",
+    "type": "personio",
+    "target": "brandung",
+    "enabled": true
+  },
+  {
+    "id": "personio-blackwave",
+    "name": "Blackwave",
+    "type": "personio",
+    "target": "blackwave",
+    "enabled": true
+  },
+  {
+    "id": "personio-boeke-partner-steuerberatung",
+    "name": "Boeke Partner Steuerberatung",
+    "type": "personio",
+    "target": "boeke-partner-steuerberatung",
+    "enabled": true
+  },
+  {
+    "id": "personio-body-attack-franchise-systems-gmbh-co-kg",
+    "name": "Body Attack Franchise Systems GmbH & Co. KG",
+    "type": "personio",
+    "target": "bodyattack",
+    "enabled": true
+  },
+  {
+    "id": "personio-brera",
+    "name": "Brera",
+    "type": "personio",
+    "target": "brera",
+    "enabled": true
+  },
+  {
+    "id": "personio-arise-online-marketing",
+    "name": "ARISE Online Marketing",
+    "type": "personio",
+    "target": "bold-epic-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-boost-inc-uk",
+    "name": "BOOST INC UK",
+    "type": "personio",
+    "target": "boost-inc",
+    "enabled": true
+  },
+  {
+    "id": "personio-bobbie-deutschland",
+    "name": "Bobbie Deutschland",
+    "type": "personio",
+    "target": "bobbie",
+    "enabled": true
+  },
+  {
+    "id": "personio-borgel-elementbau",
+    "name": "Borgel Elementbau",
+    "type": "personio",
+    "target": "borgel-elementbau-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bonnorange-a-r",
+    "name": "bonnorange AöR",
+    "type": "personio",
+    "target": "bonnorange",
+    "enabled": true
+  },
+  {
+    "id": "personio-bookboost-ab",
+    "name": "Bookboost AB",
+    "type": "personio",
+    "target": "bookboost",
+    "enabled": true
+  },
+  {
+    "id": "personio-brandl-talos",
+    "name": "Brandl Talos",
+    "type": "personio",
+    "target": "brandl-talos",
+    "enabled": true
+  },
+  {
+    "id": "personio-braun-feinwerktechnik",
+    "name": "BRAUN Feinwerktechnik",
+    "type": "personio",
+    "target": "braun-feinwerktechnik-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-brainchild",
+    "name": "brainchild",
+    "type": "personio",
+    "target": "brainchild",
+    "enabled": true
+  },
+  {
+    "id": "personio-bressner-technology",
+    "name": "Bressner Technology",
+    "type": "personio",
+    "target": "bressner-technology-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-brawo-ge-development-braunschweig",
+    "name": "BRAWO GE Development Braunschweig",
+    "type": "personio",
+    "target": "brawoge",
+    "enabled": true
+  },
+  {
+    "id": "personio-bremer-werkgemeinschaft",
+    "name": "Bremer Werkgemeinschaft",
+    "type": "personio",
+    "target": "bremer-werkgemeinschaft-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-britehealth",
+    "name": "Britehealth",
+    "type": "personio",
+    "target": "britehealth",
+    "enabled": true
+  },
+  {
+    "id": "personio-brb-appel-partner-mbb-wirtschaftspr-fer-steuerberater-rechtsanw-lte",
+    "name": "BRB Appel & Partner mbB Wirtschaftsprüfer - Steuerberater - Rechtsanwälte",
+    "type": "personio",
+    "target": "brbappel-partner",
+    "enabled": true
+  },
+  {
+    "id": "personio-bremer-gew-rzhandel",
+    "name": "Bremer Gewürzhandel",
+    "type": "personio",
+    "target": "bremer-gewuerzhandel4",
+    "enabled": true
+  },
+  {
+    "id": "personio-breuer-nachrichtentechnik",
+    "name": "BREUER Nachrichtentechnik",
+    "type": "personio",
+    "target": "breuer-nachrichtentechnik-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-brunner-blum",
+    "name": "Brunner Blum",
+    "type": "personio",
+    "target": "brunner-blum-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-brother-industrial-com",
+    "name": "Brother Industrial Com",
+    "type": "personio",
+    "target": "brother-industrial-com",
+    "enabled": true
+  },
+  {
+    "id": "personio-bremer-pflegekreis-gmbh-co-kg",
+    "name": "Bremer Pflegekreis GmbH & Co. KG",
+    "type": "personio",
+    "target": "bremer-pflegekreis",
+    "enabled": true
+  },
+  {
+    "id": "personio-br-ning-logistik",
+    "name": "Brüning-Logistik",
+    "type": "personio",
+    "target": "bruening-holding-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bridgemaker",
+    "name": "Bridgemaker",
+    "type": "personio",
+    "target": "bridgemaker-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bring-labs",
+    "name": "Bring! Labs",
+    "type": "personio",
+    "target": "bring-labs",
+    "enabled": true
+  },
+  {
+    "id": "personio-bsgv",
+    "name": "Bsgv",
+    "type": "personio",
+    "target": "bsgv",
+    "enabled": true
+  },
+  {
+    "id": "personio-buddyfit",
+    "name": "Buddyfit",
+    "type": "personio",
+    "target": "buddyfit",
+    "enabled": true
+  },
+  {
+    "id": "personio-britishrowing",
+    "name": "Britishrowing",
+    "type": "personio",
+    "target": "britishrowing",
+    "enabled": true
+  },
+  {
+    "id": "personio-buddybrand",
+    "name": "Buddybrand",
+    "type": "personio",
+    "target": "buddybrand",
+    "enabled": true
+  },
+  {
+    "id": "personio-buergelin-gmbh-1",
+    "name": "Buergelin Gmbh 1",
+    "type": "personio",
+    "target": "buergelin-gmbh-1",
+    "enabled": true
+  },
+  {
+    "id": "personio-buchner-partner",
+    "name": "Buchner & Partner",
+    "type": "personio",
+    "target": "buchner-partner-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-bulex-rechtsanwaltsgesellschaft-mbh",
+    "name": "Bulex Rechtsanwaltsgesellschaft mbH",
+    "type": "personio",
+    "target": "bulex-rechtsanwaltsgesellschaft",
+    "enabled": true
+  },
+  {
+    "id": "personio-bucher-leichtbau",
+    "name": "Bucher Leichtbau",
+    "type": "personio",
+    "target": "bucher-group",
+    "enabled": true
+  },
+  {
+    "id": "personio-b-rklin-gmbh-co-kg",
+    "name": "Bürklin GmbH & Co. KG",
+    "type": "personio",
+    "target": "buerklin-gmbh-co-kg",
+    "enabled": true
+  },
+  {
+    "id": "personio-buendnis-90die-gruenen",
+    "name": "Buendnis 90Die Gruenen",
+    "type": "personio",
+    "target": "buendnis-90die-gruenen",
+    "enabled": true
+  },
+  {
+    "id": "personio-capmo",
+    "name": "Capmo",
+    "type": "personio",
+    "target": "capmo",
+    "enabled": true
+  },
+  {
+    "id": "personio-bund-f-r-umwelt-und-naturschutz-deutschland-e-v-bund",
+    "name": "Bund für Umwelt und Naturschutz Deutschland e.V. (BUND)",
+    "type": "personio",
+    "target": "bund",
+    "enabled": true
+  },
+  {
+    "id": "personio-buhl-data-service",
+    "name": "Buhl Data Service",
+    "type": "personio",
+    "target": "buhl-data-service-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-buildhollywood",
+    "name": "BUILDHOLLYWOOD",
+    "type": "personio",
+    "target": "buildhollywood",
+    "enabled": true
+  },
+  {
+    "id": "personio-carbmee",
+    "name": "Carbmee",
+    "type": "personio",
+    "target": "carbmee",
+    "enabled": true
+  },
+  {
+    "id": "personio-buchholz-und-partner",
+    "name": "Buchholz Und Partner",
+    "type": "personio",
+    "target": "buchholz-und-partner",
+    "enabled": true
+  },
+  {
+    "id": "personio-cadac-group-aec",
+    "name": "Cadac Group AEC",
+    "type": "personio",
+    "target": "cadac-group",
+    "enabled": true
+  },
+  {
+    "id": "personio-caphenia",
+    "name": "Caphenia",
+    "type": "personio",
+    "target": "caphenia",
+    "enabled": true
+  },
+  {
+    "id": "personio-business-by-nature",
+    "name": "Business by Nature",
+    "type": "personio",
+    "target": "business-by-nature-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-cactus",
+    "name": "Cactus",
+    "type": "personio",
+    "target": "cactus",
+    "enabled": true
+  },
+  {
+    "id": "personio-casavi",
+    "name": "casavi",
+    "type": "personio",
+    "target": "casavi",
+    "enabled": true
+  },
+  {
+    "id": "personio-firstlead-gmbh-adcell",
+    "name": "Firstlead GmbH / ADCELL",
+    "type": "personio",
+    "target": "businessangels",
+    "enabled": true
+  },
+  {
+    "id": "personio-catalym",
+    "name": "Catalym",
+    "type": "personio",
+    "target": "catalym",
+    "enabled": true
+  },
+  {
+    "id": "personio-care-international-iraq",
+    "name": "Care International Iraq",
+    "type": "personio",
+    "target": "care-international-iraq",
+    "enabled": true
+  },
+  {
+    "id": "personio-cafico-international",
+    "name": "Cafico International",
+    "type": "personio",
+    "target": "cafico-international",
+    "enabled": true
+  },
+  {
+    "id": "personio-bw-partner-bauer-sch-tz-hasenclever-partnerschaft-mbb",
+    "name": "BW PARTNER Bauer Schätz Hasenclever Partnerschaft mbB",
+    "type": "personio",
+    "target": "bw-partner-partnerschaft-mbb",
+    "enabled": true
+  },
+  {
+    "id": "personio-caprimedgmbh",
+    "name": "Caprimedgmbh",
+    "type": "personio",
+    "target": "caprimedgmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-caravelo",
+    "name": "Caravelo",
+    "type": "personio",
+    "target": "caravelo",
+    "enabled": true
+  },
+  {
+    "id": "personio-caely-renewables-us",
+    "name": "Caely Renewables US",
+    "type": "personio",
+    "target": "caely",
+    "enabled": true
+  },
+  {
+    "id": "personio-campus-f-r-christus-e-v",
+    "name": "Campus für Christus e. V.",
+    "type": "personio",
+    "target": "campus-fuer-christus-1",
+    "enabled": true
+  },
+  {
+    "id": "personio-certivity",
+    "name": "Certivity",
+    "type": "personio",
+    "target": "certivity",
+    "enabled": true
+  },
+  {
+    "id": "personio-carfax-europe",
+    "name": "CARFAX Europe",
+    "type": "personio",
+    "target": "carfax-europe-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-mr-pipe-international",
+    "name": "Mr. Pipe International",
+    "type": "personio",
+    "target": "canal-control",
+    "enabled": true
+  },
+  {
+    "id": "personio-cascination",
+    "name": "CASCINATION",
+    "type": "personio",
+    "target": "cascination-ag",
+    "enabled": true
+  },
+  {
+    "id": "personio-careloop",
+    "name": "Careloop",
+    "type": "personio",
+    "target": "careloop",
+    "enabled": true
+  },
+  {
+    "id": "personio-cartken",
+    "name": "Cartken",
+    "type": "personio",
+    "target": "cartken",
+    "enabled": true
+  },
+  {
+    "id": "personio-cas-concepts-and-solutions",
+    "name": "CAS Concepts and Solutions",
+    "type": "personio",
+    "target": "cas",
+    "enabled": true
+  },
+  {
+    "id": "personio-zentrum-f-r-europ-ischen-verbraucherschutz-e-v",
+    "name": "Zentrum für Europäischen Verbraucherschutz e.V.",
+    "type": "personio",
+    "target": "cec-zev",
+    "enabled": true
+  },
+  {
+    "id": "personio-cbb",
+    "name": "CBB",
+    "type": "personio",
+    "target": "cbbhr",
+    "enabled": true
+  },
+  {
+    "id": "personio-carvia",
+    "name": "CarVia",
+    "type": "personio",
+    "target": "carvia-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "personio-ccf",
+    "name": "Ccf",
+    "type": "personio",
+    "target": "ccf",
+    "enabled": true
   }
 ]
