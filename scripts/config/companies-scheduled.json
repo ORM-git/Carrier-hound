@@ -16679,5 +16679,754 @@
     "type": "wpjobs",
     "target": "innovelenergy.com/awsm_job_openings",
     "enabled": true
+  },
+  {
+    "id": "smartrecruiters-bluestone",
+    "name": "Bluestone",
+    "type": "smartrecruiters",
+    "target": "bluestone",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-dashlabs-ai",
+    "name": "Dashlabs.ai",
+    "type": "smartrecruiters",
+    "target": "dashlabsai",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-flextock",
+    "name": "Flextock",
+    "type": "smartrecruiters",
+    "target": "flextock",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-forward",
+    "name": "Forward",
+    "type": "smartrecruiters",
+    "target": "forward",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-freshworks",
+    "name": "Freshworks",
+    "type": "smartrecruiters",
+    "target": "freshworks",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-fusion-consulting",
+    "name": "Fusion Consulting",
+    "type": "smartrecruiters",
+    "target": "fusionconsulting",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-genea",
+    "name": "Genea",
+    "type": "smartrecruiters",
+    "target": "genea",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-gac-global",
+    "name": "GAC | Global",
+    "type": "recruitee",
+    "target": "gac",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-grab",
+    "name": "Grab",
+    "type": "smartrecruiters",
+    "target": "grab",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-kretoss-technology",
+    "name": "Kretoss Technology",
+    "type": "smartrecruiters",
+    "target": "kretosstechnology",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-lonza",
+    "name": "Lonza",
+    "type": "smartrecruiters",
+    "target": "lonza",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-lumi",
+    "name": "Lumi",
+    "type": "smartrecruiters",
+    "target": "lumi",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-m3bi",
+    "name": "M3BI",
+    "type": "smartrecruiters",
+    "target": "m3bi",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-manara",
+    "name": "Manara",
+    "type": "smartrecruiters",
+    "target": "manara",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-medfar",
+    "name": "Medfar",
+    "type": "smartrecruiters",
+    "target": "medfar",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-mosaic",
+    "name": "Mosaic",
+    "type": "smartrecruiters",
+    "target": "mosaic",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-mygo-consulting",
+    "name": "Mygo Consulting",
+    "type": "smartrecruiters",
+    "target": "mygoconsulting",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-optimizely",
+    "name": "Optimizely",
+    "type": "smartrecruiters",
+    "target": "optimizely",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-quantanite",
+    "name": "Quantanite",
+    "type": "smartrecruiters",
+    "target": "quantanite",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-refyne",
+    "name": "Refyne",
+    "type": "smartrecruiters",
+    "target": "refyne",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-resultant",
+    "name": "Resultant",
+    "type": "smartrecruiters",
+    "target": "resultant",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-riverbank",
+    "name": "Riverbank",
+    "type": "smartrecruiters",
+    "target": "riverbank",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-shaped",
+    "name": "Shaped",
+    "type": "smartrecruiters",
+    "target": "shaped",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-sioux-high-tech-software",
+    "name": "Sioux High Tech Software",
+    "type": "recruitee",
+    "target": "sioux",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-skill-lync",
+    "name": "Skill-Lync",
+    "type": "smartrecruiters",
+    "target": "skill-lync",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-swiggy",
+    "name": "Swiggy",
+    "type": "smartrecruiters",
+    "target": "swiggy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-techmagnate",
+    "name": "techmagnate",
+    "type": "smartrecruiters",
+    "target": "techmagnate",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-touchmark",
+    "name": "Touchmark",
+    "type": "smartrecruiters",
+    "target": "touchmark",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-trigo",
+    "name": "Trigo",
+    "type": "smartrecruiters",
+    "target": "trigo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-useready",
+    "name": "USEReady",
+    "type": "smartrecruiters",
+    "target": "useready",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-vasitum",
+    "name": "Vasitum",
+    "type": "smartrecruiters",
+    "target": "vasitum",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-vendease",
+    "name": "Vendease",
+    "type": "smartrecruiters",
+    "target": "vendease",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-vysystems",
+    "name": "Vysystems",
+    "type": "smartrecruiters",
+    "target": "vysystems",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-wise",
+    "name": "Wise",
+    "type": "smartrecruiters",
+    "target": "wise",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-abhibus",
+    "name": "AbhiBus",
+    "type": "smartrecruiters",
+    "target": "abhibus",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-accorcorpo",
+    "name": "AccorCorpo",
+    "type": "smartrecruiters",
+    "target": "accorcorpo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-amol-technologies",
+    "name": "AMOL TECHNOLOGIES",
+    "type": "smartrecruiters",
+    "target": "amoltechnologies",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-assent",
+    "name": "Assent",
+    "type": "smartrecruiters",
+    "target": "assent",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-arch-global-services-philippines-inc",
+    "name": "Arch Global Services (Philippines) Inc.",
+    "type": "smartrecruiters",
+    "target": "archglobalservicesphilippinesinc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aumovio",
+    "name": "Aumovio",
+    "type": "smartrecruiters",
+    "target": "aumovio",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-believe",
+    "name": "Believe",
+    "type": "smartrecruiters",
+    "target": "believe",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-blueoptima",
+    "name": "BlueOptima",
+    "type": "smartrecruiters",
+    "target": "blueoptima",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-bosch-homecomfort",
+    "name": "Bosch-HomeComfort",
+    "type": "smartrecruiters",
+    "target": "bosch-homecomfort",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-cencora",
+    "name": "cencora",
+    "type": "smartrecruiters",
+    "target": "cencora",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-carousell-group",
+    "name": "Carousell Group",
+    "type": "smartrecruiters",
+    "target": "carousellgroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-coface",
+    "name": "Coface",
+    "type": "smartrecruiters",
+    "target": "coface",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-clifford-chance",
+    "name": "Clifford Chance",
+    "type": "smartrecruiters",
+    "target": "cliffordchance",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-crenno",
+    "name": "CRENNO",
+    "type": "smartrecruiters",
+    "target": "crenno",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-customized-energy-solutions",
+    "name": "Customized Energy Solutions",
+    "type": "smartrecruiters",
+    "target": "customizedenergysolutions",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-deep-blue-company",
+    "name": "Deep Blue Company",
+    "type": "smartrecruiters",
+    "target": "deepbluecompany",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-mirantis",
+    "name": "Mirantis",
+    "type": "smartrecruiters",
+    "target": "mirantis",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-dr-reddy-s-laboratories-limited",
+    "name": "Dr Reddy's Laboratories Limited",
+    "type": "smartrecruiters",
+    "target": "drreddyslaboratorieslimited",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-mountfitchet-group",
+    "name": "Mountfitchet Group",
+    "type": "smartrecruiters",
+    "target": "mountfitchetgroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-nexthink",
+    "name": "Nexthink",
+    "type": "smartrecruiters",
+    "target": "nexthink",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-oetiker",
+    "name": "Oetiker",
+    "type": "smartrecruiters",
+    "target": "oetiker",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-outpost-vfx",
+    "name": "Outpost VFX",
+    "type": "smartrecruiters",
+    "target": "outpostvfx",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-peta-asia",
+    "name": "PETA Asia",
+    "type": "smartrecruiters",
+    "target": "petaasia",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-playto-labs",
+    "name": "Playto Labs",
+    "type": "smartrecruiters",
+    "target": "playtolabs",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-pilmico-foods-corporation",
+    "name": "Pilmico Foods Corporation",
+    "type": "smartrecruiters",
+    "target": "pilmicofoodscorporation",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-pitch-black-creative",
+    "name": "Pitch Black Creative",
+    "type": "smartrecruiters",
+    "target": "pitchblackcreative",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-qad-inc",
+    "name": "QAD, Inc.",
+    "type": "smartrecruiters",
+    "target": "qadinc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-rotork",
+    "name": "Rotork",
+    "type": "smartrecruiters",
+    "target": "rotork",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-rodeo-fx",
+    "name": "Rodeo FX",
+    "type": "smartrecruiters",
+    "target": "rodeofx",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-santen",
+    "name": "Santen",
+    "type": "smartrecruiters",
+    "target": "santen",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-sectigo",
+    "name": "Sectigo",
+    "type": "smartrecruiters",
+    "target": "sectigo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-seek",
+    "name": "SEEK",
+    "type": "smartrecruiters",
+    "target": "seek",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-shippeo",
+    "name": "Shippeo",
+    "type": "smartrecruiters",
+    "target": "shippeo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-signode",
+    "name": "Signode",
+    "type": "smartrecruiters",
+    "target": "signode",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-siteminder",
+    "name": "Siteminder",
+    "type": "smartrecruiters",
+    "target": "siteminder",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-somfy-group",
+    "name": "SOMFY Group",
+    "type": "smartrecruiters",
+    "target": "somfygroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-sutherland",
+    "name": "Sutherland",
+    "type": "smartrecruiters",
+    "target": "sutherland",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-syntegon",
+    "name": "SYNTEGON",
+    "type": "smartrecruiters",
+    "target": "syntegon",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-tapi",
+    "name": "TAPI",
+    "type": "smartrecruiters",
+    "target": "tapi",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-telefonica-tech",
+    "name": "Telefonica Tech",
+    "type": "smartrecruiters",
+    "target": "telefonicatech",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-thirdbridge",
+    "name": "Thirdbridge",
+    "type": "smartrecruiters",
+    "target": "thirdbridge",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-tomra",
+    "name": "Tomra",
+    "type": "smartrecruiters",
+    "target": "tomra",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-the-nielsen-company",
+    "name": "The Nielsen Company",
+    "type": "smartrecruiters",
+    "target": "thenielsencompany",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-transperfect",
+    "name": "Transperfect",
+    "type": "smartrecruiters",
+    "target": "transperfect",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-truck-centers-inc",
+    "name": "Truck Centers, Inc.",
+    "type": "smartrecruiters",
+    "target": "truckcentersinc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-tss-consultancy-pvt-ltd",
+    "name": "TSS Consultancy Pvt. Ltd.",
+    "type": "smartrecruiters",
+    "target": "tssconsultancypvtltd",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-turnitin-llc",
+    "name": "Turnitin, LLC",
+    "type": "smartrecruiters",
+    "target": "turnitinllc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-unify-dots",
+    "name": "Unify Dots",
+    "type": "smartrecruiters",
+    "target": "unifydots",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-veremark",
+    "name": "Veremark",
+    "type": "smartrecruiters",
+    "target": "veremark",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-variosystems-ag",
+    "name": "Variosystems AG",
+    "type": "smartrecruiters",
+    "target": "variosystemsag",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-vroutes",
+    "name": "VROUTES",
+    "type": "smartrecruiters",
+    "target": "vroutes",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-wizikey",
+    "name": "Wizikey",
+    "type": "smartrecruiters",
+    "target": "wizikey",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-endava",
+    "name": "Endava",
+    "type": "smartrecruiters",
+    "target": "endava",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-entain",
+    "name": "Entain",
+    "type": "smartrecruiters",
+    "target": "entain",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-entropik",
+    "name": "Entropik",
+    "type": "smartrecruiters",
+    "target": "entropik",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ergomed",
+    "name": "Ergomed",
+    "type": "smartrecruiters",
+    "target": "ergomed",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-esyconnect",
+    "name": "Esyconnect",
+    "type": "smartrecruiters",
+    "target": "esyconnect",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-grantek-systems-integration",
+    "name": "Grantek Systems Integration",
+    "type": "smartrecruiters",
+    "target": "granteksystemsintegration",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-hellokindred",
+    "name": "HelloKindred",
+    "type": "smartrecruiters",
+    "target": "hellokindred",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-hootsuite",
+    "name": "Hootsuite",
+    "type": "smartrecruiters",
+    "target": "hootsuite",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-hitachi-solutions",
+    "name": "Hitachi Solutions",
+    "type": "smartrecruiters",
+    "target": "hitachisolutions",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ib-vogt-gmbh",
+    "name": "ib vogt GmbH",
+    "type": "smartrecruiters",
+    "target": "ib-vogt-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ikano-retail",
+    "name": "Ikano-Retail",
+    "type": "smartrecruiters",
+    "target": "ikanoretail",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-international-sos-government-medical-services",
+    "name": "International SOS Government Medical Services",
+    "type": "smartrecruiters",
+    "target": "internationalsosgovernmentmedicalservices",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-kayzen",
+    "name": "Kayzen",
+    "type": "smartrecruiters",
+    "target": "kayzen",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-keenfinity",
+    "name": "Keenfinity",
+    "type": "smartrecruiters",
+    "target": "keenfinity",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-konecranes",
+    "name": "Konecranes",
+    "type": "smartrecruiters",
+    "target": "konecranes",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-keywords-studios",
+    "name": "Keywords Studios",
+    "type": "smartrecruiters",
+    "target": "keywordsstudios",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-lesaffre",
+    "name": "Lesaffre",
+    "type": "smartrecruiters",
+    "target": "lesaffre",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-lastminute-com",
+    "name": "lastminute.com",
+    "type": "smartrecruiters",
+    "target": "lastminutecom",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-jitterbit",
+    "name": "Jitterbit",
+    "type": "smartrecruiters",
+    "target": "jitterbit",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-m3usa",
+    "name": "M3USA",
+    "type": "smartrecruiters",
+    "target": "m3usa",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-lvmh",
+    "name": "LVMH",
+    "type": "smartrecruiters",
+    "target": "lvmh",
+    "enabled": true
   }
 ]
