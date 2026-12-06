@@ -1945,6 +1945,7 @@ function JobsPageInner() {
           location: job.location,
           salaryText: job.salary,
           applyUrl: job.applyUrl,
+          compMasked: job.comp_masked === true,
           stage: "saved",
         });
         setSavedJobIds((prev) => [...prev, job.id]);

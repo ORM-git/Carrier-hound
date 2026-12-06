@@ -35,6 +35,7 @@ interface FitDiagnosticsModalProps {
     location?: string;
     salary_text?: string;
     apply_url?: string;
+    comp_masked?: boolean | null;
   };
   isPro?: boolean;
 }
@@ -79,6 +80,7 @@ export default function FitDiagnosticsModal({
       location: job.location,
       salaryText: job.salary_text,
       applyUrl: job.apply_url,
+      compMasked: job.comp_masked === true,
       stage: "saved",
       notes: `Matched ${score}% on Career Monke Fit Diagnostics.`,
     });
@@ -103,7 +105,12 @@ export default function FitDiagnosticsModal({
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white line-clamp-1">{job.title}</h2>
             <p className="text-xs sm:text-sm text-slate-300">
-              {job.company} • {job.location || "Remote"}
+              {job.company} •{" "}
+              {job.comp_masked === true ? (
+                <span className="filter blur-[3px] select-none" aria-label="Location locked">••••••••••</span>
+              ) : (
+                job.location || "Remote"
+              )}
             </p>
           </div>
 
