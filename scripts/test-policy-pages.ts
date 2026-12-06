@@ -41,7 +41,7 @@ const mockRouter: any = {
   prefetch: () => {},
 };
 
-// Policy pages render the shared <Footer />, which needs the App Router pathname context.
+// Pathname context helper (the shared <Footer /> is no longer rendered on policy pages, owner 6 Dec 2026).
 function renderWithPathname(element: React.ReactElement, pathname: string): string {
   return renderToStaticMarkup(
     React.createElement(
@@ -120,7 +120,6 @@ async function main() {
     "6. Limitation of Liability &amp; Disclaimer",
     "7. Governing Law and Jurisdiction",
     "Bhubaneswar, India",
-    "© 2026 Olive Ridley Media Private Limited. All rights reserved.",
   ];
   for (const phrase of termsPhrases) {
     assert.ok(termsHtml.includes(phrase), `/terms-and-conditions must contain "${phrase}"`);
@@ -188,7 +187,6 @@ async function main() {
     "8. Grievance Officer",
     "Binit Kumar",
     "9. Cookies and Tracking Mechanisms",
-    "© 2026 Olive Ridley Media Private Limited. All rights reserved.",
   ];
   for (const phrase of privacyPhrases) {
     assert.ok(privacyHtml.includes(phrase), `/privacy-policy must contain "${phrase}"`);
@@ -215,7 +213,6 @@ async function main() {
     "Binit Kumar",
     "+91-9124618200",
     "5-7 working days",
-    "© 2026 Olive Ridley Media Private Limited. All rights reserved.",
   ];
   for (const phrase of contactPhrases) {
     assert.ok(contactHtml.includes(phrase), `/contact must contain "${phrase}"`);
@@ -236,7 +233,6 @@ async function main() {
     "support@careermonke.com",
     "order id",
     "Olive Ridley Media Private Limited",
-    "© 2026 Olive Ridley Media Private Limited. All rights reserved.",
   ];
   for (const phrase of refundPhrases) {
     assert.ok(refundHtml.includes(phrase), `/refund-policy must contain "${phrase}"`);

@@ -325,6 +325,21 @@ describe("POST /api/onboarding", () => {
     }
   );
 
+  it("recomputes categories from the saved roles and drops stale stored categories", async () => {
+    mockDb.user_preferences.set("user-old-456", {
+      user_id: "user-old-456",
+      roles: ["Paid Ads Manager"],
+      categories: ["engineering", "ai"],
+    });
+    const res = await POST(
+      makeReq({ ...validBody, roles: ["Paid Ads Manager", "Growth Marketer", "Retail Associate"] }, "existing-user-token")
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.preferences.categories).toEqual(["marketing"]);
+    expect(mockDb.user_preferences.get("user-old-456").categories).toEqual(["marketing"]);
+  });
+
   it("applies an explicit remotePreference from the client", async () => {
     mockDb.user_preferences.set("user-old-456", { user_id: "user-old-456", remote_preference: "any" });
     const res = await POST(makeReq({ ...validBody, remotePreference: "onsite" }, "existing-user-token"));

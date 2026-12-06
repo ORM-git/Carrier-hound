@@ -1,7 +1,7 @@
 // Client capture of per-user behaviour events, consent-gated (same gate as page views) and signed-in only.
 // Events are batched and sent with fetch(keepalive) plus the session Bearer token; nothing is sent without consent or a session.
 import { readCookieConsent } from "./cookieConsent";
-import { readTrackSession } from "./trackAuth";
+import { readClientSession } from "./trackAuth";
 
 export type UserEventType = "feed_impression" | "login" | "job_click" | "filter_change" | "search";
 interface QueuedEvent { type: UserEventType; path: string; sessionId: string; clientTs: string; properties: Record<string, unknown> }
@@ -43,7 +43,7 @@ export function flushUserEvents(): void {
   if (typeof window === "undefined" || queue.length === 0) return;
   const batch = queue.splice(0, 25);
   if (!readCookieConsent()) { queue = []; return; }
-  const session = readTrackSession(localStorage);
+  const session = readClientSession();
   if (!session?.accessToken) return; // signed-out or expired: drop, never send anonymously
   try {
     void fetch("/api/events", {
@@ -90,18 +90,13 @@ export function trackFeedImpression(input: { source: "recommended" | "search"; p
 export function maybeTrackLogin(): void {
   try {
     if (typeof window === "undefined" || !readCookieConsent()) return;
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith("sb-") || !key.includes("-auth-token")) continue;
-      const parsed = JSON.parse(localStorage.getItem(key) || "{}");
-      const at: unknown = parsed?.user?.last_sign_in_at;
-      if (typeof at !== "string" || !parsed?.user?.id) continue;
-      const seen = localStorage.getItem(LOGIN_SEEN_KEY);
-      if (seen === `${parsed.user.id}|${at}`) return;
-      localStorage.setItem(LOGIN_SEEN_KEY, `${parsed.user.id}|${at}`);
-      trackUserEvent("login", { signInAt: at, provider: parsed?.user?.app_metadata?.provider ?? null });
-      return;
-    }
+    const session = readClientSession();
+    const at = session?.lastSignInAt;
+    if (!session || typeof at !== "string") return;
+    const seen = localStorage.getItem(LOGIN_SEEN_KEY);
+    if (seen === `${session.userId}|${at}`) return;
+    localStorage.setItem(LOGIN_SEEN_KEY, `${session.userId}|${at}`);
+    trackUserEvent("login", { signInAt: at, provider: session.provider ?? null });
   } catch { /* ignore */ }
 }
 

@@ -90,6 +90,8 @@ vi.mock("@/components/BrandIcon", () => ({
 }));
 
 import AuthCallbackPage from "../page";
+import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { __resetSignInOnceForTests } from "@/lib/analytics/signInOnce";
 
 async function flushMicrotasks() {
   await act(async () => {
@@ -567,6 +569,37 @@ describe("AuthCallbackPage token_hash confirmation and link-unusable recovery", 
     expect(mockVerifyOtp).toHaveBeenCalledWith({ token_hash: "abc123", type: "email" });
     expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
     expect(mockReplace).toHaveBeenCalledWith("/jobs");
+  });
+
+  it("signup_completed: a returning user's SIGNED_IN through the callback is not a signup", async () => {
+    localStorage.clear();
+    __resetSignInOnceForTests();
+    vi.mocked(trackFunnelEvent).mockClear();
+    const user = fakeDb.signUp("back@example.test");
+    seedCompletedAccount(fakeDb, user.id);
+    mockGetSession.mockReturnValueOnce(new Promise<never>(() => {}));
+    mountAt("/auth/callback#access_token=a&refresh_token=r");
+    const listener = (mockOnAuthStateChange.mock.calls[0] as unknown as [(e: string, s: unknown) => void])[0];
+    const old = new Date(Date.now() - 86_400_000 * 20).toISOString();
+    act(() => listener("SIGNED_IN", { user: { id: user.id, created_at: old, last_sign_in_at: new Date().toISOString() }, access_token: "t" }));
+    await settle();
+    expect(trackFunnelEvent).not.toHaveBeenCalledWith("signup_completed", expect.anything());
+  });
+
+  it("signup_completed: a new account is reported once even when verifyOtp and SIGNED_IN both fire", async () => {
+    localStorage.clear();
+    __resetSignInOnceForTests();
+    vi.mocked(trackFunnelEvent).mockClear();
+    const user = fakeDb.signUp("brandnew@example.test");
+    const t = new Date().toISOString();
+    const sess = { user: { id: user.id, created_at: t, last_sign_in_at: t }, access_token: "t" };
+    mockVerifyOtp.mockResolvedValueOnce({ data: { session: sess }, error: null });
+    mountAt("/auth/callback?token_hash=abc123&type=email");
+    const listener = (mockOnAuthStateChange.mock.calls[0] as unknown as [(e: string, s: unknown) => void])[0];
+    act(() => listener("SIGNED_IN", sess));
+    await settle();
+    const calls = vi.mocked(trackFunnelEvent).mock.calls.filter((c) => c[0] === "signup_completed");
+    expect(calls).toHaveLength(1);
   });
 
   it("token_hash: a non-email OTP type is rejected locally with the recovery message", async () => {

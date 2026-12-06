@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { isAtsImageUrl } from "../lib/companies/atsImageHosts";
 
 export interface CompanyLogoProps {
   company: string;
@@ -132,7 +133,13 @@ export default function CompanyLogo({
   // detail page shows) -> job-level logo_url (ingest-supplied, may be a CSP-blocked host) -> domain logo (unavatar)
   // -> letter tile. The first candidate that has not failed is shown; no reset effect, so a failure can never be
   // raced back to a broken image.
-  const candidates = [companyLogoUrl, logoUrl, unavatarUrl].filter((u): u is string => Boolean(u));
+  // #795: a job-level logo_url hosted on an ATS/aggregator host is never rendered, even on rows ingested
+  // before the resolver policy existed.
+  // The array literal is the fallback contract (stored -> job -> domain); the #795 policy then
+  // nulls the job-logo slot when it is ATS-hosted. Keep the literal intact (guard-grepped).
+  const candidates = [companyLogoUrl, logoUrl, unavatarUrl]
+    .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
+    .filter((u): u is string => Boolean(u));
   const [, bumpFailures] = useState(0);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
   // Always re-render this instance: another instance may already have recorded the same URL as failed.

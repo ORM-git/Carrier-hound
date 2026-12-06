@@ -11,9 +11,7 @@ import {
   phReset,
 } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
-
-/** A SIGNED_IN within this window of the account's creation is a fresh signup, not a login. */
-const SIGNUP_WINDOW_MS = 10 * 60 * 1000;
+import { claimSignIn } from "@/lib/analytics/signInOnce";
 
 /**
  * Consent-gated PostHog wiring for the whole app. The root layout mounts only this shell: it
@@ -87,9 +85,10 @@ function PostHogProviderInner() {
         try {
           if (event === "SIGNED_IN" && session?.user?.id) {
             phIdentify(session.user.id);
-            const createdAt = Date.parse((session.user as { created_at?: string }).created_at || "");
-            const isFreshSignup = Number.isFinite(createdAt) && Date.now() - createdAt < SIGNUP_WINDOW_MS;
-            phCapture(isFreshSignup ? "signup_completed" : "login");
+            // supabase-js re-fires SIGNED_IN on refocus/session recovery: record each sign-in once, and
+            // a signup only for a genuinely new account's first sign-in.
+            const kind = claimSignIn("posthog", session.user);
+            if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
           } else if (event === "SIGNED_OUT") {
             phReset();
           }

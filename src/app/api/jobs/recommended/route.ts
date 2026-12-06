@@ -150,16 +150,23 @@ async function getHandler(req: Request) {
         if (user) {
           isSignedIn = true;
           signedInUserId = user.id;
-          const entitlement = await getServerEntitlement(user.id);
+          // Independent per-user reads run together (owner report 6 Dec: personalized feed TTFB
+          // 16.9s vs 0.65-1.09s plain). Entitlement, the display-score profile, the onboarding
+          // preferences and the flag-gated resume profile used to be 3-5 sequential round trips
+          // before the pool query could even start.
+          const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile] = await Promise.all([
+            getServerEntitlement(user.id),
+            loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv),
+            supabaseAdmin
+              .from("user_preferences")
+              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
+              .eq("user_id", user.id)
+              .maybeSingle(),
+            isOnboardingStep2EnabledServer(cfEnv) ? loadResumeProfileForRanking(supabaseAdmin, user.id) : Promise.resolve(null),
+          ]);
           isPro = Boolean(entitlement.isPro);
-          displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv);
-
-          // Fetch user preferences for onboarding answers
-          const { data: prefs } = await supabaseAdmin
-            .from("user_preferences")
-            .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
-            .eq("user_id", user.id)
-            .maybeSingle();
+          displayAnswers = loadedDisplayAnswers;
+          const prefs = prefsResult.data;
 
           if (prefs) {
             dbAnswers = {
@@ -177,9 +184,10 @@ async function getHandler(req: Request) {
           }
 
           // Parsed onboarding resume / LinkedIn PDF: soft ranking boost, behind the Step 2 flag.
-          // Read server-side for this user only; null on any error, so ranking never breaks.
+          // Read server-side for this user only (loaded above with the other per-user reads);
+          // null on any error, so ranking never breaks.
           if (isOnboardingStep2EnabledServer(cfEnv)) {
-            dbAnswers.resumeProfile = await loadResumeProfileForRanking(supabaseAdmin, user.id);
+            dbAnswers.resumeProfile = resumeProfile;
           }
           // Preferred skills: ranking only. ONE read per request (the display answers above), reused for ordering so a
           // transient second-read failure cannot split rank from display. Free: skills are a paid scoring input, so
@@ -543,7 +551,38 @@ async function getHandler(req: Request) {
     };
 
     timing.begin("db");
-    const { data: rawJobs, error } = cachedIds ? await fetchCachedPage(cachedIds.slice(from, to + 1)) : await buildPoolQuery(answers);
+    // Pool-query watchdog (owner report 6 Dec): the personalized pool (relevance pre-filter plus
+    // saved-country superset) can run far past any usable wait, and a request that never resolves
+    // leaves the feed on skeletons. Over budget, fail loud as a retryable degraded (503) - the
+    // client already maps that to its error state with Retry. The underlying query is left to
+    // finish server-side; only the response stops waiting.
+    const POOL_QUERY_TIMEOUT_MS = 12000;
+    // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
+    // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
+    const poolQuery = Promise.resolve(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers));
+    // A rejection landing after the watchdog wins is expected; swallow it so it never
+    // surfaces as an unhandled rejection.
+    poolQuery.catch(() => undefined);
+    let poolTimer: ReturnType<typeof setTimeout> | undefined;
+    let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
+    try {
+      poolOutcome = await Promise.race([
+        poolQuery.then((result: any) => ({ kind: "ok" as const, result })),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          poolTimer = setTimeout(() => resolve({ kind: "timeout" }), POOL_QUERY_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (poolTimer !== undefined) clearTimeout(poolTimer);
+    }
+    if (poolOutcome.kind === "timeout") {
+      log.error("Recommended pool query exceeded budget; returning retryable degraded", { budgetMs: POOL_QUERY_TIMEOUT_MS, personalized: isPersonalized });
+      return respond(
+        { error: "Database service unavailable", jobs: [], totalCount: 0 },
+        { status: 503 }
+      );
+    }
+    const { data: rawJobs, error } = poolOutcome.result;
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {

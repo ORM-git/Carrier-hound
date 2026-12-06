@@ -7,6 +7,8 @@ export interface TrackedApplication {
   title: string;
   location?: string;
   salaryText?: string;
+  /** True when the saved card was paywall-masked (location/salary intentionally blank). */
+  compMasked?: boolean;
   applyUrl?: string;
   stage: ApplicationStage;
   notes?: string;

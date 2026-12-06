@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext } from './adapters/types';
 
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
@@ -74,7 +75,7 @@ import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
-import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
@@ -259,12 +260,16 @@ export function getSourceTimeoutMs(source: SourceConfig): number {
 let hasCompaniesTable = false;
 let hasHighVolumeCompanyColumns = false;
 let hasJobDescriptionsTable = false;
+// Row 26: job_descriptions.sections/sections_version (owner SQL 20261206d). Probed like every other
+// capability; when absent the persisted-sections fields are simply not written.
+let hasDescriptionSectionsColumn = false;
 let hasIngestRunsTable = false;
 let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
+let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
@@ -315,6 +320,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
 
     const { error: descErr } = await supabase.from('job_descriptions').select('job_id').limit(1);
     hasJobDescriptionsTable = !descErr;
+    if (hasJobDescriptionsTable) {
+      const { error: secErr } = await supabase.from('job_descriptions').select('sections').limit(1);
+      hasDescriptionSectionsColumn = !secErr;
+    }
 
     const { error: runsErr } = await supabase.from('ingest_runs').select('id').limit(1);
     hasIngestRunsTable = !runsErr;
@@ -337,6 +346,12 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       .select('salary_annual_min, salary_annual_max, salary_period_inferred, salary_conversion_assumed, skill_requirements, skill_requirements_version')
       .limit(1);
     hasNormalizationColumns = !normErr;
+
+    const { error: eduLangErr } = await supabase
+      .from('jobs')
+      .select('education_language_requirements, education_language_requirements_version')
+      .limit(1);
+    hasEduLangColumns = !eduLangErr;
 
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
@@ -362,7 +377,29 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, source_id_col=${hasSourceIdColumn}`);
+}
+
+/**
+ * Row 26: the persisted description-section model (descriptionSectionPersistence) written beside
+ * description_text whenever the owner-applied columns exist. description_text stays authoritative;
+ * sections carries the extracted model in storage form (unassigned prose is not duplicated).
+ */
+function descriptionSectionsFields(description: string, source?: string | null, sourceJobId?: string | number | null): { sections: unknown; sections_version: string } | Record<string, never> {
+  if (!hasDescriptionSectionsColumn) return {};
+  // A sections-extraction failure must never fail a job write: degrade to no sections fields.
+  try {
+    const model = buildDescriptionSectionModel({
+      description,
+      source: source ?? null,
+      sourceRowId: sourceJobId ?? null,
+      parserVersion: DESCRIPTION_SECTIONS_VERSION,
+    });
+    return { sections: persistedSectionsForStorage(model), sections_version: model.contractVersion };
+  } catch (err) {
+    console.warn(`   ⚠️ description sections extraction failed (non-fatal): ${(err as Error)?.message || err}`);
+    return {};
+  }
 }
 
 // Companies seen this run whose logo is not an eligible hosted logo. They are enqueued once at the end
@@ -548,7 +585,7 @@ export async function updateExistingJobs(
   let firstError: string | null = null;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
-    const descRows: Array<{ job_id: string; description_text: string; updated_at: string }> = [];
+    const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
         // An unknown source date must not erase a previously known posting date.
@@ -582,6 +619,7 @@ export async function updateExistingJobs(
               job_id: id,
               description_text: original.description,
               updated_at: new Date().toISOString(),
+              ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
             });
           }
         } else {
@@ -972,6 +1010,14 @@ async function main() {
               }
 
               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+              if (hasEduLangColumns) {
+                // An extraction failure must never fail a job write.
+                try {
+                  Object.assign(row, educationLanguageIngestColumns(j));
+                } catch (eduErr) {
+                  console.warn(`   ⚠️ education/language extraction failed (non-fatal): ${(eduErr as Error)?.message || eduErr}`);
+                }
+              }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
               if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
               if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));
@@ -1010,9 +1056,10 @@ async function main() {
                       job_id: r.id,
                       description_text: original.description,
                       updated_at: new Date().toISOString(),
+                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                     };
                   })
-                  .filter((item): item is { job_id: string; description_text: string; updated_at: string } => item !== null);
+                  .filter((item): item is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => item !== null);
 
                 if (descPayload.length > 0) {
                   await supabase.from('job_descriptions').upsert(descPayload, { onConflict: 'job_id' });
@@ -1057,9 +1104,10 @@ async function main() {
                           job_id: r.id,
                           description_text: original.description,
                           updated_at: new Date().toISOString(),
+                          ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                         };
                       })
-                      .filter((x): x is { job_id: string; description_text: string; updated_at: string } => x !== null);
+                      .filter((x): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
 
                     if (descBatch.length > 0) {
                       await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
@@ -1083,6 +1131,7 @@ async function main() {
                             job_id: singleRow.id,
                             description_text: original.description,
                             updated_at: new Date().toISOString(),
+                            ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                           });
                         }
                       }

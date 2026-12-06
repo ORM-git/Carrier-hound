@@ -24,6 +24,25 @@
  */
 
 import dns from "node:dns";
+export { ATS_HOST_KEYWORDS, isAtsHost, isAtsImageUrl } from "./atsImageHosts";
+import { isAtsHost, isAtsImageUrl } from "./atsImageHosts";
+
+const STRIPPED_SUBDOMAINS = [
+  "www",
+  "careers",
+  "jobs",
+  "app",
+  "recruiting",
+  "about",
+  "company",
+  "boards",
+  "job-boards",
+  "academy",
+  "support",
+  "pages",
+  "go",
+];
+
 import net from "node:net";
 import { Agent } from "undici";
 
@@ -213,121 +232,7 @@ export interface FetchWithTimeoutOptions {
   isDeniedUrl?: (url: string) => boolean;
 }
 
-export const ATS_HOST_KEYWORDS = [
-  "greenhouse.io",
-  "lever.co",
-  "ashbyhq.com",
-  "recruitee.com",
-  "smartrecruiters.com",
-  "workable.com",
-  "careerpuck.com",
-  "rippling-ats.com",
-  "rippling.com",
-  "myworkdayjobs.com",
-  "icims.com",
-  "breezy.hr",
-  "bamboohr.com",
-  "jazz.co",
-  "jazzhr.com",
-  "ashbyprd.com",
-  "google.com",
-  "greenhouse.com",
-  "imagedelivery.net",
-  "cloudflare.net",
-  "cloudflarestatus.com",
-  "arbeitnow.com",
-  "hiring.cafe",
-  "indeed.com",
-  "linkedin.com",
-  "glassdoor.com",
-  "ziprecruiter.com",
-  "builtin.com",
-  "wellfound.com",
-  "angel.co",
-  "visualwebsiteoptimizer.com",
-  "typekit.net",
-  "osano.com",
-  "sng.link",
-  "youtu.be",
-  "youtube.com",
-  // Job aggregators / remote-job boards: their apply/source URLs and icons are never a company's own.
-  "remoteok.com",
-  "remoteok.io",
-  "weworkremotely.com",
-  "remotive.com",
-  "remotive.io",
-  "himalayas.app",
-  "jobicy.com",
-  "workingnomads.com",
-  "remote.co",
-  "adzuna.com",
-  "adzuna.co.uk",
-  // Adzuna India: ingested country "in" (scripts/scraper/fetch_aggregators_and_india.py); redirect_url is www.adzuna.in
-  "adzuna.in",
-  "monster.com",
-  "simplyhired.com",
-  "dice.com",
-  "jooble.org",
-  "careerjet.com",
-  "otta.com",
-  "welcometothejungle.com",
-  "levels.fyi",
-  // Additional ATS vendors, their CDNs and hosted career sites
-  "greenhouse-cdn.com",
-  "myworkdaysite.com",
-  "jobvite.com",
-  "teamtailor.com",
-  "teamtailor-cdn.com",
-  "join.com",
-  "jobs.personio.de",
-  "jobs.personio.com",
-  "pinpointhq.com",
-  "applytojob.com",
-  "taleo.net",
-  "successfactors.com",
-  "ultipro.com",
-  "recruiting.paylocity.com",
-  // Lever's client-logo S3 bucket (observed host in the 2026-11-26 dry run). Exact bucket host only:
-  // matching the bare "lever-client-logos." prefix would also block unrelated lookalike hosts.
-  "lever-client-logos.s3.us-west-2.amazonaws.com",
-];
 
-const STRIPPED_SUBDOMAINS = [
-  "www",
-  "careers",
-  "jobs",
-  "app",
-  "recruiting",
-  "about",
-  "company",
-  "boards",
-  "job-boards",
-  "academy",
-  "support",
-  "pages",
-  "go",
-];
-
-/**
- * Returns true if hostname belongs to an ATS vendor, job board aggregator, or CDN.
- */
-export function isAtsHost(host: string): boolean {
-  const h = host.toLowerCase().trim().replace(/\.$/, "");
-  return ATS_HOST_KEYWORDS.some((k) => h === k || h.endsWith("." + k));
-}
-
-/**
- * Returns true if a logo image URL is hosted on an ATS vendor, job aggregator, or their CDNs.
- * Logos must come from the company's own canonical domain or brand asset, never from a job board.
- * Unparseable URLs are treated as denied.
- */
-export function isAtsImageUrl(url: string): boolean {
-  try {
-    return isAtsHost(new URL(url).hostname);
-  } catch {
-    return true;
-  }
-}
 
 /**
  * Sanitizes and extracts the root domain from a URL or hostname.

@@ -152,6 +152,7 @@ export default function TopTenCompatibleJobs({
         stage: "saved",
         salaryText: job.salary,
         applyUrl: job.applyUrl,
+        compMasked: job.comp_masked === true,
       });
       setSavedJobIds((prev) => [...prev, job.id]);
       toast.success("Saved to your pipeline tracker!");
@@ -275,7 +276,11 @@ export default function TopTenCompatibleJobs({
 
                       <div className="flex items-center gap-1">
                         <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>{job.location || (job.remote ? "Remote (Worldwide)" : "Remote")}</span>
+                        {job.comp_masked === true ? (
+                          <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                        ) : (
+                          <span>{job.location || (job.remote ? "Remote (Worldwide)" : "Remote")}</span>
+                        )}
                       </div>
 
                       {job.salary && (

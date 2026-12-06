@@ -40,6 +40,7 @@ import {
   EARLY_CAREER_OR_CLAUSE,
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { withStallGuard } from "./stallGuard";
 
 export interface LiveJob {
   id: string;
@@ -557,7 +558,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (search && search.trim()) recParams.set("search", search.trim());
 
         // A failed request is a retryable error, never a silently unpersonalized or empty feed.
-        const recRes = await fetch(`${baseUrl}/api/jobs/recommended?${recParams.toString()}`, { headers, signal: options.signal }).catch(() => null);
+        // The stall guard bounds the wait: a hung request becomes the same retryable degraded
+        // result instead of infinite skeletons (owner report 6 Dec).
+        const recRes = await withStallGuard(options.signal, (stallSignal) =>
+          fetch(`${baseUrl}/api/jobs/recommended?${recParams.toString()}`, { headers, signal: stallSignal }).catch(() => null)
+        );
         if (!recRes) return DEGRADED_JOBS_RESULT;
         if (recRes.status === 403) {
           return {
@@ -1572,4 +1577,3 @@ export async function getTopRankedJobsForCandidate(
   scored.sort((a, b) => b.diagnostics.score - a.diagnostics.score);
   return scored.slice(0, limit);
 }
-

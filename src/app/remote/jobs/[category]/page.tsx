@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import JobPreview from "@/components/JobPreview";
 import Chip from "@/components/Chip";
 import { FaqGuidesItem } from "@/components/FaqItems";
@@ -269,7 +268,6 @@ export default function CategoryLandingPage({ params }: PageProps) {
         </section>
       </main>
 
-      <Footer isGuide={true} />
     </div>
   );
 }

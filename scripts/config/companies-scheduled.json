@@ -9947,13 +9947,6 @@
     "enabled": true
   },
   {
-    "id": "wpjobs-lexplosion-in",
-    "name": "Lexplosion Solutions",
-    "type": "wpjobs",
-    "target": "lexplosion.in/awsm_job_openings",
-    "enabled": true
-  },
-  {
     "id": "wpjobs-logisofttechinc-com",
     "name": "Logisoft Technologies",
     "type": "wpjobs",
@@ -10112,13 +10105,6 @@
     "name": "URC Logistics",
     "type": "wpjobs",
     "target": "urclogistics.com/awsm_job_openings",
-    "enabled": true
-  },
-  {
-    "id": "wpjobs-vayanafinserv-com",
-    "name": "Vayana Finserv",
-    "type": "wpjobs",
-    "target": "vayanafinserv.com/awsm_job_openings",
     "enabled": true
   },
   {

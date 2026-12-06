@@ -37,8 +37,13 @@ export async function POST(req: Request) {
     const events = cleanBatch(body);
     if (events.length === 0) return new NextResponse(null, { status: 204 });
     const error = await insertUserEvents(admin, user.id, events);
-    // PGRST205 / 42P01: table not created yet (migration pending): stay silent.
-    if (error && error.code !== "PGRST205" && error.code !== "42P01") log.warn("user_events insert error", { error: error.message });
+    // PGRST205 / 42P01: the user_events table is missing (migration not applied). Never hide it: log an
+    // error and answer 503 so monitoring and the network log show it. The browser sender is fire-and-forget.
+    if (error && (error.code === "PGRST205" || error.code === "42P01")) {
+      log.error("user_events table is missing; events are being dropped", { code: error.code, error: error.message });
+      return NextResponse.json({ ok: false, error: "user_events_table_missing" }, { status: 503 });
+    }
+    if (error) log.warn("user_events insert error", { error: error.message });
     return NextResponse.json({ ok: true, stored: error ? 0 : events.length });
   } catch (err) {
     reportRequestErrorToSentry(req, err);

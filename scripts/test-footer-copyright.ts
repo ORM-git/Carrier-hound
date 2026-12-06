@@ -94,9 +94,9 @@ function run() {
     },
     {
       file: "src/components/shell/LoggedInAppShell.tsx",
-      minCount: 1,
-      maxCount: 1,
-      description: "LoggedInAppShell (signed-in pages wrapper)",
+      minCount: 0,
+      maxCount: 0,
+      description: "LoggedInAppShell (signed-in pages wrapper; shared footer removed, owner 6 Dec)",
     },
     {
       file: "src/app/admin/layout.tsx",
@@ -106,9 +106,9 @@ function run() {
     },
     {
       file: "src/app/jobs/page.tsx",
-      minCount: 1,
-      maxCount: 1,
-      description: "Jobs Discovery Page (authenticated & public)",
+      minCount: 0,
+      maxCount: 0,
+      description: "Jobs Discovery Page (shared footer removed, owner 6 Dec)",
     },
     {
       file: "src/app/onboarding/page.tsx",
@@ -163,8 +163,8 @@ function run() {
     }
   }
 
-  // Pages that delegate their footer to the shared site <Footer /> (unified footer):
-  // source must carry zero inline copyright lines and must render <Footer />.
+  // Owner decision (6 Dec 2026): the shared site <Footer /> is removed from every page except landing.
+  // These pages must carry zero inline copyright lines and must NOT render <Footer />.
   const sharedFooterPages: { file: string; description: string }[] = [
     { file: "src/app/terms-and-conditions/page.tsx", description: "Terms and Conditions Page" },
     { file: "src/app/privacy-policy/page.tsx", description: "Privacy Policy Page" },
@@ -182,12 +182,12 @@ function run() {
     const count = countOccurrences(content, EXACT_COPYRIGHT);
     if (count !== 0) {
       failures.push(
-        `${item.file} has ${count} inline copyright line(s); expected 0 because it renders the shared <Footer />`
+        `${item.file} has ${count} inline copyright line(s); expected 0 because the shared footer is removed`
       );
-    } else if (!content.includes('from "@/components/Footer"') || !content.includes("<Footer />")) {
-      failures.push(`${item.file} must import and render the shared <Footer />`);
+    } else if (content.includes('from "@/components/Footer"') || content.includes("<Footer")) {
+      failures.push(`${item.file} must not import or render the shared <Footer />`);
     } else {
-      console.log(`  [PASS] ${item.description} (${item.file}) -> delegates to shared Footer (0 inline lines)`);
+      console.log(`  [PASS] ${item.description} (${item.file}) -> no shared Footer, no inline copyright`);
     }
   }
 
@@ -197,10 +197,10 @@ function run() {
   console.log("\n2. Verifying /pricing page de-duplication guard...");
   const shellPath = path.resolve(process.cwd(), "src/components/shell/LoggedInAppShell.tsx");
   const shellContent = fs.readFileSync(shellPath, "utf-8");
-  if (!shellContent.includes('pageLabel !== "PRICING"')) {
-    failures.push('LoggedInAppShell must guard footer with pageLabel !== "PRICING" to avoid duplicate footers on /pricing.');
+  if (shellContent.includes('from "@/components/Footer"') || shellContent.includes("<Footer")) {
+    failures.push("LoggedInAppShell must not render the shared Footer (removed, owner 6 Dec).");
   } else {
-    console.log('  [PASS] LoggedInAppShell guards footer with pageLabel !== "PRICING"');
+    console.log("  [PASS] LoggedInAppShell renders no shared Footer (so /pricing cannot show a duplicate)");
   }
 
   // ---------------------------------------------------------------------------
@@ -208,7 +208,8 @@ function run() {
   // ---------------------------------------------------------------------------
   console.log("\n3. Verifying static HTML rendering of components and pages...");
 
-  const renderCases: { name: string; element: React.ReactElement; pathname?: string }[] = [
+  // Only the shared Footer component itself still carries the line; no page or shell renders it (owner, 6 Dec 2026).
+  const renderCases: { name: string; element: React.ReactElement; pathname?: string; noFooter?: boolean }[] = [
     { name: "Footer (Landing /)", element: React.createElement(Footer), pathname: "/" },
     { name: "Footer (Non-landing /pricing)", element: React.createElement(Footer), pathname: "/pricing" },
     {
@@ -218,18 +219,25 @@ function run() {
         { pageLabel: "DASHBOARD" },
         React.createElement("div", null, "Dashboard Body")
       ),
+      noFooter: true,
     },
-    { name: "TermsPage", element: React.createElement(TermsPage), pathname: "/terms-and-conditions" },
-    { name: "PrivacyPolicyPage", element: React.createElement(PrivacyPolicyPage), pathname: "/privacy-policy" },
-    { name: "ContactUsPage", element: React.createElement(ContactUsPage), pathname: "/contact" },
-    { name: "RefundPolicyPage", element: React.createElement(RefundPolicyPage), pathname: "/refund-policy" },
-    { name: "AboutUsPage", element: React.createElement(AboutUsPage), pathname: "/about" },
+    { name: "TermsPage", element: React.createElement(TermsPage), pathname: "/terms-and-conditions", noFooter: true },
+    { name: "PrivacyPolicyPage", element: React.createElement(PrivacyPolicyPage), pathname: "/privacy-policy", noFooter: true },
+    { name: "ContactUsPage", element: React.createElement(ContactUsPage), pathname: "/contact", noFooter: true },
+    { name: "RefundPolicyPage", element: React.createElement(RefundPolicyPage), pathname: "/refund-policy", noFooter: true },
+    { name: "AboutUsPage", element: React.createElement(AboutUsPage), pathname: "/about", noFooter: true },
   ];
 
   for (const testCase of renderCases) {
     try {
       const html = renderWithPathname(testCase.element, testCase.pathname || "/");
-      if (!html.includes(EXACT_COPYRIGHT)) {
+      if (testCase.noFooter) {
+        if (html.includes(EXACT_COPYRIGHT)) {
+          failures.push(`Rendered HTML of ${testCase.name} contains the copyright line, but the shared footer is removed.`);
+        } else {
+          console.log(`  [PASS] Rendered ${testCase.name} -> no shared footer, no copyright line`);
+        }
+      } else if (!html.includes(EXACT_COPYRIGHT)) {
         failures.push(`Rendered HTML of ${testCase.name} does not contain exact copyright line.`);
       } else {
         const occurrences = countOccurrences(html, EXACT_COPYRIGHT);

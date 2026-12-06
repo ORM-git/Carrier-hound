@@ -30,10 +30,22 @@ describe("POST /api/events", () => {
     expect((await post({ events: [{ type: "login", properties: {} }] }, "forged")).status).toBe(204);
     expect(m.inserted).toHaveLength(0);
   });
-  it("ignores malformed or oversized bodies and fails open on a missing table", async () => {
+  it("ignores malformed or oversized bodies", async () => {
     expect((await post("{not json")).status).toBe(204);
     expect((await post("x".repeat(40_000))).status).toBe(204);
-    m.insertError = { code: "42P01", message: "no table" };
+  });
+
+  it.each(["42P01", "PGRST205"])("a missing user_events table (%s) is a loud 503, never a silent 200", async (code) => {
+    m.insertError = { code, message: "no table" };
+    const res = await post({ events: [{ type: "login", properties: {} }] });
+    expect(res.status).toBe(503);
+    const json = await res.json();
+    expect(json.ok).toBe(false);
+    expect(json.error).toBe("user_events_table_missing");
+  });
+
+  it("other insert errors stay fail-open with stored 0", async () => {
+    m.insertError = { code: "23505", message: "dup" };
     const res = await post({ events: [{ type: "login", properties: {} }] });
     expect(res.status).toBe(200);
     expect((await res.json()).stored).toBe(0);

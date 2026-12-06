@@ -620,7 +620,13 @@ export default function TrackerPage() {
                             </select>
                           </td>
                           <td className="py-3.5 px-4 hidden sm:table-cell text-xs text-[#475569]">
-                            <div>{app.location || "Remote"}</div>
+                            <div>
+                              {app.compMasked === true && !app.location ? (
+                                <span className="filter blur-[3px] select-none" aria-label="Location locked">••••••••••</span>
+                              ) : (
+                                app.location || "Remote"
+                              )}
+                            </div>
                             {app.salaryText && (
                               <div className="text-[#166534] font-medium text-xs">
                                 {app.salaryText}

@@ -22,7 +22,6 @@ import {
   isMatchingTrackerJob,
 } from "@/lib/tracker/storage";
 import { getProAccessStatus } from "@/lib/billing/subscription";
-import Footer from "@/components/Footer";
 import AppIconRail from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
@@ -910,6 +909,9 @@ function JobsPageInner() {
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
         if (!cancelled) setResumeState("none");
+        // The feed gate waits on accessContextReady: a partial context failure must never
+        // strand the feed on skeletons, so the context counts as settled even here.
+        if (!cancelled) setAccessContextReady(true);
       } finally {
         contextLoading = false;
         if (contextRerunRequested) {
@@ -1049,6 +1051,14 @@ function JobsPageInner() {
 
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
+    // Wait for the initial auth/account context before the first page-1 request. Firing as a
+    // guest while the cookie session is still restoring dooms that request (owner report 6 Dec:
+    // it aborts at ~1.6s and a second, personalized request does the real work, doubling feed
+    // load). The skeleton stays up until the context settles; the stall guard bounds slow loads.
+    if (!accessContextReady) {
+      setLoadingJobs(true);
+      return;
+    }
     if (user && !isPro && !isProDefinitive) {
       setLoadingJobs(true);
       return;
@@ -1217,6 +1227,7 @@ function JobsPageInner() {
     effectiveYearsKey,
     isPro,
     isProDefinitive,
+    accessContextReady,
     user,
     sortBy,
     activeTab,
@@ -1933,6 +1944,7 @@ function JobsPageInner() {
           location: job.location,
           salaryText: job.salary,
           applyUrl: job.applyUrl,
+          compMasked: job.comp_masked === true,
           stage: "saved",
         });
         setSavedJobIds((prev) => [...prev, job.id]);
@@ -2910,8 +2922,6 @@ function JobsPageInner() {
         </main>
       </div>
 
-      {/* © 2026 Olive Ridley Media Private Limited. All rights reserved. */}
-      <Footer />
 
       {/* Paywall Modal */}
       <PaywallModal

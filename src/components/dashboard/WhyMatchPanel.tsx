@@ -763,6 +763,7 @@ export default function WhyMatchPanel({
             location: job.location,
             salary_text: job.salary,
             apply_url: job.applyUrl,
+            comp_masked: job.comp_masked ?? null,
           }}
         />
       )}

@@ -11,6 +11,7 @@ import BrandIcon from "@/components/BrandIcon";
 import { Card } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
+import { claimSignIn } from "@/lib/analytics/signInOnce";
 
 // Hard ceiling for the whole callback: it always ends in a redirect or the error state, never a spinner.
 const CALLBACK_DEADLINE_MS = 10_000;
@@ -104,7 +105,7 @@ export default function AuthCallbackPage() {
     } = supabase.auth.onAuthStateChange((event: any, session: any) => {
       if (cancelled || resolved) return;
       if (session && (event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "TOKEN_REFRESHED")) {
-        if (event === "SIGNED_IN") {
+        if (event === "SIGNED_IN" && claimSignIn("funnel", session.user) === "signup") {
           trackFunnelEvent("signup_completed", { path: "/auth/callback" });
         }
         finishSignedIn(session.user?.id, true);
@@ -135,7 +136,9 @@ export default function AuthCallbackPage() {
         const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: otpType } as any);
         if (cancelled || resolved) return;
         if (!error && data?.session) {
-          trackFunnelEvent("signup_completed", { path: "/auth/callback", metadata: { method: "token_hash" } });
+          if (claimSignIn("funnel", data.session.user) === "signup") {
+            trackFunnelEvent("signup_completed", { path: "/auth/callback", metadata: { method: "token_hash" } });
+          }
           finishSignedIn(data.session.user?.id);
           return;
         }

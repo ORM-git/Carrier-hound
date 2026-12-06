@@ -4,7 +4,6 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl, getAuthUser } from "@/lib/auth/session";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
@@ -507,7 +506,6 @@ export default function SignupPage() {
           )}
         </div>
       </main>
-      <Footer />
     </div>
   );
 }

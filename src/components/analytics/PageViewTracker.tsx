@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 import { captureAttribution } from "@/lib/analytics/utm";
-import { readTrackSession } from "@/lib/analytics/trackAuth";
+import { readClientSession } from "@/lib/analytics/trackAuth";
 
 /**
  * Lightweight, non-blocking, fire-and-forget page view tracker.
@@ -43,7 +43,7 @@ export default function PageViewTracker() {
           captureAttribution(pathname);
         }
 
-        const session = typeof window !== "undefined" ? readTrackSession(localStorage) : null;
+        const session = typeof window !== "undefined" ? readClientSession() : null;
         const userId = session?.userId ?? null;
 
         const payload = {

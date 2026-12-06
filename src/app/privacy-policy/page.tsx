@@ -1,6 +1,5 @@
 import React from "react";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 
 export const metadata = {
@@ -259,7 +258,6 @@ export default function PrivacyPolicyPage() {
         </p>
         </div>
       </main>
-      <Footer />
     </div>
   );
 }
