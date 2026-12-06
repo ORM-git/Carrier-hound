@@ -88,6 +88,50 @@ export async function getAuthUser(): Promise<User | null> {
   return null;
 }
 
+/**
+ * Server-validated variant of getAuthUser for entry points that must never trust a stale
+ * local session. Security-tester repro, 6 Dec: an expired sb auth cookie still held a
+ * locally readable session, so getSession() returned a user and /login bounced straight
+ * to /jobs, making the sign-in form unreachable. This variant skips the local fast path
+ * and always validates with the auth server: getUser() refreshes a tired session, and on
+ * an invalid one the SDK clears the stored session so the login form renders.
+ */
+export async function getValidatedAuthUser(): Promise<User | null> {
+  const supabase = createClient();
+  try {
+    const userPromise = supabase.auth.getUser();
+    const timeoutPromise = new Promise<{ data: { user: null }; error: Error }>((resolve) =>
+      setTimeout(() => resolve({ data: { user: null }, error: new Error("Auth timeout") }), 5000)
+    );
+    const { data: { user }, error } = await Promise.race([userPromise, timeoutPromise]);
+    if (user && !error) {
+      const now = new Date();
+      const isBanned = Boolean(user.banned_until && new Date(user.banned_until) > now);
+      const isBlocked = user.user_metadata?.is_blocked === true;
+      if (isBanned || isBlocked) {
+        if (typeof window !== "undefined") {
+          localStorage.setItem("careermonke_blocked_notice", "true");
+        }
+        await signOutUser();
+        return null;
+      }
+
+      if (typeof window !== "undefined" && user.email) {
+        localStorage.setItem(USER_EMAIL_KEY, user.email);
+      }
+      return user;
+    }
+  } catch (err) {
+    log.warn("Supabase validated auth check failed:", { error: err });
+  }
+
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(USER_EMAIL_KEY);
+  }
+
+  return null;
+}
+
 /** Columns that exist before migration 20261117 (country columns excluded). */
 const PREFS_COLUMNS_WITHOUT_COUNTRY =
   "roles, categories, experience_level, employment_types, locations, remote_preference, work_auth, min_salary, salary_currency, daily_digest_opt_in, onboarding_completed, eligibility_filter, updated_at";
