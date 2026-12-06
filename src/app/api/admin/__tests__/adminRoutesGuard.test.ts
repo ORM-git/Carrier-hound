@@ -19,12 +19,18 @@ import { POST as deletePost } from "../users/delete/route";
 const get = (p: string) => new Request(`https://x.test${p}`);
 const post = (p: string) => new Request(`https://x.test${p}`, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } });
 
+import { GET as rcGet, PUT as rcPut } from "../runtime-controls/route";
+import { GET as flagsGet } from "../flags/route";
+
 describe("new admin APIs deny non-admins before touching any data", () => {
   it.each([
     ["audit-log", () => auditGet(get("/api/admin/audit-log"))],
     ["billing", () => billingGet(get("/api/admin/billing"))],
     ["scrapers", () => scrapersGet(get("/api/admin/scrapers"))],
     ["ai-usage", () => aiGet(get("/api/admin/ai-usage"))],
+    ["flags", () => flagsGet(get("/api/admin/flags"))],
+    ["runtime-controls GET", () => rcGet(get("/api/admin/runtime-controls"))],
+    ["runtime-controls PUT", () => rcPut(new Request("https://x.test/api/admin/runtime-controls", { method: "PUT", body: "{}" }))],
     ["users/export", () => exportGet(get("/api/admin/users/export?userId=11111111-1111-4111-8111-111111111111"))],
     ["users/force-logout", () => logoutPost(post("/api/admin/users/force-logout"))],
     ["users/delete", () => deletePost(post("/api/admin/users/delete"))],

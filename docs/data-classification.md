@@ -52,6 +52,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | Table | Contents |
 | --- | --- |
 | `admin_audit_log` | Admin mutations and `pii_read` access records (pseudonymous: salted IP hash, redacted metadata). Append-only, service-role only, 365-day retention. |
+| `admin_runtime_controls` | Admin AI controls (kill switch, daily token cap, max concurrency). No personal data. Service-role only; live code can only tighten limits from it and falls back to env on any error. |
 | `cron_run_logs` | Scheduled job outcomes. 90-day retention. |
 | `ingest_runs` | Job-ingestion run state. |
 | `canonical_dedupe_hash_backfill_progress` | Dedupe-hash backfill cursor and counters (no user data). Service-role read only (20261121a, NOT APPLIED). |
