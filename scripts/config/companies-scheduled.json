@@ -15589,13 +15589,6 @@
     "enabled": true
   },
   {
-    "id": "htmllist-rannlab-com-about-us-careers",
-    "name": "Rannlab Technologies",
-    "type": "htmllist",
-    "target": "rannlab.com/about-us/careers",
-    "enabled": true
-  },
-  {
     "id": "htmllist-www-rapidcanvas-ai-careers",
     "name": "RapidCanvas",
     "type": "htmllist",
@@ -15656,20 +15649,6 @@
     "name": "NEXVORIA",
     "type": "htmllist",
     "target": "nexvoria.tech/career",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-tamminainfotech-com-careers",
-    "name": "Tammina Infotech",
-    "type": "htmllist",
-    "target": "tamminainfotech.com/careers",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-www-dvaraeregistry-com-careers",
-    "name": "Dvara E-Registry",
-    "type": "htmllist",
-    "target": "www.dvaraeregistry.com/careers",
     "enabled": true
   },
   {
@@ -15806,13 +15785,6 @@
     "enabled": true
   },
   {
-    "id": "htmllist-www-sugamgroup-com-jobs",
-    "name": "Sugam Group",
-    "type": "htmllist",
-    "target": "www.sugamgroup.com/jobs",
-    "enabled": true
-  },
-  {
     "id": "htmllist-truckx-com-careers",
     "name": "TruckX",
     "type": "htmllist",
@@ -15824,13 +15796,6 @@
     "name": "QWQER",
     "type": "htmllist",
     "target": "www.qwqer.in/careers",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-www-assetcues-com-career",
-    "name": "AssetCues Solutions",
-    "type": "htmllist",
-    "target": "www.assetcues.com/career",
     "enabled": true
   },
   {
@@ -15943,20 +15908,6 @@
     "name": "Comparables.ai",
     "type": "htmllist",
     "target": "www.comparables.ai/careers",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-enertechups-com-career",
-    "name": "Enertech",
-    "type": "htmllist",
-    "target": "enertechups.com/career",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-skillpad-co-jobs",
-    "name": "SkillPad",
-    "type": "htmllist",
-    "target": "skillpad.co/jobs",
     "enabled": true
   },
   {
@@ -16114,13 +16065,6 @@
     "enabled": true
   },
   {
-    "id": "htmllist-inspironlabs-com-careers",
-    "name": "Inspiron Labs",
-    "type": "htmllist",
-    "target": "inspironlabs.com/careers",
-    "enabled": true
-  },
-  {
     "id": "htmllist-www-ailytics-ai-careers",
     "name": "Ailytics",
     "type": "htmllist",
@@ -16139,13 +16083,6 @@
     "name": "Phi Commerce",
     "type": "htmllist",
     "target": "phicommerce.com/careers-and-culture",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-gradious-com-careers",
-    "name": "Gradious",
-    "type": "htmllist",
-    "target": "gradious.com/careers",
     "enabled": true
   },
   {
@@ -16198,20 +16135,6 @@
     "enabled": true
   },
   {
-    "id": "htmllist-botberrysolutions-com-career",
-    "name": "Botberry Solutions",
-    "type": "htmllist",
-    "target": "botberrysolutions.com/career",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-appstekcorp-com-careers",
-    "name": "AppsTek",
-    "type": "htmllist",
-    "target": "appstekcorp.com/careers",
-    "enabled": true
-  },
-  {
     "id": "htmllist-xminds-com-careers",
     "name": "Xminds",
     "type": "htmllist",
@@ -16244,13 +16167,6 @@
     "name": "Tilicho",
     "type": "htmllist",
     "target": "tilicho.in/careers",
-    "enabled": true
-  },
-  {
-    "id": "htmllist-luna-co-in-careers",
-    "name": "Luna Technologies",
-    "type": "htmllist",
-    "target": "luna.co.in/careers",
     "enabled": true
   },
   {
@@ -16552,6 +16468,90 @@
     "name": "Whop",
     "type": "htmllist",
     "target": "whop.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-rannlab-com",
+    "name": "Rannlab Technologies",
+    "type": "wpjobs",
+    "target": "rannlab.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-tamminainfotech-com",
+    "name": "Tammina Infotech",
+    "type": "wpjobs",
+    "target": "tamminainfotech.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-dvaraeregistry-com",
+    "name": "Dvara E-Registry",
+    "type": "wpjobs",
+    "target": "www.dvaraeregistry.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-sugamgroup-com",
+    "name": "Sugam Group",
+    "type": "wpjobs",
+    "target": "www.sugamgroup.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-assetcues-com",
+    "name": "AssetCues Solutions",
+    "type": "wpjobs",
+    "target": "www.assetcues.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-enertechups-com",
+    "name": "Enertech",
+    "type": "wpjobs",
+    "target": "enertechups.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-skillpad-co",
+    "name": "SkillPad",
+    "type": "wpjobs",
+    "target": "skillpad.co/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-inspironlabs-com",
+    "name": "Inspiron Labs",
+    "type": "wpjobs",
+    "target": "inspironlabs.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-gradious-com",
+    "name": "Gradious",
+    "type": "wpjobs",
+    "target": "gradious.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-botberrysolutions-com",
+    "name": "Botberry Solutions",
+    "type": "wpjobs",
+    "target": "botberrysolutions.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-appstekcorp-com",
+    "name": "AppsTek",
+    "type": "wpjobs",
+    "target": "appstekcorp.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-luna-co-in",
+    "name": "Luna Technologies",
+    "type": "wpjobs",
+    "target": "luna.co.in/awsm_job_openings",
     "enabled": true
   }
 ]
