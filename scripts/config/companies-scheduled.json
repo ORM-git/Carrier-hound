@@ -14943,5 +14943,327 @@
     "type": "greenhouse",
     "target": "singlestore",
     "enabled": true
+  },
+  {
+    "id": "greenhouse-saucelabs",
+    "name": "Sauce Labs",
+    "type": "greenhouse",
+    "target": "saucelabs",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-harnessinc",
+    "name": "Harness",
+    "type": "greenhouse",
+    "target": "harnessinc",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-hp",
+    "name": "HP",
+    "type": "greenhouse",
+    "target": "hp",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-fanduel",
+    "name": "FanDuel",
+    "type": "greenhouse",
+    "target": "fanduel",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-isaraerospace",
+    "name": "Isar Aerospace",
+    "type": "greenhouse",
+    "target": "isaraerospace",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-fanaticsinc",
+    "name": "Fanatics",
+    "type": "greenhouse",
+    "target": "fanaticsinc",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-buzzfeed",
+    "name": "BuzzFeed",
+    "type": "greenhouse",
+    "target": "buzzfeed",
+    "enabled": true
+  },
+  {
+    "id": "ashby-gooddata",
+    "name": "GoodData",
+    "type": "ashby",
+    "target": "gooddata",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-ziprecruiter",
+    "name": "ZipRecruiter",
+    "type": "greenhouse",
+    "target": "ziprecruiter",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-cresta",
+    "name": "Cresta",
+    "type": "greenhouse",
+    "target": "cresta",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-applovin",
+    "name": "AppLovin",
+    "type": "greenhouse",
+    "target": "applovin",
+    "enabled": true
+  },
+  {
+    "id": "ashby-voleon",
+    "name": "Voleon Group",
+    "type": "ashby",
+    "target": "voleon",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-stratolaunch",
+    "name": "Stratolaunch Systems",
+    "type": "greenhouse",
+    "target": "stratolaunch",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-helsing",
+    "name": "Helsing",
+    "type": "greenhouse",
+    "target": "helsing",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-pushpay",
+    "name": "Pushpay",
+    "type": "greenhouse",
+    "target": "pushpay",
+    "enabled": true
+  },
+  {
+    "id": "lever-dailywire",
+    "name": "The Daily Wire",
+    "type": "lever",
+    "target": "dailywire",
+    "enabled": true
+  },
+  {
+    "id": "ashby-satispay",
+    "name": "Satispay",
+    "type": "ashby",
+    "target": "satispay",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-fashionnova",
+    "name": "Fashion Nova",
+    "type": "greenhouse",
+    "target": "fashionnova",
+    "enabled": true
+  },
+  {
+    "id": "ashby-plancraft",
+    "name": "Plancraft",
+    "type": "ashby",
+    "target": "plancraft",
+    "enabled": true
+  },
+  {
+    "id": "lever-madhappy",
+    "name": "Madhappy",
+    "type": "lever",
+    "target": "madhappy",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-appdirect",
+    "name": "AppDirect",
+    "type": "greenhouse",
+    "target": "appdirect",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-gener8tor",
+    "name": "Gener8tor",
+    "type": "greenhouse",
+    "target": "gener8tor",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-tegnainc",
+    "name": "TEGNA",
+    "type": "greenhouse",
+    "target": "tegnainc",
+    "enabled": true
+  },
+  {
+    "id": "lever-zopa",
+    "name": "Zopa",
+    "type": "lever",
+    "target": "zopa",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-upstart",
+    "name": "Upstart",
+    "type": "greenhouse",
+    "target": "upstart",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-bloomerang",
+    "name": "Bloomerang",
+    "type": "greenhouse",
+    "target": "bloomerang",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-rocketlawyer",
+    "name": "Rocket Lawyer",
+    "type": "greenhouse",
+    "target": "rocketlawyer",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-upgrade",
+    "name": "Upgrade",
+    "type": "greenhouse",
+    "target": "upgrade",
+    "enabled": true
+  },
+  {
+    "id": "ashby-centerfield",
+    "name": "Centerfield",
+    "type": "ashby",
+    "target": "centerfield",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-nextdoor",
+    "name": "Nextdoor",
+    "type": "greenhouse",
+    "target": "nextdoor",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-compasspathways",
+    "name": "Compass Pathways",
+    "type": "greenhouse",
+    "target": "compasspathways",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-greynoiseintelligence",
+    "name": "GreyNoise",
+    "type": "greenhouse",
+    "target": "greynoiseintelligence",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-gofundme",
+    "name": "GoFundMe",
+    "type": "greenhouse",
+    "target": "gofundme",
+    "enabled": true
+  },
+  {
+    "id": "lever-snaplogic",
+    "name": "SnapLogic",
+    "type": "lever",
+    "target": "snaplogic",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-homechef",
+    "name": "Home Chef",
+    "type": "greenhouse",
+    "target": "homechef",
+    "enabled": true
+  },
+  {
+    "id": "ashby-opusclip",
+    "name": "OpusClip",
+    "type": "ashby",
+    "target": "opusclip",
+    "enabled": true
+  },
+  {
+    "id": "ashby-restream",
+    "name": "Restream",
+    "type": "ashby",
+    "target": "restream",
+    "enabled": true
+  },
+  {
+    "id": "ashby-7shifts",
+    "name": "7shifts",
+    "type": "ashby",
+    "target": "7shifts",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-terranorbitalcorporation",
+    "name": "Terran Orbital",
+    "type": "greenhouse",
+    "target": "terranorbitalcorporation",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-brainlabs",
+    "name": "Brainlabs",
+    "type": "greenhouse",
+    "target": "brainlabs",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-dollarshaveclub",
+    "name": "Dollar Shave Club",
+    "type": "greenhouse",
+    "target": "dollarshaveclub",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-canadainfrastructurebank",
+    "name": "Canada Infrastructure Bank",
+    "type": "greenhouse",
+    "target": "canadainfrastructurebank",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-foratravel",
+    "name": "Fora",
+    "type": "greenhouse",
+    "target": "foratravel",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-chanzuckerberginitiative",
+    "name": "Chan Zuckerberg Initiative",
+    "type": "greenhouse",
+    "target": "chanzuckerberginitiative",
+    "enabled": true
+  },
+  {
+    "id": "ashby-nethermind",
+    "name": "Nethermind",
+    "type": "ashby",
+    "target": "nethermind",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-block",
+    "name": "Block",
+    "type": "greenhouse",
+    "target": "block",
+    "enabled": true
   }
 ]
