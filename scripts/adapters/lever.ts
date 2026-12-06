@@ -238,6 +238,7 @@ export class LeverAdapter implements SourceAdapter {
           company: companyName,
           company_slug: slug,
           location,
+          locations: combinedLocs,
           country_code: countryCode,
           remote,
           remote_scope: remoteScope,
