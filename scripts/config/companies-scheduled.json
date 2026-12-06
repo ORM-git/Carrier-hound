@@ -17428,5 +17428,117 @@
     "type": "smartrecruiters",
     "target": "lvmh",
     "enabled": true
+  },
+  {
+    "id": "ashby-amperos",
+    "name": "Amperos",
+    "type": "ashby",
+    "target": "amperos",
+    "enabled": true
+  },
+  {
+    "id": "ashby-armadin",
+    "name": "Armadin",
+    "type": "ashby",
+    "target": "armadin",
+    "enabled": true
+  },
+  {
+    "id": "ashby-bureau",
+    "name": "Bureau",
+    "type": "ashby",
+    "target": "bureau",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-efficient-computer",
+    "name": "Efficient Computer",
+    "type": "greenhouse",
+    "target": "efficientcomputer",
+    "enabled": true
+  },
+  {
+    "id": "lever-emburse",
+    "name": "Emburse",
+    "type": "lever",
+    "target": "emburse",
+    "enabled": true
+  },
+  {
+    "id": "ashby-extend",
+    "name": "Extend (extend.app)",
+    "type": "ashby",
+    "target": "extend",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-eversana",
+    "name": "EVERSANA",
+    "type": "smartrecruiters",
+    "target": "EVERSANA1",
+    "enabled": true
+  },
+  {
+    "id": "recruitee-indurex",
+    "name": "Indurex",
+    "type": "recruitee",
+    "target": "indurex",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-inversion-space",
+    "name": "Inversion Space",
+    "type": "greenhouse",
+    "target": "inversionspace",
+    "enabled": true
+  },
+  {
+    "id": "ashby-kandou-ai",
+    "name": "Kandou AI",
+    "type": "ashby",
+    "target": "kandou-ai",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-ondo-finance",
+    "name": "Ondo Finance",
+    "type": "greenhouse",
+    "target": "ondofinance",
+    "enabled": true
+  },
+  {
+    "id": "ashby-parallel",
+    "name": "Parallel",
+    "type": "ashby",
+    "target": "beparallel",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-qventus",
+    "name": "Qventus",
+    "type": "greenhouse",
+    "target": "qventus",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-sopra-steria",
+    "name": "Sopra Steria",
+    "type": "smartrecruiters",
+    "target": "SopraSteria1",
+    "enabled": true
+  },
+  {
+    "id": "greenhouse-swayable",
+    "name": "Swayable",
+    "type": "greenhouse",
+    "target": "swayable",
+    "enabled": true
+  },
+  {
+    "id": "ashby-vetcove",
+    "name": "Vetcove",
+    "type": "ashby",
+    "target": "Vetcove",
+    "enabled": true
   }
 ]
