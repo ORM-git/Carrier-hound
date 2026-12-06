@@ -7,6 +7,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_CODE_TO_NAME, SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { COUNTRY_MIGRATION, isMissingCountryColumnError } from "@/lib/auth/countryColumns";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
+import { deriveCategoriesFromRoles } from "@/lib/onboarding/roleCategories";
 
 const log = createLogger({ context: { route: "/api/onboarding" } });
 
@@ -262,29 +263,9 @@ export async function POST(req: Request) {
     finalRemotePref = body.openToRemote === false ? "onsite" : "remote";
   }
 
-  // 7. Derive categories from roles
-  const derivedCategories: string[] = Array.from(
-    new Set(
-      sanitizedRoles.map((role) => {
-        const lower = role.toLowerCase();
-        if (lower.includes("ai") || lower.includes("machine learning") || lower.includes("data")) return "ai";
-        if (lower.includes("design") || lower.includes("ux") || lower.includes("ui")) return "design";
-        if (lower.includes("marketing") || lower.includes("seo") || lower.includes("content")) return "marketing";
-        if (lower.includes("sales") || lower.includes("sdr") || lower.includes("account executive")) return "sales";
-        if (lower.includes("product")) return "product";
-        if (lower.includes("finance") || lower.includes("accounting") || lower.includes("auditor")) return "finance";
-        if (lower.includes("hr") || lower.includes("recruiter") || lower.includes("human resource")) return "hr";
-        if (lower.includes("legal") || lower.includes("counsel") || lower.includes("compliance")) return "legal";
-        if (lower.includes("health") || lower.includes("medical") || lower.includes("clinical")) return "healthcare";
-        if (lower.includes("customer") || lower.includes("support")) return "customer-support";
-        return "engineering";
-      })
-    )
-  );
-
-  const mergedCategories = Array.from(
-    new Set([...(existingDbPrefs?.categories || []), ...derivedCategories])
-  );
+  // 7. Categories come from the roles saved now; old stored categories are not merged back in.
+  //    Roles that match nothing add no category (never a default).
+  const mergedCategories: string[] = deriveCategoriesFromRoles(sanitizedRoles);
 
   try {
     // 8. Upsert user_preferences. country / country_code / work_auth are nullable:
