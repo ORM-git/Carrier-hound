@@ -16553,5 +16553,131 @@
     "type": "wpjobs",
     "target": "luna.co.in/awsm_job_openings",
     "enabled": true
+  },
+  {
+    "id": "wpjobs-glycoera-com",
+    "name": "GlycoEra",
+    "type": "wpjobs",
+    "target": "www.glycoera.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-jeena-com",
+    "name": "Jeena",
+    "type": "wpjobs",
+    "target": "jeena.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-kravemart-com",
+    "name": "Krave Mart",
+    "type": "wpjobs",
+    "target": "kravemart.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-spines-com",
+    "name": "Spines",
+    "type": "wpjobs",
+    "target": "spines.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-digitalaptech-com",
+    "name": "Digital Aptech",
+    "type": "wpjobs",
+    "target": "digitalaptech.com/awsm_job_openings",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-saventech-com",
+    "name": "Saven Technologies",
+    "type": "wpjobs",
+    "target": "saventech.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-msrcosmos-com",
+    "name": "MSRcosmos",
+    "type": "wpjobs",
+    "target": "www.msrcosmos.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-extentia-com",
+    "name": "Extentia",
+    "type": "wpjobs",
+    "target": "www.extentia.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-2isolutions-com",
+    "name": "2iSolutions",
+    "type": "wpjobs",
+    "target": "2isolutions.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-lumafertility-com",
+    "name": "Luma Fertility",
+    "type": "wpjobs",
+    "target": "lumafertility.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-tringapps-com",
+    "name": "Tringapps",
+    "type": "wpjobs",
+    "target": "tringapps.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-99brightminds-com",
+    "name": "99brightminds",
+    "type": "wpjobs",
+    "target": "99brightminds.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-testrigtechnologies-com",
+    "name": "Testrig Technologies",
+    "type": "wpjobs",
+    "target": "www.testrigtechnologies.com/jobpost",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-intech-systems-com",
+    "name": "Intech Systems",
+    "type": "wpjobs",
+    "target": "intech-systems.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-citrusbug-com",
+    "name": "Citrusbug Technolabs",
+    "type": "wpjobs",
+    "target": "citrusbug.com/career",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-submer-com",
+    "name": "SUBMER",
+    "type": "wpjobs",
+    "target": "submer.com/job",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-interrait-com",
+    "name": "Interra IT",
+    "type": "wpjobs",
+    "target": "interrait.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "wpjobs-innovelenergy-com",
+    "name": "Innovel Energy",
+    "type": "wpjobs",
+    "target": "innovelenergy.com/awsm_job_openings",
+    "enabled": true
   }
 ]
