@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { X, ChevronDown, Plus, Search } from "lucide-react";
+import { X, ChevronDown, Plus, Search, Lock } from "lucide-react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
@@ -76,12 +76,15 @@ export default function PhoneVideoFilters({
   filters,
   onApply,
   triggerRef,
+  isPro = true,
 }: {
   isOpen: boolean;
   onClose: () => void;
   filters: JobFilterValues;
   onApply: (d: JobFilterValues) => void;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  /** Owner, 6 Dec: the company filter (single + include list) is paid-only. False shows a lock note. */
+  isPro?: boolean;
 }) {
   const { present, exiting } = useSheetPresence(isOpen);
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
@@ -568,8 +571,26 @@ export default function PhoneVideoFilters({
                         )}
                         {id === "company" && (
                           <>
-                            {listField("company")}
-                            {listsEnabled && textList("includedCompanies")}
+                            {isPro ? (
+                              listField("company")
+                            ) : (
+                              <div className="cm-vf-field">
+                                <div className="cm-vf-label">Company</div>
+                                <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Pro feature</span>
+                                </div>
+                              </div>
+                            )}
+                            {listsEnabled && (isPro ? textList("includedCompanies") : (
+                              <div className="cm-vf-field">
+                                <div className="cm-vf-label">{LIST_LABELS.includedCompanies}</div>
+                                <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Pro feature</span>
+                                </div>
+                              </div>
+                            ))}
                             {listsEnabled && textList("excludedCompanies")}
                             <fieldset className="cm-vf-field">
                               <legend>

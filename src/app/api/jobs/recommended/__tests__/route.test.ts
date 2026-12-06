@@ -129,6 +129,16 @@ vi.mock("@supabase/supabase-js", () => {
               return b;
             };
           }
+          if (prop === "filter") {
+            // PostgREST .filter(col, op, val): only imatch is used here (feedConstraints company lists).
+            return (c: string, op: string, val: any) => {
+              if (op === "imatch") {
+                const re = new RegExp(String(val), "i");
+                predicates.push((r) => re.test(String(r[c] || "")));
+              }
+              return b;
+            };
+          }
           if (prop === "or") {
             // Evaluate PostgREST logic trees (nested and()/or()) like Postgres, not a naive comma split.
             return (expr: string) => {
@@ -1788,5 +1798,64 @@ describe("guest ranked-list cache (continuation-page speed fix)", () => {
     const q2 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"))).json();
     expect(poolQueries()).toHaveLength(2); // without the cache every page re-runs the pool
     expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
+  });
+});
+
+describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filters ignored, paid unchanged", () => {
+  // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed.
+  const COMPANY = "Frontend Masters Inc";
+
+  it("guest: ?company is ignored - full page, not the 1 matching row", async () => {
+    const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(25);
+  });
+
+  it("Free user: ?company is ignored - full page, not the 1 matching row", async () => {
+    const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(false);
+    expect(body.jobs.length).toBe(25);
+  });
+
+  it("Pro user: ?company filters to the named company only", async () => {
+    const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(true);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.jobs.length).toBeLessThan(25);
+    for (const job of body.jobs) {
+      expect(job.company).toBe(COMPANY);
+    }
+  });
+
+  it("guest: includeCompany is ignored - full page, not the 1 matching row", async () => {
+    const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(25);
+  });
+
+  it("Free user: includeCompany is ignored - full page, not the 1 matching row", async () => {
+    const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(false);
+    expect(body.jobs.length).toBe(25);
+  });
+
+  it("Pro user: includeCompany filters to the named company only", async () => {
+    const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(true);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.jobs.length).toBeLessThan(25);
+    for (const job of body.jobs) {
+      expect(job.company).toBe(COMPANY);
+    }
   });
 });

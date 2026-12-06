@@ -270,6 +270,9 @@ async function getHandler(req: Request) {
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
+    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
+    if (!isPro) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return respond({ error: "Company preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
     }
@@ -418,8 +421,9 @@ async function getHandler(req: Request) {
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // 10. Company hard filter (server-side, jobs table only)
-    if (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): for guests
+    // and Free the param is ignored - filtering by employer would unmask the locked company.
+    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {

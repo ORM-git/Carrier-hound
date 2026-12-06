@@ -2522,6 +2522,7 @@ function JobsPageInner() {
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
+                  isPro={isPro}
                 />
 
                 <AllFiltersDrawer
@@ -2550,6 +2551,7 @@ function JobsPageInner() {
                       ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
                       : undefined
                   }
+                  isPro={isPro}
                 />
 
                 <PhoneVideoFilters
@@ -2561,6 +2563,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   triggerRef={filtersTriggerRef}
+                  isPro={isPro}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}

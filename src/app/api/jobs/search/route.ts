@@ -360,6 +360,9 @@ async function getHandler(req: Request) {
 
     // Saved feed constraints (Preferences sheet). Company ones need jobs.company: fail rather than broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
+    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
+    if (!isPro) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -564,8 +567,9 @@ async function getHandler(req: Request) {
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // Company filter (server-side)
-    if (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
+    // ignored - filtering by employer would unmask the locked company.
+    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
