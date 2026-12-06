@@ -1,0 +1,64 @@
+/* Radar + Tracker upsell (non-Pro) screen. Port of the owner's HTML (6 Dec 2026), scoped under .cmlock. */
+.cmlock{--field:#1C41BA;--navy:#112873;--accent:#1C41BA;--cta:#D8FF49;--soft:#F5F6F9;--tint:#F2F5FD;--tint-2:#E8EEFE;--tint-3:#DCE5FF;--line:#E1E7F3;--ink:#0B1437;--text-2:#414D73;--muted:#636E93;--top:56px;--ease:cubic-bezier(.2,.7,.2,1);font-family:'Inter',system-ui,sans-serif;font-size:16px;line-height:1.6;color:var(--ink)}
+.cmlock *,.cmlock *::before,.cmlock *::after{box-sizing:border-box}
+.cmlock a{color:inherit;text-decoration:none}
+.cmlock button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.cmlock svg{flex:none}
+.cmlock h2,.cmlock p,.cmlock ul{margin:0;padding:0}
+.cmlock .lock-c h2{margin:14px 0 0}
+.cmlock :focus-visible{outline:2.5px solid var(--accent);outline-offset:2px;border-radius:8px}
+.cmlock .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border-radius:999px;font-weight:600;font-size:15px;white-space:nowrap;transition:background-color .2s,box-shadow .2s,transform .15s var(--ease)}
+.cmlock .btn:active{transform:scale(.97)}
+.cmlock .btn-cta{background:var(--cta);color:var(--ink)}
+.cmlock .btn-cta:hover{background:color-mix(in srgb,var(--cta) 86%,#fff)}
+.cmlock .back{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:var(--text-2)}
+.cmlock .back:hover{color:var(--accent)}
+.cmlock.lock{position:relative;min-height:calc(100svh - var(--top) - 80px);display:grid;place-items:center;padding:36px 16px 56px;overflow:hidden;background:var(--soft)}
+.cmlock .lock-bg{position:absolute;inset:0;filter:blur(5px);opacity:.75;pointer-events:none}
+.cmlock .kb{display:grid;grid-template-columns:repeat(4,minmax(210px,1fr));gap:14px;padding:24px;min-width:900px}
+.cmlock .kb-c{border-radius:20px;background:var(--tint);padding:14px;display:grid;gap:10px;align-content:start}
+.cmlock .kb-c b{font-family:'Sora',sans-serif;font-size:14px}
+.cmlock .kb-k{height:84px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px var(--line)}
+.cmlock .kb-k:nth-child(3n){height:110px}
+.cmlock .lock-c{position:relative;width:100%;max-width:460px;padding:30px 24px 24px;border-radius:0 32px 32px 32px;background:#fff;box-shadow:0 40px 80px -40px rgba(5,12,40,.6);text-align:center}
+.cmlock .lock-ic{width:60px;height:60px;margin:0 auto;border-radius:18px;display:grid;place-items:center;background:var(--field);color:#fff}
+.cmlock .lock-ic .ic{width:26px;height:26px}
+.cmlock .lock-c h2{margin-top:14px;font-family:'Sora',sans-serif;font-weight:700;font-size:26px;line-height:1.12;letter-spacing:-.035em}
+.cmlock .lock-c>p{margin-top:8px;color:var(--muted);font-size:15px}
+.cmlock .pp{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:20px}
+.cmlock .pp button{padding:10px 4px;border-radius:16px;box-shadow:inset 0 0 0 1.5px var(--line);display:grid;gap:2px;transition:box-shadow .2s,background-color .2s}
+.cmlock .pp button span{font-size:12.5px;color:var(--muted);font-weight:600}
+.cmlock .pp button b{font-family:'Sora',sans-serif;font-size:17px;letter-spacing:-.02em}
+.cmlock .pp button small{font-size:11.5px;color:var(--muted)}
+.cmlock .pp button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--accent);background:var(--tint)}
+.cmlock .lock-c ul{list-style:none;display:grid;gap:12px;margin:20px 0 22px;text-align:left}
+.cmlock .lock-c li{display:flex;gap:12px;font-size:14px;line-height:1.45;color:var(--text-2)}
+.cmlock .lock-c li b{display:block;color:var(--ink);font-family:'Sora',sans-serif;font-weight:600;font-size:14.5px}
+.cmlock .lock-c li .ok{flex:none;width:22px;height:22px;margin-top:1px;border-radius:50%;display:grid;place-items:center;background:var(--tint-2);color:var(--accent)}
+.cmlock .lock-c li .ok svg{width:11px;height:11px}
+.cmlock .lock-c .btn{width:100%;height:52px;font-size:16px}
+.cmlock .pay{margin-top:10px;font-size:12.5px;color:var(--muted)}
+.cmlock .lock-c .back{margin-top:14px}
+.cmlock.lock.is-radar{display:flex;flex-direction:column;align-items:center;background:radial-gradient(70% 45% at 50% 28%,var(--tint-3),var(--soft) 70%)}
+.cmlock .r-globe{width:min(440px,92vw)}
+.cmlock .r-globe[hidden],.cmlock .lock-bg[hidden]{display:none}
+.cmlock.is-radar .lock-c{margin-top:-56px}
+.cmlock .cm-globe{position:relative;width:100%;aspect-ratio:1;user-select:none;-webkit-user-select:none}
+.cmlock .cm-globe canvas{width:100%;height:100%;cursor:grab;opacity:0;transition:opacity 1.2s ease;border-radius:50%;touch-action:pan-y}
+.cmlock .cm-globe canvas.ready{opacity:1}
+.cmlock .cm-globe canvas.drag{cursor:grabbing}
+.cmlock .cm-pins{position:absolute;inset:0;pointer-events:none}
+.cmlock .gp{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;translate:-50% -100%;opacity:0;scale:.6;transition:opacity .35s,scale .35s cubic-bezier(.2,.7,.2,1);--dot:#4F6BFF;--glow:rgba(91,92,255,.5)}
+.cmlock .gp.on{opacity:1;scale:1}
+.cmlock .gp-ic{display:block;line-height:0;filter:url(#cmSticker) drop-shadow(0 4px 8px var(--glow));animation:gpBob 3s ease-in-out infinite}
+.cmlock .gp-ic svg{width:32px;height:32px}
+.cmlock .gp i{width:7px;height:7px;margin:-1px 0 1px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 2px #fff,0 0 10px var(--glow)}
+.cmlock .gp b{margin-top:3px;padding:2px 8px;border-radius:999px;background:#fff;color:var(--ink);font-size:11.5px;font-weight:600;white-space:nowrap;box-shadow:0 0 0 1px var(--line),0 6px 14px -8px rgba(13,31,89,.4)}
+.cmlock .gp[data-c="marketing"]{--dot:#FF6A3D;--glow:rgba(255,92,120,.45)}
+.cmlock .gp[data-c="hr"]{--dot:#10B981;--glow:rgba(16,185,160,.45)}
+.cmlock .gp[data-c="analysis"]{--dot:#F59E0B;--glow:rgba(245,140,11,.45)}
+.cmlock .gp:nth-child(3n) .gp-ic{animation-delay:-1s}.cmlock .gp:nth-child(3n+1) .gp-ic{animation-delay:-2s}
+@media(max-width:599px){.cmlock .gp b{display:none}}
+@media(min-width:900px){.cmlock .gp-ic svg{width:38px;height:38px}.cmlock .gp b{font-size:12.5px}}
+@keyframes gpBob{50%{translate:0 -4px}}
+@media(prefers-reduced-motion:reduce){.cmlock .gp-ic{animation:none}.cmlock .cm-globe canvas,.cmlock .gp{transition:none}}
