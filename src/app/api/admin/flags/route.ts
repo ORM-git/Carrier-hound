@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { FLAGS, isFlagEnabled } from "@/lib/flags/flags";
-import { adminError, NO_STORE, requireAdmin } from "@/lib/admin/routeGuard";
+import { adminError, NO_STORE } from "@/lib/admin/routeGuard";
+import { verifyAdminSession } from "@/lib/admin/auth";
 
 export const runtime = "edge";
 
 // Read-only. Shows each registered flag, whether this deployment has it on, and where it is read. Values come from the host environment.
 export async function GET(req: Request) {
-  const g = await requireAdmin(req);
-  if ("response" in g) return g.response;
+  const auth = await verifyAdminSession(req);
+  if (!auth.isAdmin || !auth.user) {
+    return NextResponse.json({ error: "Forbidden: Admin access only." }, { status: 403 });
+  }
   try {
     const flags = FLAGS.map((f) => ({
       flag: f.envVar,

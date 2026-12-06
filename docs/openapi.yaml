@@ -166,6 +166,29 @@ paths:
       responses:
         "200": { description: Sessions revoked }
         "403": { description: Not an admin }
+  /api/admin/flags:
+    get:
+      tags: [admin]
+      summary: Registered feature flags and their state
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Flag list payload }
+        "403": { description: Not an admin }
+  /api/admin/runtime-controls:
+    get:
+      tags: [admin]
+      summary: AI runtime controls (env values and DB overrides)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Runtime controls payload }
+        "403": { description: Not an admin }
+    put:
+      tags: [admin]
+      summary: Set or clear an AI runtime control override (audit-first)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Override saved }
+        "403": { description: Not an admin }
   /api/admin/replay:
     get:
       tags: [admin]
