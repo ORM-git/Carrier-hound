@@ -466,6 +466,32 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111"); // Top match
     });
 
+    it("thenable-only pool builder (real PostgrestBuilder shape: .then, no .catch) does not break the watchdog", async () => {
+      // Regression (QA, 6 Dec): buildPoolQuery returns a raw PostgrestBuilder, a thenable with only
+      // .then. Calling .catch on it throws TypeError. The route must assimilate it first.
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      const thenableOnly = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "catch" || p === "finally") return undefined;
+            const v = (t as any)[p];
+            return typeof v === "function" ? v.bind(t) : v;
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => thenableOnly(db.from(table)) };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.jobs.length).toBe(25);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    });
+
     it("Page 11 is NOT empty: returns 25 distinct items (indices 250..274) with stable pagination", async () => {
       const res1 = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
