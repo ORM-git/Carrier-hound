@@ -56,7 +56,7 @@ export const EMPTY_RESUME_PROFILE: OnboardingResumeProfile = {
 
 const PLACEHOLDER = /needs confirmation|university \/ college|^candidate$/i;
 const SECTION_HEADING =
-  /^(contact|top skills|skills|languages|certifications|honors(?:-| & )awards|summary|experience|work experience|work history|professional experience|education|projects|publications|profile|about|objective|interests)\s*:?$/i;
+  /^(contact|top skills|skills|languages|certifications|honors(?:-| & )awards|summary|experience|work experience|work history|professional experience|education|projects|publications|profile|about|objective|interests|key responsibilities|responsibilities|roles(?: & | and )responsibilities|key achievements|achievements|tools|tools(?: & | and )technologies)\s*:?$/i;
 
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
@@ -130,15 +130,44 @@ function titleFromBeforeDate(before: string): string {
   return head.replace(/[\s,(|-]+$/, "").trim();
 }
 
+/** First character is a lowercase letter (works for accented letters without the regex u flag). */
+function isLowerStart(t: string): boolean {
+  const c = t.charAt(0);
+  return c !== c.toUpperCase() && c === c.toLowerCase();
+}
+
+const RESPONSIBILITY_WORDS = /responsibilit|included|duties|achievements|projects|worked on/i;
+const ROLE_WORDS =
+  /\b(engineer|developer|analyst|manager|consultant|executive|lead|associate|designer|architect|administrator|specialist|officer|director|intern|scientist|marketer|recruiter|accountant|coordinator|representative|assistant|head|founder|owner|tester|programmer|trainee)\b/i;
+
 function looksLikeTitleLine(line: string): boolean {
+  const t = line.trim();
   return (
-    line.length >= 2 &&
-    line.length <= 80 &&
-    !DATE_RANGE.test(line) &&
-    !SECTION_HEADING.test(line) &&
-    !/@|https?:|www\./i.test(line) &&
-    !/^[\d\s()+.-]+$/.test(line)
+    t.length >= 2 &&
+    t.length <= 80 &&
+    !DATE_RANGE.test(t) &&
+    !SECTION_HEADING.test(t) &&
+    !/@|https?:|www\./i.test(t) &&
+    !/^[\d\s()+.-]+$/.test(t) &&
+    // A sentence, label or bullet is not a job title ("Key responsibilities included:").
+    !/[:.]$/.test(t) &&
+    !RESPONSIBILITY_WORDS.test(t) &&
+    !/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]/.test(t) &&
+    !isLowerStart(t) &&
+    t.split(/\s+/).length <= 7
   );
+}
+
+/** Nearest line within 3 lines above `i` that carries a known role word; stops at a date line or
+ *  section heading. A company-like line ("Tata Consultancy Services") has no role word and is never
+ *  taken as the title, so no title is pushed when only a company is found. */
+function titleFromPreviousLines(lines: string[], i: number): string {
+  for (let k = i - 1; k >= 0 && k >= i - 3; k--) {
+    const l = lines[k];
+    if (DATE_RANGE.test(l) || SECTION_HEADING.test(l)) break;
+    if (looksLikeTitleLine(l) && ROLE_WORDS.test(l)) return l;
+  }
+  return "";
 }
 
 /** Job titles and date ranges from lines like "Title - Company Jan 2020 - Present" or LinkedIn's
@@ -164,7 +193,7 @@ export function extractTimeline(lines: string[], now: Date = new Date()): { titl
     if (start !== null && end !== null) ranges.push([start, end + 1]);
     const before = lines[i].slice(0, m.index).trim();
     let title = before.length > 2 ? titleFromBeforeDate(before) : "";
-    if (!title && i > 0 && looksLikeTitleLine(lines[i - 1])) title = lines[i - 1];
+    if (!title && i > 0) title = titleFromPreviousLines(lines, i);
     title = cleanField(title, PROFILE_LIMITS.titleChars);
     if (title && looksLikeTitleLine(title)) titles.push(title);
   }
