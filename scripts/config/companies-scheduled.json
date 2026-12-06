@@ -51007,5 +51007,2560 @@
     "type": "breezy",
     "target": "mtm-llc",
     "enabled": true
+  },
+  {
+    "id": "breezy-netsync-network-solutions",
+    "name": "Netsync Network Solutions",
+    "type": "breezy",
+    "target": "netsync-network-solutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-netsea-technologies",
+    "name": "NETSEA Technologies",
+    "type": "breezy",
+    "target": "netsea-technologies",
+    "enabled": true
+  },
+  {
+    "id": "breezy-new-incentives",
+    "name": "New Incentives",
+    "type": "breezy",
+    "target": "new-incentives",
+    "enabled": true
+  },
+  {
+    "id": "breezy-newworld",
+    "name": "NewWorld",
+    "type": "breezy",
+    "target": "newworld-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-national-assemblers",
+    "name": "National Assemblers",
+    "type": "breezy",
+    "target": "national-assemblers-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nexu",
+    "name": "NEXU",
+    "type": "breezy",
+    "target": "nexu",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ngc-transmission-equipment-america",
+    "name": "NGC Transmission Equipment (America)",
+    "type": "breezy",
+    "target": "ngc-transmission-equipment-america-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nimble-credit-solutions",
+    "name": "Nimble Credit Solutions",
+    "type": "breezy",
+    "target": "nimble-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nexus-group",
+    "name": "Nexus Group",
+    "type": "breezy",
+    "target": "nexus-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nine-feet-tall",
+    "name": "Nine Feet Tall",
+    "type": "breezy",
+    "target": "nine-feet-tall",
+    "enabled": true
+  },
+  {
+    "id": "breezy-norbert-health",
+    "name": "Norbert Health",
+    "type": "breezy",
+    "target": "norbert-health",
+    "enabled": true
+  },
+  {
+    "id": "breezy-norte-digital",
+    "name": "Norte Digital",
+    "type": "breezy",
+    "target": "nortedigital",
+    "enabled": true
+  },
+  {
+    "id": "breezy-north-river-home-care",
+    "name": "North River Home Care",
+    "type": "breezy",
+    "target": "north-river-home-care",
+    "enabled": true
+  },
+  {
+    "id": "breezy-navaide",
+    "name": "Navaide",
+    "type": "breezy",
+    "target": "navaide",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nova-plastic-surgery-and-dermatology",
+    "name": "NOVA Plastic Surgery and Dermatology",
+    "type": "breezy",
+    "target": "nova-plastic-surgery",
+    "enabled": true
+  },
+  {
+    "id": "breezy-north-east-transportation-company-cttransit-waterbury",
+    "name": "North East Transportation Company CTtransit Waterbury",
+    "type": "breezy",
+    "target": "north-east-transportation-company",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-new-york-immigration-coalition-nyic",
+    "name": "The New York Immigration Coalition (NYIC)",
+    "type": "breezy",
+    "target": "nyic",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nucleusteq",
+    "name": "NucleusTeq",
+    "type": "breezy",
+    "target": "nucleusteq",
+    "enabled": true
+  },
+  {
+    "id": "breezy-noze",
+    "name": "Noze",
+    "type": "breezy",
+    "target": "noze",
+    "enabled": true
+  },
+  {
+    "id": "breezy-npb-companies",
+    "name": "NPB Companies",
+    "type": "breezy",
+    "target": "npb-companies",
+    "enabled": true
+  },
+  {
+    "id": "breezy-novipro",
+    "name": "NOVIPRO",
+    "type": "breezy",
+    "target": "novipro",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nuserve",
+    "name": "NuServe",
+    "type": "breezy",
+    "target": "nuserve",
+    "enabled": true
+  },
+  {
+    "id": "breezy-north-wind-group",
+    "name": "North Wind Group",
+    "type": "breezy",
+    "target": "north-wind-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nurturecare",
+    "name": "NurtureCare",
+    "type": "breezy",
+    "target": "nurturecare",
+    "enabled": true
+  },
+  {
+    "id": "breezy-officetotal-food-brands-lda",
+    "name": "Officetotal Food Brands, Lda",
+    "type": "breezy",
+    "target": "officetotal-food-brands-lda",
+    "enabled": true
+  },
+  {
+    "id": "breezy-float-health",
+    "name": "Float Health",
+    "type": "breezy",
+    "target": "nursing-float-health",
+    "enabled": true
+  },
+  {
+    "id": "breezy-offit-kurman",
+    "name": "Offit Kurman",
+    "type": "breezy",
+    "target": "offit-kurman",
+    "enabled": true
+  },
+  {
+    "id": "breezy-observador",
+    "name": "Observador",
+    "type": "breezy",
+    "target": "observador",
+    "enabled": true
+  },
+  {
+    "id": "breezy-nysonian",
+    "name": "Nysonian",
+    "type": "breezy",
+    "target": "nysonian",
+    "enabled": true
+  },
+  {
+    "id": "breezy-o-keefe-media-group",
+    "name": "O'Keefe Media Group",
+    "type": "breezy",
+    "target": "o-keefe-media-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-o-mally-management-group",
+    "name": "O'Mally Management Group",
+    "type": "breezy",
+    "target": "o-mally-management-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-oil-changers",
+    "name": "Oil Changers",
+    "type": "breezy",
+    "target": "oil-changers",
+    "enabled": true
+  },
+  {
+    "id": "breezy-one-dynamic",
+    "name": "One Dynamic",
+    "type": "breezy",
+    "target": "one-dynamic",
+    "enabled": true
+  },
+  {
+    "id": "breezy-on-call-computer-solutions",
+    "name": "On Call Computer Solutions",
+    "type": "breezy",
+    "target": "on-call-computer-solutions-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-onedome",
+    "name": "OneDome",
+    "type": "breezy",
+    "target": "onedome",
+    "enabled": true
+  },
+  {
+    "id": "breezy-online-labels-group",
+    "name": "Online Labels Group",
+    "type": "breezy",
+    "target": "online-labels",
+    "enabled": true
+  },
+  {
+    "id": "breezy-open-mind-health",
+    "name": "Open Mind Health",
+    "type": "breezy",
+    "target": "openmindhealth",
+    "enabled": true
+  },
+  {
+    "id": "breezy-opterus",
+    "name": "Opterus",
+    "type": "breezy",
+    "target": "opterus",
+    "enabled": true
+  },
+  {
+    "id": "breezy-out-of-the-box",
+    "name": "Out of the Box",
+    "type": "breezy",
+    "target": "out-of-the-box",
+    "enabled": true
+  },
+  {
+    "id": "breezy-onyx-insight",
+    "name": "ONYX Insight",
+    "type": "breezy",
+    "target": "onyx-insight",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pagefreezer",
+    "name": "Pagefreezer",
+    "type": "breezy",
+    "target": "pagefreezer-software-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ontrac-solutions",
+    "name": "Ontrac Solutions",
+    "type": "breezy",
+    "target": "ontrac-solutions-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-otto-engineering",
+    "name": "OTTO Engineering",
+    "type": "breezy",
+    "target": "otto-engineering-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ourassistants",
+    "name": "OurAssistants",
+    "type": "breezy",
+    "target": "ourassistants",
+    "enabled": true
+  },
+  {
+    "id": "breezy-p3-usa",
+    "name": "P3 USA",
+    "type": "breezy",
+    "target": "p3-usa",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pals-home-health",
+    "name": "PALS Home Health",
+    "type": "breezy",
+    "target": "pals-home-health",
+    "enabled": true
+  },
+  {
+    "id": "breezy-park-avenue-center",
+    "name": "Park Avenue Center",
+    "type": "breezy",
+    "target": "park-avenue-center",
+    "enabled": true
+  },
+  {
+    "id": "breezy-passion",
+    "name": "Passion",
+    "type": "breezy",
+    "target": "passion",
+    "enabled": true
+  },
+  {
+    "id": "breezy-oregano-s",
+    "name": "Oregano's",
+    "type": "breezy",
+    "target": "oreganos",
+    "enabled": true
+  },
+  {
+    "id": "breezy-percival-engineering",
+    "name": "Percival Engineering",
+    "type": "breezy",
+    "target": "percival-engineering",
+    "enabled": true
+  },
+  {
+    "id": "breezy-park-west-gallery",
+    "name": "Park West Gallery",
+    "type": "breezy",
+    "target": "park-west-gallery",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pearl-abyss-america",
+    "name": "Pearl Abyss America",
+    "type": "breezy",
+    "target": "pearl-abyss-america",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pharmacy-data-management",
+    "name": "Pharmacy Data Management",
+    "type": "breezy",
+    "target": "pdmi",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pillar-properties",
+    "name": "Pillar Properties",
+    "type": "breezy",
+    "target": "pillar-properties",
+    "enabled": true
+  },
+  {
+    "id": "breezy-partner-retail-services",
+    "name": "Partner Retail Services",
+    "type": "breezy",
+    "target": "partner-retail-services",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pillr-health",
+    "name": "Pillr Health",
+    "type": "breezy",
+    "target": "pillrhealth",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pixieset",
+    "name": "Pixieset",
+    "type": "breezy",
+    "target": "pixieset",
+    "enabled": true
+  },
+  {
+    "id": "breezy-people-solutions-center",
+    "name": "People Solutions Center",
+    "type": "breezy",
+    "target": "people-solutions-center",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pinelake-church",
+    "name": "Pinelake Church",
+    "type": "breezy",
+    "target": "pinelake-church",
+    "enabled": true
+  },
+  {
+    "id": "breezy-plan-left",
+    "name": "Plan Left",
+    "type": "breezy",
+    "target": "plan-left-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-platinum-fundraising",
+    "name": "Platinum Fundraising",
+    "type": "breezy",
+    "target": "platinum-fundraising",
+    "enabled": true
+  },
+  {
+    "id": "breezy-poseidon-digital",
+    "name": "Poseidon Digital",
+    "type": "breezy",
+    "target": "poseidon",
+    "enabled": true
+  },
+  {
+    "id": "breezy-playdead",
+    "name": "Playdead",
+    "type": "breezy",
+    "target": "playdead",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pleasant-valley",
+    "name": "Pleasant Valley",
+    "type": "breezy",
+    "target": "pleasant-valley-corporation",
+    "enabled": true
+  },
+  {
+    "id": "breezy-plexxis-software",
+    "name": "Plexxis Software",
+    "type": "breezy",
+    "target": "plexxis-software",
+    "enabled": true
+  },
+  {
+    "id": "breezy-precision",
+    "name": "Precision",
+    "type": "breezy",
+    "target": "precision-strategies",
+    "enabled": true
+  },
+  {
+    "id": "breezy-power-precision",
+    "name": "Power Precision",
+    "type": "breezy",
+    "target": "precision-power",
+    "enabled": true
+  },
+  {
+    "id": "breezy-prodeo-academy",
+    "name": "Prodeo Academy",
+    "type": "breezy",
+    "target": "prodeo-academy",
+    "enabled": true
+  },
+  {
+    "id": "breezy-primeforge",
+    "name": "Primeforge",
+    "type": "breezy",
+    "target": "primeforge",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pro-ems",
+    "name": "Pro EMS",
+    "type": "breezy",
+    "target": "proems",
+    "enabled": true
+  },
+  {
+    "id": "breezy-printfly",
+    "name": "Printfly",
+    "type": "breezy",
+    "target": "printfly",
+    "enabled": true
+  },
+  {
+    "id": "breezy-proofpilot",
+    "name": "ProofPilot",
+    "type": "breezy",
+    "target": "proofpilot-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-prodev",
+    "name": "ProDev",
+    "type": "breezy",
+    "target": "prodev",
+    "enabled": true
+  },
+  {
+    "id": "breezy-prageru",
+    "name": "PragerU",
+    "type": "breezy",
+    "target": "prageru",
+    "enabled": true
+  },
+  {
+    "id": "breezy-precision-well-servicing",
+    "name": "Precision Well Servicing",
+    "type": "breezy",
+    "target": "precision-well-servicing",
+    "enabled": true
+  },
+  {
+    "id": "breezy-prelude-prep",
+    "name": "Prelude Prep",
+    "type": "breezy",
+    "target": "prelude-prep",
+    "enabled": true
+  },
+  {
+    "id": "breezy-properexpression",
+    "name": "ProperExpression",
+    "type": "breezy",
+    "target": "proper-expression",
+    "enabled": true
+  },
+  {
+    "id": "breezy-progesys",
+    "name": "Progesys",
+    "type": "breezy",
+    "target": "progesys-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-prudent-engineering-llp",
+    "name": "Prudent Engineering",
+    "type": "breezy",
+    "target": "prudent-engineering",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-prolift-rigging-company",
+    "name": "The Prolift Rigging Company",
+    "type": "breezy",
+    "target": "prolift-rigging",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pulse-id",
+    "name": "Pulse iD",
+    "type": "breezy",
+    "target": "pulse-id",
+    "enabled": true
+  },
+  {
+    "id": "breezy-psyphycare",
+    "name": "PsyPhyCare",
+    "type": "breezy",
+    "target": "psyphycare-7d99d547f19b",
+    "enabled": true
+  },
+  {
+    "id": "breezy-prep-academy-tutors",
+    "name": "Prep Academy Tutors",
+    "type": "breezy",
+    "target": "prep-academy-tutors",
+    "enabled": true
+  },
+  {
+    "id": "breezy-punch-cyber-analytics-group",
+    "name": "PUNCH Cyber Analytics Group",
+    "type": "breezy",
+    "target": "punch-cyber-analytics-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-quatrain-creative",
+    "name": "Quatrain Creative",
+    "type": "breezy",
+    "target": "quatrain-creative",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pyrovio",
+    "name": "Pyrovio",
+    "type": "breezy",
+    "target": "pyrovio",
+    "enabled": true
+  },
+  {
+    "id": "breezy-quality-enterprises-usa",
+    "name": "Quality Enterprises USA",
+    "type": "breezy",
+    "target": "quality-enterprises-usa-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-quantios",
+    "name": "Quantios",
+    "type": "breezy",
+    "target": "quantios",
+    "enabled": true
+  },
+  {
+    "id": "breezy-q-block-computing",
+    "name": "Q-Block Computing",
+    "type": "breezy",
+    "target": "q-block-computing",
+    "enabled": true
+  },
+  {
+    "id": "breezy-queens-carbon",
+    "name": "Queens Carbon",
+    "type": "breezy",
+    "target": "queens-carbon",
+    "enabled": true
+  },
+  {
+    "id": "breezy-quinn-pr",
+    "name": "Quinn PR",
+    "type": "breezy",
+    "target": "quinn-co-of-ny-ltd",
+    "enabled": true
+  },
+  {
+    "id": "breezy-raldex-hospitality",
+    "name": "Raldex Hospitality",
+    "type": "breezy",
+    "target": "raldex",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rechat",
+    "name": "Rechat",
+    "type": "breezy",
+    "target": "rechat-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-quintessa-marketing",
+    "name": "Quintessa Marketing",
+    "type": "breezy",
+    "target": "quintessa-marketing",
+    "enabled": true
+  },
+  {
+    "id": "breezy-raising-the-village",
+    "name": "Raising The Village",
+    "type": "breezy",
+    "target": "raisingthevillage",
+    "enabled": true
+  },
+  {
+    "id": "breezy-t3-services-group",
+    "name": "T3 Services Group",
+    "type": "breezy",
+    "target": "radiant-plumbing-and-air-conditioning",
+    "enabled": true
+  },
+  {
+    "id": "breezy-raftelis",
+    "name": "Raftelis",
+    "type": "breezy",
+    "target": "raftelis",
+    "enabled": true
+  },
+  {
+    "id": "breezy-redial-bpo",
+    "name": "Redial BPO",
+    "type": "breezy",
+    "target": "redial-bpo",
+    "enabled": true
+  },
+  {
+    "id": "breezy-reconstruct",
+    "name": "Reconstruct",
+    "type": "breezy",
+    "target": "reconstruct-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-red-rabbit",
+    "name": "Red Rabbit",
+    "type": "breezy",
+    "target": "red-rabbit",
+    "enabled": true
+  },
+  {
+    "id": "breezy-reel-fathers-rights",
+    "name": "Reel Fathers Rights",
+    "type": "breezy",
+    "target": "reel-father-s-rights",
+    "enabled": true
+  },
+  {
+    "id": "breezy-remote-craft",
+    "name": "Remote Craft",
+    "type": "breezy",
+    "target": "remote-craft",
+    "enabled": true
+  },
+  {
+    "id": "breezy-reliant-mission",
+    "name": "Reliant Mission",
+    "type": "breezy",
+    "target": "reliant-collegiate-program",
+    "enabled": true
+  },
+  {
+    "id": "breezy-reno-tahoe-airport-authority",
+    "name": "Reno-Tahoe Airport Authority",
+    "type": "breezy",
+    "target": "renoairport",
+    "enabled": true
+  },
+  {
+    "id": "breezy-reiss",
+    "name": "Reiss",
+    "type": "breezy",
+    "target": "reiss",
+    "enabled": true
+  },
+  {
+    "id": "breezy-repair-the-world",
+    "name": "Repair the World",
+    "type": "breezy",
+    "target": "repair-the-world",
+    "enabled": true
+  },
+  {
+    "id": "breezy-resupply",
+    "name": "ReSupply",
+    "type": "breezy",
+    "target": "resupply",
+    "enabled": true
+  },
+  {
+    "id": "breezy-respond-io",
+    "name": "Respond.io",
+    "type": "breezy",
+    "target": "respond-io",
+    "enabled": true
+  },
+  {
+    "id": "breezy-revamp-engineering",
+    "name": "Revamp Engineering",
+    "type": "breezy",
+    "target": "revamp-engineering-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-revendo",
+    "name": "Revendo",
+    "type": "breezy",
+    "target": "revendo-new",
+    "enabled": true
+  },
+  {
+    "id": "breezy-revenued",
+    "name": "Revenued",
+    "type": "breezy",
+    "target": "revenued",
+    "enabled": true
+  },
+  {
+    "id": "breezy-reveleer",
+    "name": "Reveleer",
+    "type": "breezy",
+    "target": "reveleer",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ricart-automotive",
+    "name": "Ricart Automotive",
+    "type": "breezy",
+    "target": "ricart-automotive",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rgroup-realty",
+    "name": "RGroup Realty",
+    "type": "breezy",
+    "target": "rgroup-realty",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rh2-engineering",
+    "name": "RH2 Engineering",
+    "type": "breezy",
+    "target": "rh2-engineering-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rhythmscience",
+    "name": "RhythmScience",
+    "type": "breezy",
+    "target": "rhythmscience",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rhode-island-fast-ferry",
+    "name": "Rhode Island Fast Ferry",
+    "type": "breezy",
+    "target": "rhode-island-fast-ferry",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rhynocare",
+    "name": "RhynoCare",
+    "type": "breezy",
+    "target": "rhynocare",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rightmove-health",
+    "name": "RightMove Health",
+    "type": "breezy",
+    "target": "rightmove-health",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rmc-events",
+    "name": "RMC Events",
+    "type": "breezy",
+    "target": "rmc-events-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rivet-work",
+    "name": "RIVET Work",
+    "type": "breezy",
+    "target": "rivet-work",
+    "enabled": true
+  },
+  {
+    "id": "breezy-robert-plumb-collective",
+    "name": "Robert Plumb Collective",
+    "type": "breezy",
+    "target": "robertplumbmanagement",
+    "enabled": true
+  },
+  {
+    "id": "breezy-aybl",
+    "name": "AYBL",
+    "type": "breezy",
+    "target": "rk-brands-ltd",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rockcruit",
+    "name": "Rockcruit",
+    "type": "breezy",
+    "target": "rockcruit",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rocket-cooling",
+    "name": "Rocket Cooling",
+    "type": "breezy",
+    "target": "rocket-cooling",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rootstock-software",
+    "name": "Rootstock Software",
+    "type": "breezy",
+    "target": "rootstock-software",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rohloff-group",
+    "name": "Rohloff Group",
+    "type": "breezy",
+    "target": "rohloff-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rubicon",
+    "name": "Rubicon",
+    "type": "breezy",
+    "target": "rubicon-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-roc-ventures",
+    "name": "ROC Ventures",
+    "type": "breezy",
+    "target": "roc-ventures",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rule4",
+    "name": "Rule4",
+    "type": "breezy",
+    "target": "rule4",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rusin-concrete-construction",
+    "name": "Rusin Concrete Construction",
+    "type": "breezy",
+    "target": "rusinconcrete",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ruvixx",
+    "name": "Ruvixx",
+    "type": "breezy",
+    "target": "ruvixx",
+    "enabled": true
+  },
+  {
+    "id": "breezy-hultec-group",
+    "name": "Hultec Group",
+    "type": "breezy",
+    "target": "s-b-technical-products",
+    "enabled": true
+  },
+  {
+    "id": "breezy-salt-service",
+    "name": "SALT Service",
+    "type": "breezy",
+    "target": "salt-home-services",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sabanto",
+    "name": "Sabanto",
+    "type": "breezy",
+    "target": "sabanto",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sandbox",
+    "name": "Sandbox",
+    "type": "breezy",
+    "target": "sandbox",
+    "enabled": true
+  },
+  {
+    "id": "breezy-saota",
+    "name": "SAOTA",
+    "type": "breezy",
+    "target": "saota",
+    "enabled": true
+  },
+  {
+    "id": "breezy-savvital",
+    "name": "Savvital",
+    "type": "breezy",
+    "target": "savvital",
+    "enabled": true
+  },
+  {
+    "id": "breezy-scandinavian-building-services",
+    "name": "Scandinavian Building Services",
+    "type": "breezy",
+    "target": "scandinavian-building-services",
+    "enabled": true
+  },
+  {
+    "id": "breezy-school-of-the-nations-macau",
+    "name": "School of the Nations, Macau",
+    "type": "breezy",
+    "target": "school-of-the-nations",
+    "enabled": true
+  },
+  {
+    "id": "breezy-scb-tech-x-company",
+    "name": "SCB Tech X Company",
+    "type": "breezy",
+    "target": "scb-techx-co-ltd",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sd-solutions",
+    "name": "SD Solutions",
+    "type": "breezy",
+    "target": "sd-solutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sdv-construction",
+    "name": "SDV Construction",
+    "type": "breezy",
+    "target": "sdv-construction-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sage-haus",
+    "name": "Sage Haus",
+    "type": "breezy",
+    "target": "sage-haus",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sealing-technologies-a-parsons-company",
+    "name": "Sealing Technologies, a Parsons Company",
+    "type": "breezy",
+    "target": "sealing-technologies-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-seasats",
+    "name": "Seasats",
+    "type": "breezy",
+    "target": "seasats",
+    "enabled": true
+  },
+  {
+    "id": "breezy-serato",
+    "name": "Serato",
+    "type": "breezy",
+    "target": "serato-limited",
+    "enabled": true
+  },
+  {
+    "id": "breezy-seidor",
+    "name": "SEIDOR",
+    "type": "breezy",
+    "target": "seidor",
+    "enabled": true
+  },
+  {
+    "id": "breezy-servos",
+    "name": "Servos",
+    "type": "breezy",
+    "target": "servos",
+    "enabled": true
+  },
+  {
+    "id": "breezy-seventy-agency",
+    "name": "Seventy Agency",
+    "type": "breezy",
+    "target": "seventy",
+    "enabled": true
+  },
+  {
+    "id": "breezy-seek-now",
+    "name": "Seek Now",
+    "type": "breezy",
+    "target": "seeknow",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sentral",
+    "name": "Sentral",
+    "type": "breezy",
+    "target": "sentral",
+    "enabled": true
+  },
+  {
+    "id": "breezy-rinvio",
+    "name": "Rinvio",
+    "type": "breezy",
+    "target": "rinvio",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sense-engineering",
+    "name": "Sense Engineering",
+    "type": "breezy",
+    "target": "sense-engineering",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ryther",
+    "name": "Ryther",
+    "type": "breezy",
+    "target": "ryther-child-center",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sbc-performance",
+    "name": "SBC Performance",
+    "type": "breezy",
+    "target": "sbc-performance",
+    "enabled": true
+  },
+  {
+    "id": "breezy-share",
+    "name": "Share",
+    "type": "breezy",
+    "target": "share",
+    "enabled": true
+  },
+  {
+    "id": "breezy-salt-city-trucking",
+    "name": "Salt City Trucking",
+    "type": "breezy",
+    "target": "salt-city-trucking",
+    "enabled": true
+  },
+  {
+    "id": "breezy-share-food-program",
+    "name": "Share Food Program",
+    "type": "breezy",
+    "target": "share-food-program",
+    "enabled": true
+  },
+  {
+    "id": "breezy-seventh-dimension",
+    "name": "Seventh Dimension",
+    "type": "breezy",
+    "target": "seventh-dimension",
+    "enabled": true
+  },
+  {
+    "id": "breezy-shopritex",
+    "name": "ShopriteX",
+    "type": "breezy",
+    "target": "shopritex",
+    "enabled": true
+  },
+  {
+    "id": "breezy-shyftoff",
+    "name": "ShyftOff",
+    "type": "breezy",
+    "target": "shyftoff",
+    "enabled": true
+  },
+  {
+    "id": "breezy-shearwater-aerospace",
+    "name": "Shearwater Aerospace",
+    "type": "breezy",
+    "target": "shearwater-aerospace",
+    "enabled": true
+  },
+  {
+    "id": "breezy-simera-sense",
+    "name": "Simera Sense",
+    "type": "breezy",
+    "target": "simera-sense",
+    "enabled": true
+  },
+  {
+    "id": "breezy-seven-retail",
+    "name": "Seven Retail",
+    "type": "breezy",
+    "target": "seven-retail",
+    "enabled": true
+  },
+  {
+    "id": "breezy-signature-aviation",
+    "name": "Signature Aviation",
+    "type": "breezy",
+    "target": "signatureaviation",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sine-education",
+    "name": "SINE Education",
+    "type": "breezy",
+    "target": "sine-education",
+    "enabled": true
+  },
+  {
+    "id": "breezy-simple-organic-beauty",
+    "name": "Simple Organic Beauty",
+    "type": "breezy",
+    "target": "simple-organic-beauty",
+    "enabled": true
+  },
+  {
+    "id": "breezy-skyspecs",
+    "name": "SkySpecs",
+    "type": "breezy",
+    "target": "skyspecs",
+    "enabled": true
+  },
+  {
+    "id": "breezy-skirball-cultural-center",
+    "name": "Skirball Cultural Center",
+    "type": "breezy",
+    "target": "skirball-cultural-center",
+    "enabled": true
+  },
+  {
+    "id": "breezy-skoah",
+    "name": "skoah",
+    "type": "breezy",
+    "target": "skoah",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sleepres",
+    "name": "SleepRes",
+    "type": "breezy",
+    "target": "sleepres-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sideworx-connect",
+    "name": "Sideworx Connect",
+    "type": "breezy",
+    "target": "sideworxconnect",
+    "enabled": true
+  },
+  {
+    "id": "breezy-smart-city-locating",
+    "name": "Smart City Locating",
+    "type": "breezy",
+    "target": "smart-city-locating",
+    "enabled": true
+  },
+  {
+    "id": "breezy-small-parts",
+    "name": "Small Parts",
+    "type": "breezy",
+    "target": "smallpartsinc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-odc-i-z-mleri-dan-manl-k-ticaret-a-smartmessage",
+    "name": "ODC İş Çözümleri Danışmanlık Ticaret A.Ş - SmartMessage",
+    "type": "breezy",
+    "target": "smartmessage",
+    "enabled": true
+  },
+  {
+    "id": "breezy-socradar",
+    "name": "SOCRadar",
+    "type": "breezy",
+    "target": "socradar",
+    "enabled": true
+  },
+  {
+    "id": "breezy-smart-africa-group",
+    "name": "Smart Africa Group",
+    "type": "breezy",
+    "target": "smart-codes-eae513730598",
+    "enabled": true
+  },
+  {
+    "id": "breezy-smartrend-manufacturing-group",
+    "name": "Smartrend Manufacturing Group",
+    "type": "breezy",
+    "target": "smartrend-manufacturing-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sikhri",
+    "name": "SikhRI",
+    "type": "breezy",
+    "target": "sikhri",
+    "enabled": true
+  },
+  {
+    "id": "breezy-snappycx",
+    "name": "SnappyCX",
+    "type": "breezy",
+    "target": "snappycx",
+    "enabled": true
+  },
+  {
+    "id": "breezy-solugen",
+    "name": "Solugen",
+    "type": "breezy",
+    "target": "solugen",
+    "enabled": true
+  },
+  {
+    "id": "breezy-software-secured",
+    "name": "Software Secured",
+    "type": "breezy",
+    "target": "software-secured",
+    "enabled": true
+  },
+  {
+    "id": "breezy-solomons-europe",
+    "name": "Solomons Europe",
+    "type": "breezy",
+    "target": "solomons-europe",
+    "enabled": true
+  },
+  {
+    "id": "breezy-solvative",
+    "name": "Solvative",
+    "type": "breezy",
+    "target": "solvative",
+    "enabled": true
+  },
+  {
+    "id": "breezy-spacewell",
+    "name": "Spacewell",
+    "type": "breezy",
+    "target": "spacewell",
+    "enabled": true
+  },
+  {
+    "id": "breezy-barnakademin-solidum-sverige-ab",
+    "name": "Barnakademin - Solidum Sverige",
+    "type": "breezy",
+    "target": "solidum-sverige-ab",
+    "enabled": true
+  },
+  {
+    "id": "breezy-southland-pediatric-therapy",
+    "name": "Southland Pediatric Therapy",
+    "type": "breezy",
+    "target": "southland-therapy-services",
+    "enabled": true
+  },
+  {
+    "id": "breezy-pt-software-services-indonesia",
+    "name": "PT Software Services Indonesia",
+    "type": "breezy",
+    "target": "softwareseni",
+    "enabled": true
+  },
+  {
+    "id": "breezy-small-potato-trucking",
+    "name": "Small Potato Trucking",
+    "type": "breezy",
+    "target": "small-potato-trucking",
+    "enabled": true
+  },
+  {
+    "id": "breezy-southern-california-institute-of-technology",
+    "name": "Southern California Institute of Technology",
+    "type": "breezy",
+    "target": "southern-california-institute-of-technology",
+    "enabled": true
+  },
+  {
+    "id": "breezy-span-construction-engineering",
+    "name": "Span Construction & Engineering",
+    "type": "breezy",
+    "target": "span-construction-engineering-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sparx-hockey",
+    "name": "Sparx Hockey",
+    "type": "breezy",
+    "target": "sparx-hockey",
+    "enabled": true
+  },
+  {
+    "id": "breezy-spark-power",
+    "name": "Spark Power",
+    "type": "breezy",
+    "target": "spark-power",
+    "enabled": true
+  },
+  {
+    "id": "breezy-spinrite",
+    "name": "Spinrite",
+    "type": "breezy",
+    "target": "spinrite",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sourcefit",
+    "name": "Sourcefit",
+    "type": "breezy",
+    "target": "sourcefit",
+    "enabled": true
+  },
+  {
+    "id": "breezy-support-services-group",
+    "name": "Support Services Group",
+    "type": "breezy",
+    "target": "ssg-cr",
+    "enabled": true
+  },
+  {
+    "id": "breezy-st-amant",
+    "name": "St.Amant",
+    "type": "breezy",
+    "target": "st-amant",
+    "enabled": true
+  },
+  {
+    "id": "breezy-st-mark-s-school",
+    "name": "St. Mark’s School",
+    "type": "breezy",
+    "target": "st-mark-s-school",
+    "enabled": true
+  },
+  {
+    "id": "breezy-stake",
+    "name": "Stake",
+    "type": "breezy",
+    "target": "stake",
+    "enabled": true
+  },
+  {
+    "id": "breezy-stateline-family-ymca",
+    "name": "Stateline Family YMCA",
+    "type": "breezy",
+    "target": "stateline-family-ymca",
+    "enabled": true
+  },
+  {
+    "id": "breezy-stem-learning",
+    "name": "STEM Learning",
+    "type": "breezy",
+    "target": "stem-learning-ltd",
+    "enabled": true
+  },
+  {
+    "id": "breezy-statusphere",
+    "name": "Statusphere",
+    "type": "breezy",
+    "target": "statusphere",
+    "enabled": true
+  },
+  {
+    "id": "breezy-streamhub",
+    "name": "Streamhub",
+    "type": "breezy",
+    "target": "streamhub",
+    "enabled": true
+  },
+  {
+    "id": "breezy-stoss",
+    "name": "Stoss",
+    "type": "breezy",
+    "target": "stoss-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-srs-merchandising",
+    "name": "SRS Merchandising",
+    "type": "breezy",
+    "target": "srs-merchandising",
+    "enabled": true
+  },
+  {
+    "id": "breezy-stinson",
+    "name": "STINSON",
+    "type": "breezy",
+    "target": "stinson",
+    "enabled": true
+  },
+  {
+    "id": "breezy-storage-scholars",
+    "name": "Storage Scholars",
+    "type": "breezy",
+    "target": "storage-scholars",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sugarshot",
+    "name": "SugarShot",
+    "type": "breezy",
+    "target": "sugarshot",
+    "enabled": true
+  },
+  {
+    "id": "breezy-subscribe",
+    "name": "SUBSCRIBE",
+    "type": "breezy",
+    "target": "subscribe",
+    "enabled": true
+  },
+  {
+    "id": "breezy-strategic-systems-international",
+    "name": "Strategic Systems International",
+    "type": "breezy",
+    "target": "strategic-systems-international",
+    "enabled": true
+  },
+  {
+    "id": "breezy-strata-g",
+    "name": "Strata-G",
+    "type": "breezy",
+    "target": "strata-g-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sunenergy1",
+    "name": "SunEnergy1",
+    "type": "breezy",
+    "target": "sunenergy1",
+    "enabled": true
+  },
+  {
+    "id": "breezy-survivor-healthcare",
+    "name": "Survivor Healthcare",
+    "type": "breezy",
+    "target": "survivor-healthcare",
+    "enabled": true
+  },
+  {
+    "id": "breezy-super-dispatch",
+    "name": "Super Dispatch",
+    "type": "breezy",
+    "target": "superdispatch",
+    "enabled": true
+  },
+  {
+    "id": "breezy-surrey-choices",
+    "name": "Surrey Choices",
+    "type": "breezy",
+    "target": "surrey-choices",
+    "enabled": true
+  },
+  {
+    "id": "breezy-school-of-visual-arts",
+    "name": "School of Visual Arts",
+    "type": "breezy",
+    "target": "sva",
+    "enabled": true
+  },
+  {
+    "id": "breezy-sweat-dc",
+    "name": "SWEAT DC",
+    "type": "breezy",
+    "target": "sweat-dc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-360-legal-a-family-of-brands",
+    "name": "360 Legal (A Family of Brands)",
+    "type": "breezy",
+    "target": "swyft-filings",
+    "enabled": true
+  },
+  {
+    "id": "breezy-swa-group",
+    "name": "SWA Group",
+    "type": "breezy",
+    "target": "swa-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-synnefa",
+    "name": "Synnefa",
+    "type": "breezy",
+    "target": "synnefa",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tactibit-technologies",
+    "name": "Tactibit Technologies",
+    "type": "breezy",
+    "target": "tactibit-technologies-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tau-six",
+    "name": "Tau Six",
+    "type": "breezy",
+    "target": "tau-six",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tawk-to",
+    "name": "tawk.to",
+    "type": "breezy",
+    "target": "tawk-to",
+    "enabled": true
+  },
+  {
+    "id": "breezy-technica-mining",
+    "name": "Technica Mining",
+    "type": "breezy",
+    "target": "technica-mining",
+    "enabled": true
+  },
+  {
+    "id": "breezy-telus-health",
+    "name": "TELUS Health",
+    "type": "breezy",
+    "target": "telus-health-care-centers",
+    "enabled": true
+  },
+  {
+    "id": "breezy-team-uis",
+    "name": "Team UIS",
+    "type": "breezy",
+    "target": "team-uis",
+    "enabled": true
+  },
+  {
+    "id": "breezy-texas-ecogrow",
+    "name": "Texas Ecogrow",
+    "type": "breezy",
+    "target": "texas-ecogrow",
+    "enabled": true
+  },
+  {
+    "id": "breezy-telus-agriculture-consumer-goods",
+    "name": "TELUS Agriculture & Consumer Goods",
+    "type": "breezy",
+    "target": "telus-agriculture",
+    "enabled": true
+  },
+  {
+    "id": "breezy-testyantra-software-solutions",
+    "name": "TestYantra Software Solutions",
+    "type": "breezy",
+    "target": "test-yantra-eu-2",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-care-bureau",
+    "name": "The Care Bureau",
+    "type": "breezy",
+    "target": "the-care-bureau",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-bureau",
+    "name": "The Bureau",
+    "type": "breezy",
+    "target": "the-bureau",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-english-school",
+    "name": "The English School",
+    "type": "breezy",
+    "target": "the-english-school",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tempo-libero-cooperativa-sociale-onlus",
+    "name": "Tempo Libero Cooperativa Sociale ONLUS",
+    "type": "breezy",
+    "target": "tempo-libero-cooperativa-sociale-onlus",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-dyrt",
+    "name": "The Dyrt",
+    "type": "breezy",
+    "target": "the-dyrt",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-croghan-colonial-bank",
+    "name": "The Croghan Colonial Bank",
+    "type": "breezy",
+    "target": "the-croghan-colonial-bank",
+    "enabled": true
+  },
+  {
+    "id": "breezy-theassistant",
+    "name": "TheAssistant",
+    "type": "breezy",
+    "target": "the-assistant",
+    "enabled": true
+  },
+  {
+    "id": "breezy-summit-integrated-systems",
+    "name": "Summit Integrated Systems",
+    "type": "breezy",
+    "target": "summit-integrated-systems",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ice-cream-insurance-broker",
+    "name": "Ice Cream Insurance Broker",
+    "type": "breezy",
+    "target": "sunday",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-kidney-experts-pllc",
+    "name": "The Kidney Experts",
+    "type": "breezy",
+    "target": "the-kidney-experts-pllc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-refinery",
+    "name": "The Refinery",
+    "type": "breezy",
+    "target": "the-refinery",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-story-church",
+    "name": "The Story Church",
+    "type": "breezy",
+    "target": "the-story-church",
+    "enabled": true
+  },
+  {
+    "id": "breezy-terzo-enterprises",
+    "name": "Terzo Enterprises",
+    "type": "breezy",
+    "target": "terzo-enterprises",
+    "enabled": true
+  },
+  {
+    "id": "breezy-terrestris-global-solutions",
+    "name": "Terrestris Global Solutions",
+    "type": "breezy",
+    "target": "terrestris-global-solutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-san-francisco-standard",
+    "name": "The San Francisco Standard",
+    "type": "breezy",
+    "target": "the-san-francisco-standard",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tsg-risk-management",
+    "name": "TSG Risk Management",
+    "type": "breezy",
+    "target": "the-sugrue-group-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-tustin-group",
+    "name": "The Tustin Group",
+    "type": "breezy",
+    "target": "the-tustin-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-mentoring-alliance",
+    "name": "Mentoring Alliance",
+    "type": "breezy",
+    "target": "thementoringalliance",
+    "enabled": true
+  },
+  {
+    "id": "breezy-the-crossing-church",
+    "name": "The Crossing Church",
+    "type": "breezy",
+    "target": "thecrossing",
+    "enabled": true
+  },
+  {
+    "id": "breezy-threatscape",
+    "name": "Threatscape",
+    "type": "breezy",
+    "target": "threatscape",
+    "enabled": true
+  },
+  {
+    "id": "breezy-themis-insight",
+    "name": "Themis Insight",
+    "type": "breezy",
+    "target": "themis-insight",
+    "enabled": true
+  },
+  {
+    "id": "breezy-throne-labs",
+    "name": "Throne Labs",
+    "type": "breezy",
+    "target": "thronelabs",
+    "enabled": true
+  },
+  {
+    "id": "breezy-timeless",
+    "name": "Timeless",
+    "type": "breezy",
+    "target": "timeless-select-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-topo-advisors",
+    "name": "Topo Advisors",
+    "type": "breezy",
+    "target": "topo-advisors",
+    "enabled": true
+  },
+  {
+    "id": "breezy-topmanage",
+    "name": "TopManage",
+    "type": "breezy",
+    "target": "topmanage",
+    "enabled": true
+  },
+  {
+    "id": "breezy-therapy-associates",
+    "name": "Therapy Associates",
+    "type": "breezy",
+    "target": "therapy-associates",
+    "enabled": true
+  },
+  {
+    "id": "breezy-totara-learning-solutions",
+    "name": "Totara Learning Solutions",
+    "type": "breezy",
+    "target": "totara-learning-solutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tigo-guatemala",
+    "name": "Tigo Guatemala",
+    "type": "breezy",
+    "target": "tigo",
+    "enabled": true
+  },
+  {
+    "id": "breezy-transcend-specialized-dentistry",
+    "name": "Transcend Specialized Dentistry",
+    "type": "breezy",
+    "target": "transcend-specialized-dentistry",
+    "enabled": true
+  },
+  {
+    "id": "breezy-totalstay",
+    "name": "Totalstay",
+    "type": "breezy",
+    "target": "totalstay",
+    "enabled": true
+  },
+  {
+    "id": "breezy-transak",
+    "name": "Transak",
+    "type": "breezy",
+    "target": "transak-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-travellab-africa-group",
+    "name": "TravelLab Africa Group",
+    "type": "breezy",
+    "target": "travellab",
+    "enabled": true
+  },
+  {
+    "id": "breezy-turning-point-action",
+    "name": "Turning Point Action",
+    "type": "breezy",
+    "target": "tpaction",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tonti-properties",
+    "name": "Tonti Properties",
+    "type": "breezy",
+    "target": "tonti-properties",
+    "enabled": true
+  },
+  {
+    "id": "breezy-triple-cities-network-solutions",
+    "name": "Triple Cities Network Solutions",
+    "type": "breezy",
+    "target": "triple-cities-network-solutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tread-athletics",
+    "name": "Tread Athletics",
+    "type": "breezy",
+    "target": "tread-athletics",
+    "enabled": true
+  },
+  {
+    "id": "breezy-triad-electronic-technologies",
+    "name": "Triad Electronic Technologies",
+    "type": "breezy",
+    "target": "triad-electronic-technologies",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tri-county-mennonite-homes",
+    "name": "Tri-County Mennonite Homes",
+    "type": "breezy",
+    "target": "tri-county-mennonite-homes",
+    "enabled": true
+  },
+  {
+    "id": "breezy-truleo",
+    "name": "TRULEO",
+    "type": "breezy",
+    "target": "truleo",
+    "enabled": true
+  },
+  {
+    "id": "breezy-trustpoint",
+    "name": "TrustPoint",
+    "type": "breezy",
+    "target": "trustpoint",
+    "enabled": true
+  },
+  {
+    "id": "breezy-truepoint-communications",
+    "name": "TruePoint Communications",
+    "type": "breezy",
+    "target": "truepoint-communications",
+    "enabled": true
+  },
+  {
+    "id": "breezy-truplace",
+    "name": "TruPlace",
+    "type": "breezy",
+    "target": "truplace",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tsunami-tsolutions",
+    "name": "Tsunami Tsolutions",
+    "type": "breezy",
+    "target": "tsunami-tsolutions",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tuva",
+    "name": "Tuva",
+    "type": "breezy",
+    "target": "tuva",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tsu-group-holdings",
+    "name": "TSU Group Holdings",
+    "type": "breezy",
+    "target": "tsu",
+    "enabled": true
+  },
+  {
+    "id": "breezy-turaco",
+    "name": "Turaco",
+    "type": "breezy",
+    "target": "turaco",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tushy",
+    "name": "Tushy",
+    "type": "breezy",
+    "target": "tushy",
+    "enabled": true
+  },
+  {
+    "id": "breezy-umai",
+    "name": "UMAI",
+    "type": "breezy",
+    "target": "umai",
+    "enabled": true
+  },
+  {
+    "id": "breezy-uc-law-sf",
+    "name": "UC Law SF",
+    "type": "breezy",
+    "target": "uclawsf",
+    "enabled": true
+  },
+  {
+    "id": "breezy-tyton-partners",
+    "name": "Tyton Partners",
+    "type": "breezy",
+    "target": "tyton-partners",
+    "enabled": true
+  },
+  {
+    "id": "breezy-turning-point-usa",
+    "name": "Turning Point USA",
+    "type": "breezy",
+    "target": "turning-point-usa",
+    "enabled": true
+  },
+  {
+    "id": "breezy-uniconcepts",
+    "name": "UniConcepts",
+    "type": "breezy",
+    "target": "uniconcepts",
+    "enabled": true
+  },
+  {
+    "id": "breezy-unifin",
+    "name": "Unifin",
+    "type": "breezy",
+    "target": "unifin-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-unlimited-biking",
+    "name": "Unlimited Biking",
+    "type": "breezy",
+    "target": "unlimited-biking",
+    "enabled": true
+  },
+  {
+    "id": "breezy-upsourced-accounting",
+    "name": "Upsourced Accounting",
+    "type": "breezy",
+    "target": "upsourced-accounting",
+    "enabled": true
+  },
+  {
+    "id": "breezy-unitarian-universalist-association",
+    "name": "Unitarian Universalist Association",
+    "type": "breezy",
+    "target": "unitarian-universalist-association",
+    "enabled": true
+  },
+  {
+    "id": "breezy-unio-digital",
+    "name": "Unio Digital",
+    "type": "breezy",
+    "target": "unio-digital",
+    "enabled": true
+  },
+  {
+    "id": "breezy-trueline",
+    "name": "Trueline",
+    "type": "breezy",
+    "target": "trueline",
+    "enabled": true
+  },
+  {
+    "id": "breezy-upsa",
+    "name": "UPSA",
+    "type": "breezy",
+    "target": "upsa",
+    "enabled": true
+  },
+  {
+    "id": "breezy-urrly",
+    "name": "Urrly",
+    "type": "breezy",
+    "target": "urrly",
+    "enabled": true
+  },
+  {
+    "id": "breezy-turner-mining-group",
+    "name": "Turner Mining Group",
+    "type": "breezy",
+    "target": "turner-mining-group",
+    "enabled": true
+  },
+  {
+    "id": "breezy-us-inspect",
+    "name": "US Inspect",
+    "type": "breezy",
+    "target": "us-inspect",
+    "enabled": true
+  },
+  {
+    "id": "breezy-v-thru",
+    "name": "V-Thru",
+    "type": "breezy",
+    "target": "v-thru",
+    "enabled": true
+  },
+  {
+    "id": "breezy-va-desk",
+    "name": "VA Desk",
+    "type": "breezy",
+    "target": "vadesk",
+    "enabled": true
+  },
+  {
+    "id": "breezy-valkyrie-aero",
+    "name": "Valkyrie Aero",
+    "type": "breezy",
+    "target": "valkyrie-aero",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ux-woman",
+    "name": "UX Woman",
+    "type": "breezy",
+    "target": "ux-woman",
+    "enabled": true
+  },
+  {
+    "id": "breezy-uvation",
+    "name": "Uvation",
+    "type": "breezy",
+    "target": "uvation",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vantage-point-solutions",
+    "name": "Vantage Point Solutions",
+    "type": "breezy",
+    "target": "vantage-point-solutions-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-bright",
+    "name": "BRight",
+    "type": "breezy",
+    "target": "value-virtual-assistants",
+    "enabled": true
+  },
+  {
+    "id": "breezy-velomedi",
+    "name": "Velomedi",
+    "type": "breezy",
+    "target": "velomedi",
+    "enabled": true
+  },
+  {
+    "id": "breezy-velox",
+    "name": "VELOX",
+    "type": "breezy",
+    "target": "velox",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vetro",
+    "name": "VETRO",
+    "type": "breezy",
+    "target": "vetro-fibermap-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-verity",
+    "name": "Verity",
+    "type": "breezy",
+    "target": "verity-ag",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vert-environmental",
+    "name": "Vert Environmental",
+    "type": "breezy",
+    "target": "vert-environmental",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vanguard-college-prep",
+    "name": "Vanguard College Prep",
+    "type": "breezy",
+    "target": "vanguard-college-prep",
+    "enabled": true
+  },
+  {
+    "id": "breezy-veev",
+    "name": "Veev",
+    "type": "breezy",
+    "target": "veev",
+    "enabled": true
+  },
+  {
+    "id": "breezy-veta-virtual",
+    "name": "Veta Virtual",
+    "type": "breezy",
+    "target": "veta-virtual-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-viamo",
+    "name": "Viamo",
+    "type": "breezy",
+    "target": "viamo-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vitalcheck-wellness",
+    "name": "VitalCheck Wellness",
+    "type": "breezy",
+    "target": "vitalcheck-wellness",
+    "enabled": true
+  },
+  {
+    "id": "breezy-visits",
+    "name": "VISITS",
+    "type": "breezy",
+    "target": "visits",
+    "enabled": true
+  },
+  {
+    "id": "breezy-txp",
+    "name": "TXP",
+    "type": "breezy",
+    "target": "vigil-global",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vetsez",
+    "name": "VetsEZ",
+    "type": "breezy",
+    "target": "vetsez",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vigilante-coffee",
+    "name": "Vigilante Coffee",
+    "type": "breezy",
+    "target": "vigilante-coffee",
+    "enabled": true
+  },
+  {
+    "id": "breezy-virtual-construction-assistants",
+    "name": "Virtual Construction Assistants",
+    "type": "breezy",
+    "target": "virtual-construction-assistants",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vitra-health",
+    "name": "VITRA Health",
+    "type": "breezy",
+    "target": "vitra-health",
+    "enabled": true
+  },
+  {
+    "id": "breezy-quirk-auto-group-maine",
+    "name": "Quirk Auto Group Maine",
+    "type": "breezy",
+    "target": "village-car-company",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vontive",
+    "name": "Vontive",
+    "type": "breezy",
+    "target": "vontive",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vsa",
+    "name": "VSA",
+    "type": "breezy",
+    "target": "vsa",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vote",
+    "name": "@Vote",
+    "type": "breezy",
+    "target": "vote-online",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vanguard-ip",
+    "name": "Vanguard-IP",
+    "type": "breezy",
+    "target": "vanguard-ip",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vyntra",
+    "name": "Vyntra",
+    "type": "breezy",
+    "target": "vyntra",
+    "enabled": true
+  },
+  {
+    "id": "breezy-waiter-com",
+    "name": "Waiter.com",
+    "type": "breezy",
+    "target": "waiter-com",
+    "enabled": true
+  },
+  {
+    "id": "breezy-udem",
+    "name": "UDEM",
+    "type": "breezy",
+    "target": "udem",
+    "enabled": true
+  },
+  {
+    "id": "breezy-warren-wilson",
+    "name": "Warren Wilson",
+    "type": "breezy",
+    "target": "warren-wilson",
+    "enabled": true
+  },
+  {
+    "id": "breezy-walkerhughes",
+    "name": "WalkerHughes",
+    "type": "breezy",
+    "target": "walkerhughes",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wavetronix",
+    "name": "Wavetronix",
+    "type": "breezy",
+    "target": "wavetronix",
+    "enabled": true
+  },
+  {
+    "id": "breezy-washu-carwash",
+    "name": "WashU Carwash",
+    "type": "breezy",
+    "target": "washu-carwash",
+    "enabled": true
+  },
+  {
+    "id": "breezy-warrior-coal",
+    "name": "Warrior Coal",
+    "type": "breezy",
+    "target": "warrior-coal-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wayne-memorial-hospital-jesup-ga",
+    "name": "Wayne Memorial Hospital - Jesup, GA",
+    "type": "breezy",
+    "target": "wayne-memorial-hospital",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wearlinq",
+    "name": "WearLinq",
+    "type": "breezy",
+    "target": "wearlinq",
+    "enabled": true
+  },
+  {
+    "id": "breezy-waylin-partners",
+    "name": "Waylin Partners",
+    "type": "breezy",
+    "target": "waylin-partners-llc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-warhorse-studios",
+    "name": "Warhorse Studios",
+    "type": "breezy",
+    "target": "warhorsestudios",
+    "enabled": true
+  },
+  {
+    "id": "breezy-weassist-io",
+    "name": "WeAssist.io",
+    "type": "breezy",
+    "target": "weassist-io",
+    "enabled": true
+  },
+  {
+    "id": "breezy-welink",
+    "name": "WeLink",
+    "type": "breezy",
+    "target": "welink",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wellio",
+    "name": "Wellio",
+    "type": "breezy",
+    "target": "wellio",
+    "enabled": true
+  },
+  {
+    "id": "breezy-weldaloy-specialty-forgings",
+    "name": "Weldaloy Specialty Forgings",
+    "type": "breezy",
+    "target": "weldaloy-specialty-forgings",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wega-informatik",
+    "name": "wega Informatik AG",
+    "type": "breezy",
+    "target": "wega-informatik-ag",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wealthy-group-of-companies",
+    "name": "Wealthy Group of Companies",
+    "type": "breezy",
+    "target": "wealthy-recruiting",
+    "enabled": true
+  },
+  {
+    "id": "breezy-westair-group-of-companies",
+    "name": "Westair Group of Companies",
+    "type": "breezy",
+    "target": "westairgroupofcompanies",
+    "enabled": true
+  },
+  {
+    "id": "breezy-winter-environmental",
+    "name": "Winter Environmental",
+    "type": "breezy",
+    "target": "winter-environmental",
+    "enabled": true
+  },
+  {
+    "id": "breezy-william-thomas-digital",
+    "name": "William Thomas Digital",
+    "type": "breezy",
+    "target": "william-thomas-digital-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-weight-doctors-group",
+    "name": "Weight Doctors Group",
+    "type": "breezy",
+    "target": "weight-doctors",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vald",
+    "name": "VALD",
+    "type": "breezy",
+    "target": "vald",
+    "enabled": true
+  },
+  {
+    "id": "breezy-witham-family-hotels",
+    "name": "Witham Family Hotels",
+    "type": "breezy",
+    "target": "witham-family-hotels",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wmc",
+    "name": "WMC",
+    "type": "breezy",
+    "target": "wmc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-line-man-wongnai",
+    "name": "LINE MAN Wongnai",
+    "type": "breezy",
+    "target": "wongnai-media-co-ltd",
+    "enabled": true
+  },
+  {
+    "id": "breezy-workforge",
+    "name": "WorkForge",
+    "type": "breezy",
+    "target": "workforge",
+    "enabled": true
+  },
+  {
+    "id": "breezy-xperteks",
+    "name": "Xperteks",
+    "type": "breezy",
+    "target": "xperteks",
+    "enabled": true
+  },
+  {
+    "id": "breezy-wsna",
+    "name": "WSNA",
+    "type": "breezy",
+    "target": "wsna",
+    "enabled": true
+  },
+  {
+    "id": "breezy-x-celerant",
+    "name": "X/Celerant",
+    "type": "breezy",
+    "target": "x-celerant-consulting",
+    "enabled": true
+  },
+  {
+    "id": "breezy-xrex",
+    "name": "XREX",
+    "type": "breezy",
+    "target": "xrex",
+    "enabled": true
+  },
+  {
+    "id": "breezy-xpansehr",
+    "name": "XpanseHR",
+    "type": "breezy",
+    "target": "xpansehr",
+    "enabled": true
+  },
+  {
+    "id": "breezy-yallaplay",
+    "name": "YallaPlay",
+    "type": "breezy",
+    "target": "yallaplay",
+    "enabled": true
+  },
+  {
+    "id": "breezy-your-money-line",
+    "name": "Your Money Line",
+    "type": "breezy",
+    "target": "your-money-line",
+    "enabled": true
+  },
+  {
+    "id": "breezy-xplor-education",
+    "name": "Xplor Education",
+    "type": "breezy",
+    "target": "xplor-education",
+    "enabled": true
+  },
+  {
+    "id": "breezy-xcite-automotive",
+    "name": "Xcite Automotive",
+    "type": "breezy",
+    "target": "xciteauto",
+    "enabled": true
+  },
+  {
+    "id": "breezy-yiyienglish",
+    "name": "YiYiEnglish",
+    "type": "breezy",
+    "target": "yiyienglish",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zl-tech",
+    "name": "ZL Tech",
+    "type": "breezy",
+    "target": "zl-technologies-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zameen-media",
+    "name": "Zameen Media Pvt",
+    "type": "breezy",
+    "target": "zameen",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zetier",
+    "name": "Zetier",
+    "type": "breezy",
+    "target": "zetier",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zerohash",
+    "name": "zerohash",
+    "type": "breezy",
+    "target": "zero-hash",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zantech",
+    "name": "Zantech",
+    "type": "breezy",
+    "target": "zantech-it",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zeno-power",
+    "name": "Zeno Power",
+    "type": "breezy",
+    "target": "zeno-power",
+    "enabled": true
+  },
+  {
+    "id": "breezy-zact",
+    "name": "Zact",
+    "type": "breezy",
+    "target": "zact-inc",
+    "enabled": true
+  },
+  {
+    "id": "breezy-ymca-of-central-texas",
+    "name": "YMCA of Central Texas",
+    "type": "breezy",
+    "target": "ymca-of-central-texas",
+    "enabled": true
   }
 ]
