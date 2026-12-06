@@ -1,0 +1,71 @@
+{
+  "_note": "Route-shape doubles for scripts/analysis/sec_route_audit.py. Synthetic TS text only: never real routes, never imported.",
+  "cases": {
+    "user_guarded_paid": {
+      "kind": "next",
+      "src": "import { getServerEntitlement } from '@/lib/billing/entitlement';\nexport async function POST(req) {\n  const { data: { user } } = await supabase.auth.getUser(token);\n  if (!user) return NextResponse.json({ error: 'no' }, { status: 401 });\n  const ent = await getServerEntitlement(user.id);\n  if (!ent.isPro) return NextResponse.json({}, { status: 403 });\n  const rl = await checkRateLimit(user.id);\n  const { data } = await admin.from('jobs').select('id, title, salary_min, apply_url');\n}",
+      "expect": {"methods": ["POST"], "mutating": true, "auth": ["user"], "auth_required": true, "entitlement": true, "rate_limited": true, "job_columns": {"jobs": ["id", "title", "salary_min", "apply_url"]}, "gaps": []}
+    },
+    "open_mutation": {
+      "kind": "next",
+      "src": "export async function POST(req) {\n  await admin.from('early_access').update({ approved: true });\n  return NextResponse.json({ ok: true });\n}",
+      "expect": {"mutating": true, "auth": [], "auth_required": false, "rate_limited": false, "gaps": [["P1", "mutating, no auth, no rate limit"]]}
+    },
+    "telemetry_rate_limited": {
+      "kind": "next",
+      "src": "export async function POST(req) {\n  const limit = await checkSharedRateLimit(ip);\n  if (!limit.allowed) return new NextResponse(null, { status: 429 });\n}",
+      "expect": {"auth": [], "rate_limited": true, "gaps": [["P2", "mutating, no auth (rate-limited only)"]]}
+    },
+    "optional_user": {
+      "kind": "next",
+      "src": "export async function POST(req) {\n  const { data: { user } } = await admin.auth.getUser(token);\n  await admin.from('events').insert({ user_id: user?.id ?? null });\n}",
+      "expect": {"auth": ["user"], "auth_required": false, "gaps": [["P2", "mutating, auth read but anonymous not rejected"], ["P3", "authenticated POST/DELETE without rate limit"]]}
+    },
+    "admin_session": {
+      "kind": "next",
+      "src": "import { verifyAdminSession } from '@/lib/admin/auth';\nexport async function GET(req) {\n  const auth = await verifyAdminSession(req);\n  if (!auth.isAdmin) return NextResponse.json({ error: auth.error }, { status: 403 });\n}\nexport async function POST(req) {}",
+      "expect": {"methods": ["GET", "POST"], "auth": ["admin"], "auth_required": true, "gaps": []}
+    },
+    "fail_helper_401": {
+      "kind": "next",
+      "src": "export async function GET(req) {\n  if (!token) return fail(401, 'UNAUTHORIZED', 'x');\n  const { data: { user } } = await supabaseAdmin.auth.getUser(token);\n}",
+      "expect": {"auth": ["user"], "auth_required": true}
+    },
+    "signed_token_400": {
+      "kind": "next",
+      "src": "export async function POST(req) {\n  const v = await verifyUnsubscribeToken(token);\n  if (!v.ok) return NextResponse.json({}, { status: 400 });\n}",
+      "expect": {"auth": ["signature"], "auth_required": true, "gaps": []}
+    },
+    "public_job_read": {
+      "kind": "next",
+      "src": "export async function GET() {\n  const { data } = await sb.from(\"jobs_public\").select(\"id, title, location\").limit(20);\n}",
+      "expect": {"auth": [], "reads_job_data": true, "job_columns": {"jobs_public": ["id", "title", "location"]}, "gaps": [["P3", "public job-data read without rate limit"]]}
+    },
+    "nested_select_columns": {
+      "kind": "next",
+      "src": "export async function GET() {\n  await checkRateLimit(ip);\n  await sb.from('jobs').select('id, companies(name, logo_url), title');\n}",
+      "expect": {"job_columns": {"jobs": ["id", "companies(name, logo_url)", "title"]}, "gaps": []}
+    },
+    "commented_guard_is_ignored": {
+      "kind": "next",
+      "src": "export async function POST(req) {\n  // const { data } = await supabase.auth.getUser(token); return { status: 401 }\n  /* await checkRateLimit(ip) */\n  await db.from('x').delete();\n}",
+      "expect": {"auth": [], "rate_limited": false, "gaps": [["P1", "mutating, no auth, no rate limit"]]}
+    },
+    "delegated_handler": {
+      "kind": "next",
+      "src": "import { handleDelete } from '@/lib/account/deleteHandler';\nexport async function POST(req) { return handleDelete(req); }",
+      "helpers": [["src/lib/account/deleteHandler.ts", "export async function handleDelete(req) {\n  const { data: { user } } = await admin.auth.getUser(t);\n  if (!user) return Response.json({}, { status: 401 });\n  await checkRateLimit(user.id);\n}"]],
+      "expect": {"auth": ["user"], "auth_required": true, "rate_limited": true, "via": ["src/lib/account/deleteHandler.ts"], "gaps": []}
+    },
+    "netlify_inline_subscription": {
+      "kind": "netlify",
+      "src": "export const handler = async (event) => {\n  if (event.httpMethod !== 'POST') return { statusCode: 405 };\n  const { data: { user } } = await supabaseAdmin.auth.getUser(token);\n  if (!user) return { statusCode: 401 };\n  const { data: sub } = await supabaseAdmin.from('subscriptions').select('*');\n};",
+      "expect": {"methods": ["POST"], "auth": ["user"], "auth_required": true, "entitlement": true, "rate_limited": false}
+    },
+    "netlify_any_method": {
+      "kind": "netlify",
+      "src": "export const handler = async () => {\n  const { data } = await sb.from('jobs').select('id, title');\n  return { statusCode: 200, body: JSON.stringify(data) };\n};",
+      "expect": {"methods": ["(any)"], "mutating": false, "reads_job_data": true, "gaps": [["P3", "public job-data read without rate limit"]]}
+    }
+  }
+}
