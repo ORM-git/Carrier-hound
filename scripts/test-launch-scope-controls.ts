@@ -802,7 +802,9 @@ async function runSuite() {
       // Reviewed, non-CTA uses: a job-category filter label and the onboarding chat persona badge.
       const ALLOWED = new Set(["AI & Machine Learning", "AI",
         // Reviewed admin-only labels (operator tooling behind verifyAdminSession, never user-facing):
-        "AI usage", "AI usage and cost controls", "AI kill switch", "ON (AI disabled)"]);
+        "AI usage", "AI usage and cost controls", "AI kill switch", "ON (AI disabled)",
+        "AI kill switch (true = AI off)", "AI daily token cap", "AI max concurrency",
+        "The AI controls above can be edited here."]);
       const entries: string[] = [];
       const walkPages = (dir: string) => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
