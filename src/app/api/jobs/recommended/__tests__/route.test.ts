@@ -1874,6 +1874,22 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     expect(body.jobs.map((j: any) => j.id)).toContain(MASTERS_ID);
   });
 
+  // "position" appears only in descriptions ("Job description for position #i"), never in a title or company.
+  it("guest: free-text search does not match masked description", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=position"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs).toHaveLength(0);
+  });
+
+  it("Pro user: free-text search matches description", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=position", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(true);
+    expect(body.jobs.length).toBeGreaterThan(0);
+  });
+
   it("Pro user: includeCompany filters to the named company only", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`, "tok-pro-with-answers"));
     expect(res.status).toBe(200);
