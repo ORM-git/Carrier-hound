@@ -100,6 +100,9 @@ function main(): void {
   check(/could not find|does not exist|function/i.test(cron),
     "retention-cron fails open with a clear message when the function is not applied");
 
+  check(cron.includes("purge_row_change_history"), "retention-cron invokes purge_row_change_history (90-day change history)");
+  check(/purge_row_change_history[\s\S]{0,200}dry_run: dry/.test(cron), "change-history purge honours --dry");
+
   // 6. Suite registration
   const sr = fs.readFileSync(path.join(ROOT, "scripts", "suite-runner.ts"), "utf8");
   check(sr.includes("test-retention-policy-consistency.ts"), "suite registered in scripts/suite-runner.ts");
