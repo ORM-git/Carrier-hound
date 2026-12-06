@@ -75,6 +75,7 @@ import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns } from '../src/lib/jobs/ingestNormalization';
+import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
@@ -265,6 +266,7 @@ let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
+let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
@@ -338,6 +340,9 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       .limit(1);
     hasNormalizationColumns = !normErr;
 
+    const { error: empIdErr } = await supabase.from('jobs').select('employer_identity').limit(1);
+    hasEmployerIdentityColumn = !empIdErr;
+
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
       hasSupplementalColumns = !supErr;
@@ -362,7 +367,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, source_id_col=${hasSourceIdColumn}`);
 }
 
 // Companies seen this run whose logo is not an eligible hosted logo. They are enqueued once at the end
@@ -972,6 +977,14 @@ async function main() {
               }
 
               if (hasNormalizationColumns) Object.assign(row, ingestNormalizationColumns(j));
+              if (hasEmployerIdentityColumn) {
+                // An identity-evidence failure must never fail a job write.
+                try {
+                  Object.assign(row, employerIdentityIngestColumns(j));
+                } catch (empErr) {
+                  console.warn(`   ⚠️ employer identity evidence failed (non-fatal): ${(empErr as Error)?.message || empErr}`);
+                }
+              }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
               if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
               if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));
