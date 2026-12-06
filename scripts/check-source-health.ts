@@ -2,6 +2,8 @@
  * Exit 1 on degraded evidence, 2 on missing/unavailable evidence; never 0
  * silently. Alert delivery/paging is intentionally outside this script. */
 import { createClient } from "@supabase/supabase-js";
+import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
+import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateSourceFreshness, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
 
 const MAX_FAILURES_IN_WINDOW = 1;
@@ -13,6 +15,17 @@ const EXPECTED_SOURCES = (process.env.SOURCE_HEALTH_EXPECTED_SOURCES || "")
   .map((s) => s.trim())
   .filter(Boolean);
 const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_HOURS) || 24;
+
+// Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
+// existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash.
+async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise<void> {
+  const runUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
+    ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+    : undefined;
+  const r = await sendSourceHealthAlert({ kind, summary, runUrl, at: new Date().toISOString() }, process.env, dispatchAppsScriptMail);
+  if (r.reason === "sent") console.log("[SOURCE-HEALTH] alert email sent.");
+  else console.log(`::notice::source-health alert email not sent (${r.reason}); set APPS_SCRIPT_MAIL_URL, APPS_SCRIPT_MAIL_SECRET and SOURCE_HEALTH_ALERT_EMAIL.`);
+}
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -39,6 +52,7 @@ async function main() {
   console.log(JSON.stringify({ ...result, freshness }));
   if (result.status === "degraded") {
     console.error(`[SOURCE-HEALTH-ALERT] ${result.reason}`);
+    await emailAlert("degraded", String(result.reason ?? "degraded"));
     process.exit(1);
   }
   if (freshness.status === "degraded") {
@@ -47,10 +61,12 @@ async function main() {
       freshness.neverSeenSources.length ? `never seen: ${freshness.neverSeenSources.join(", ")}` : "",
     ].filter(Boolean);
     console.error(`[SOURCE-HEALTH-ALERT] per-source freshness degraded - ${parts.join("; ")}`);
+    await emailAlert("degraded", `per-source freshness degraded - ${parts.join("; ")}`);
     process.exit(1);
   }
   if (result.status !== "healthy") {
     console.error(`[SOURCE-HEALTH-UNAVAILABLE] ${result.reason || result.status}`);
+    await emailAlert("unavailable", String(result.reason || result.status));
     process.exit(2);
   }
   if (freshness.status === "insufficient_evidence" || freshness.status === "invalid") {
