@@ -24,6 +24,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { guestRankedListCache, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
@@ -511,6 +512,26 @@ async function getHandler(req: Request) {
         cacheKeyInput = null;
       }
     }
+    // Guest continuation-page fix (owner report 6 Dec): without this, every guest page re-ran the full
+    // 1000-row pool query plus the full ranking and cap, then sliced one page out. Guests have no
+    // requester-dependent ranking inputs, so the composed id order is cacheable per filter signature.
+    // Tier/continuation pools compose beyond the ranked list, so those flags bypass this cache.
+    // Test runs keep the historical per-request path unless a test opts the cache in explicitly
+    // (same pattern as __CAREERMONKE_LEGACY_JOBS_SERVICE in jobs/service.ts).
+    const guestCacheOn = !(process.env.NODE_ENV === "test" && !process.env.__CAREERMONKE_GUEST_FEED_CACHE);
+    let guestCacheKey: string | null = null;
+    if (guestCacheOn && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
+      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
+      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
+      const paramsSignature = Array.from(searchParams.entries())
+        .filter(([k]) => k !== "page" && k !== "pageSize")
+        .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
+        .map(([k, v]) => `${k}=${v}`)
+        .join("&");
+      guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)) });
+      cachedIds = guestRankedListCache().get(guestCacheKey);
+    }
+
     // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
     const fetchCachedPage = async (ids: string[]) => {
       if (ids.length === 0) return { data: [] as any[], error: null };
@@ -552,6 +573,11 @@ async function getHandler(req: Request) {
       return capJobsPerCompany(qualifyingJobs, 3, 30);
     };
     let cappedJobs = cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
+
+    // Guest cache miss above: freeze this request's composed order for follow-up pages.
+    if (guestCacheKey && !cachedIds) {
+      guestRankedListCache().set(guestCacheKey, cappedJobs.map((j: any) => j.id));
+    }
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
     // requirements pass unchanged). Default off. Widened tiers rank with relaxed inputs; displayed scores below

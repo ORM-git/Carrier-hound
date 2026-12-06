@@ -1732,3 +1732,35 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
     }
   });
 });
+
+describe("guest ranked-list cache (continuation-page speed fix)", () => {
+  afterEach(() => {
+    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
+  });
+
+  it("page 2 serves the same ordering without re-running the candidate pool query", async () => {
+    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
+
+    const p1 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"))).json();
+    expect(p1.jobs).toHaveLength(25);
+    const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
+    expect(poolQueries()).toHaveLength(1); // page 1 runs the pool once
+
+    const p2 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"))).json();
+    expect(p2.jobs).toHaveLength(25);
+    expect(poolQueries()).toHaveLength(1); // page 2 did NOT re-run the pool
+    const pageFetch = state.queries.filter((q) => q.table === "jobs" && q.rows <= 25);
+    expect(pageFetch.length).toBeGreaterThanOrEqual(1); // page 2 fetched only its rows by id
+
+    const cachedIds = [...p1.jobs, ...p2.jobs].map((j: any) => j.id);
+    expect(new Set(cachedIds).size).toBe(50); // no duplicates across pages
+
+    // Same two pages with the cache off must produce the identical ordering.
+    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
+    state.queries = [];
+    const q1 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"))).json();
+    const q2 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"))).json();
+    expect(poolQueries()).toHaveLength(2); // without the cache every page re-runs the pool
+    expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
+  });
+});
