@@ -4,7 +4,6 @@ import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import AppIconRail from "./AppIconRail";
 import AppTopBar, { TopBarTab } from "./AppTopBar";
-import Footer from "@/components/Footer";
 import { useSidebarMode } from "@/lib/sidebar";
 import type { User } from "@supabase/supabase-js";
 
@@ -75,12 +74,6 @@ export default function LoggedInAppShell({
         <main id="main-content" className={mainClassName || "flex-1 min-w-0"}>
           {children}
         </main>
-        {!hideFooter && pageLabel !== "PRICING" && (
-          <div className="mt-auto">
-            {/* © 2026 Olive Ridley Media Private Limited. All rights reserved. */}
-            <Footer />
-          </div>
-        )}
       </div>
     </div>
   );

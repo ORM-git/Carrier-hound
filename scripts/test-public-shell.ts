@@ -132,10 +132,11 @@ function run() {
   }
 
   // Check 10: Public pages integration (/login, /jobs)
-  if (!loginCode.includes("<GuideHeader") || !loginCode.includes("<Footer")) {
-    failures.push("INTEGRATION FAIL: /login page must include GuideHeader and Footer.");
+  // Owner decision (6 Dec 2026): the shared Footer is removed from every page except landing.
+  if (!loginCode.includes("<GuideHeader") || loginCode.includes("<Footer")) {
+    failures.push("INTEGRATION FAIL: /login page must include GuideHeader and must not render the shared Footer.");
   } else {
-    console.log("  [PASS] integration: /login includes GuideHeader and Footer on #F8FAFC surface");
+    console.log("  [PASS] integration: /login includes GuideHeader and no shared Footer on #F8FAFC surface");
   }
 
   if (!jobsCode.includes("<GuideHeader") || !jobsCode.includes("!user")) {

@@ -1,6 +1,5 @@
 import React from "react";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 
 export default function JobsLoading() {
   return (
@@ -50,7 +49,6 @@ export default function JobsLoading() {
         </div>
       </main>
 
-      <Footer />
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import React from "react";
 import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
@@ -99,7 +98,6 @@ export default function RefundPolicyPage() {
         </p>
         </div>
       </main>
-      <Footer />
     </div>
   );
 }

@@ -55,7 +55,7 @@ function run() {
     jobsCode = jobsCode.replace(/appliedApps/g, "[] as any");
     jobsCode = jobsCode.replace(/min-h-\[44px\]/g, "min-h-[30px]");
     topBarCode = topBarCode.replace(/min-h-\[44px\]/g, "min-h-[30px]");
-    shellContainerCode = shellContainerCode.replace(/© 2026 Olive Ridley Media Private Limited\. All rights reserved\./g, "");
+    shellContainerCode = shellContainerCode + "\n© 2026 Olive Ridley Media Private Limited. All rights reserved.";
   }
 
   const failures: string[] = [];
@@ -333,12 +333,12 @@ function run() {
     console.log("  [PASS] tab buttons: min-h-[44px] touch target enforced across desktop and mobile tabs");
   }
 
-  // 7. Footer Copyright Line in LoggedInAppShell
+  // 7. No shared footer / copyright line in LoggedInAppShell (removed, owner 6 Dec 2026)
   const hasAppShellCopyright = shellContainerCode.includes("© 2026 Olive Ridley Media Private Limited. All rights reserved.");
-  if (!hasAppShellCopyright) {
-    failures.push("APP SHELL FAIL: LoggedInAppShell must include exact copyright line '© 2026 Olive Ridley Media Private Limited. All rights reserved.'.");
+  if (hasAppShellCopyright) {
+    failures.push("APP SHELL FAIL: LoggedInAppShell must not include the copyright line (shared footer removed).");
   } else {
-    console.log("  [PASS] app shell footer: exact corporate copyright line present in LoggedInAppShell");
+    console.log("  [PASS] app shell: no copyright line or shared footer in LoggedInAppShell");
   }
 
   console.log("\n----------------------------------------------------------------------------------");

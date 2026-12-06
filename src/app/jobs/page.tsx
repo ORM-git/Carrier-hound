@@ -22,7 +22,6 @@ import {
   isMatchingTrackerJob,
 } from "@/lib/tracker/storage";
 import { getProAccessStatus } from "@/lib/billing/subscription";
-import Footer from "@/components/Footer";
 import AppIconRail from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
@@ -2923,8 +2922,6 @@ function JobsPageInner() {
         </main>
       </div>
 
-      {/* © 2026 Olive Ridley Media Private Limited. All rights reserved. */}
-      <Footer />
 
       {/* Paywall Modal */}
       <PaywallModal

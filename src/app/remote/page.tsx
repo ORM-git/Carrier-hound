@@ -1,7 +1,6 @@
 import React from "react";
 import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
-import Footer from "@/components/Footer";
 import { GUIDE_ARTICLES } from "@/data/guides/articles";
 import { CATEGORY_LANDINGS } from "@/data/guides/categories";
 import { BookOpen, ArrowRight, ShieldCheck, Compass, Briefcase, FileText } from "lucide-react";
@@ -124,7 +123,6 @@ export default function ResourcesIndexPage() {
         </section>
       </main>
 
-      <Footer />
     </div>
   );
 }
