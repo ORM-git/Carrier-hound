@@ -56,7 +56,7 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from . import conditional_state, raw_snapshots
+from . import conditional_state, raw_snapshots, fetch_evidence_live
 from .conditional_state import BoardUnchanged, ConditionalContext
 from .persistence import prevalidate_jobs, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
@@ -137,16 +137,16 @@ async def run_isolated_source(
 
         has_error = error_msg is not None
         return {
-            "source": source_id,
-            "source_type": source_type,
-            "status": "failed" if has_error else "ok",
-            "completed": not has_error,
-            "is_full_coverage": is_full_coverage and not has_error,
-            "unchanged": False,
-            "fetched": len(jobs) if isinstance(jobs, list) else 0,
-            "jobs": jobs if isinstance(jobs, list) else [],
-            "error": redact_sensitive_params(error_msg) if error_msg else None,
-        }
+                "source": source_id,
+                "source_type": source_type,
+                "status": "failed" if has_error else "ok",
+                "completed": not has_error,
+                "is_full_coverage": is_full_coverage and not has_error,
+                "unchanged": False,
+                "fetched": len(jobs) if isinstance(jobs, list) else 0,
+                "jobs": jobs if isinstance(jobs, list) else [],
+                "error": redact_sensitive_params(error_msg) if error_msg else None,
+            }
     except Exception as exc:
         clean_err = redact_sensitive_params(str(exc))
         return {
@@ -342,6 +342,17 @@ async def run_master_ingestion(
         def snap(sid: str, f: Callable[[], Awaitable[Any]]) -> Callable[[], Awaitable[Any]]:
             return raw_snapshots.with_capture(sid, f, snap_writer, snapshot_results) if snap_hooks else f
 
+        # Row 78: fetch evidence. Started times are collected at fetch time; emission happens after
+        # successful persistence, routed through the writer (writer.record_fetch_evidence), so dry runs,
+        # credential-less runs, mocked-writer runs and failed-persistence runs never POST the RPC.
+        # An unchanged board is not a fetch and is never emitted.
+        fetch_started_at: dict[str, datetime] = {}
+
+        def note_source_fetch(rep: dict[str, Any], started_at: datetime) -> None:
+            if dry_run or credentials is None or rep.get("unchanged"):
+                return
+            fetch_started_at[rep["source"]] = started_at
+
         def factory(p: dict[str, Any]) -> Callable[[], Awaitable[Any]]:
             kind, seed = p["kind"], p["seed"]
             if kind == "layer1":
@@ -394,7 +405,9 @@ async def run_master_ingestion(
                         # per-tenant spacing, limiter wait and retry sleeps are all included, plus transport
                         metrics["elapsed_seconds"] = round(time.monotonic() - t0, 3)
 
+                wd_started = datetime.now(timezone.utc)
                 rep = await run_isolated_source(sid, "workday", snap(sid, fetch), is_full_coverage=False)
+                note_source_fetch(rep, wd_started)
                 rep["measures"] = {k: metrics[k] for k in WORKDAY_MEASURES if k in metrics}
                 rep["measures"]["retry_after_seconds_seen"] = metrics["retry_after_seconds_seen"] or None
                 if rep["completed"]:  # a recovered 429/5xx is a completed board: no terminal cause
@@ -416,8 +429,16 @@ async def run_master_ingestion(
                 workday_schedule.save_state(wd_state_path, wd_boards)  # failures/cooldowns persist even if writes fail later
             return reports
 
+        # Row 78: wrap each source run so its fetch start time is recorded for post-persistence
+        # evidence emission (the pinned run_isolated_source call shape is unchanged).
+        async def run_general_source(p: dict[str, Any]) -> dict[str, Any]:
+            started = datetime.now(timezone.utc)
+            rep = await run_isolated_source(p["id"], p["type"], snap(p["id"], factory(p)), is_full_coverage=p["full"], conditional=cond_ctx)
+            note_source_fetch(rep, started)
+            return rep
+
         other_tasks = [
-            asyncio.create_task(run_isolated_source(p["id"], p["type"], snap(p["id"], factory(p)), is_full_coverage=p["full"], conditional=cond_ctx))
+            asyncio.create_task(run_general_source(p))
             for p in selected_plan if p["type"] != "workday"
         ]
         other_reports, workday_reports = await asyncio.gather(asyncio.gather(*other_tasks), run_workday_boards())
@@ -529,6 +550,17 @@ async def run_master_ingestion(
             else:
                 sync_res = await writer.sync_jobs_set_diff(client, all_jobs, company_map)
                 db_stats.update(sync_res)
+                # Row 78: evidence follows successful persistence; a failed write emits nothing.
+                if not db_stats.get("persistence_failed"):
+                    evidence_finished = datetime.now(timezone.utc)
+                    for rep in task_reports:
+                        rep_started_at = fetch_started_at.get(rep["source"])
+                        if rep_started_at is None:
+                            continue
+                        try:
+                            await writer.record_fetch_evidence(client, rep, rep_started_at, evidence_finished)
+                        except Exception:
+                            pass  # evidence is best-effort; never break ingestion
 
         # Expiration safety checks:
         # 1. Any persistence failure vetos expiry completely.

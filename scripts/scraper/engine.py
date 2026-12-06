@@ -338,6 +338,8 @@ class SupabaseSetDiffWriter:
     """PostgREST writer performing safe set-diff upserts in batches of 50."""
 
     def __init__(self, supabase_url: str, service_key: str) -> None:
+        self._supabase_url = supabase_url
+        self._service_key = service_key
         self.base_url = supabase_url.rstrip("/") + "/rest/v1"
         self.headers = {
             "apikey": service_key,
@@ -362,6 +364,15 @@ class SupabaseSetDiffWriter:
             except Exception:
                 self._salary_normalization_columns = False
         return self._salary_normalization_columns
+
+    async def record_fetch_evidence(self, client: httpx.AsyncClient, rep: dict[str, Any],
+                                    started_at: datetime, finished_at: datetime) -> None:
+        """Row 78: persist one source's fetch evidence. Routed through the writer so emission only
+        happens on runs that really persist (tests with mocked writers never see an RPC POST).
+        Best-effort: never raises, self-disables when the RPC is absent (owner SQL 20261201d)."""
+        from . import fetch_evidence_live
+        await fetch_evidence_live.emit_fetch_evidence(
+            client, self._supabase_url, self._service_key, rep, started_at, finished_at)
 
     async def sync_companies(
         self,
