@@ -46,6 +46,12 @@ describe("POST /api/auth/signup", () => {
     expect((createClient.mock.calls[0][2] as any).global.headers["x-forwarded-for"]).toBe("1.2.3.4");
   });
 
+  it("prefers cf-connecting-ip over x-forwarded-for for the forwarded visitor IP", async () => {
+    signUp.mockResolvedValue({ data: { user: { id: "u1", identities: [{}] }, session: null }, error: null });
+    await POST(new Request("https://cm.test/api/auth/signup", { method: "POST", body: JSON.stringify(good), headers: { "x-forwarded-for": "1.2.3.4", "cf-connecting-ip": "5.6.7.8" } }));
+    expect((createClient.mock.calls[0][2] as any).global.headers["x-forwarded-for"]).toBe("5.6.7.8");
+  });
+
   it("passes Supabase errors through with their code and status", async () => {
     signUp.mockResolvedValue({ data: { user: null, session: null }, error: { code: "weak_password", status: 422, message: "weak" } });
     const res = await post(good);
