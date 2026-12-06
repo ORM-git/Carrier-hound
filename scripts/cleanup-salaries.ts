@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { parseSalary } from '../src/lib/salary/parser';
+import { orderSalaryRange } from '../src/lib/jobs/salaryRangeOrder';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
@@ -128,8 +129,8 @@ async function runCleanup() {
         },
         after: {
           salary_text: parsed.salary_text,
-          salary_min: parsed.salary_min,
-          salary_max: parsed.salary_max,
+          salary_min: orderSalaryRange({ min: parsed.salary_min, max: parsed.salary_max }).min,
+          salary_max: orderSalaryRange({ min: parsed.salary_min, max: parsed.salary_max }).max,
           currency: parsed.currency,
           salary_period: parsed.salary_period,
         },
@@ -151,8 +152,8 @@ async function runCleanup() {
       updateBatch.push({
         id: job.id,
         salary_text: parsed.salary_text,
-        salary_min: parsed.salary_min,
-        salary_max: parsed.salary_max,
+        salary_min: orderSalaryRange({ min: parsed.salary_min, max: parsed.salary_max }).min,
+        salary_max: orderSalaryRange({ min: parsed.salary_min, max: parsed.salary_max }).max,
         currency: parsed.currency,
         salary_period: parsed.salary_period,
       });
