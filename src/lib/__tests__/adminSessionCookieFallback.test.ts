@@ -43,4 +43,20 @@ describe("verifyAdminSession bearer then cookie", () => {
     const r = await verifyAdminSession(new Request("http://x/api/admin/users", { headers: { cookie } }));
     expect(r.isAdmin).toBe(false);
   });
+  it("cookie-only POST without a same-origin Origin header is forbidden (CSRF)", async () => {
+    const r = await verifyAdminSession(new Request("http://x/api/admin/users/block", { method: "POST", headers: { cookie } }));
+    expect(r.isAdmin).toBe(false);
+  });
+  it("cookie-only POST with a cross-site Origin is forbidden", async () => {
+    const r = await verifyAdminSession(new Request("http://x/api/admin/users/block", { method: "POST", headers: { cookie, origin: "https://evil.example" } }));
+    expect(r.isAdmin).toBe(false);
+  });
+  it("cookie POST with same-origin Origin is allowed", async () => {
+    const r = await verifyAdminSession(new Request("http://x/api/admin/users/block", { method: "POST", headers: { cookie, origin: "http://x" } }));
+    expect(r.isAdmin).toBe(true);
+  });
+  it("bearer POST works without Origin", async () => {
+    const r = await verifyAdminSession(new Request("http://x/api/admin/users/block", { method: "POST", headers: { authorization: "Bearer good" } }));
+    expect(r.isAdmin).toBe(true);
+  });
 });
