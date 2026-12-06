@@ -12,8 +12,8 @@ export default function NotFound() {
     <div className="min-h-screen bg-white text-[#09090B] flex flex-col justify-center items-center px-6 py-16">
       {/* Brand Icon */}
       <Link href="/" className="inline-flex items-center gap-2 text-blue-600 mb-8 group">
-        <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-sm">
-          <BrandIcon className="w-5 h-5 text-white" />
+        <div className="w-10 h-10 rounded-full bg-white border border-blue-100 flex items-center justify-center shadow-sm">
+          <BrandIcon className="w-7 h-7" />
         </div>
         <span className="text-2xl font-bold tracking-tight text-blue-600">Career Monke</span>
       </Link>
