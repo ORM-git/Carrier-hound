@@ -4,6 +4,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch } from '../utils/polite-fetch';
 import {
   cleanText,
+  stripHtml,
   cleanAndTruncateDescription,
   detectRemote,
   detectJobType,
@@ -47,7 +48,8 @@ export class WpJobsAdapter implements SourceAdapter {
     const out: NormalizedJob[] = [];
     for (const p of body) {
       if (!p || typeof p !== 'object' || str(p.status) !== 'publish') continue;
-      const title = cleanText(str(p.title && p.title.rendered));
+      // WordPress sends titles HTML-escaped (&#038; &#8211; &amp;): decode them, the UI shows titles as plain text.
+      const title = cleanText(stripHtml(str(p.title && p.title.rendered)));
       if (!title) continue;
       const meta = p.meta && typeof p.meta === 'object' ? p.meta : {};
       if (str(meta._filled) === '1') continue; // WP Job Manager: position filled
@@ -69,7 +71,7 @@ export class WpJobsAdapter implements SourceAdapter {
 
       const terms: any[] = ((p._embedded && p._embedded['wp:term']) || []).flat();
       const typeNames = terms.filter((t) => t && /type/.test(str(t.taxonomy))).map((t) => str(t.name)).filter(Boolean);
-      const location = cleanText(str(meta._job_location)) || 'Unspecified';
+      const location = cleanText(stripHtml(str(meta._job_location))) || 'Unspecified';
       const remote = str(meta._remote_position) === '1' || detectRemote(title, location);
       out.push({
         source: 'wpjobs',
