@@ -18,12 +18,11 @@ describe("shared mobile brand row", () => {
     expect(row.className).toContain("md:hidden");
     const brand = screen.getByTestId("app-mobile-brand");
     expect(brand.getAttribute("href")).toBe("/jobs");
-    expect(brand.textContent).toBe("career monke"); // one line of text, not the stacked two-line image
-    expect(brand.querySelector("img")).toBeNull();
+    expect(brand.querySelector("img")).toBeTruthy(); // wordmark logo image
     const profile = screen.getByRole("link", { name: "Open my profile" });
     expect(profile.getAttribute("href")).toBe("/profile");
-    expect(profile.querySelector("svg")).toBeTruthy();
-    expect(row.firstElementChild).toBe(brand);
+    expect(profile.textContent).toBe("A"); // signed-in: avatar initial, not the person icon
+    expect(row.firstElementChild?.contains(brand)).toBe(true);
     expect(row.lastElementChild?.contains(profile)).toBe(true);
     expect(screen.getAllByTestId("app-mobile-brand")).toHaveLength(1);
   });
@@ -39,7 +38,21 @@ describe("shared mobile brand row", () => {
   });
   it("guests get the same profile link (the profile page sends them to login and back)", () => {
     render(<AppTopBar pageLabel="JOBS" user={null} />);
-    expect(screen.getByRole("link", { name: "Open my profile" }).getAttribute("href")).toBe("/profile");
+    const link = screen.getByRole("link", { name: "Open my profile" });
+    expect(link.getAttribute("href")).toBe("/profile");
+    expect(link.querySelector("svg")).toBeTruthy();
+  });
+  it("non-jobs pages: hamburger sits in the top row and the second row is hidden on mobile; /jobs keeps its row", () => {
+    path = "/pricing";
+    render(<AppTopBar pageLabel="PRICING" user={user} />);
+    expect(screen.getByTestId("app-top-bar").className).toContain("max-md:hidden");
+    expect(screen.getByTestId("app-mobile-brand-row").contains(screen.getByTestId("app-mobile-menu-button"))).toBe(true);
+    expect(screen.getAllByRole("button", { name: "Open navigation menu" })).toHaveLength(1);
+    cleanup();
+    path = "/jobs";
+    render(<AppTopBar pageLabel="JOBS" user={user} />);
+    expect(screen.getByTestId("app-top-bar").className).not.toContain("max-md:hidden");
+    expect(screen.getByTestId("app-top-bar").querySelector('[aria-label="Open navigation menu"]')).toBeTruthy();
   });
   it("on the profile page the icon is marked current and still points at /profile (no redirect loop)", () => {
     path = "/profile";
@@ -52,7 +65,7 @@ describe("shared mobile brand row", () => {
     render(<AppTopBar pageLabel="TRACKER" user={user} onSearchChange={() => {}} />);
     const bar = screen.getByTestId("app-top-bar");
     expect(bar.querySelector('[aria-label="Toggle search input"]')).toBeTruthy();
-    expect(bar.querySelector('[aria-label="User avatar menu"]')).toBeTruthy();
+    expect(bar.querySelector('[aria-label="User avatar menu"]')).toBeTruthy(); // desktop avatar menu
     expect(screen.getByRole("heading", { name: "TRACKER" }).className).toContain("sr-only md:not-sr-only");
   });
 });

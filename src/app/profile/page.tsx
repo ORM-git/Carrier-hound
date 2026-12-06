@@ -215,7 +215,7 @@ export default function ProfilePage() {
         {/* ================================================================= */}
         {/* 1. STICKY SECTION TABS WITH SCROLL-SPY                            */}
         {/* ================================================================= */}
-        <div className="sticky top-14 z-20 bg-[#F8FAFC]/95 backdrop-blur-xs pt-1 border-b border-[#E2E8F0]">
+        <div className="sticky top-0 md:top-14 z-20 bg-[#F8FAFC]/95 backdrop-blur-xs pt-1 border-b border-[#E2E8F0]">
           <nav
             role="tablist"
             aria-label="Profile Sections"
