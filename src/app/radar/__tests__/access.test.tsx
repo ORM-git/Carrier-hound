@@ -11,7 +11,7 @@ vi.mock("next/dynamic", () => ({ default: () => () => <div data-testid="radar-gl
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
-vi.mock("@/components/billing/ProUpgradeScreen", () => ({
+vi.mock("@/components/billing/ProLockScreen", () => ({
   default: () => <div data-testid="upgrade" />,
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => h.user }));

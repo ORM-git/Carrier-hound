@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
-import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
+import ProLockScreen from "@/components/billing/ProLockScreen";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
@@ -111,12 +111,7 @@ export default function RadarPage() {
   if (access === "free") {
     return (
       <LoggedInAppShell pageLabel="RADAR" user={user} isPro={false}>
-        <div className="max-w-5xl w-full mx-auto px-4 py-8">
-          <ProUpgradeScreen
-            title="Unlock 3D Job Radar"
-            subtitle="The interactive 3D Globe Radar is exclusive to Career Monke Pro members."
-          />
-        </div>
+        <ProLockScreen kind="radar" />
       </LoggedInAppShell>
     );
   }
