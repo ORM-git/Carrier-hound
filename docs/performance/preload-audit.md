@@ -47,7 +47,7 @@ unfrozen.**
 | --- | --- |
 | `/careermonke-comparison-boxes.gif` (LandingComparisonSection) | Below the fold; preloading it would compete with true first-paint assets |
 | `/careermonke-visuals.js` | Loaded via `<Script strategy="afterInteractive">` - intentionally deferred, not critical |
-| `/careermonke.png` | Referenced only as the OG image URL; never rendered by the page itself |
+| `/og-careermonke.png` | Referenced only as the OG image URL; never rendered by the page itself |
 | Company logos (unavatar.io / Supabase) | Cross-origin third-party content; covered by preconnect/dns-prefetch hints (FE row 23) instead, which is the correct primitive for many small cross-origin images |
 
 ## Conclusion
