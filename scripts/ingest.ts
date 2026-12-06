@@ -78,6 +78,7 @@ import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
 import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExperience';
+import { remoteEligibilityDecision } from '../src/lib/jobs/remoteEligibilityDecision';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
@@ -274,6 +275,7 @@ let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), 
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
 let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
+let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
@@ -362,6 +364,8 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
 
     const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
     hasSeniorityExperienceColumns = !senExpErr;
+    const { error: eligErr } = await supabase.from('jobs').select('eligible_countries').limit(1);
+    hasEligibleCountriesColumn = !eligErr;
 
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
@@ -387,7 +391,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, source_id_col=${hasSourceIdColumn}`);
 }
 
 /**
@@ -1002,7 +1006,12 @@ async function main() {
                 if (j.country_code && COUNTRY_NAMES[j.country_code] && !j.remote) {
                   row.country = COUNTRY_NAMES[j.country_code];
                 }
-                row.remote_eligibility = j.remote_eligibility || 'unknown';
+                // Row 19: remote_eligibility and eligible_countries come from ONE decision, mirroring
+                // the 20261001 section 7 backfill CASE rule for rule. The adapters' looser
+                // detectRemoteEligibility value (derived only from location+remote) is superseded.
+                const remoteDecision = remoteEligibilityDecision(j);
+                row.remote_eligibility = remoteDecision.remote_eligibility;
+                if (hasEligibleCountriesColumn) row.eligible_countries = remoteDecision.eligible_countries;
                 row.seniority = j.seniority || 'unknown';
                 row.salary_period = j.salary_period || null;
                 if (companyId) row.company_id = companyId;
