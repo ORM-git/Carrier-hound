@@ -537,20 +537,28 @@ async function getHandler(req: Request) {
     // Test runs keep the historical per-request path unless a test opts the cache in explicitly
     // (same pattern as __CAREERMONKE_LEGACY_JOBS_SERVICE in jobs/service.ts).
     const guestCacheOn = !(process.env.NODE_ENV === "test" && !process.env.__CAREERMONKE_GUEST_FEED_CACHE);
+    // Tier continuation + guest cache (owner, 6 Dec, option b): continuation composes extra pools
+    // only for a personal requester (isPersonalized || hasResume); for anyone else declaredOrder is
+    // empty and the block below is a pass-through over the strict pool. So non-personal guests use
+    // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
+    // list); personal requesters keep bypassing it, since their per-request tier composition is real.
+    const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
+    let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
     if (guestCacheOn && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
+      && (!tierContinuationOn || !(isPersonalized || hasResume))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const paramsSignature = Array.from(searchParams.entries())
         .filter(([k]) => k !== "page" && k !== "pageSize")
         .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
         .map(([k, v]) => `${k}=${v}`)
         .join("&");
-      guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)) });
+      guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)), poolMode: tierContinuationOn ? "tc" : "base" });
       const guestStore = createGuestRankedListStore({
         redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
       });
       cachedIds = await guestStore.get(guestCacheKey);
+      guestCacheOutcome = cachedIds ? "hit" : "miss";
     }
 
     // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
@@ -857,7 +865,7 @@ async function getHandler(req: Request) {
       isPro,
       page,
       pageSize,
-    });
+    }, { headers: { "X-CM-Guest-Cache": guestCacheOutcome } });
   } catch (err: any) {
     baseLog.error("Unhandled error in /api/jobs/recommended", { error: err?.message || err });
     return respond(
