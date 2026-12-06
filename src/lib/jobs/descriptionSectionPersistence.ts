@@ -42,6 +42,21 @@ export interface PersistedSection {
   key: SectionKey;
   status: "extracted" | "conflicting" | "unassigned" | "unknown";
   items: SectionItem[];
+  /** Storage form only: how many unassigned items were omitted (their text is the raw description itself). */
+  itemsOmitted?: number;
+}
+
+/**
+ * Storage form of the model's sections (QA, 6 Dec): measured on 60 real postings the full model is 3.0x
+ * the description, and essentially all of it is the unassigned bucket quoting the prose back. The stored
+ * form drops unassigned item text (the raw description already holds it) and keeps the section's status
+ * plus itemsOmitted, bringing the stored model to ~0.07x of the description. Extracted/conflicting
+ * sections are kept complete.
+ */
+export function persistedSectionsForStorage(model: DescriptionSectionModel): PersistedSection[] {
+  return model.sections.map((s) =>
+    s.key === "unassigned" ? { ...s, items: [], itemsOmitted: s.items.length } : s
+  );
 }
 
 export interface DescriptionSectionModel {
