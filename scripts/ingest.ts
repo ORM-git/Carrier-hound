@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext } from './adapters/types';
 
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
@@ -259,6 +260,9 @@ export function getSourceTimeoutMs(source: SourceConfig): number {
 let hasCompaniesTable = false;
 let hasHighVolumeCompanyColumns = false;
 let hasJobDescriptionsTable = false;
+// Row 26: job_descriptions.sections/sections_version (owner SQL 20261206d). Probed like every other
+// capability; when absent the persisted-sections fields are simply not written.
+let hasDescriptionSectionsColumn = false;
 let hasIngestRunsTable = false;
 let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
@@ -315,6 +319,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
 
     const { error: descErr } = await supabase.from('job_descriptions').select('job_id').limit(1);
     hasJobDescriptionsTable = !descErr;
+    if (hasJobDescriptionsTable) {
+      const { error: secErr } = await supabase.from('job_descriptions').select('sections').limit(1);
+      hasDescriptionSectionsColumn = !secErr;
+    }
 
     const { error: runsErr } = await supabase.from('ingest_runs').select('id').limit(1);
     hasIngestRunsTable = !runsErr;
@@ -362,7 +370,29 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, source_id_col=${hasSourceIdColumn}`);
+}
+
+/**
+ * Row 26: the persisted description-section model (descriptionSectionPersistence) written beside
+ * description_text whenever the owner-applied columns exist. description_text stays authoritative;
+ * sections carries the extracted model in storage form (unassigned prose is not duplicated).
+ */
+function descriptionSectionsFields(description: string, source?: string | null, sourceJobId?: string | number | null): { sections: unknown; sections_version: string } | Record<string, never> {
+  if (!hasDescriptionSectionsColumn) return {};
+  // A sections-extraction failure must never fail a job write: degrade to no sections fields.
+  try {
+    const model = buildDescriptionSectionModel({
+      description,
+      source: source ?? null,
+      sourceRowId: sourceJobId ?? null,
+      parserVersion: DESCRIPTION_SECTIONS_VERSION,
+    });
+    return { sections: persistedSectionsForStorage(model), sections_version: model.contractVersion };
+  } catch (err) {
+    console.warn(`   ⚠️ description sections extraction failed (non-fatal): ${(err as Error)?.message || err}`);
+    return {};
+  }
 }
 
 // Companies seen this run whose logo is not an eligible hosted logo. They are enqueued once at the end
@@ -548,7 +578,7 @@ export async function updateExistingJobs(
   let firstError: string | null = null;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
-    const descRows: Array<{ job_id: string; description_text: string; updated_at: string }> = [];
+    const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
         // An unknown source date must not erase a previously known posting date.
@@ -582,6 +612,7 @@ export async function updateExistingJobs(
               job_id: id,
               description_text: original.description,
               updated_at: new Date().toISOString(),
+              ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
             });
           }
         } else {
@@ -1010,9 +1041,10 @@ async function main() {
                       job_id: r.id,
                       description_text: original.description,
                       updated_at: new Date().toISOString(),
+                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                     };
                   })
-                  .filter((item): item is { job_id: string; description_text: string; updated_at: string } => item !== null);
+                  .filter((item): item is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => item !== null);
 
                 if (descPayload.length > 0) {
                   await supabase.from('job_descriptions').upsert(descPayload, { onConflict: 'job_id' });
@@ -1057,9 +1089,10 @@ async function main() {
                           job_id: r.id,
                           description_text: original.description,
                           updated_at: new Date().toISOString(),
+                          ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                         };
                       })
-                      .filter((x): x is { job_id: string; description_text: string; updated_at: string } => x !== null);
+                      .filter((x): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
 
                     if (descBatch.length > 0) {
                       await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
@@ -1083,6 +1116,7 @@ async function main() {
                             job_id: singleRow.id,
                             description_text: original.description,
                             updated_at: new Date().toISOString(),
+                            ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                           });
                         }
                       }
