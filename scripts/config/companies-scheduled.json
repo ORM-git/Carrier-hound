@@ -56138,5 +56138,3505 @@
     "type": "smartrecruiters",
     "target": "BCI2",
     "enabled": true
+  },
+  {
+    "id": "lever-avivesolutions",
+    "name": "Avivesolutions",
+    "type": "lever",
+    "target": "AviveSolutions",
+    "enabled": true
+  },
+  {
+    "id": "lever-15five",
+    "name": "15Five",
+    "type": "lever",
+    "target": "15five",
+    "enabled": true
+  },
+  {
+    "id": "lever-bdg",
+    "name": "Bdg",
+    "type": "lever",
+    "target": "BDG",
+    "enabled": true
+  },
+  {
+    "id": "lever-blackcloak",
+    "name": "Blackcloak",
+    "type": "lever",
+    "target": "BlackCloak",
+    "enabled": true
+  },
+  {
+    "id": "lever-electrifiedthermalsolutions",
+    "name": "Electrifiedthermalsolutions",
+    "type": "lever",
+    "target": "ElectrifiedThermalSolutions",
+    "enabled": true
+  },
+  {
+    "id": "lever-clozd",
+    "name": "Clozd",
+    "type": "lever",
+    "target": "Clozd",
+    "enabled": true
+  },
+  {
+    "id": "lever-alignable",
+    "name": "Alignable",
+    "type": "lever",
+    "target": "Alignable",
+    "enabled": true
+  },
+  {
+    "id": "lever-btse",
+    "name": "Btse",
+    "type": "lever",
+    "target": "BTSE",
+    "enabled": true
+  },
+  {
+    "id": "lever-coda",
+    "name": "Coda",
+    "type": "lever",
+    "target": "Coda",
+    "enabled": true
+  },
+  {
+    "id": "lever-360learning",
+    "name": "360Learning",
+    "type": "lever",
+    "target": "360learning",
+    "enabled": true
+  },
+  {
+    "id": "lever-2brains",
+    "name": "2Brains",
+    "type": "lever",
+    "target": "2brains",
+    "enabled": true
+  },
+  {
+    "id": "lever-cye",
+    "name": "Cye",
+    "type": "lever",
+    "target": "CYE",
+    "enabled": true
+  },
+  {
+    "id": "lever-gantri",
+    "name": "Gantri",
+    "type": "lever",
+    "target": "Gantri",
+    "enabled": true
+  },
+  {
+    "id": "lever-hdvi",
+    "name": "Hdvi",
+    "type": "lever",
+    "target": "HDVI",
+    "enabled": true
+  },
+  {
+    "id": "lever-clinicalhealthnetworkfortransformation",
+    "name": "Clinicalhealthnetworkfortransformation",
+    "type": "lever",
+    "target": "ClinicalHealthNetworkForTransformation",
+    "enabled": true
+  },
+  {
+    "id": "lever-bosta",
+    "name": "Bosta",
+    "type": "lever",
+    "target": "Bosta",
+    "enabled": true
+  },
+  {
+    "id": "lever-gurobioptimization",
+    "name": "Gurobioptimization",
+    "type": "lever",
+    "target": "GurobiOptimization",
+    "enabled": true
+  },
+  {
+    "id": "lever-howgood",
+    "name": "Howgood",
+    "type": "lever",
+    "target": "HowGood",
+    "enabled": true
+  },
+  {
+    "id": "lever-5amventures",
+    "name": "5Amventures",
+    "type": "lever",
+    "target": "5amventures",
+    "enabled": true
+  },
+  {
+    "id": "lever-fliff",
+    "name": "Fliff",
+    "type": "lever",
+    "target": "Fliff",
+    "enabled": true
+  },
+  {
+    "id": "lever-medchart",
+    "name": "Medchart",
+    "type": "lever",
+    "target": "Medchart",
+    "enabled": true
+  },
+  {
+    "id": "lever-lillio",
+    "name": "Lillio",
+    "type": "lever",
+    "target": "Lillio",
+    "enabled": true
+  },
+  {
+    "id": "lever-hivemapper",
+    "name": "Hivemapper",
+    "type": "lever",
+    "target": "Hivemapper",
+    "enabled": true
+  },
+  {
+    "id": "lever-modernintelligence",
+    "name": "Modernintelligence",
+    "type": "lever",
+    "target": "ModernIntelligence",
+    "enabled": true
+  },
+  {
+    "id": "lever-energyvault",
+    "name": "Energyvault",
+    "type": "lever",
+    "target": "EnergyVault",
+    "enabled": true
+  },
+  {
+    "id": "lever-gogolook",
+    "name": "Gogolook",
+    "type": "lever",
+    "target": "Gogolook",
+    "enabled": true
+  },
+  {
+    "id": "lever-lyciatherapeutics",
+    "name": "Lyciatherapeutics",
+    "type": "lever",
+    "target": "LyciaTherapeutics",
+    "enabled": true
+  },
+  {
+    "id": "lever-diversifiedradiology",
+    "name": "Diversifiedradiology",
+    "type": "lever",
+    "target": "DiversifiedRadiology",
+    "enabled": true
+  },
+  {
+    "id": "lever-phoenixtailings",
+    "name": "Phoenixtailings",
+    "type": "lever",
+    "target": "PhoenixTailings",
+    "enabled": true
+  },
+  {
+    "id": "lever-packmatic",
+    "name": "Packmatic",
+    "type": "lever",
+    "target": "Packmatic",
+    "enabled": true
+  },
+  {
+    "id": "lever-nomagic",
+    "name": "Nomagic",
+    "type": "lever",
+    "target": "Nomagic",
+    "enabled": true
+  },
+  {
+    "id": "lever-pockethealth",
+    "name": "Pockethealth",
+    "type": "lever",
+    "target": "PocketHealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-journeyclinical",
+    "name": "Journeyclinical",
+    "type": "lever",
+    "target": "JourneyClinical",
+    "enabled": true
+  },
+  {
+    "id": "lever-qover",
+    "name": "Qover",
+    "type": "lever",
+    "target": "Qover",
+    "enabled": true
+  },
+  {
+    "id": "lever-roh",
+    "name": "Roh",
+    "type": "lever",
+    "target": "ROH",
+    "enabled": true
+  },
+  {
+    "id": "lever-raptstudio",
+    "name": "Raptstudio",
+    "type": "lever",
+    "target": "RaptStudio",
+    "enabled": true
+  },
+  {
+    "id": "lever-ridwell",
+    "name": "Ridwell",
+    "type": "lever",
+    "target": "Ridwell",
+    "enabled": true
+  },
+  {
+    "id": "lever-sauce",
+    "name": "Sauce",
+    "type": "lever",
+    "target": "Sauce",
+    "enabled": true
+  },
+  {
+    "id": "lever-ryzlabs",
+    "name": "Ryzlabs",
+    "type": "lever",
+    "target": "RyzLabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-soundstack",
+    "name": "Soundstack",
+    "type": "lever",
+    "target": "SoundStack",
+    "enabled": true
+  },
+  {
+    "id": "lever-enarahealth",
+    "name": "Enarahealth",
+    "type": "lever",
+    "target": "EnaraHealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-bestegg",
+    "name": "Bestegg",
+    "type": "lever",
+    "target": "BestEgg",
+    "enabled": true
+  },
+  {
+    "id": "lever-usmobile",
+    "name": "Usmobile",
+    "type": "lever",
+    "target": "USMobile",
+    "enabled": true
+  },
+  {
+    "id": "lever-ubiminds",
+    "name": "Ubiminds",
+    "type": "lever",
+    "target": "Ubiminds",
+    "enabled": true
+  },
+  {
+    "id": "lever-versana",
+    "name": "Versana",
+    "type": "lever",
+    "target": "Versana",
+    "enabled": true
+  },
+  {
+    "id": "lever-augustbioservices",
+    "name": "Augustbioservices",
+    "type": "lever",
+    "target": "AugustBioservices",
+    "enabled": true
+  },
+  {
+    "id": "lever-way",
+    "name": "Way",
+    "type": "lever",
+    "target": "Way",
+    "enabled": true
+  },
+  {
+    "id": "lever-acds",
+    "name": "Acds",
+    "type": "lever",
+    "target": "acds",
+    "enabled": true
+  },
+  {
+    "id": "lever-adora",
+    "name": "Adora",
+    "type": "lever",
+    "target": "adora",
+    "enabled": true
+  },
+  {
+    "id": "lever-trilogyfederal",
+    "name": "Trilogyfederal",
+    "type": "lever",
+    "target": "TrilogyFederal",
+    "enabled": true
+  },
+  {
+    "id": "lever-amiri",
+    "name": "Amiri",
+    "type": "lever",
+    "target": "AMIRI",
+    "enabled": true
+  },
+  {
+    "id": "lever-dioxycle",
+    "name": "Dioxycle",
+    "type": "lever",
+    "target": "Dioxycle",
+    "enabled": true
+  },
+  {
+    "id": "lever-advancedagrilytics",
+    "name": "Advancedagrilytics",
+    "type": "lever",
+    "target": "advancedagrilytics",
+    "enabled": true
+  },
+  {
+    "id": "lever-afero",
+    "name": "Afero",
+    "type": "lever",
+    "target": "afero",
+    "enabled": true
+  },
+  {
+    "id": "lever-zeller",
+    "name": "Zeller",
+    "type": "lever",
+    "target": "Zeller",
+    "enabled": true
+  },
+  {
+    "id": "lever-ketch",
+    "name": "Ketch",
+    "type": "lever",
+    "target": "Ketch",
+    "enabled": true
+  },
+  {
+    "id": "lever-alector",
+    "name": "Alector",
+    "type": "lever",
+    "target": "alector",
+    "enabled": true
+  },
+  {
+    "id": "lever-zadara",
+    "name": "Zadara",
+    "type": "lever",
+    "target": "Zadara",
+    "enabled": true
+  },
+  {
+    "id": "lever-interiormarketinggroup",
+    "name": "Interiormarketinggroup",
+    "type": "lever",
+    "target": "InteriorMarketingGroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-agile-defense",
+    "name": "Agile Defense",
+    "type": "lever",
+    "target": "agile-defense",
+    "enabled": true
+  },
+  {
+    "id": "lever-agatesoftware",
+    "name": "Agatesoftware",
+    "type": "lever",
+    "target": "agatesoftware",
+    "enabled": true
+  },
+  {
+    "id": "lever-fairmat",
+    "name": "Fairmat",
+    "type": "lever",
+    "target": "Fairmat",
+    "enabled": true
+  },
+  {
+    "id": "lever-alimentiv-2",
+    "name": "Alimentiv 2",
+    "type": "lever",
+    "target": "alimentiv-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-agicap",
+    "name": "Agicap",
+    "type": "lever",
+    "target": "agicap",
+    "enabled": true
+  },
+  {
+    "id": "lever-allears-vet",
+    "name": "Allears Vet",
+    "type": "lever",
+    "target": "allears-vet",
+    "enabled": true
+  },
+  {
+    "id": "lever-airtm",
+    "name": "Airtm",
+    "type": "lever",
+    "target": "airtm",
+    "enabled": true
+  },
+  {
+    "id": "lever-alluxio",
+    "name": "Alluxio",
+    "type": "lever",
+    "target": "alluxio",
+    "enabled": true
+  },
+  {
+    "id": "lever-alliedreit",
+    "name": "Alliedreit",
+    "type": "lever",
+    "target": "alliedreit",
+    "enabled": true
+  },
+  {
+    "id": "lever-ambergroup",
+    "name": "Ambergroup",
+    "type": "lever",
+    "target": "ambergroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-ajax",
+    "name": "Ajax",
+    "type": "lever",
+    "target": "ajax",
+    "enabled": true
+  },
+  {
+    "id": "lever-ampeco-global",
+    "name": "Ampeco Global",
+    "type": "lever",
+    "target": "ampeco-global",
+    "enabled": true
+  },
+  {
+    "id": "lever-analyticpartners",
+    "name": "Analyticpartners",
+    "type": "lever",
+    "target": "analyticpartners",
+    "enabled": true
+  },
+  {
+    "id": "lever-wayground",
+    "name": "Wayground",
+    "type": "lever",
+    "target": "Wayground",
+    "enabled": true
+  },
+  {
+    "id": "lever-ampd-energy",
+    "name": "Ampd Energy",
+    "type": "lever",
+    "target": "ampd-energy",
+    "enabled": true
+  },
+  {
+    "id": "lever-spacesystemsintegration",
+    "name": "Spacesystemsintegration",
+    "type": "lever",
+    "target": "SpaceSystemsIntegration",
+    "enabled": true
+  },
+  {
+    "id": "lever-anotherco",
+    "name": "Anotherco",
+    "type": "lever",
+    "target": "anotherco",
+    "enabled": true
+  },
+  {
+    "id": "lever-emesent",
+    "name": "Emesent",
+    "type": "lever",
+    "target": "Emesent",
+    "enabled": true
+  },
+  {
+    "id": "lever-anybotics",
+    "name": "Anybotics",
+    "type": "lever",
+    "target": "anybotics",
+    "enabled": true
+  },
+  {
+    "id": "lever-apolloresearch",
+    "name": "Apolloresearch",
+    "type": "lever",
+    "target": "apolloresearch",
+    "enabled": true
+  },
+  {
+    "id": "lever-ansatzcapital",
+    "name": "Ansatzcapital",
+    "type": "lever",
+    "target": "ansatzcapital",
+    "enabled": true
+  },
+  {
+    "id": "lever-alertus",
+    "name": "Alertus",
+    "type": "lever",
+    "target": "alertus",
+    "enabled": true
+  },
+  {
+    "id": "lever-apexaba",
+    "name": "Apexaba",
+    "type": "lever",
+    "target": "apexaba",
+    "enabled": true
+  },
+  {
+    "id": "lever-arbitrumfoundation",
+    "name": "Arbitrumfoundation",
+    "type": "lever",
+    "target": "arbitrumfoundation",
+    "enabled": true
+  },
+  {
+    "id": "lever-artbio",
+    "name": "Artbio",
+    "type": "lever",
+    "target": "artbio",
+    "enabled": true
+  },
+  {
+    "id": "lever-arrivelogistics",
+    "name": "Arrivelogistics",
+    "type": "lever",
+    "target": "arrivelogistics",
+    "enabled": true
+  },
+  {
+    "id": "lever-artera",
+    "name": "Artera",
+    "type": "lever",
+    "target": "artera",
+    "enabled": true
+  },
+  {
+    "id": "lever-arable",
+    "name": "Arable",
+    "type": "lever",
+    "target": "arable",
+    "enabled": true
+  },
+  {
+    "id": "lever-complex",
+    "name": "Complex",
+    "type": "lever",
+    "target": "Complex",
+    "enabled": true
+  },
+  {
+    "id": "lever-angellist",
+    "name": "Angellist",
+    "type": "lever",
+    "target": "angellist",
+    "enabled": true
+  },
+  {
+    "id": "lever-ashoka",
+    "name": "Ashoka",
+    "type": "lever",
+    "target": "ashoka",
+    "enabled": true
+  },
+  {
+    "id": "lever-artera-2",
+    "name": "Artera 2",
+    "type": "lever",
+    "target": "artera-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-hively",
+    "name": "Hively",
+    "type": "lever",
+    "target": "Hively",
+    "enabled": true
+  },
+  {
+    "id": "lever-apolloagriculture",
+    "name": "Apolloagriculture",
+    "type": "lever",
+    "target": "apolloagriculture",
+    "enabled": true
+  },
+  {
+    "id": "lever-arootah",
+    "name": "Arootah",
+    "type": "lever",
+    "target": "arootah",
+    "enabled": true
+  },
+  {
+    "id": "lever-audinate",
+    "name": "Audinate",
+    "type": "lever",
+    "target": "audinate",
+    "enabled": true
+  },
+  {
+    "id": "lever-autofi",
+    "name": "Autofi",
+    "type": "lever",
+    "target": "autofi",
+    "enabled": true
+  },
+  {
+    "id": "lever-authentic8",
+    "name": "Authentic8",
+    "type": "lever",
+    "target": "authentic8",
+    "enabled": true
+  },
+  {
+    "id": "lever-pretto",
+    "name": "Pretto",
+    "type": "lever",
+    "target": "Pretto",
+    "enabled": true
+  },
+  {
+    "id": "lever-alpinestars",
+    "name": "Alpinestars",
+    "type": "lever",
+    "target": "alpinestars",
+    "enabled": true
+  },
+  {
+    "id": "lever-azul",
+    "name": "Azul",
+    "type": "lever",
+    "target": "azul",
+    "enabled": true
+  },
+  {
+    "id": "lever-bamko",
+    "name": "Bamko",
+    "type": "lever",
+    "target": "bamko",
+    "enabled": true
+  },
+  {
+    "id": "lever-terraformation",
+    "name": "Terraformation",
+    "type": "lever",
+    "target": "Terraformation",
+    "enabled": true
+  },
+  {
+    "id": "lever-amanotes",
+    "name": "Amanotes",
+    "type": "lever",
+    "target": "amanotes",
+    "enabled": true
+  },
+  {
+    "id": "lever-aicrete",
+    "name": "Aicrete",
+    "type": "lever",
+    "target": "aicrete",
+    "enabled": true
+  },
+  {
+    "id": "lever-machinalabs",
+    "name": "Machinalabs",
+    "type": "lever",
+    "target": "MachinaLabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-beedie",
+    "name": "Beedie",
+    "type": "lever",
+    "target": "beedie",
+    "enabled": true
+  },
+  {
+    "id": "lever-belkins",
+    "name": "Belkins",
+    "type": "lever",
+    "target": "belkins",
+    "enabled": true
+  },
+  {
+    "id": "lever-civitta",
+    "name": "Civitta",
+    "type": "lever",
+    "target": "Civitta",
+    "enabled": true
+  },
+  {
+    "id": "lever-bellotalabs",
+    "name": "Bellotalabs",
+    "type": "lever",
+    "target": "bellotalabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-altaml",
+    "name": "Altaml",
+    "type": "lever",
+    "target": "altaml",
+    "enabled": true
+  },
+  {
+    "id": "lever-betr",
+    "name": "Betr",
+    "type": "lever",
+    "target": "betr",
+    "enabled": true
+  },
+  {
+    "id": "lever-baselane",
+    "name": "Baselane",
+    "type": "lever",
+    "target": "baselane",
+    "enabled": true
+  },
+  {
+    "id": "lever-bighealth",
+    "name": "Bighealth",
+    "type": "lever",
+    "target": "bighealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-bhg",
+    "name": "Bhg",
+    "type": "lever",
+    "target": "bhg-inc",
+    "enabled": true
+  },
+  {
+    "id": "lever-belvederetrading",
+    "name": "Belvederetrading",
+    "type": "lever",
+    "target": "belvederetrading",
+    "enabled": true
+  },
+  {
+    "id": "lever-beegreen",
+    "name": "Beegreen",
+    "type": "lever",
+    "target": "beegreen",
+    "enabled": true
+  },
+  {
+    "id": "lever-biggie",
+    "name": "Biggie",
+    "type": "lever",
+    "target": "biggie",
+    "enabled": true
+  },
+  {
+    "id": "lever-bis",
+    "name": "Bis",
+    "type": "lever",
+    "target": "bis",
+    "enabled": true
+  },
+  {
+    "id": "lever-biodigital",
+    "name": "Biodigital",
+    "type": "lever",
+    "target": "biodigital",
+    "enabled": true
+  },
+  {
+    "id": "lever-blinq",
+    "name": "Blinq",
+    "type": "lever",
+    "target": "blinq",
+    "enabled": true
+  },
+  {
+    "id": "lever-ans",
+    "name": "Ans",
+    "type": "lever",
+    "target": "ans",
+    "enabled": true
+  },
+  {
+    "id": "lever-bhhc",
+    "name": "Bhhc",
+    "type": "lever",
+    "target": "bhhc",
+    "enabled": true
+  },
+  {
+    "id": "lever-bfsaul",
+    "name": "Bfsaul",
+    "type": "lever",
+    "target": "bfsaul",
+    "enabled": true
+  },
+  {
+    "id": "lever-aventon",
+    "name": "Aventon",
+    "type": "lever",
+    "target": "aventon",
+    "enabled": true
+  },
+  {
+    "id": "lever-blueland",
+    "name": "Blueland",
+    "type": "lever",
+    "target": "blueland",
+    "enabled": true
+  },
+  {
+    "id": "lever-bonedry",
+    "name": "Bonedry",
+    "type": "lever",
+    "target": "bonedry",
+    "enabled": true
+  },
+  {
+    "id": "lever-bosonai",
+    "name": "Bosonai",
+    "type": "lever",
+    "target": "bosonai",
+    "enabled": true
+  },
+  {
+    "id": "lever-bluebottlecoffee",
+    "name": "Bluebottlecoffee",
+    "type": "lever",
+    "target": "bluebottlecoffee",
+    "enabled": true
+  },
+  {
+    "id": "lever-boxbot",
+    "name": "Boxbot",
+    "type": "lever",
+    "target": "boxbot",
+    "enabled": true
+  },
+  {
+    "id": "lever-brafton",
+    "name": "Brafton",
+    "type": "lever",
+    "target": "brafton",
+    "enabled": true
+  },
+  {
+    "id": "lever-bpmcpa",
+    "name": "Bpmcpa",
+    "type": "lever",
+    "target": "bpmcpa",
+    "enabled": true
+  },
+  {
+    "id": "lever-bloomon",
+    "name": "Bloomon",
+    "type": "lever",
+    "target": "bloomon",
+    "enabled": true
+  },
+  {
+    "id": "lever-brightedge",
+    "name": "Brightedge",
+    "type": "lever",
+    "target": "brightedge",
+    "enabled": true
+  },
+  {
+    "id": "lever-blueengine",
+    "name": "Blueengine",
+    "type": "lever",
+    "target": "blueengine",
+    "enabled": true
+  },
+  {
+    "id": "lever-brightonjones",
+    "name": "Brightonjones",
+    "type": "lever",
+    "target": "brightonjones",
+    "enabled": true
+  },
+  {
+    "id": "lever-boston-materials",
+    "name": "Boston Materials",
+    "type": "lever",
+    "target": "boston-materials",
+    "enabled": true
+  },
+  {
+    "id": "lever-brilliant",
+    "name": "Brilliant",
+    "type": "lever",
+    "target": "brilliant",
+    "enabled": true
+  },
+  {
+    "id": "lever-avertium",
+    "name": "Avertium",
+    "type": "lever",
+    "target": "avertium",
+    "enabled": true
+  },
+  {
+    "id": "lever-brindleyengineering",
+    "name": "Brindleyengineering",
+    "type": "lever",
+    "target": "brindleyengineering",
+    "enabled": true
+  },
+  {
+    "id": "lever-arsiem",
+    "name": "Arsiem",
+    "type": "lever",
+    "target": "arsiem",
+    "enabled": true
+  },
+  {
+    "id": "lever-aviyatech",
+    "name": "Aviyatech",
+    "type": "lever",
+    "target": "aviyatech",
+    "enabled": true
+  },
+  {
+    "id": "lever-biointellisense",
+    "name": "Biointellisense",
+    "type": "lever",
+    "target": "biointellisense",
+    "enabled": true
+  },
+  {
+    "id": "lever-cabonorte",
+    "name": "Cabonorte",
+    "type": "lever",
+    "target": "cabonorte",
+    "enabled": true
+  },
+  {
+    "id": "lever-campusworksinc",
+    "name": "Campusworksinc",
+    "type": "lever",
+    "target": "campusworksinc",
+    "enabled": true
+  },
+  {
+    "id": "lever-capital",
+    "name": "Capital",
+    "type": "lever",
+    "target": "capital",
+    "enabled": true
+  },
+  {
+    "id": "lever-arcadia",
+    "name": "Arcadia",
+    "type": "lever",
+    "target": "arcadia",
+    "enabled": true
+  },
+  {
+    "id": "lever-cents",
+    "name": "Cents",
+    "type": "lever",
+    "target": "cents",
+    "enabled": true
+  },
+  {
+    "id": "lever-caseware",
+    "name": "Caseware",
+    "type": "lever",
+    "target": "caseware",
+    "enabled": true
+  },
+  {
+    "id": "lever-aipconnect",
+    "name": "Aipconnect",
+    "type": "lever",
+    "target": "aipconnect",
+    "enabled": true
+  },
+  {
+    "id": "lever-charter-impact",
+    "name": "Charter Impact",
+    "type": "lever",
+    "target": "charter-impact",
+    "enabled": true
+  },
+  {
+    "id": "lever-cbtnuggets",
+    "name": "Cbtnuggets",
+    "type": "lever",
+    "target": "cbtnuggets",
+    "enabled": true
+  },
+  {
+    "id": "lever-charitywater",
+    "name": "Charitywater",
+    "type": "lever",
+    "target": "charitywater",
+    "enabled": true
+  },
+  {
+    "id": "lever-clarifyhealth",
+    "name": "Clarifyhealth",
+    "type": "lever",
+    "target": "clarifyhealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-arundellodge",
+    "name": "Arundellodge",
+    "type": "lever",
+    "target": "arundellodge",
+    "enabled": true
+  },
+  {
+    "id": "lever-cirquedusoleil",
+    "name": "Cirquedusoleil",
+    "type": "lever",
+    "target": "cirquedusoleil",
+    "enabled": true
+  },
+  {
+    "id": "lever-cic",
+    "name": "Cic",
+    "type": "lever",
+    "target": "cic",
+    "enabled": true
+  },
+  {
+    "id": "lever-clearedge",
+    "name": "Clearedge",
+    "type": "lever",
+    "target": "clearedge",
+    "enabled": true
+  },
+  {
+    "id": "lever-civitech",
+    "name": "Civitech",
+    "type": "lever",
+    "target": "civitech",
+    "enabled": true
+  },
+  {
+    "id": "lever-callan",
+    "name": "Callan",
+    "type": "lever",
+    "target": "callan",
+    "enabled": true
+  },
+  {
+    "id": "lever-clearpoint",
+    "name": "Clearpoint",
+    "type": "lever",
+    "target": "clearpoint",
+    "enabled": true
+  },
+  {
+    "id": "lever-cmgx",
+    "name": "Cmgx",
+    "type": "lever",
+    "target": "cmgx",
+    "enabled": true
+  },
+  {
+    "id": "lever-cobaltrobotics",
+    "name": "Cobaltrobotics",
+    "type": "lever",
+    "target": "cobaltrobotics",
+    "enabled": true
+  },
+  {
+    "id": "lever-cloudinary",
+    "name": "Cloudinary",
+    "type": "lever",
+    "target": "cloudinary",
+    "enabled": true
+  },
+  {
+    "id": "lever-coingecko",
+    "name": "Coingecko",
+    "type": "lever",
+    "target": "coingecko",
+    "enabled": true
+  },
+  {
+    "id": "lever-coins",
+    "name": "Coins",
+    "type": "lever",
+    "target": "coins",
+    "enabled": true
+  },
+  {
+    "id": "lever-coalfire",
+    "name": "Coalfire",
+    "type": "lever",
+    "target": "coalfire",
+    "enabled": true
+  },
+  {
+    "id": "lever-commencis",
+    "name": "Commencis",
+    "type": "lever",
+    "target": "commencis",
+    "enabled": true
+  },
+  {
+    "id": "lever-communityactionhouse",
+    "name": "Communityactionhouse",
+    "type": "lever",
+    "target": "communityactionhouse",
+    "enabled": true
+  },
+  {
+    "id": "lever-companial",
+    "name": "Companial",
+    "type": "lever",
+    "target": "companial",
+    "enabled": true
+  },
+  {
+    "id": "lever-commoncause",
+    "name": "Commoncause",
+    "type": "lever",
+    "target": "commoncause",
+    "enabled": true
+  },
+  {
+    "id": "lever-compstak",
+    "name": "Compstak",
+    "type": "lever",
+    "target": "compstak",
+    "enabled": true
+  },
+  {
+    "id": "lever-concurrency",
+    "name": "Concurrency",
+    "type": "lever",
+    "target": "concurrency",
+    "enabled": true
+  },
+  {
+    "id": "lever-clearcapital",
+    "name": "Clearcapital",
+    "type": "lever",
+    "target": "clearcapital",
+    "enabled": true
+  },
+  {
+    "id": "lever-cfgi",
+    "name": "Cfgi",
+    "type": "lever",
+    "target": "cfgi",
+    "enabled": true
+  },
+  {
+    "id": "lever-controlup",
+    "name": "Controlup",
+    "type": "lever",
+    "target": "controlup",
+    "enabled": true
+  },
+  {
+    "id": "lever-cimgroup",
+    "name": "Cimgroup",
+    "type": "lever",
+    "target": "cimgroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-copia",
+    "name": "Copia",
+    "type": "lever",
+    "target": "copia",
+    "enabled": true
+  },
+  {
+    "id": "lever-simberobotics",
+    "name": "Simberobotics",
+    "type": "lever",
+    "target": "SimbeRobotics",
+    "enabled": true
+  },
+  {
+    "id": "lever-compassx",
+    "name": "Compassx",
+    "type": "lever",
+    "target": "compassx",
+    "enabled": true
+  },
+  {
+    "id": "lever-court-avenue",
+    "name": "Court Avenue",
+    "type": "lever",
+    "target": "court-avenue",
+    "enabled": true
+  },
+  {
+    "id": "lever-cleanspark",
+    "name": "Cleanspark",
+    "type": "lever",
+    "target": "cleanspark",
+    "enabled": true
+  },
+  {
+    "id": "lever-coupa",
+    "name": "Coupa",
+    "type": "lever",
+    "target": "coupa",
+    "enabled": true
+  },
+  {
+    "id": "lever-crumbl",
+    "name": "Crumbl",
+    "type": "lever",
+    "target": "crumbl",
+    "enabled": true
+  },
+  {
+    "id": "lever-chamberofprogress",
+    "name": "Chamberofprogress",
+    "type": "lever",
+    "target": "ChamberofProgress",
+    "enabled": true
+  },
+  {
+    "id": "lever-collate",
+    "name": "Collate",
+    "type": "lever",
+    "target": "collate",
+    "enabled": true
+  },
+  {
+    "id": "lever-craftwater",
+    "name": "Craftwater",
+    "type": "lever",
+    "target": "craftwater",
+    "enabled": true
+  },
+  {
+    "id": "lever-cti-md",
+    "name": "Cti Md",
+    "type": "lever",
+    "target": "cti-md",
+    "enabled": true
+  },
+  {
+    "id": "lever-crytek",
+    "name": "Crytek",
+    "type": "lever",
+    "target": "crytek",
+    "enabled": true
+  },
+  {
+    "id": "lever-crestoperations",
+    "name": "Crestoperations",
+    "type": "lever",
+    "target": "crestoperations",
+    "enabled": true
+  },
+  {
+    "id": "lever-cx2",
+    "name": "Cx2",
+    "type": "lever",
+    "target": "cx2",
+    "enabled": true
+  },
+  {
+    "id": "lever-datalabusa",
+    "name": "Datalabusa",
+    "type": "lever",
+    "target": "datalabusa",
+    "enabled": true
+  },
+  {
+    "id": "lever-dabsinc",
+    "name": "Dabsinc",
+    "type": "lever",
+    "target": "dabsinc",
+    "enabled": true
+  },
+  {
+    "id": "lever-atmosera",
+    "name": "Atmosera",
+    "type": "lever",
+    "target": "atmosera",
+    "enabled": true
+  },
+  {
+    "id": "lever-cxtsoftware",
+    "name": "Cxtsoftware",
+    "type": "lever",
+    "target": "cxtsoftware",
+    "enabled": true
+  },
+  {
+    "id": "lever-daos-hub",
+    "name": "Daos Hub",
+    "type": "lever",
+    "target": "daos-hub",
+    "enabled": true
+  },
+  {
+    "id": "lever-blue",
+    "name": "Blue",
+    "type": "lever",
+    "target": "blue",
+    "enabled": true
+  },
+  {
+    "id": "lever-deleteme",
+    "name": "Deleteme",
+    "type": "lever",
+    "target": "deleteme",
+    "enabled": true
+  },
+  {
+    "id": "lever-amsty",
+    "name": "Amsty",
+    "type": "lever",
+    "target": "amsty",
+    "enabled": true
+  },
+  {
+    "id": "lever-deuna",
+    "name": "Deuna",
+    "type": "lever",
+    "target": "deuna",
+    "enabled": true
+  },
+  {
+    "id": "lever-decilegroup",
+    "name": "Decilegroup",
+    "type": "lever",
+    "target": "decilegroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-dexterity",
+    "name": "Dexterity",
+    "type": "lever",
+    "target": "dexterity",
+    "enabled": true
+  },
+  {
+    "id": "lever-digital-matter",
+    "name": "Digital Matter",
+    "type": "lever",
+    "target": "digital-matter",
+    "enabled": true
+  },
+  {
+    "id": "lever-diversified-automation",
+    "name": "Diversified Automation",
+    "type": "lever",
+    "target": "diversified-automation",
+    "enabled": true
+  },
+  {
+    "id": "lever-dnagenotek",
+    "name": "Dnagenotek",
+    "type": "lever",
+    "target": "dnagenotek",
+    "enabled": true
+  },
+  {
+    "id": "lever-digitalmediamanagement",
+    "name": "Digitalmediamanagement",
+    "type": "lever",
+    "target": "digitalmediamanagement",
+    "enabled": true
+  },
+  {
+    "id": "lever-deepsky",
+    "name": "Deepsky",
+    "type": "lever",
+    "target": "deepsky",
+    "enabled": true
+  },
+  {
+    "id": "lever-d-fendsolutions",
+    "name": "D Fendsolutions",
+    "type": "lever",
+    "target": "d-fendsolutions",
+    "enabled": true
+  },
+  {
+    "id": "lever-dreamgames",
+    "name": "Dreamgames",
+    "type": "lever",
+    "target": "dreamgames",
+    "enabled": true
+  },
+  {
+    "id": "lever-drivemode",
+    "name": "Drivemode",
+    "type": "lever",
+    "target": "drivemode",
+    "enabled": true
+  },
+  {
+    "id": "lever-easystreetcap",
+    "name": "Easystreetcap",
+    "type": "lever",
+    "target": "easystreetcap",
+    "enabled": true
+  },
+  {
+    "id": "lever-eastern-communications",
+    "name": "Eastern Communications",
+    "type": "lever",
+    "target": "eastern-communications",
+    "enabled": true
+  },
+  {
+    "id": "lever-econstruct",
+    "name": "Econstruct",
+    "type": "lever",
+    "target": "econstruct",
+    "enabled": true
+  },
+  {
+    "id": "lever-bannerbank",
+    "name": "Bannerbank",
+    "type": "lever",
+    "target": "bannerbank",
+    "enabled": true
+  },
+  {
+    "id": "lever-bricknetworks",
+    "name": "Bricknetworks",
+    "type": "lever",
+    "target": "bricknetworks",
+    "enabled": true
+  },
+  {
+    "id": "lever-educative",
+    "name": "Educative",
+    "type": "lever",
+    "target": "educative",
+    "enabled": true
+  },
+  {
+    "id": "lever-electricmind",
+    "name": "Electricmind",
+    "type": "lever",
+    "target": "electricmind",
+    "enabled": true
+  },
+  {
+    "id": "lever-eliyan",
+    "name": "Eliyan",
+    "type": "lever",
+    "target": "eliyan",
+    "enabled": true
+  },
+  {
+    "id": "lever-emilyslist",
+    "name": "Emilyslist",
+    "type": "lever",
+    "target": "emilyslist",
+    "enabled": true
+  },
+  {
+    "id": "lever-ekohealth",
+    "name": "Ekohealth",
+    "type": "lever",
+    "target": "ekohealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-eleks",
+    "name": "Eleks",
+    "type": "lever",
+    "target": "eleks",
+    "enabled": true
+  },
+  {
+    "id": "lever-dnwest",
+    "name": "Dnwest",
+    "type": "lever",
+    "target": "dnwest",
+    "enabled": true
+  },
+  {
+    "id": "lever-encore-renewable-energy",
+    "name": "Encore Renewable Energy",
+    "type": "lever",
+    "target": "encore-renewable-energy",
+    "enabled": true
+  },
+  {
+    "id": "lever-enablecomp",
+    "name": "Enablecomp",
+    "type": "lever",
+    "target": "enablecomp",
+    "enabled": true
+  },
+  {
+    "id": "lever-enter-rcm",
+    "name": "Enter Rcm",
+    "type": "lever",
+    "target": "enter-rcm-llc",
+    "enabled": true
+  },
+  {
+    "id": "lever-equativ",
+    "name": "Equativ",
+    "type": "lever",
+    "target": "equativ",
+    "enabled": true
+  },
+  {
+    "id": "lever-entefy",
+    "name": "Entefy",
+    "type": "lever",
+    "target": "entefy",
+    "enabled": true
+  },
+  {
+    "id": "lever-epsilon3",
+    "name": "Epsilon3",
+    "type": "lever",
+    "target": "epsilon3",
+    "enabled": true
+  },
+  {
+    "id": "lever-esalen",
+    "name": "Esalen",
+    "type": "lever",
+    "target": "esalen",
+    "enabled": true
+  },
+  {
+    "id": "lever-ethena",
+    "name": "Ethena",
+    "type": "lever",
+    "target": "ethena",
+    "enabled": true
+  },
+  {
+    "id": "lever-diamondfoundry",
+    "name": "Diamondfoundry",
+    "type": "lever",
+    "target": "diamondfoundry",
+    "enabled": true
+  },
+  {
+    "id": "lever-ecosystem",
+    "name": "Ecosystem",
+    "type": "lever",
+    "target": "ecosystem",
+    "enabled": true
+  },
+  {
+    "id": "lever-espace",
+    "name": "Espace",
+    "type": "lever",
+    "target": "espace",
+    "enabled": true
+  },
+  {
+    "id": "lever-er-meds",
+    "name": "Er Meds",
+    "type": "lever",
+    "target": "er-meds",
+    "enabled": true
+  },
+  {
+    "id": "lever-exowatt",
+    "name": "Exowatt",
+    "type": "lever",
+    "target": "exowatt",
+    "enabled": true
+  },
+  {
+    "id": "lever-ellevationeducation",
+    "name": "Ellevationeducation",
+    "type": "lever",
+    "target": "ellevationeducation",
+    "enabled": true
+  },
+  {
+    "id": "lever-factor",
+    "name": "Factor",
+    "type": "lever",
+    "target": "factor",
+    "enabled": true
+  },
+  {
+    "id": "lever-fatetherapeutics",
+    "name": "Fatetherapeutics",
+    "type": "lever",
+    "target": "fatetherapeutics",
+    "enabled": true
+  },
+  {
+    "id": "lever-finix",
+    "name": "Finix",
+    "type": "lever",
+    "target": "finix",
+    "enabled": true
+  },
+  {
+    "id": "lever-envato-2",
+    "name": "Envato 2",
+    "type": "lever",
+    "target": "envato-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-firstup",
+    "name": "Firstup",
+    "type": "lever",
+    "target": "firstup",
+    "enabled": true
+  },
+  {
+    "id": "lever-extremenetworks",
+    "name": "Extremenetworks",
+    "type": "lever",
+    "target": "extremenetworks",
+    "enabled": true
+  },
+  {
+    "id": "lever-fitzmark",
+    "name": "Fitzmark",
+    "type": "lever",
+    "target": "fitzmark",
+    "enabled": true
+  },
+  {
+    "id": "lever-floqast",
+    "name": "Floqast",
+    "type": "lever",
+    "target": "floqast",
+    "enabled": true
+  },
+  {
+    "id": "lever-ethree",
+    "name": "Ethree",
+    "type": "lever",
+    "target": "ethree",
+    "enabled": true
+  },
+  {
+    "id": "lever-florence",
+    "name": "Florence",
+    "type": "lever",
+    "target": "florence",
+    "enabled": true
+  },
+  {
+    "id": "lever-finquery",
+    "name": "Finquery",
+    "type": "lever",
+    "target": "finquery",
+    "enabled": true
+  },
+  {
+    "id": "lever-foodsmart",
+    "name": "Foodsmart",
+    "type": "lever",
+    "target": "foodsmart",
+    "enabled": true
+  },
+  {
+    "id": "lever-flynncompanies",
+    "name": "Flynncompanies",
+    "type": "lever",
+    "target": "flynncompanies",
+    "enabled": true
+  },
+  {
+    "id": "lever-forbrightbank",
+    "name": "Forbrightbank",
+    "type": "lever",
+    "target": "forbrightbank",
+    "enabled": true
+  },
+  {
+    "id": "lever-fluxergy-2",
+    "name": "Fluxergy 2",
+    "type": "lever",
+    "target": "fluxergy-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-foth",
+    "name": "Foth",
+    "type": "lever",
+    "target": "foth",
+    "enabled": true
+  },
+  {
+    "id": "lever-esper",
+    "name": "Esper",
+    "type": "lever",
+    "target": "esper",
+    "enabled": true
+  },
+  {
+    "id": "lever-foodstuffs",
+    "name": "Foodstuffs",
+    "type": "lever",
+    "target": "foodstuffs",
+    "enabled": true
+  },
+  {
+    "id": "lever-freedompay",
+    "name": "Freedompay",
+    "type": "lever",
+    "target": "freedompay",
+    "enabled": true
+  },
+  {
+    "id": "lever-freiheit-2",
+    "name": "Freiheit 2",
+    "type": "lever",
+    "target": "freiheit-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-freedomprep",
+    "name": "Freedomprep",
+    "type": "lever",
+    "target": "freedomprep",
+    "enabled": true
+  },
+  {
+    "id": "lever-founderscard",
+    "name": "Founderscard",
+    "type": "lever",
+    "target": "founderscard",
+    "enabled": true
+  },
+  {
+    "id": "lever-crossfit",
+    "name": "Crossfit",
+    "type": "lever",
+    "target": "crossfit",
+    "enabled": true
+  },
+  {
+    "id": "lever-futureof-life",
+    "name": "Futureof Life",
+    "type": "lever",
+    "target": "futureof-life",
+    "enabled": true
+  },
+  {
+    "id": "lever-gate",
+    "name": "Gate",
+    "type": "lever",
+    "target": "gate",
+    "enabled": true
+  },
+  {
+    "id": "lever-energyrecovery",
+    "name": "Energyrecovery",
+    "type": "lever",
+    "target": "energyrecovery",
+    "enabled": true
+  },
+  {
+    "id": "lever-genbio",
+    "name": "Genbio",
+    "type": "lever",
+    "target": "genbio",
+    "enabled": true
+  },
+  {
+    "id": "lever-convergentresearch",
+    "name": "Convergentresearch",
+    "type": "lever",
+    "target": "convergentresearch",
+    "enabled": true
+  },
+  {
+    "id": "lever-gausslabs",
+    "name": "Gausslabs",
+    "type": "lever",
+    "target": "gausslabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-csit",
+    "name": "Csit",
+    "type": "lever",
+    "target": "csit",
+    "enabled": true
+  },
+  {
+    "id": "lever-geocomply-2",
+    "name": "Geocomply 2",
+    "type": "lever",
+    "target": "geocomply-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-bluecoding",
+    "name": "Bluecoding",
+    "type": "lever",
+    "target": "bluecoding",
+    "enabled": true
+  },
+  {
+    "id": "lever-additionwealth",
+    "name": "Additionwealth",
+    "type": "lever",
+    "target": "additionwealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-fwgsolutions",
+    "name": "Fwgsolutions",
+    "type": "lever",
+    "target": "fwgsolutions",
+    "enabled": true
+  },
+  {
+    "id": "lever-dollskill",
+    "name": "Dollskill",
+    "type": "lever",
+    "target": "dollskill",
+    "enabled": true
+  },
+  {
+    "id": "lever-fanatee",
+    "name": "Fanatee",
+    "type": "lever",
+    "target": "fanatee",
+    "enabled": true
+  },
+  {
+    "id": "lever-glass-health",
+    "name": "Glass Health",
+    "type": "lever",
+    "target": "glass-health-inc",
+    "enabled": true
+  },
+  {
+    "id": "lever-gauntlet",
+    "name": "Gauntlet",
+    "type": "lever",
+    "target": "gauntlet",
+    "enabled": true
+  },
+  {
+    "id": "lever-go-cloudforce",
+    "name": "Go Cloudforce",
+    "type": "lever",
+    "target": "go-cloudforce",
+    "enabled": true
+  },
+  {
+    "id": "lever-gomaterials",
+    "name": "Gomaterials",
+    "type": "lever",
+    "target": "gomaterials",
+    "enabled": true
+  },
+  {
+    "id": "lever-gonetspeed",
+    "name": "Gonetspeed",
+    "type": "lever",
+    "target": "gonetspeed",
+    "enabled": true
+  },
+  {
+    "id": "lever-freedomsolarpower",
+    "name": "Freedomsolarpower",
+    "type": "lever",
+    "target": "freedomsolarpower",
+    "enabled": true
+  },
+  {
+    "id": "lever-sprinto",
+    "name": "Sprinto",
+    "type": "lever",
+    "target": "Sprinto",
+    "enabled": true
+  },
+  {
+    "id": "lever-grand",
+    "name": "Grand",
+    "type": "lever",
+    "target": "grand",
+    "enabled": true
+  },
+  {
+    "id": "lever-gravisrobotics",
+    "name": "Gravisrobotics",
+    "type": "lever",
+    "target": "gravisrobotics",
+    "enabled": true
+  },
+  {
+    "id": "lever-agtonomy",
+    "name": "Agtonomy",
+    "type": "lever",
+    "target": "agtonomy",
+    "enabled": true
+  },
+  {
+    "id": "lever-greenlight",
+    "name": "Greenlight",
+    "type": "lever",
+    "target": "greenlight",
+    "enabled": true
+  },
+  {
+    "id": "lever-basis",
+    "name": "Basis",
+    "type": "lever",
+    "target": "basis",
+    "enabled": true
+  },
+  {
+    "id": "lever-gmo",
+    "name": "Gmo",
+    "type": "lever",
+    "target": "gmo",
+    "enabled": true
+  },
+  {
+    "id": "lever-fi",
+    "name": "Fi",
+    "type": "lever",
+    "target": "fi",
+    "enabled": true
+  },
+  {
+    "id": "lever-fullscript",
+    "name": "Fullscript",
+    "type": "lever",
+    "target": "fullscript",
+    "enabled": true
+  },
+  {
+    "id": "lever-goodamerican",
+    "name": "Goodamerican",
+    "type": "lever",
+    "target": "goodamerican",
+    "enabled": true
+  },
+  {
+    "id": "lever-galatea-associates",
+    "name": "Galatea Associates",
+    "type": "lever",
+    "target": "galatea-associates",
+    "enabled": true
+  },
+  {
+    "id": "lever-great-gray-group",
+    "name": "Great Gray Group",
+    "type": "lever",
+    "target": "great-gray-group",
+    "enabled": true
+  },
+  {
+    "id": "lever-getlabs",
+    "name": "Getlabs",
+    "type": "lever",
+    "target": "getlabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-erg",
+    "name": "Erg",
+    "type": "lever",
+    "target": "erg",
+    "enabled": true
+  },
+  {
+    "id": "lever-havenparkcommunities",
+    "name": "Havenparkcommunities",
+    "type": "lever",
+    "target": "havenparkcommunities",
+    "enabled": true
+  },
+  {
+    "id": "lever-harrisonst",
+    "name": "Harrisonst",
+    "type": "lever",
+    "target": "harrisonst",
+    "enabled": true
+  },
+  {
+    "id": "lever-hawaiianhost",
+    "name": "Hawaiianhost",
+    "type": "lever",
+    "target": "hawaiianhost",
+    "enabled": true
+  },
+  {
+    "id": "lever-gursey",
+    "name": "Gursey",
+    "type": "lever",
+    "target": "gursey",
+    "enabled": true
+  },
+  {
+    "id": "lever-heartbeathealth",
+    "name": "Heartbeathealth",
+    "type": "lever",
+    "target": "heartbeathealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-headroyce",
+    "name": "Headroyce",
+    "type": "lever",
+    "target": "headroyce",
+    "enabled": true
+  },
+  {
+    "id": "lever-hcvt",
+    "name": "Hcvt",
+    "type": "lever",
+    "target": "hcvt",
+    "enabled": true
+  },
+  {
+    "id": "lever-gess",
+    "name": "Gess",
+    "type": "lever",
+    "target": "gess",
+    "enabled": true
+  },
+  {
+    "id": "lever-hhaexchange",
+    "name": "Hhaexchange",
+    "type": "lever",
+    "target": "hhaexchange",
+    "enabled": true
+  },
+  {
+    "id": "lever-heetch",
+    "name": "Heetch",
+    "type": "lever",
+    "target": "heetch",
+    "enabled": true
+  },
+  {
+    "id": "lever-hivemind-capital",
+    "name": "Hivemind Capital",
+    "type": "lever",
+    "target": "hivemind-capital",
+    "enabled": true
+  },
+  {
+    "id": "lever-gatorbio",
+    "name": "Gatorbio",
+    "type": "lever",
+    "target": "gatorbio",
+    "enabled": true
+  },
+  {
+    "id": "lever-healthcare",
+    "name": "Healthcare",
+    "type": "lever",
+    "target": "healthcare",
+    "enabled": true
+  },
+  {
+    "id": "lever-houzz",
+    "name": "Houzz",
+    "type": "lever",
+    "target": "houzz",
+    "enabled": true
+  },
+  {
+    "id": "lever-icodde",
+    "name": "Icodde",
+    "type": "lever",
+    "target": "iCodde",
+    "enabled": true
+  },
+  {
+    "id": "lever-iheartjane",
+    "name": "Iheartjane",
+    "type": "lever",
+    "target": "iheartjane",
+    "enabled": true
+  },
+  {
+    "id": "lever-happyhiller",
+    "name": "Happyhiller",
+    "type": "lever",
+    "target": "happyhiller",
+    "enabled": true
+  },
+  {
+    "id": "lever-hypebeast",
+    "name": "Hypebeast",
+    "type": "lever",
+    "target": "hypebeast",
+    "enabled": true
+  },
+  {
+    "id": "lever-fixinssoulkitchen",
+    "name": "Fixinssoulkitchen",
+    "type": "lever",
+    "target": "fixinssoulkitchen",
+    "enabled": true
+  },
+  {
+    "id": "lever-immutable",
+    "name": "Immutable",
+    "type": "lever",
+    "target": "immutable",
+    "enabled": true
+  },
+  {
+    "id": "lever-immuta",
+    "name": "Immuta",
+    "type": "lever",
+    "target": "immuta",
+    "enabled": true
+  },
+  {
+    "id": "lever-incompasshealth",
+    "name": "Incompasshealth",
+    "type": "lever",
+    "target": "incompasshealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-incorta",
+    "name": "Incorta",
+    "type": "lever",
+    "target": "incorta",
+    "enabled": true
+  },
+  {
+    "id": "lever-inductivehealth",
+    "name": "Inductivehealth",
+    "type": "lever",
+    "target": "inductivehealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-bigblue",
+    "name": "Bigblue",
+    "type": "lever",
+    "target": "bigblue",
+    "enabled": true
+  },
+  {
+    "id": "lever-impossiblecloud",
+    "name": "Impossiblecloud",
+    "type": "lever",
+    "target": "impossiblecloud",
+    "enabled": true
+  },
+  {
+    "id": "lever-foundation-llm-technologies",
+    "name": "Foundation Llm Technologies",
+    "type": "lever",
+    "target": "foundation-llm-technologies",
+    "enabled": true
+  },
+  {
+    "id": "lever-hellonanny",
+    "name": "Hellonanny",
+    "type": "lever",
+    "target": "hellonanny",
+    "enabled": true
+  },
+  {
+    "id": "lever-insomniacdesign",
+    "name": "Insomniacdesign",
+    "type": "lever",
+    "target": "insomniacdesign",
+    "enabled": true
+  },
+  {
+    "id": "lever-inflowfed",
+    "name": "Inflowfed",
+    "type": "lever",
+    "target": "inflowfed",
+    "enabled": true
+  },
+  {
+    "id": "lever-imentor",
+    "name": "Imentor",
+    "type": "lever",
+    "target": "imentor",
+    "enabled": true
+  },
+  {
+    "id": "lever-intropic",
+    "name": "Intropic",
+    "type": "lever",
+    "target": "intropic",
+    "enabled": true
+  },
+  {
+    "id": "lever-inkitt",
+    "name": "Inkitt",
+    "type": "lever",
+    "target": "inkitt",
+    "enabled": true
+  },
+  {
+    "id": "lever-hightechhigh",
+    "name": "Hightechhigh",
+    "type": "lever",
+    "target": "hightechhigh",
+    "enabled": true
+  },
+  {
+    "id": "lever-integrabeauty",
+    "name": "Integrabeauty",
+    "type": "lever",
+    "target": "integrabeauty",
+    "enabled": true
+  },
+  {
+    "id": "lever-intrafi",
+    "name": "Intrafi",
+    "type": "lever",
+    "target": "intrafi",
+    "enabled": true
+  },
+  {
+    "id": "lever-globalstrategygroup",
+    "name": "Globalstrategygroup",
+    "type": "lever",
+    "target": "globalstrategygroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-delfidiagnostics",
+    "name": "Delfidiagnostics",
+    "type": "lever",
+    "target": "delfidiagnostics",
+    "enabled": true
+  },
+  {
+    "id": "lever-fieldnation",
+    "name": "Fieldnation",
+    "type": "lever",
+    "target": "fieldnation",
+    "enabled": true
+  },
+  {
+    "id": "lever-invinity",
+    "name": "Invinity",
+    "type": "lever",
+    "target": "invinity",
+    "enabled": true
+  },
+  {
+    "id": "lever-inpay-2",
+    "name": "Inpay 2",
+    "type": "lever",
+    "target": "inpay-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-isee",
+    "name": "Isee",
+    "type": "lever",
+    "target": "isee",
+    "enabled": true
+  },
+  {
+    "id": "lever-ion",
+    "name": "Ion",
+    "type": "lever",
+    "target": "ion",
+    "enabled": true
+  },
+  {
+    "id": "lever-grailbio",
+    "name": "Grailbio",
+    "type": "lever",
+    "target": "grailbio",
+    "enabled": true
+  },
+  {
+    "id": "lever-joelefrank",
+    "name": "Joelefrank",
+    "type": "lever",
+    "target": "joelefrank",
+    "enabled": true
+  },
+  {
+    "id": "lever-ispace",
+    "name": "Ispace",
+    "type": "lever",
+    "target": "ispace-inc",
+    "enabled": true
+  },
+  {
+    "id": "lever-intenseye",
+    "name": "Intenseye",
+    "type": "lever",
+    "target": "intenseye",
+    "enabled": true
+  },
+  {
+    "id": "lever-ippon",
+    "name": "Ippon",
+    "type": "lever",
+    "target": "ippon",
+    "enabled": true
+  },
+  {
+    "id": "lever-esrtreit",
+    "name": "Esrtreit",
+    "type": "lever",
+    "target": "esrtreit",
+    "enabled": true
+  },
+  {
+    "id": "lever-kapta-space",
+    "name": "Kapta Space",
+    "type": "lever",
+    "target": "kapta-space",
+    "enabled": true
+  },
+  {
+    "id": "lever-jvs-boston",
+    "name": "Jvs Boston",
+    "type": "lever",
+    "target": "jvs-boston",
+    "enabled": true
+  },
+  {
+    "id": "lever-designetics",
+    "name": "Designetics",
+    "type": "lever",
+    "target": "designetics",
+    "enabled": true
+  },
+  {
+    "id": "lever-kabam",
+    "name": "Kabam",
+    "type": "lever",
+    "target": "kabam",
+    "enabled": true
+  },
+  {
+    "id": "lever-keboola",
+    "name": "Keboola",
+    "type": "lever",
+    "target": "keboola",
+    "enabled": true
+  },
+  {
+    "id": "lever-kcasbio",
+    "name": "Kcasbio",
+    "type": "lever",
+    "target": "kcasbio",
+    "enabled": true
+  },
+  {
+    "id": "lever-jetsetpilates",
+    "name": "Jetsetpilates",
+    "type": "lever",
+    "target": "jetsetpilates",
+    "enabled": true
+  },
+  {
+    "id": "lever-kingfish-company",
+    "name": "Kingfish Company",
+    "type": "lever",
+    "target": "kingfish-company",
+    "enabled": true
+  },
+  {
+    "id": "lever-keyloop",
+    "name": "Keyloop",
+    "type": "lever",
+    "target": "keyloop",
+    "enabled": true
+  },
+  {
+    "id": "lever-kickmaker",
+    "name": "Kickmaker",
+    "type": "lever",
+    "target": "kickmaker",
+    "enabled": true
+  },
+  {
+    "id": "lever-infinit",
+    "name": "Infinit",
+    "type": "lever",
+    "target": "infinit",
+    "enabled": true
+  },
+  {
+    "id": "lever-koalahealth",
+    "name": "Koalahealth",
+    "type": "lever",
+    "target": "koalahealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-jetsupport",
+    "name": "Jetsupport",
+    "type": "lever",
+    "target": "jetsupport",
+    "enabled": true
+  },
+  {
+    "id": "lever-korrobio",
+    "name": "Korrobio",
+    "type": "lever",
+    "target": "korrobio",
+    "enabled": true
+  },
+  {
+    "id": "lever-intersect",
+    "name": "Intersect",
+    "type": "lever",
+    "target": "intersect",
+    "enabled": true
+  },
+  {
+    "id": "lever-landmarkbio",
+    "name": "Landmarkbio",
+    "type": "lever",
+    "target": "landmarkbio",
+    "enabled": true
+  },
+  {
+    "id": "lever-kyivstar",
+    "name": "Kyivstar",
+    "type": "lever",
+    "target": "kyivstar",
+    "enabled": true
+  },
+  {
+    "id": "lever-investorflow",
+    "name": "Investorflow",
+    "type": "lever",
+    "target": "investorflow",
+    "enabled": true
+  },
+  {
+    "id": "lever-lamudi",
+    "name": "Lamudi",
+    "type": "lever",
+    "target": "lamudi",
+    "enabled": true
+  },
+  {
+    "id": "lever-kgroupcompanies",
+    "name": "Kgroupcompanies",
+    "type": "lever",
+    "target": "kgroupcompanies",
+    "enabled": true
+  },
+  {
+    "id": "lever-hopeservices",
+    "name": "Hopeservices",
+    "type": "lever",
+    "target": "hopeservices",
+    "enabled": true
+  },
+  {
+    "id": "lever-lcbcchurch",
+    "name": "Lcbcchurch",
+    "type": "lever",
+    "target": "lcbcchurch",
+    "enabled": true
+  },
+  {
+    "id": "lever-launchsquad",
+    "name": "Launchsquad",
+    "type": "lever",
+    "target": "launchsquad",
+    "enabled": true
+  },
+  {
+    "id": "lever-carewest",
+    "name": "Carewest",
+    "type": "lever",
+    "target": "carewest",
+    "enabled": true
+  },
+  {
+    "id": "lever-levelup",
+    "name": "Levelup",
+    "type": "lever",
+    "target": "levelup",
+    "enabled": true
+  },
+  {
+    "id": "lever-kippsocal",
+    "name": "Kippsocal",
+    "type": "lever",
+    "target": "kippsocal",
+    "enabled": true
+  },
+  {
+    "id": "lever-larian",
+    "name": "Larian",
+    "type": "lever",
+    "target": "larian",
+    "enabled": true
+  },
+  {
+    "id": "lever-kolibrigames",
+    "name": "Kolibrigames",
+    "type": "lever",
+    "target": "kolibrigames",
+    "enabled": true
+  },
+  {
+    "id": "lever-kitware",
+    "name": "Kitware",
+    "type": "lever",
+    "target": "kitware",
+    "enabled": true
+  },
+  {
+    "id": "lever-lalamove",
+    "name": "Lalamove",
+    "type": "lever",
+    "target": "lalamove",
+    "enabled": true
+  },
+  {
+    "id": "lever-lightedge",
+    "name": "Lightedge",
+    "type": "lever",
+    "target": "lightedge",
+    "enabled": true
+  },
+  {
+    "id": "lever-kpler",
+    "name": "Kpler",
+    "type": "lever",
+    "target": "kpler",
+    "enabled": true
+  },
+  {
+    "id": "lever-juneshine",
+    "name": "Juneshine",
+    "type": "lever",
+    "target": "juneshine",
+    "enabled": true
+  },
+  {
+    "id": "lever-leantaas",
+    "name": "Leantaas",
+    "type": "lever",
+    "target": "leantaas",
+    "enabled": true
+  },
+  {
+    "id": "lever-kogan",
+    "name": "Kogan",
+    "type": "lever",
+    "target": "kogan",
+    "enabled": true
+  },
+  {
+    "id": "lever-lindblad-expeditions",
+    "name": "Lindblad Expeditions",
+    "type": "lever",
+    "target": "lindblad-expeditions",
+    "enabled": true
+  },
+  {
+    "id": "lever-launchhousing",
+    "name": "Launchhousing",
+    "type": "lever",
+    "target": "launchhousing",
+    "enabled": true
+  },
+  {
+    "id": "lever-logz",
+    "name": "Logz",
+    "type": "lever",
+    "target": "logz",
+    "enabled": true
+  },
+  {
+    "id": "lever-loadsmart",
+    "name": "Loadsmart",
+    "type": "lever",
+    "target": "loadsmart",
+    "enabled": true
+  },
+  {
+    "id": "lever-doonails",
+    "name": "Doonails",
+    "type": "lever",
+    "target": "doonails",
+    "enabled": true
+  },
+  {
+    "id": "lever-ltaresearch",
+    "name": "Ltaresearch",
+    "type": "lever",
+    "target": "ltaresearch",
+    "enabled": true
+  },
+  {
+    "id": "lever-loftorbital",
+    "name": "Loftorbital",
+    "type": "lever",
+    "target": "loftorbital",
+    "enabled": true
+  },
+  {
+    "id": "lever-longwall",
+    "name": "Longwall",
+    "type": "lever",
+    "target": "longwall",
+    "enabled": true
+  },
+  {
+    "id": "lever-insify",
+    "name": "Insify",
+    "type": "lever",
+    "target": "insify",
+    "enabled": true
+  },
+  {
+    "id": "lever-lumafield",
+    "name": "Lumafield",
+    "type": "lever",
+    "target": "lumafield",
+    "enabled": true
+  },
+  {
+    "id": "lever-lumiq-learn",
+    "name": "Lumiq Learn",
+    "type": "lever",
+    "target": "lumiq-learn",
+    "enabled": true
+  },
+  {
+    "id": "lever-lochgroup",
+    "name": "Lochgroup",
+    "type": "lever",
+    "target": "lochgroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-littlesprouts",
+    "name": "Littlesprouts",
+    "type": "lever",
+    "target": "littlesprouts",
+    "enabled": true
+  },
+  {
+    "id": "lever-lovepop",
+    "name": "Lovepop",
+    "type": "lever",
+    "target": "lovepop",
+    "enabled": true
+  },
+  {
+    "id": "lever-liatrio",
+    "name": "Liatrio",
+    "type": "lever",
+    "target": "liatrio",
+    "enabled": true
+  },
+  {
+    "id": "lever-luminary-labs",
+    "name": "Luminary Labs",
+    "type": "lever",
+    "target": "luminary-labs",
+    "enabled": true
+  },
+  {
+    "id": "lever-lumotive",
+    "name": "Lumotive",
+    "type": "lever",
+    "target": "lumotive",
+    "enabled": true
+  },
+  {
+    "id": "lever-make-rain",
+    "name": "Make Rain",
+    "type": "lever",
+    "target": "make-rain",
+    "enabled": true
+  },
+  {
+    "id": "lever-malt",
+    "name": "Malt",
+    "type": "lever",
+    "target": "malt",
+    "enabled": true
+  },
+  {
+    "id": "lever-hgen",
+    "name": "Hgen",
+    "type": "lever",
+    "target": "hgen",
+    "enabled": true
+  },
+  {
+    "id": "lever-mamamoney",
+    "name": "Mamamoney",
+    "type": "lever",
+    "target": "mamamoney",
+    "enabled": true
+  },
+  {
+    "id": "lever-mantisinnovation",
+    "name": "Mantisinnovation",
+    "type": "lever",
+    "target": "mantisinnovation",
+    "enabled": true
+  },
+  {
+    "id": "lever-mangolanguage",
+    "name": "Mangolanguage",
+    "type": "lever",
+    "target": "mangolanguage",
+    "enabled": true
+  },
+  {
+    "id": "lever-lucasmuseum",
+    "name": "Lucasmuseum",
+    "type": "lever",
+    "target": "lucasmuseum",
+    "enabled": true
+  },
+  {
+    "id": "lever-marigoldhealth",
+    "name": "Marigoldhealth",
+    "type": "lever",
+    "target": "marigoldhealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-maquettevirtuelle",
+    "name": "Maquettevirtuelle",
+    "type": "lever",
+    "target": "maquettevirtuelle",
+    "enabled": true
+  },
+  {
+    "id": "lever-masterborn-2",
+    "name": "Masterborn 2",
+    "type": "lever",
+    "target": "masterborn-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-marshallreddick",
+    "name": "Marshallreddick",
+    "type": "lever",
+    "target": "marshallreddick",
+    "enabled": true
+  },
+  {
+    "id": "lever-max-retail",
+    "name": "Max Retail",
+    "type": "lever",
+    "target": "max-retail",
+    "enabled": true
+  },
+  {
+    "id": "lever-massive-rocket",
+    "name": "Massive Rocket",
+    "type": "lever",
+    "target": "massive-rocket",
+    "enabled": true
+  },
+  {
+    "id": "lever-mechanicalorchard",
+    "name": "Mechanicalorchard",
+    "type": "lever",
+    "target": "mechanicalorchard",
+    "enabled": true
+  },
+  {
+    "id": "lever-mcaconnect",
+    "name": "Mcaconnect",
+    "type": "lever",
+    "target": "mcaconnect",
+    "enabled": true
+  },
+  {
+    "id": "lever-magnopus",
+    "name": "Magnopus",
+    "type": "lever",
+    "target": "magnopus",
+    "enabled": true
+  },
+  {
+    "id": "lever-lirvanalabs",
+    "name": "Lirvanalabs",
+    "type": "lever",
+    "target": "lirvanalabs",
+    "enabled": true
+  },
+  {
+    "id": "lever-meetingtomorrow",
+    "name": "Meetingtomorrow",
+    "type": "lever",
+    "target": "meetingtomorrow",
+    "enabled": true
+  },
+  {
+    "id": "lever-magnify",
+    "name": "Magnify",
+    "type": "lever",
+    "target": "magnify",
+    "enabled": true
+  },
+  {
+    "id": "lever-medical-outsourcing-solutions",
+    "name": "Medical Outsourcing Solutions",
+    "type": "lever",
+    "target": "medical-outsourcing-solutions",
+    "enabled": true
+  },
+  {
+    "id": "lever-metergysolutions",
+    "name": "Metergysolutions",
+    "type": "lever",
+    "target": "metergysolutions",
+    "enabled": true
+  },
+  {
+    "id": "lever-lendbuzz",
+    "name": "Lendbuzz",
+    "type": "lever",
+    "target": "lendbuzz",
+    "enabled": true
+  },
+  {
+    "id": "lever-microventures",
+    "name": "Microventures",
+    "type": "lever",
+    "target": "microventures",
+    "enabled": true
+  },
+  {
+    "id": "lever-mistplay",
+    "name": "Mistplay",
+    "type": "lever",
+    "target": "mistplay",
+    "enabled": true
+  },
+  {
+    "id": "lever-microvision",
+    "name": "Microvision",
+    "type": "lever",
+    "target": "microvision",
+    "enabled": true
+  },
+  {
+    "id": "lever-metasite",
+    "name": "Metasite",
+    "type": "lever",
+    "target": "metasite",
+    "enabled": true
+  },
+  {
+    "id": "lever-metopera",
+    "name": "Metopera",
+    "type": "lever",
+    "target": "metopera",
+    "enabled": true
+  },
+  {
+    "id": "lever-everlywell",
+    "name": "Everlywell",
+    "type": "lever",
+    "target": "everlywell",
+    "enabled": true
+  },
+  {
+    "id": "lever-moo",
+    "name": "Moo",
+    "type": "lever",
+    "target": "moo",
+    "enabled": true
+  },
+  {
+    "id": "lever-minesense",
+    "name": "Minesense",
+    "type": "lever",
+    "target": "minesense",
+    "enabled": true
+  },
+  {
+    "id": "lever-modernlife",
+    "name": "Modernlife",
+    "type": "lever",
+    "target": "modernlife",
+    "enabled": true
+  },
+  {
+    "id": "lever-morningbrew",
+    "name": "Morningbrew",
+    "type": "lever",
+    "target": "morningbrew",
+    "enabled": true
+  },
+  {
+    "id": "lever-miteksystems-2",
+    "name": "Miteksystems 2",
+    "type": "lever",
+    "target": "miteksystems-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-milltownpartners",
+    "name": "Milltownpartners",
+    "type": "lever",
+    "target": "milltownpartners",
+    "enabled": true
+  },
+  {
+    "id": "lever-nasafcu",
+    "name": "Nasafcu",
+    "type": "lever",
+    "target": "nasafcu",
+    "enabled": true
+  },
+  {
+    "id": "lever-luxurypresence",
+    "name": "Luxurypresence",
+    "type": "lever",
+    "target": "luxurypresence",
+    "enabled": true
+  },
+  {
+    "id": "lever-muttdata",
+    "name": "Muttdata",
+    "type": "lever",
+    "target": "muttdata",
+    "enabled": true
+  },
+  {
+    "id": "lever-neighbor",
+    "name": "Neighbor",
+    "type": "lever",
+    "target": "neighbor",
+    "enabled": true
+  },
+  {
+    "id": "lever-meds",
+    "name": "Meds",
+    "type": "lever",
+    "target": "meds",
+    "enabled": true
+  },
+  {
+    "id": "lever-moonpig",
+    "name": "Moonpig",
+    "type": "lever",
+    "target": "moonpig",
+    "enabled": true
+  },
+  {
+    "id": "lever-netlight",
+    "name": "Netlight",
+    "type": "lever",
+    "target": "netlight",
+    "enabled": true
+  },
+  {
+    "id": "lever-newwestern",
+    "name": "Newwestern",
+    "type": "lever",
+    "target": "newwestern",
+    "enabled": true
+  },
+  {
+    "id": "lever-lodgify",
+    "name": "Lodgify",
+    "type": "lever",
+    "target": "lodgify",
+    "enabled": true
+  },
+  {
+    "id": "lever-galvanick",
+    "name": "Galvanick",
+    "type": "lever",
+    "target": "galvanick",
+    "enabled": true
+  },
+  {
+    "id": "lever-next-health",
+    "name": "Next Health",
+    "type": "lever",
+    "target": "next-health",
+    "enabled": true
+  },
+  {
+    "id": "lever-nitra",
+    "name": "Nitra",
+    "type": "lever",
+    "target": "nitra",
+    "enabled": true
+  },
+  {
+    "id": "lever-noodle",
+    "name": "Noodle",
+    "type": "lever",
+    "target": "noodle",
+    "enabled": true
+  },
+  {
+    "id": "lever-influ2",
+    "name": "Influ2",
+    "type": "lever",
+    "target": "influ2",
+    "enabled": true
+  },
+  {
+    "id": "lever-gr0",
+    "name": "Gr0",
+    "type": "lever",
+    "target": "gr0",
+    "enabled": true
+  },
+  {
+    "id": "lever-numeris",
+    "name": "Numeris",
+    "type": "lever",
+    "target": "numeris",
+    "enabled": true
+  },
+  {
+    "id": "lever-neowiz",
+    "name": "Neowiz",
+    "type": "lever",
+    "target": "neowiz",
+    "enabled": true
+  },
+  {
+    "id": "lever-nolapublicschools",
+    "name": "Nolapublicschools",
+    "type": "lever",
+    "target": "nolapublicschools",
+    "enabled": true
+  },
+  {
+    "id": "lever-objective",
+    "name": "Objective",
+    "type": "lever",
+    "target": "objective",
+    "enabled": true
+  },
+  {
+    "id": "lever-easybrain",
+    "name": "Easybrain",
+    "type": "lever",
+    "target": "easybrain",
+    "enabled": true
+  },
+  {
+    "id": "lever-novir",
+    "name": "Novir",
+    "type": "lever",
+    "target": "novir",
+    "enabled": true
+  },
+  {
+    "id": "lever-omnisend",
+    "name": "Omnisend",
+    "type": "lever",
+    "target": "omnisend",
+    "enabled": true
+  },
+  {
+    "id": "lever-optionmetrics",
+    "name": "Optionmetrics",
+    "type": "lever",
+    "target": "optionmetrics",
+    "enabled": true
+  },
+  {
+    "id": "lever-orbaerospace",
+    "name": "Orbaerospace",
+    "type": "lever",
+    "target": "orbaerospace",
+    "enabled": true
+  },
+  {
+    "id": "lever-mcchrystalgroup",
+    "name": "Mcchrystalgroup",
+    "type": "lever",
+    "target": "mcchrystalgroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-osedea",
+    "name": "Osedea",
+    "type": "lever",
+    "target": "osedea",
+    "enabled": true
+  },
+  {
+    "id": "lever-npowermedicine",
+    "name": "Npowermedicine",
+    "type": "lever",
+    "target": "npowermedicine",
+    "enabled": true
+  },
+  {
+    "id": "lever-oowlish",
+    "name": "Oowlish",
+    "type": "lever",
+    "target": "oowlish",
+    "enabled": true
+  },
+  {
+    "id": "lever-osaro",
+    "name": "Osaro",
+    "type": "lever",
+    "target": "osaro",
+    "enabled": true
+  },
+  {
+    "id": "lever-odaseva",
+    "name": "Odaseva",
+    "type": "lever",
+    "target": "odaseva",
+    "enabled": true
+  },
+  {
+    "id": "lever-outlast",
+    "name": "Outlast",
+    "type": "lever",
+    "target": "outlast",
+    "enabled": true
+  },
+  {
+    "id": "lever-omnidesigntech",
+    "name": "Omnidesigntech",
+    "type": "lever",
+    "target": "omnidesigntech",
+    "enabled": true
+  },
+  {
+    "id": "lever-pacificoenergy",
+    "name": "Pacificoenergy",
+    "type": "lever",
+    "target": "pacificoenergy",
+    "enabled": true
+  },
+  {
+    "id": "lever-packagex",
+    "name": "Packagex",
+    "type": "lever",
+    "target": "packagex",
+    "enabled": true
+  },
+  {
+    "id": "lever-paramedicservices",
+    "name": "Paramedicservices",
+    "type": "lever",
+    "target": "paramedicservices",
+    "enabled": true
+  },
+  {
+    "id": "lever-paralleldomain",
+    "name": "Paralleldomain",
+    "type": "lever",
+    "target": "paralleldomain",
+    "enabled": true
+  },
+  {
+    "id": "lever-patchmypc",
+    "name": "Patchmypc",
+    "type": "lever",
+    "target": "patchmypc",
+    "enabled": true
+  },
+  {
+    "id": "lever-outsight",
+    "name": "Outsight",
+    "type": "lever",
+    "target": "outsight",
+    "enabled": true
+  },
+  {
+    "id": "lever-pelmorex",
+    "name": "Pelmorex",
+    "type": "lever",
+    "target": "pelmorex",
+    "enabled": true
+  },
+  {
+    "id": "lever-p3vetpartners",
+    "name": "P3Vetpartners",
+    "type": "lever",
+    "target": "p3vetpartners",
+    "enabled": true
+  },
+  {
+    "id": "lever-our-place",
+    "name": "Our Place",
+    "type": "lever",
+    "target": "our-place",
+    "enabled": true
+  },
+  {
+    "id": "lever-perrknight",
+    "name": "Perrknight",
+    "type": "lever",
+    "target": "perrknight",
+    "enabled": true
+  },
+  {
+    "id": "lever-pexa",
+    "name": "Pexa",
+    "type": "lever",
+    "target": "pexa",
+    "enabled": true
+  },
+  {
+    "id": "lever-medcarepediatric",
+    "name": "Medcarepediatric",
+    "type": "lever",
+    "target": "medcarepediatric",
+    "enabled": true
+  },
+  {
+    "id": "lever-picklerobot",
+    "name": "Picklerobot",
+    "type": "lever",
+    "target": "picklerobot",
+    "enabled": true
+  },
+  {
+    "id": "lever-getmidas",
+    "name": "Getmidas",
+    "type": "lever",
+    "target": "getmidas",
+    "enabled": true
+  },
+  {
+    "id": "lever-picus",
+    "name": "Picus",
+    "type": "lever",
+    "target": "picus",
+    "enabled": true
+  },
+  {
+    "id": "lever-nfq",
+    "name": "Nfq",
+    "type": "lever",
+    "target": "nfq",
+    "enabled": true
+  },
+  {
+    "id": "lever-piccollage",
+    "name": "Piccollage",
+    "type": "lever",
+    "target": "piccollage",
+    "enabled": true
+  },
+  {
+    "id": "lever-pendulum",
+    "name": "Pendulum",
+    "type": "lever",
+    "target": "pendulum",
+    "enabled": true
+  },
+  {
+    "id": "lever-pinkoi",
+    "name": "Pinkoi",
+    "type": "lever",
+    "target": "pinkoi",
+    "enabled": true
+  },
+  {
+    "id": "lever-plenti",
+    "name": "Plenti",
+    "type": "lever",
+    "target": "plenti",
+    "enabled": true
+  },
+  {
+    "id": "lever-policyme",
+    "name": "Policyme",
+    "type": "lever",
+    "target": "policyme",
+    "enabled": true
+  },
+  {
+    "id": "lever-portpro",
+    "name": "Portpro",
+    "type": "lever",
+    "target": "portpro",
+    "enabled": true
+  },
+  {
+    "id": "lever-pointclickcare",
+    "name": "Pointclickcare",
+    "type": "lever",
+    "target": "pointclickcare",
+    "enabled": true
+  },
+  {
+    "id": "lever-magnetforensics",
+    "name": "Magnetforensics",
+    "type": "lever",
+    "target": "magnetforensics",
+    "enabled": true
+  },
+  {
+    "id": "lever-ppfa",
+    "name": "Ppfa",
+    "type": "lever",
+    "target": "ppfa",
+    "enabled": true
+  },
+  {
+    "id": "lever-panopto",
+    "name": "Panopto",
+    "type": "lever",
+    "target": "panopto",
+    "enabled": true
+  },
+  {
+    "id": "lever-pp-la",
+    "name": "Pp La",
+    "type": "lever",
+    "target": "pp-la",
+    "enabled": true
+  },
+  {
+    "id": "lever-pplm",
+    "name": "Pplm",
+    "type": "lever",
+    "target": "pplm",
+    "enabled": true
+  },
+  {
+    "id": "lever-ppil",
+    "name": "Ppil",
+    "type": "lever",
+    "target": "ppil",
+    "enabled": true
+  },
+  {
+    "id": "lever-nextech",
+    "name": "Nextech",
+    "type": "lever",
+    "target": "nextech",
+    "enabled": true
+  },
+  {
+    "id": "lever-ppsne",
+    "name": "Ppsne",
+    "type": "lever",
+    "target": "ppsne",
+    "enabled": true
+  },
+  {
+    "id": "lever-primeexecutiveoffice",
+    "name": "Primeexecutiveoffice",
+    "type": "lever",
+    "target": "primeexecutiveoffice",
+    "enabled": true
+  },
+  {
+    "id": "lever-ppsat",
+    "name": "Ppsat",
+    "type": "lever",
+    "target": "ppsat",
+    "enabled": true
+  },
+  {
+    "id": "lever-prizeout",
+    "name": "Prizeout",
+    "type": "lever",
+    "target": "prizeout",
+    "enabled": true
+  },
+  {
+    "id": "lever-procreate",
+    "name": "Procreate",
+    "type": "lever",
+    "target": "procreate",
+    "enabled": true
+  },
+  {
+    "id": "lever-ppwi",
+    "name": "Ppwi",
+    "type": "lever",
+    "target": "ppwi",
+    "enabled": true
+  },
+  {
+    "id": "lever-productventures",
+    "name": "Productventures",
+    "type": "lever",
+    "target": "productventures",
+    "enabled": true
+  },
+  {
+    "id": "lever-profoundresearch",
+    "name": "Profoundresearch",
+    "type": "lever",
+    "target": "profoundresearch",
+    "enabled": true
+  },
+  {
+    "id": "lever-pingwind",
+    "name": "Pingwind",
+    "type": "lever",
+    "target": "pingwind",
+    "enabled": true
+  },
+  {
+    "id": "lever-prominentedge",
+    "name": "Prominentedge",
+    "type": "lever",
+    "target": "prominentedge",
+    "enabled": true
+  },
+  {
+    "id": "lever-proof",
+    "name": "Proof",
+    "type": "lever",
+    "target": "proof",
+    "enabled": true
+  },
+  {
+    "id": "lever-ppnne",
+    "name": "Ppnne",
+    "type": "lever",
+    "target": "ppnne",
+    "enabled": true
   }
 ]
