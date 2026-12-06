@@ -337,13 +337,15 @@ async function getHandler(req: Request) {
 
     // 3. Country code hard filter
     if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
-      const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
-      if (code) {
-        const orClause = getCountryFilterClause(code);
-        if (orClause) {
-          query = query.or(orClause);
+      const rawCountry = sanitizeSearchQuery(countryCodeParam).trim();
+      if (rawCountry) {
+        // Accept both ISO codes ("IN") and full names ("India") - the UI has sent both (owner P0, 6 Dec).
+        const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
+        const orClauses = resolvedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+        if (orClauses.length > 0) {
+          query = query.or(orClauses.join(","));
         } else {
-          query = query.eq("country_code", code);
+          query = query.eq("country_code", rawCountry.toUpperCase());
         }
       }
     } else {
@@ -577,30 +579,57 @@ async function getHandler(req: Request) {
     // leaves the feed on skeletons. Over budget, fail loud as a retryable degraded (503) - the
     // client already maps that to its error state with Retry. The underlying query is left to
     // finish server-side; only the response stops waiting.
-    const POOL_QUERY_TIMEOUT_MS = 12000;
+    // One shared query deadline for the strict pool AND every continuation re-query (QA, owner P0 6 Dec):
+    // the tier/continuation widening queries ran unbudgeted, so a slow profile paid the pool cost 2-3
+    // times in series and the client aborted at ~14-20s. Every pool query (strict included) gets only
+    // the time left in this budget; on expiry we serve what was fetched, or the plain pool, with
+    // x-cm-degraded: pool-timeout - never a 5xx for a slow query.
+    // Env override is for tests (slow-mock budget assertions); prod never sets it.
+    const TOTAL_QUERY_BUDGET_MS = Math.max(500, parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+    const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
+    // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
+    // budget left; a strict pool at/over this also skips tier widening entirely.
+    const STRICT_SLOW_MS = Math.min(4000, Math.floor(TOTAL_QUERY_BUDGET_MS / 2));
+    const queryDeadline = Date.now() + TOTAL_QUERY_BUDGET_MS;
+    const serverTiming: string[] = [];
+    let poolDegraded = false;
+    const withQueryBudget = async (q: any, capMs?: number): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+      const remaining = queryDeadline - Date.now();
+      if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
+      const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
+      const query = Promise.resolve(q);
+      query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          query.then((result: any) => ({ kind: "ok" as const, result })),
+          new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), budget); }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
-    const poolQuery = Promise.resolve(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers));
-    // A rejection landing after the watchdog wins is expected; swallow it so it never
-    // surfaces as an unhandled rejection.
-    poolQuery.catch(() => undefined);
-    let poolTimer: ReturnType<typeof setTimeout> | undefined;
-    let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
-    try {
-      poolOutcome = await Promise.race([
-        poolQuery.then((result: any) => ({ kind: "ok" as const, result })),
-        new Promise<{ kind: "timeout" }>((resolve) => {
-          poolTimer = setTimeout(() => resolve({ kind: "timeout" }), POOL_QUERY_TIMEOUT_MS);
-        }),
-      ]);
-    } finally {
-      if (poolTimer !== undefined) clearTimeout(poolTimer);
+    const strictStart = Date.now();
+    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers), STRICT_SLOW_MS);
+    if (poolOutcome.kind === "timeout" && !cachedIds) {
+      // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
+      // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
+      log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
+      poolDegraded = true;
+      poolOutcome = await withQueryBudget(buildPoolQuery({} as OnboardingAnswers, true));
     }
+    const strictMs = Date.now() - strictStart;
+    serverTiming.push(`strict;dur=${strictMs}`);
     if (poolOutcome.kind === "timeout") {
-      log.error("Recommended pool query exceeded budget; returning retryable degraded", { budgetMs: POOL_QUERY_TIMEOUT_MS, personalized: isPersonalized });
+      // Nothing fetched inside the budget: 200 + empty list + degraded header, never a 5xx for a slow query.
+      log.error("Recommended pool queries exceeded total budget; returning empty degraded", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
+      poolDegraded = true;
+      serverTiming.push(`total;dur=${Date.now() - strictStart}`);
       return respond(
-        { error: "Database service unavailable", jobs: [], totalCount: 0 },
-        { status: 503 }
+        { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+        { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
       );
     }
     const { data: rawJobs, error } = poolOutcome.result;
@@ -645,7 +674,14 @@ async function getHandler(req: Request) {
     // requirements pass unchanged). Default off. Widened tiers rank with relaxed inputs; displayed scores below
     // still use the user's real answers, so a job's score never depends on the tier it came from.
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
-    if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true") {
+    // Skip widening when the strict pool was slow, or already covers rows beyond this page (QA, owner
+    // P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract, row 49).
+    const skipTierContinuation = poolDegraded || strictMs > STRICT_SLOW_MS || cappedJobs.length > to + 1;
+    if (strictMs > STRICT_SLOW_MS) {
+      log.warn("Strict pool slow; skipping tier continuation", { strictMs, thresholdMs: STRICT_SLOW_MS });
+    }
+    const tierStart = Date.now();
+    if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true" && !skipTierContinuation) {
       const relax: Record<Relaxation, (a: OnboardingAnswers) => OnboardingAnswers> = {
         geography: (a) => ({ ...a, locations: [], country: null, countryCode: null }),
         occupation: (a) => ({
@@ -667,7 +703,14 @@ async function getHandler(req: Request) {
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       let widenedOk = true;
       for (let t = 1; t < tierAnswers.length && widenedOk; t++) {
-        const { data: tierRows, error: tierError } = await buildPoolQuery(tierAnswers[t]);
+        const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers[t]));
+        if (tierOutcome.kind === "timeout") {
+          // Over the shared query budget: serve the strict pool rather than stall the feed (owner P0 6 Dec).
+          log.warn("Tier continuation query exceeded budget; serving the strict pool", { tier: t });
+          widenedOk = false;
+          break;
+        }
+        const { data: tierRows, error: tierError } = tierOutcome.result;
         if (tierError) {
           // A failed widening never takes the strict feed down: serve the strict list.
           log.warn("Tier continuation query failed; serving the strict pool", { tier: t, error: tierError.message || tierError });
@@ -695,6 +738,7 @@ async function getHandler(req: Request) {
       }
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
+    serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
     totalCount = cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
@@ -703,7 +747,10 @@ async function getHandler(req: Request) {
     if (!cachedIds && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true") {
       const matchedCount = cappedJobs.length;
       if (to + 1 >= matchedCount) {
-        const { data: contData, error: contError } = await buildPoolQuery(answers, true);
+        const contOutcome = await withQueryBudget(buildPoolQuery(answers, true));
+        const { data: contData, error: contError } = contOutcome.kind === "timeout"
+          ? { data: null, error: new Error("continuation query exceeded budget") }
+          : contOutcome.result;
         if (contError) {
           log.warn("Continuation query failed; serving the matched list only", { error: contError.message || contError });
         } else {
@@ -865,7 +912,12 @@ async function getHandler(req: Request) {
       isPro,
       page,
       pageSize,
-    }, { headers: { "X-CM-Guest-Cache": guestCacheOutcome } });
+      ...(poolDegraded ? { degraded: "pool-timeout" } : {}),
+    }, { headers: {
+      "X-CM-Guest-Cache": guestCacheOutcome,
+      ...(poolDegraded ? { "x-cm-degraded": "pool-timeout" } : {}),
+      "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
+    } });
   } catch (err: any) {
     baseLog.error("Unhandled error in /api/jobs/recommended", { error: err?.message || err });
     return respond(
