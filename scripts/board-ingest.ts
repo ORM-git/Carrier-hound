@@ -1588,6 +1588,7 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         const { data: confirmedRows, error: confirmErr } = await supabase
           .from('jobs')
           .select('source, source_job_id, discovered_at')
+          .in('source', Array.from(new Set(chunk.map((c) => c.source))))
           .in('source_job_id', chunkIds)
           .eq('discovered_at', runDiscoveredAt);
 
