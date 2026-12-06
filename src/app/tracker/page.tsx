@@ -37,7 +37,7 @@ import {
 } from "@/lib/tracker/storage";
 import { toast } from "react-toastify";
 import MatchScoreBadge from "@/components/matcher/MatchScoreBadge";
-import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
+import ProLockScreen from "@/components/billing/ProLockScreen";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -283,12 +283,7 @@ export default function TrackerPage() {
   if (!isPro) {
     return (
       <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={false}>
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
-          <ProUpgradeScreen
-            title="Unlock Application Tracker"
-            subtitle="Upgrade to Career Monke Pro to save jobs, track interview stages, and manage your pipeline."
-          />
-        </div>
+        <ProLockScreen kind="tracker" />
               </LoggedInAppShell>
     );
   }
