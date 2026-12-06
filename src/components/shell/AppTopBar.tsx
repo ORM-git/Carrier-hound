@@ -54,6 +54,9 @@ export default function AppTopBar({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname() || "";
   const router = useRouter();
+  // Owner order 6 Dec (mobile only): the second row goes away on every page except the Jobs feed, which keeps its
+  // hamburger + tabs row exactly as before. Elsewhere the hamburger moves up beside the logo.
+  const keepSecondRow = Boolean(mobileTabs) || pathname === "/jobs" || pathname.startsWith("/jobs/");
 
   // Mobile drawer focus trapping, initial focus, Escape key to close, and body scroll lock
   useEffect(() => {
@@ -144,18 +147,31 @@ export default function AppTopBar({
         data-testid="app-mobile-brand-row"
         className="md:hidden h-12 bg-white border-b border-[#F1F5F9] w-full px-4 flex items-center justify-between gap-3"
       >
-        <Link
-          href="/jobs"
-          aria-label="Career Monke Jobs"
-          data-testid="app-mobile-brand"
-          className="inline-flex items-center min-h-[44px] shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-        >
-          {/* Single-line wordmark in the logo's own blue (rgb 0,46,216) and its bold "career" / light "monke" weights.
-              The only logo asset is the stacked two-line image, so the horizontal form is set as text. */}
-          <span className="text-[#002ED8] text-[24px] leading-none tracking-tight whitespace-nowrap select-none">
-            <span className="font-extrabold">career</span> <span className="font-light">monke</span>
-          </span>
-        </Link>
+        <div className="flex items-center gap-1 min-w-0">
+          {!keepSecondRow && (
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={drawerOpen}
+              aria-controls="mobile-nav-drawer"
+              data-testid="app-mobile-menu-button"
+              className="inline-flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] -ml-2 rounded-full text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+          <Link
+            href="/jobs"
+            aria-label="Career Monke Jobs"
+            data-testid="app-mobile-brand"
+            className="inline-flex items-center min-h-[44px] shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+          >
+            {/* The brand wordmark logo (same asset as the rail and drawer). */}
+            <BrandIcon variant="full" height={28} className="h-7 w-auto" priority />
+          </Link>
+        </div>
         <div className="flex items-center gap-1 shrink-0">
           {/* /profile sends a signed-out visitor to login with a return to the profile, so the same link serves guests. */}
           <Link
@@ -163,18 +179,31 @@ export default function AppTopBar({
             aria-label="Open my profile"
             aria-current={pathname === "/profile" ? "page" : undefined}
             data-testid="app-mobile-profile-link"
-            className="inline-flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-full text-[#0F172A] hover:bg-[#F1F5F9] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] rounded-full text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
           >
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" />
-            </svg>
+            {user ? (
+              <span className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
+                {userInitial}
+              </span>
+            ) : (
+              <span className="inline-flex items-center justify-center w-10 h-10 rounded-full hover:bg-[#F1F5F9] transition-colors">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" />
+                </svg>
+              </span>
+            )}
           </Link>
+          {user && !hidePlanPill && (
+            <span data-testid="app-mobile-plan-pill" className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
+              {isPro ? "Pro" : "Free"}
+            </span>
+          )}
         </div>
       </div>
       <header
         data-testid="app-top-bar"
-        className="sticky top-0 z-30 h-14 bg-white border-b border-[#E2E8F0] w-full"
+        className={`sticky top-0 z-30 h-14 bg-white border-b border-[#E2E8F0] w-full ${keepSecondRow ? "" : "max-md:hidden"}`}
       >
         <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4">
           {/* =================================================================== */}
@@ -182,6 +211,7 @@ export default function AppTopBar({
           {/* =================================================================== */}
           <div className={`flex items-center ${mobileTabs ? "gap-1" : "gap-2.5"} sm:gap-4 min-w-0 flex-1 sm:flex-initial`}>
             {/* Mobile Hamburger Button */}
+            {keepSecondRow && (
             <button
               ref={menuButtonRef}
               type="button"
@@ -193,6 +223,7 @@ export default function AppTopBar({
             >
               <Menu className="w-5 h-5" />
             </button>
+            )}
 
             {/* Page identity remains accessible; mobile shows the brand instead. */}
             <h1 className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
@@ -317,7 +348,7 @@ export default function AppTopBar({
               )}
 
               {/* Circular avatar with user's initial on #2563EB + full name bold 13px + Dropdown */}
-              <div className="relative">
+              <div className="relative max-md:hidden">
                 <button
                   type="button"
                   onClick={() => setAvatarMenuOpen((prev) => !prev)}
@@ -388,7 +419,7 @@ export default function AppTopBar({
 
               {/* Plan Pill ("Free" or "Pro") with neutral outline */}
               {!hidePlanPill && (
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
+                <span className="max-md:hidden px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
                   {isPro ? "Pro" : "Free"}
                 </span>
               )}
