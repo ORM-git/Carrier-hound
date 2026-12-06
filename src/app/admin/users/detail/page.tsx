@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import UserActions from "./UserActions";
 
 type Row = Record<string, unknown>;
 interface Section { status: "ok" | "unavailable"; count: number; rows: Row[]; error?: string }
@@ -84,6 +85,7 @@ function UserDetailInner() {
           <section className="bg-white border border-slate-200 rounded-lg p-4">
             <h1 className="text-lg font-bold text-slate-900">{String(data.user?.email ?? "Auth record unavailable")}</h1>
             <p className="text-xs text-slate-500 font-mono">{userId}</p>
+            {typeof data.user?.email === "string" && <UserActions userId={userId} email={data.user.email} />}
             {data.user && <div className="mt-3"><Table rows={[Object.fromEntries(Object.entries(data.user).filter(([k]) => k !== "id"))]} /></div>}
             <p className="mt-2 text-xs text-slate-500">Times shown in IST. This view was written to the admin audit log.</p>
           </section>

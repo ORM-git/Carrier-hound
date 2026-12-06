@@ -16,6 +16,8 @@ flagged cron follow-up below.
 | `src/lib/account/deleteHandler.ts` | `for (const sub of subs)` | Bounded: iterates the user's own subscriptions (a user holds at most a couple); each cancel must be per-subscription. |
 | `src/lib/account/deleteHandler.ts` | `for (const table of ACCOUNT_DELETE_USER_ID_TABLES)` | Bounded: iterates a fixed constant list of account tables (one delete per table, by design). |
 | `src/lib/account/deleteHandler.ts` | `for (const emailTable of ACCOUNT_DELETE_EMAIL_TABLES)` | Bounded: same fixed constant table-list fan-out. |
+| `src/lib/admin/adminOps.ts` | `for (const t of ACCOUNT_DELETE_USER_ID_TABLES)` | Bounded: admin delete of one user walks the same fixed constant account-table list as self-serve delete (one delete per table). |
+| `src/lib/admin/adminOps.ts` | `for (const t of ACCOUNT_DELETE_EMAIL_TABLES)` | Bounded: same fixed constant email-table list. |
 | `src/lib/account/exportHandler.ts` | `for (const table of ACCOUNT_EXPORT_USER_ID_TABLES)` | Bounded: fixed constant table-list fan-out for export. |
 | `src/lib/account/exportHandler.ts` | `for (const table of ACCOUNT_EXPORT_EMAIL_TABLES)` | Bounded: fixed constant table-list fan-out for export. |
 | `src/lib/events/failedEvents.ts` | `for (const event of events)` | Bounded: retry-queue batch processor; the loop iterates one fetched batch of dead-letter events (batch size capped by the select limit), and per-event state transitions are individual updates by design. |
@@ -27,6 +29,8 @@ flagged cron follow-up below.
 pattern: src/lib/account/deleteHandler.ts | for (const sub of subs)
 pattern: src/lib/account/deleteHandler.ts | for (const table of ACCOUNT_DELETE_USER_ID_TABLES)
 pattern: src/lib/account/deleteHandler.ts | for (const emailTable of ACCOUNT_DELETE_EMAIL_TABLES)
+pattern: src/lib/admin/adminOps.ts | for (const t of ACCOUNT_DELETE_USER_ID_TABLES)
+pattern: src/lib/admin/adminOps.ts | for (const t of ACCOUNT_DELETE_EMAIL_TABLES)
 pattern: src/lib/account/exportHandler.ts | for (const table of ACCOUNT_EXPORT_USER_ID_TABLES)
 pattern: src/lib/account/exportHandler.ts | for (const table of ACCOUNT_EXPORT_EMAIL_TABLES)
 pattern: src/lib/events/failedEvents.ts | for (const event of events)

@@ -800,7 +800,9 @@ async function runSuite() {
       // "AI" is case-sensitive so ids/keys like "ai-tools-panel" or an "ai" filter value are not counted as text.
       const isAiCta = (v: string) => /\bAI\b/.test(v) || /\btailor(?:ed|ing)? (?:my |your )?resumes?\b/i.test(v);
       // Reviewed, non-CTA uses: a job-category filter label and the onboarding chat persona badge.
-      const ALLOWED = new Set(["AI & Machine Learning", "AI"]);
+      const ALLOWED = new Set(["AI & Machine Learning", "AI",
+        // Reviewed admin-only labels (operator tooling behind verifyAdminSession, never user-facing):
+        "AI usage", "AI usage and cost controls", "AI kill switch", "ON (AI disabled)"]);
       const entries: string[] = [];
       const walkPages = (dir: string) => {
         for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

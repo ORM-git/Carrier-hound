@@ -1,0 +1,40 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/admin/auth", () => ({
+  verifyAdminSession: vi.fn(async () => ({ isAdmin: false, user: null })),
+  getSupabaseAdmin: vi.fn(() => { throw new Error("must not be reached for non-admins"); }),
+  isEmailInAdminList: () => false,
+}));
+vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: vi.fn(async () => true) }));
+vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+
+import { GET as auditGet } from "../audit-log/route";
+import { GET as billingGet } from "../billing/route";
+import { GET as scrapersGet } from "../scrapers/route";
+import { GET as aiGet } from "../ai-usage/route";
+import { GET as exportGet } from "../users/export/route";
+import { POST as logoutPost } from "../users/force-logout/route";
+import { POST as deletePost } from "../users/delete/route";
+
+const get = (p: string) => new Request(`https://x.test${p}`);
+const post = (p: string) => new Request(`https://x.test${p}`, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } });
+
+describe("new admin APIs deny non-admins before touching any data", () => {
+  it.each([
+    ["audit-log", () => auditGet(get("/api/admin/audit-log"))],
+    ["billing", () => billingGet(get("/api/admin/billing"))],
+    ["scrapers", () => scrapersGet(get("/api/admin/scrapers"))],
+    ["ai-usage", () => aiGet(get("/api/admin/ai-usage"))],
+    ["users/export", () => exportGet(get("/api/admin/users/export?userId=11111111-1111-4111-8111-111111111111"))],
+    ["users/force-logout", () => logoutPost(post("/api/admin/users/force-logout"))],
+    ["users/delete", () => deletePost(post("/api/admin/users/delete"))],
+  ])("%s returns 403", async (_n, call) => {
+    const res = await call();
+    expect(res?.status).toBe(403);
+  });
+
+  it("the audit log route exports no mutating handlers", async () => {
+    const mod: Record<string, unknown> = await import("../audit-log/route");
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) expect(mod[m]).toBeUndefined();
+  });
+});
