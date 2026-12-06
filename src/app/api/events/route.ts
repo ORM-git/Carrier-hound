@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     // error and answer 503 so monitoring and the network log show it. The browser sender is fire-and-forget.
     if (error && (error.code === "PGRST205" || error.code === "42P01")) {
       log.error("user_events table is missing; events are being dropped", { code: error.code, error: error.message });
-      return NextResponse.json({ ok: false, error: "user_events_table_missing", stored: 0 }, { status: 503 });
+      return NextResponse.json({ ok: false, error: "user_events_table_missing" }, { status: 503 });
     }
     if (error) log.warn("user_events insert error", { error: error.message });
     return NextResponse.json({ ok: true, stored: error ? 0 : events.length });

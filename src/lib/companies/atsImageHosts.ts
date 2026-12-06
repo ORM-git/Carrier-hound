@@ -99,8 +99,13 @@ export function isAtsHost(host: string): boolean {
  * Unparseable URLs are treated as denied.
  */
 export function isAtsImageUrl(url: string): boolean {
+  const u = url.trim();
+  // Same-origin self-hosted asset (e.g. /company-logos-static/x.png, /landing-companies/x.svg):
+  // served from our own origin, never an ATS/aggregator host. Protocol-relative URLs (//host/x)
+  // keep the deny-on-unparseable behaviour below.
+  if (u.startsWith("/") && !u.startsWith("//")) return false;
   try {
-    return isAtsHost(new URL(url).hostname);
+    return isAtsHost(new URL(u).hostname);
   } catch {
     return true;
   }

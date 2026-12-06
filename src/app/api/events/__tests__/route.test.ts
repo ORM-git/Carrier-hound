@@ -41,7 +41,7 @@ describe("POST /api/events", () => {
     expect(res.status).toBe(503);
     const json = await res.json();
     expect(json.ok).toBe(false);
-    expect(json.stored).toBe(0);
+    expect(json.error).toBe("user_events_table_missing");
   });
 
   it("other insert errors stay fail-open with stored 0", async () => {
