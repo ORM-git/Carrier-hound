@@ -257,6 +257,10 @@ const GATE_GENERIC_TOKENS = new Set([
 
 const MAX_PROFILE_SKILLS = 40;
 const MAX_PREFILTER_SKILLS = 15;
+// SQL prefilter cap (owner P0, 6 Dec): only the top 3 saved roles feed the SQL OR. A term-level cap is
+// NOT safe here: the OR is the recall superset for the relevance gate, and even a 1-role profile
+// legitimately produces ~50 field/keyword terms - slicing them drops on-role jobs from the pool.
+const MAX_PREFILTER_ROLES = 3;
 
 const compileFieldKeywords = (m: Record<string, string[]>) =>
   Object.entries(m).map(([field, keywords]) => [field, termRegexes(keywords)] as const);
@@ -366,7 +370,10 @@ function isRelevantPrepared(job: JobScoringCandidate, profile: PreparedRelevance
  * Terms are plain words safe for PostgREST ilike (no %_(),"'`;\\$* characters).
  */
 export function buildRelevancePrefilter(answers?: OnboardingAnswers | null): { orClause: string; terms: string[]; categories: string[] } | null {
-  const profile = relevanceProfile(answers);
+  // Owner P0 (6 Dec): cap the SQL superset at the top 3 saved roles; the in-JS relevance gate still
+  // scores against the full profile. (The route-level 8s query deadline is the actual stall guard.)
+  const capped = answers ? { ...answers, roles: (answers.roles || []).slice(0, MAX_PREFILTER_ROLES) } : answers;
+  const profile = relevanceProfile(capped);
   if (!profile) return null;
   const safe = (s: string) => s.toLowerCase().replace(/[%_(),"'`;\\$*]/g, " ").replace(/\s+/g, " ").trim();
   // Superset of every way isRelevantToProfile can pass a job

@@ -502,6 +502,68 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("slow strict pool: plain-pool fallback inside the shared budget, 200 + x-cm-degraded, never 5xx", async () => {
+      // Owner P0 (QA, 6 Dec): a hanging personalized pool query must not stall the feed past the
+      // shared deadline. The route caps the strict wait, serves the plain pool, and marks the
+      // response degraded - it never returns a 5xx for a slow query.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      // Postgrest chaining returns a NEW builder per call, so the proxy must wrap recursively or the
+      // hang is lost after the first .select()/.or().
+      const hangFirst = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              // A thenable that resolves 60s late: the budget race must win long before this fires.
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hangFirst(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return hangFirst(builder);
+          return builder;
+        },
+      };
+      const started = Date.now();
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        );
+        const elapsed = Date.now() - started;
+        expect(res.status).toBe(200); // never a 5xx for a slow query
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("Server-Timing")).toContain("strict;dur=");
+        expect(res.headers.get("Server-Timing")).toContain("total;dur=");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout");
+        expect(body.jobs.length).toBeGreaterThan(0); // the plain pool, not the error state
+        expect(elapsed).toBeLessThan(10000); // well under the client abort
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 15000);
+
     it("Page 11 is NOT empty: returns 25 distinct items (indices 250..274) with stable pagination", async () => {
       const res1 = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")

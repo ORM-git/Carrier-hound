@@ -12,11 +12,13 @@ describe("relevance prefilter caps (owner P0, 6 Dec)", () => {
     "Business Development", "Customer Success Manager", "Operations Manager", "Project Manager", "Recruiter",
   ];
 
-  it("caps the OR at 20 terms however many roles the profile saves", () => {
+  it("capping at 3 roles bounds the OR however many roles the profile saves", () => {
     const p = buildRelevancePrefilter({ roles: nineRoles } as any);
     expect(p).not.toBeNull();
-    expect(p!.terms.length).toBeLessThanOrEqual(20);
     expect(p!.orClause.length).toBeLessThanOrEqual(1521); // the 9-role regression size
+    // The OR stays a superset of the JS gate: no term-level slicing (a 1-role profile legitimately
+    // produces ~50 field/keyword terms; slicing them drops on-role jobs from the pool).
+    expect(p!.terms.length).toBeGreaterThan(20);
   });
 
   it("keeps the top roles' terms and drops the tail roles", () => {
@@ -30,8 +32,8 @@ describe("relevance prefilter caps (owner P0, 6 Dec)", () => {
   it("leaves small profiles untouched", () => {
     const one = buildRelevancePrefilter({ roles: ["Software Engineer"] } as any);
     expect(one).not.toBeNull();
-    expect(one!.terms.length).toBeGreaterThan(0);
-    expect(one!.terms.length).toBeLessThanOrEqual(20);
+    expect(one!.terms).toContain("engineer");
+    expect(one!.terms).toContain("software");
   });
 });
 

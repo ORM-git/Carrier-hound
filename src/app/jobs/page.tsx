@@ -1199,10 +1199,66 @@ function JobsPageInner() {
       })
       .catch((err) => {
         console.warn("Failed to fetch live jobs:", err);
-        if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
-          setIsDegraded(true);
-          setLoadingJobs(false);
+        if (queryKey !== lastQueryKeyRef.current || firstPage.signal.aborted) return;
+        // Owner P0 (6 Dec): a failed personalized call must not blank the feed behind the error state
+        // when the plain list is fine - retry once without the personalization inputs and keep that
+        // list on screen. Only the error state remains if the plain call fails too.
+        if (isRecommended && (effectivePreferences || effectiveCandidate)) {
+          getLiveJobs({
+            page: 1,
+            pageSize: FEED_PAGE_SIZE,
+            category: selectedCategory,
+            search: debouncedSearch,
+            remoteOnly,
+            location: selectedLocation,
+            level: selectedLevel,
+            jobType: selectedJobType,
+            countryCode: selectedCountryCode,
+            workModel: selectedWorkModel,
+            datePosted: selectedDatePosted,
+            experience: selectedExperience,
+            salaryMin: selectedSalaryMin,
+            sourceType: selectedSourceType,
+            company: selectedCompany,
+            excludedTitles: selectedExcludedTitles,
+            includedCompanies: selectedIncludedCompanies,
+            excludedCompanies: selectedExcludedCompanies,
+            requiredYears: effectiveYears,
+            isPro,
+            sortBy: effectiveSortBy,
+            candidate: null,
+            preferences: null,
+            signal: firstPage.signal,
+          })
+            .then((res) => {
+              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted && !res.error && !res.isDegraded) {
+                liveJobsRef.current = res.jobs;
+                resetUnresolvedLogos();
+                setLiveJobs(res.jobs);
+                setTotalCount(res.totalCount);
+                setTotalCountScope(res.totalCountScope ?? "matched");
+                setHasNextPage(Boolean(res.hasNextPage));
+                cursorRef.current = res.nextCursor ?? null;
+                if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+                hasNextPageRef.current = Boolean(res.hasNextPage);
+                setAppliedEligibility(res.appliedEligibility || null);
+                setIsDegraded(false);
+                setLoadingJobs(false);
+              } else if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+                setIsDegraded(true);
+                setLoadingJobs(false);
+              }
+            })
+            .catch(() => {
+              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+                setIsDegraded(true);
+                setLoadingJobs(false);
+              }
+            });
+          return;
         }
+        setIsDegraded(true);
+        setLoadingJobs(false);
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.
     // eslint-disable-next-line react-hooks/exhaustive-deps
