@@ -76,6 +76,18 @@ async function getHandler(req: Request) {
       process.env.NODE_ENV === "test" &&
       process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
 
+    let cfEnv: Record<string, any> | undefined;
+    try {
+      const ctx = getRequestContext();
+      if (ctx?.env) {
+        cfEnv = ctx.env as Record<string, any>;
+      }
+    } catch {}
+
+    // Latency: the guest response-cache read (one Redis round trip) starts now and runs in parallel with the
+    // rate-limit check (another round trip) instead of after it. sharedSearchCache never throws (it returns PASS on error).
+    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));
+
     if (!isLegacy) {
       const clientIp = getClientIpFromRequest(req);
       const ipLimit = await checkSharedRateLimit(
@@ -126,16 +138,8 @@ async function getHandler(req: Request) {
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
     const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "25", 10)));
 
-    let cfEnv: Record<string, any> | undefined;
-    try {
-      const ctx = getRequestContext();
-      if (ctx?.env) {
-        cfEnv = ctx.env as Record<string, any>;
-      }
-    } catch {}
-
     // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
-    const sharedCache = await sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));
+    const sharedCache = await sharedCachePromise;
     // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
     const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
     if (sharedCache.hit) return sharedCache.hit;
