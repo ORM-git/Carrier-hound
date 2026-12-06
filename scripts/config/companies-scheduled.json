@@ -15566,5 +15566,992 @@
     "type": "lever",
     "target": "mable",
     "enabled": true
+  },
+  {
+    "id": "htmllist-www-otter-health-com-careers",
+    "name": "Otter Health",
+    "type": "htmllist",
+    "target": "www.otter-health.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-scarlet-cc-careers",
+    "name": "Scarlet",
+    "type": "htmllist",
+    "target": "www.scarlet.cc/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-gofrogo-in-careers",
+    "name": "FroGo",
+    "type": "htmllist",
+    "target": "gofrogo.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-rannlab-com-about-us-careers",
+    "name": "Rannlab Technologies",
+    "type": "htmllist",
+    "target": "rannlab.com/about-us/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-rapidcanvas-ai-careers",
+    "name": "RapidCanvas",
+    "type": "htmllist",
+    "target": "www.rapidcanvas.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-seal-run-careers",
+    "name": "Seal",
+    "type": "htmllist",
+    "target": "seal.run/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-arcade-dev-careers",
+    "name": "Arcade.dev",
+    "type": "htmllist",
+    "target": "www.arcade.dev/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-relari-ai-careers",
+    "name": "Relari",
+    "type": "htmllist",
+    "target": "www.relari.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-indianippon-com-career",
+    "name": "India Nippon Electricals",
+    "type": "jsonld",
+    "target": "indianippon.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-roark-ai-careers",
+    "name": "Roark",
+    "type": "htmllist",
+    "target": "roark.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-pubx-recruit-charliehr-com-careers",
+    "name": "pubX",
+    "type": "embeddedjson",
+    "target": "pubx.recruit.charliehr.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-aptatek-com-company-pages-careers",
+    "name": "Aptatek Biosciences",
+    "type": "htmllist",
+    "target": "www.aptatek.com/company-pages/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nexvoria-tech-career",
+    "name": "NEXVORIA",
+    "type": "htmllist",
+    "target": "nexvoria.tech/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tamminainfotech-com-careers",
+    "name": "Tammina Infotech",
+    "type": "htmllist",
+    "target": "tamminainfotech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-dvaraeregistry-com-careers",
+    "name": "Dvara E-Registry",
+    "type": "htmllist",
+    "target": "www.dvaraeregistry.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-latolabs-io-careers",
+    "name": "LATO",
+    "type": "htmllist",
+    "target": "www.latolabs.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-taigabilling-com-careers",
+    "name": "Taiga",
+    "type": "jsonld",
+    "target": "taigabilling.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-utopaistudios-com-en-careers",
+    "name": "Utopai",
+    "type": "htmllist",
+    "target": "www.utopaistudios.com/en/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-nirva-life-careers",
+    "name": "Nirva",
+    "type": "htmllist",
+    "target": "www.nirva.life/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-drivio-in-careers",
+    "name": "Drivio",
+    "type": "htmllist",
+    "target": "www.drivio.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tactful-ai-careers",
+    "name": "Tactful AI",
+    "type": "htmllist",
+    "target": "tactful.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ushur-ai-careers",
+    "name": "Ushur",
+    "type": "htmllist",
+    "target": "ushur.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-hiyamee-com-careers",
+    "name": "Hiyamee",
+    "type": "htmllist",
+    "target": "www.hiyamee.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-deonenergy-in-careers",
+    "name": "Deon Energy",
+    "type": "htmllist",
+    "target": "deonenergy.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-fourvectors-com-careers",
+    "name": "Four Vectors",
+    "type": "htmllist",
+    "target": "fourvectors.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bronco-ai-careers",
+    "name": "Bronco AI",
+    "type": "htmllist",
+    "target": "bronco.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-lamarhealth-com-company-careers",
+    "name": "Lamar Health",
+    "type": "htmllist",
+    "target": "lamarhealth.com/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-marklo-ai-careers",
+    "name": "Marklo",
+    "type": "htmllist",
+    "target": "marklo.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zeropath-com-careers",
+    "name": "ZeroPath",
+    "type": "htmllist",
+    "target": "zeropath.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-syncrowin-com-au-careers",
+    "name": "Syncrowin",
+    "type": "htmllist",
+    "target": "syncrowin.com.au/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-revyl-com-company-careers",
+    "name": "Revyl",
+    "type": "htmllist",
+    "target": "revyl.com/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-plane-so-careers",
+    "name": "Plane Software",
+    "type": "htmllist",
+    "target": "plane.so/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-pplio-com-careers",
+    "name": "PPLIO",
+    "type": "htmllist",
+    "target": "pplio.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-archa-com-au-careers",
+    "name": "Archa",
+    "type": "htmllist",
+    "target": "www.archa.com.au/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-sugamgroup-com-jobs",
+    "name": "Sugam Group",
+    "type": "htmllist",
+    "target": "www.sugamgroup.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-truckx-com-careers",
+    "name": "TruckX",
+    "type": "htmllist",
+    "target": "truckx.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-qwqer-in-careers",
+    "name": "QWQER",
+    "type": "htmllist",
+    "target": "www.qwqer.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-assetcues-com-career",
+    "name": "AssetCues Solutions",
+    "type": "htmllist",
+    "target": "www.assetcues.com/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-vomyra-com-careers",
+    "name": "Vomyra",
+    "type": "jsonld",
+    "target": "vomyra.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-topkey-io-careers",
+    "name": "Topkey",
+    "type": "htmllist",
+    "target": "topkey.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-erp-rtcamp-com-careers",
+    "name": "rtCamp",
+    "type": "htmllist",
+    "target": "erp.rtcamp.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zenergize-in-careers",
+    "name": "Zenergize",
+    "type": "htmllist",
+    "target": "zenergize.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-provenmetal-com-careers",
+    "name": "ProvenMetal",
+    "type": "htmllist",
+    "target": "provenmetal.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-us-cmrsurgical-com-careers",
+    "name": "CMR Surgical",
+    "type": "htmllist",
+    "target": "us.cmrsurgical.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-shipsy-ai-careers",
+    "name": "Shipsy",
+    "type": "htmllist",
+    "target": "www.shipsy.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-mangoapps-com-jobs",
+    "name": "MangoApps",
+    "type": "jsonld",
+    "target": "www.mangoapps.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xrlabs-ai-company-careers",
+    "name": "XRlabs",
+    "type": "htmllist",
+    "target": "xrlabs.ai/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-www-niroggyan-com-careers",
+    "name": "NirogGyan",
+    "type": "embeddedjson",
+    "target": "www.niroggyan.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zeoncharging-com-careers",
+    "name": "Zeon Charging",
+    "type": "htmllist",
+    "target": "zeoncharging.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-technource-com-career",
+    "name": "Technource",
+    "type": "htmllist",
+    "target": "www.technource.com/career",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-gromo-in-careers",
+    "name": "GroMo",
+    "type": "jsonld",
+    "target": "gromo.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-portx-io-about-us-careers",
+    "name": "PortX",
+    "type": "htmllist",
+    "target": "portx.io/about-us/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-servo7-com-careers",
+    "name": "Servo7",
+    "type": "htmllist",
+    "target": "servo7.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-comparables-ai-careers",
+    "name": "Comparables.ai",
+    "type": "htmllist",
+    "target": "www.comparables.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-enertechups-com-career",
+    "name": "Enertech",
+    "type": "htmllist",
+    "target": "enertechups.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-skillpad-co-jobs",
+    "name": "SkillPad",
+    "type": "htmllist",
+    "target": "skillpad.co/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-e2e-com-careers",
+    "name": "e2e",
+    "type": "htmllist",
+    "target": "e2e.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-axis-india-com-careers",
+    "name": "AXIS",
+    "type": "jsonld",
+    "target": "axis-india.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-kaleidofin-com-careers",
+    "name": "Kaleidofin",
+    "type": "htmllist",
+    "target": "www.kaleidofin.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-solvatechnology-com-careers",
+    "name": "Solva",
+    "type": "htmllist",
+    "target": "solvatechnology.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-www-simplsales-ai-careers",
+    "name": "SimpL",
+    "type": "jsonld",
+    "target": "www.simplsales.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-ourworldindata-org-jobs",
+    "name": "Our World in Data",
+    "type": "htmllist",
+    "target": "ourworldindata.org/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-enhanceit-com-careers",
+    "name": "Enhance IT",
+    "type": "htmllist",
+    "target": "www.enhanceit.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-heycharge-com-careers",
+    "name": "HeyCharge",
+    "type": "htmllist",
+    "target": "www.heycharge.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-getfinn-us-careers",
+    "name": "Finn",
+    "type": "htmllist",
+    "target": "getfinn.us/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-oxide-computer-careers",
+    "name": "Oxide Computer Company",
+    "type": "htmllist",
+    "target": "oxide.computer/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-w3villa-com-careers",
+    "name": "W3villa Technologies",
+    "type": "htmllist",
+    "target": "www.w3villa.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-greenfi-ai-career",
+    "name": "GreenFi",
+    "type": "htmllist",
+    "target": "greenfi.ai/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-reliancegames-com-careers",
+    "name": "Reliance Games",
+    "type": "htmllist",
+    "target": "reliancegames.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-neuralcraft-co-careers",
+    "name": "Neuralcraft",
+    "type": "htmllist",
+    "target": "neuralcraft.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-pango-ai-careers",
+    "name": "Pango",
+    "type": "htmllist",
+    "target": "pango.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nervecells-ai-career",
+    "name": "Nerve Cells AI",
+    "type": "htmllist",
+    "target": "nervecells.ai/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-taxgpt-com-careers",
+    "name": "TaxGPT",
+    "type": "htmllist",
+    "target": "www.taxgpt.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-endee-io-careers",
+    "name": "Endee",
+    "type": "htmllist",
+    "target": "endee.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-thinkbeestechnologies-com-careers",
+    "name": "Thinkbees Technologies",
+    "type": "htmllist",
+    "target": "thinkbeestechnologies.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-fairly-com-careers",
+    "name": "Fairly",
+    "type": "htmllist",
+    "target": "www.fairly.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-shopify-com-careers",
+    "name": "Shopify",
+    "type": "htmllist",
+    "target": "www.shopify.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-newscatcherapi-com-careers",
+    "name": "NewsCatcher",
+    "type": "htmllist",
+    "target": "www.newscatcherapi.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-inspironlabs-com-careers",
+    "name": "Inspiron Labs",
+    "type": "htmllist",
+    "target": "inspironlabs.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-ailytics-ai-careers",
+    "name": "Ailytics",
+    "type": "htmllist",
+    "target": "www.ailytics.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-allsecurex-com-careers-html",
+    "name": "AllSecureX",
+    "type": "jsonld",
+    "target": "allsecurex.com/careers.html",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-phicommerce-com-careers-and-culture",
+    "name": "Phi Commerce",
+    "type": "htmllist",
+    "target": "phicommerce.com/careers-and-culture",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-gradious-com-careers",
+    "name": "Gradious",
+    "type": "htmllist",
+    "target": "gradious.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-jarmin-ai-careers",
+    "name": "Jarmin",
+    "type": "htmllist",
+    "target": "www.jarmin.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cropdata-in-careers",
+    "name": "CropData",
+    "type": "htmllist",
+    "target": "cropdata.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-sirona-tech-careers",
+    "name": "Sirona Technologies",
+    "type": "htmllist",
+    "target": "www.sirona.tech/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-securitybrigade-com-careers",
+    "name": "Security Brigade",
+    "type": "htmllist",
+    "target": "securitybrigade.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cogfocus-com-careers",
+    "name": "CogFocus",
+    "type": "htmllist",
+    "target": "cogfocus.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-prosights-co-careers",
+    "name": "ProSights",
+    "type": "htmllist",
+    "target": "www.prosights.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hamming-ai-careers",
+    "name": "Hamming AI",
+    "type": "htmllist",
+    "target": "hamming.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-botberrysolutions-com-career",
+    "name": "Botberry Solutions",
+    "type": "htmllist",
+    "target": "botberrysolutions.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-appstekcorp-com-careers",
+    "name": "AppsTek",
+    "type": "htmllist",
+    "target": "appstekcorp.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xminds-com-careers",
+    "name": "Xminds",
+    "type": "htmllist",
+    "target": "xminds.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zenero-world-careers",
+    "name": "Zenero",
+    "type": "htmllist",
+    "target": "zenero.world/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-scispot-com-careers",
+    "name": "Scispot",
+    "type": "htmllist",
+    "target": "www.scispot.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-careers-aoitgroup-com-jobs",
+    "name": "A&O IT Group",
+    "type": "htmllist",
+    "target": "careers.aoitgroup.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tilicho-in-careers",
+    "name": "Tilicho",
+    "type": "htmllist",
+    "target": "tilicho.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-luna-co-in-careers",
+    "name": "Luna Technologies",
+    "type": "htmllist",
+    "target": "luna.co.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-sonexos-com-careers",
+    "name": "Sonexos",
+    "type": "htmllist",
+    "target": "sonexos.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-finlytyx-com-careers",
+    "name": "Finlytyx AI Labs",
+    "type": "jsonld",
+    "target": "finlytyx.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-scrypt-swiss-company-careers",
+    "name": "SCRYPT Digital",
+    "type": "htmllist",
+    "target": "scrypt.swiss/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-mindstix-com-joinus",
+    "name": "Mindstix Software Labs",
+    "type": "htmllist",
+    "target": "www.mindstix.com/joinus",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-creonnect-com-careers",
+    "name": "Creonnect",
+    "type": "htmllist",
+    "target": "creonnect.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zeroset-com-careers",
+    "name": "Zeroset",
+    "type": "htmllist",
+    "target": "zeroset.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-intertoons-com-careers",
+    "name": "Intertoons",
+    "type": "htmllist",
+    "target": "intertoons.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zycosoft-com-careers",
+    "name": "ZycoSoft",
+    "type": "htmllist",
+    "target": "zycosoft.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tubescience-com-careers",
+    "name": "TubeScience",
+    "type": "htmllist",
+    "target": "tubescience.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-grhombustech-com-careers",
+    "name": "Grhombus Technologies",
+    "type": "htmllist",
+    "target": "grhombustech.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-pathshodh-com-career",
+    "name": "PathShodh Healthcare",
+    "type": "htmllist",
+    "target": "pathshodh.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-atoss-com-en-company-career-jobs",
+    "name": "ATOSS Software SE",
+    "type": "htmllist",
+    "target": "www.atoss.com/en/company/career/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-skypher-co-careers",
+    "name": "Skypher",
+    "type": "htmllist",
+    "target": "www.skypher.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-5paisa-com-careers",
+    "name": "5paisa",
+    "type": "htmllist",
+    "target": "www.5paisa.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-darwinrobotics-ai-careers",
+    "name": "Darwin Robotics",
+    "type": "htmllist",
+    "target": "darwinrobotics.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-indinatus-com-career-php",
+    "name": "IndiNatus",
+    "type": "htmllist",
+    "target": "indinatus.com/career.php",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-velvu-in-jobs",
+    "name": "Velvu",
+    "type": "htmllist",
+    "target": "www.velvu.in/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-acubeinnovations-com-careers",
+    "name": "Acube Innovations",
+    "type": "htmllist",
+    "target": "acubeinnovations.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-rhise-ai-careers",
+    "name": "RHISE AI",
+    "type": "htmllist",
+    "target": "rhise.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-noah-com-careers",
+    "name": "NOAH",
+    "type": "htmllist",
+    "target": "noah.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-pingaura-ai-careers",
+    "name": "PingAura",
+    "type": "htmllist",
+    "target": "www.pingaura.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-optimizegeo-ai-careers",
+    "name": "OptimizeGEO",
+    "type": "htmllist",
+    "target": "www.optimizegeo.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bitchief-in-careers",
+    "name": "Bitchief Technology Services",
+    "type": "htmllist",
+    "target": "bitchief.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-kwan-tek-com-careers",
+    "name": "Kwan-Tek",
+    "type": "htmllist",
+    "target": "www.kwan-tek.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-lightsprint-ai-careers",
+    "name": "LightSprint",
+    "type": "htmllist",
+    "target": "lightsprint.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hexalog-in-careers",
+    "name": "Hexalog",
+    "type": "htmllist",
+    "target": "hexalog.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-useopenwrench-com-careers",
+    "name": "OpenWrench",
+    "type": "htmllist",
+    "target": "www.useopenwrench.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-navasys-co-in-careers",
+    "name": "NavaSys Technologies",
+    "type": "htmllist",
+    "target": "www.navasys.co.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-manicule-com-careers",
+    "name": "Manicule",
+    "type": "jsonld",
+    "target": "manicule.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-ravn-com-jobs",
+    "name": "Ravn",
+    "type": "htmllist",
+    "target": "www.ravn.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-capitalos-com-careers",
+    "name": "CapitalOS",
+    "type": "htmllist",
+    "target": "capitalos.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-ziventra-com-company-careers",
+    "name": "ziventra",
+    "type": "htmllist",
+    "target": "www.ziventra.com/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-cipherdata-ai-company-careers",
+    "name": "CipherData",
+    "type": "htmllist",
+    "target": "www.cipherdata.ai/company/careers",
+    "enabled": true
+  },
+  {
+    "id": "jsonld-indnix-com-about-careers",
+    "name": "INDNIX Technology",
+    "type": "jsonld",
+    "target": "indnix.com/about/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-thinkingmachines-ai-careers",
+    "name": "Thinking Machines Lab",
+    "type": "htmllist",
+    "target": "thinkingmachines.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-yassir-com-career",
+    "name": "Yassir",
+    "type": "htmllist",
+    "target": "yassir.com/career",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-thinkbridge-com-careers",
+    "name": "thinkbridge",
+    "type": "htmllist",
+    "target": "www.thinkbridge.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tensorsolution-in-careers",
+    "name": "Tensor Solution",
+    "type": "htmllist",
+    "target": "tensorsolution.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-vegacompass-com-careers",
+    "name": "Vegacompass",
+    "type": "htmllist",
+    "target": "vegacompass.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "embeddedjson-www-figmentglobal-com-careers",
+    "name": "Figment Global Solutions",
+    "type": "embeddedjson",
+    "target": "www.figmentglobal.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-greenaadhaar-com-careers",
+    "name": "Green Aadhaar",
+    "type": "htmllist",
+    "target": "greenaadhaar.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-getavora-ai-careers",
+    "name": "Avora",
+    "type": "htmllist",
+    "target": "getavora.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-whop-com-careers",
+    "name": "Whop",
+    "type": "htmllist",
+    "target": "whop.com/careers",
+    "enabled": true
   }
 ]
