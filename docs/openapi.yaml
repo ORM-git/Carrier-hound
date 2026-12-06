@@ -166,6 +166,22 @@ paths:
       responses:
         "200": { description: Sessions revoked }
         "403": { description: Not an admin }
+  /api/admin/companies:
+    get:
+      tags: [admin]
+      summary: Read-only company lookup for moderation review
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Company lookup payload }
+        "403": { description: Not an admin }
+  /api/admin/jobs:
+    get:
+      tags: [admin]
+      summary: Read-only job lookup for moderation review
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Job lookup payload }
+        "403": { description: Not an admin }
   /api/admin/flags:
     get:
       tags: [admin]
