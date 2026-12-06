@@ -1905,6 +1905,23 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
     expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");
     expect(poolQueries()).toHaveLength(1); // flipped flag recomposed the pool instead of serving the tc list
   });
+
+  it("a personal requester (onboarding answers) bypasses the guest cache with the flag ON", async () => {
+    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
+
+    for (const token of ["tok-free-with-answers", "tok-pro-with-answers"]) {
+      state.queries = [];
+      const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&tcbypass=1", token));
+      expect(r1.headers.get("X-CM-Guest-Cache")).toBe("off");
+      const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25&tcbypass=1", token));
+      expect(r2.headers.get("X-CM-Guest-Cache")).toBe("off");
+      // Personal tier composition is real with the flag on, so every page recomposes: no cache.
+      expect(poolQueries().length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
 });
 
 describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filters ignored, paid unchanged", () => {
