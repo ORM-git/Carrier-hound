@@ -45,20 +45,13 @@ for (const filePath of targetFiles) {
     continue;
   }
 
-  let updatedContent;
-  if (/export const dynamicParams\s*=\s*(false|true);/.test(content)) {
-    updatedContent = content.replace(
-      /export const dynamicParams\s*=\s*(false|true);/,
-      `${RUNTIME_EXPORT}\nexport const dynamicParams = $1;`
-    );
-  } else if (content.includes('export function generateStaticParams')) {
-    updatedContent = content.replace(
-      'export function generateStaticParams',
-      `${RUNTIME_EXPORT}\nexport function generateStaticParams`
-    );
-  } else {
-    updatedContent = `${RUNTIME_EXPORT}\n${content}`;
-  }
+  // Next 15 rejects a page that exports both runtime = 'edge' and generateStaticParams.
+  // These pages 404 unknown slugs themselves (notFound()), so on the edge build the static-params
+  // export and dynamicParams=false are neutralised (renamed, never deleted) and the page renders on demand.
+  let updatedContent = content
+    .replace(/export const dynamicParams\s*=\s*(false|true);\r?\n?/, '')
+    .replace(/export (async )?function generateStaticParams/, 'function __cfDisabledGenerateStaticParams');
+  updatedContent = `${RUNTIME_EXPORT}\n${updatedContent}`;
 
   fs.writeFileSync(filePath, updatedContent, 'utf8');
   console.log(`[cloudflare-prebuild] Injected edge runtime: ${path.relative(rootDir, filePath)}`);
