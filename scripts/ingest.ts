@@ -81,6 +81,7 @@ import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExper
 import { remoteEligibilityDecision } from '../src/lib/jobs/remoteEligibilityDecision';
 import { normalizeDateWithProvenance } from '../src/lib/jobs/dateProvenance';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
+import { applicantCountIngestColumns, applicantKeysUniform } from '../src/lib/jobs/applicantCountIngest';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
 import { titleWinsCategory } from './utils/categoryPrecedence';
@@ -280,6 +281,7 @@ let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a
 let hasDateProvenanceColumn = false; // 20261206i (checklist #38), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
+let hasApplicantCountColumns = false; // 20261206o (row 86), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
 
 // Entry-count guard, not a measured performance claim. Evicted companies
@@ -369,6 +371,8 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     hasEligibleCountriesColumn = !eligErr;
     const { error: dateProvErr } = await supabase.from('jobs').select('posted_at_tz_provenance').limit(1);
     hasDateProvenanceColumn = !dateProvErr;
+    const { error: appCntErr } = await supabase.from('jobs').select('applicant_count, applicant_count_source, applicant_count_at').limit(1);
+    hasApplicantCountColumns = !appCntErr;
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
       hasSupplementalColumns = !supErr;
@@ -1059,6 +1063,7 @@ async function main() {
               }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
               if (hasOccupationColumns) Object.assign(row, occupationIngestColumns(j, process.env[OCCUPATION_FLAG]));
+              if (hasApplicantCountColumns) Object.assign(row, applicantCountIngestColumns(j as never, String((row as any).source ?? 'unknown')));
               if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));
 
               return row;
@@ -1074,7 +1079,8 @@ async function main() {
             // Route such batches through identity lookup + separate insert/update so inserts send explicit null
             // while updates omit the date. Fully dated legacy batches retain their existing bulk path.
             // With hasVerifiedColumn the payload carries discovered_at, which ON CONFLICT would overwrite (insert-only).
-            const useLegacyUpsert = !hasSourceIdColumn && !hasVerifiedColumn && jobsPayload.every(item => item.posted_at !== null);
+            const useLegacyUpsert = !hasSourceIdColumn && !hasVerifiedColumn && jobsPayload.every(item => item.posted_at !== null)
+              && applicantKeysUniform(jobsPayload);
             if (useLegacyUpsert) {
               ({ data: upsertedRows, error: upsertErr } = await supabase
                 .from('jobs')
