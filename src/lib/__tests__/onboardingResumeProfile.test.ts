@@ -419,3 +419,60 @@ describe("summarizeOutcome (response to Step 2)", () => {
     });
   });
 });
+
+describe("extractTimeline rejects responsibility lines as titles (TCS layout)", () => {
+  const TCS = [
+    "Experience",
+    "Tata Consultancy Services",
+    "Systems Engineer",
+    "Jun 2019 - Dec 2021",
+    "Key responsibilities included:",
+    "Worked on the billing module and the reporting dashboards.",
+    "Senior Analyst - Infosys Mar 2022 - Present",
+    "Responsibilities:",
+    "- Built dashboards for the finance team",
+    "Jan 2018 - May 2019",
+  ];
+  it("keeps real titles and never uses 'Key responsibilities included:'", () => {
+    const { titles } = extractTimeline(TCS, NOW);
+    expect(titles).toContain("Systems Engineer");
+    expect(titles).toContain("Senior Analyst");
+    expect(titles.join("|")).not.toMatch(/responsibilit|included|Built dashboards/i);
+  });
+  it("pushes nothing when the lines above the date are not titles", () => {
+    const { titles, ranges } = extractTimeline(
+      ["Experience", "Key responsibilities included:", "worked on reports for clients.", "Jan 2018 - May 2019"],
+      NOW
+    );
+    expect(titles).toEqual([]);
+    expect(ranges.length).toBe(1);
+  });
+  it("looks back past a rejected line to the real title", () => {
+    const { titles } = extractTimeline(
+      ["Business Analyst", "Key responsibilities included:", "Jan 2018 - May 2019"],
+      NOW
+    );
+    expect(titles).toEqual(["Business Analyst"]);
+  });
+  it("never takes the company line as the title (company / responsibilities / bullet / date)", () => {
+    const { titles, ranges } = extractTimeline(
+      [
+        "Experience",
+        "Tata Consultancy Services",
+        "Key responsibilities included:",
+        "- Maintained the billing platform",
+        "Jun 2019 - Dec 2021",
+      ],
+      NOW
+    );
+    expect(titles).toEqual([]);
+    expect(ranges.length).toBe(1);
+  });
+  it("prefers the role-word line over a company line in the lookback", () => {
+    const { titles } = extractTimeline(
+      ["Systems Engineer", "Tata Consultancy Services", "Jun 2019 - Dec 2021"],
+      NOW
+    );
+    expect(titles).toEqual(["Systems Engineer"]);
+  });
+});
