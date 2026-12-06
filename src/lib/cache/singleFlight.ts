@@ -1,52 +1,29 @@
 /**
- * Single-flight request coalescing for server-side TTL caches.
+ * Former cross-request request coalescing, now a per-call pass-through.
  *
- * When a TTL cache entry expires, every request that arrives before the
- * reload finishes would otherwise run its own loader (a cache stampede).
- * `singleFlight(key, loader)` makes concurrent callers for the same key share
- * ONE in-flight loader promise.
+ * The old version kept a module-level Map of in-flight promises so concurrent
+ * requests shared one loader. On Cloudflare Workers a promise created by one
+ * request cannot be awaited by a later request ("promise created by a request
+ * that has since ended"), and a stuck or poisoned entry made every later
+ * request in the isolate fail with HTTP 500.
  *
- * Behavior contract:
- * - callers that arrive while a loader for `key` is pending get that same
- *   promise (the loader runs once);
- * - the entry is removed when the promise settles, success OR failure, so a
- *   failure is never cached and the next caller starts a fresh loader;
- * - a rejection reaches every coalesced caller (each handles it in its own
- *   try/catch exactly as before);
- * - different keys never coalesce;
- * - this is per isolate/process only and holds no data after settling (it is
- *   not a cache, it never extends a TTL).
+ * Contract now:
+ * - the loader runs once per call and its promise is returned to that caller only;
+ * - nothing is held across requests (no module-level promise, no Map);
+ * - a rejection or a synchronous throw reaches the caller as a rejected promise;
+ * - callers keep their own TTL caches (data, never promises), which are safe to share.
  *
- * Zero dependencies; safe in the edge and Node runtimes.
+ * The export names stay so existing callers keep working.
  */
-
-const inflight = new Map<string, Promise<unknown>>();
-
-export function singleFlight<T>(key: string, loader: () => Promise<T>): Promise<T> {
-  const existing = inflight.get(key) as Promise<T> | undefined;
-  if (existing) return existing;
-
-  let pending: Promise<T>;
+export function singleFlight<T>(_key: string, loader: () => Promise<T>): Promise<T> {
   try {
-    pending = Promise.resolve(loader());
+    return Promise.resolve(loader());
   } catch (err) {
     return Promise.reject(err);
   }
-  const tracked = pending.then(
-    (value) => {
-      if (inflight.get(key) === tracked) inflight.delete(key);
-      return value;
-    },
-    (err: unknown) => {
-      if (inflight.get(key) === tracked) inflight.delete(key);
-      throw err;
-    }
-  );
-  inflight.set(key, tracked);
-  return tracked;
 }
 
-/** Number of loaders currently in flight (test/diagnostic helper). */
+/** Always 0: nothing is kept in flight across requests (test/diagnostic helper). */
 export function singleFlightPending(): number {
-  return inflight.size;
+  return 0;
 }
