@@ -71,6 +71,7 @@ export default function HomePage() {
 <section className="hero" id="top">
 <div className="wrap hero-grid">
 <div className="hero-head">
+<p className="kicker">Scanning 2.8 million jobs everyday</p>
 <p className="kicker">Skip LinkedIn competition</p>
 <h1 className="h1"><span className="w w1">Start</span> <span className="w w2">jobma<span className="xs">x</span><span className="xb" id="bigX">X</span>ing</span> <span className="w w3">with AI</span></h1>
 </div>
