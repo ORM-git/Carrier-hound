@@ -195,6 +195,7 @@ import {
 
 import { createLogger } from "@/lib/observability/logger";
 
+import { effectiveDisabled, effectiveNumber, loadRuntimeControls } from "@/lib/admin/runtimeControls";
 const log = createLogger({ context: { module: "ai/serviceHandler" } });
 export {
   IDEMPOTENCY_KEY_REGEX,
@@ -538,7 +539,8 @@ export async function executeAiCore(
     const isMeteredOperation = config.operation === "resume_tailor" || config.operation === "cover_letter";
 
     // 3A. Global Kill Switch Check (before any quota debit or budget reservation)
-    if (isAiGlobalDisabled(activeDeps.env)) {
+    const runtimeControls = await loadRuntimeControls(supabaseAdmin);
+    if (effectiveDisabled(isAiGlobalDisabled(activeDeps.env), runtimeControls)) {
       emitBudgetAlert("kill_switch", "AI temporarily disabled via emergency kill switch (AI_GLOBAL_DISABLE)", {
         userId: user.id,
         operation: config.operation,
@@ -643,7 +645,7 @@ export async function executeAiCore(
 
     // 3C. Global Daily Token Budget Reservation
     const estimatedTokens = Math.max(1, (payload.estimatedInputTokens || 0) + (payload.maxOutputTokens || 0));
-    const globalDailyCap = getAiGlobalDailyTokenCap(activeDeps.env);
+    const globalDailyCap = effectiveNumber(getAiGlobalDailyTokenCap(activeDeps.env), runtimeControls, "ai_daily_token_cap");
     const periodDate = new Date().toISOString().slice(0, 10);
     let budgetReserved = false;
 
@@ -913,7 +915,7 @@ export async function executeAiCore(
     };
 
     // 4C. Global Concurrency Lease Acquisition
-    const maxConcurrency = getAiGlobalMaxConcurrency(activeDeps.env);
+    const maxConcurrency = effectiveNumber(getAiGlobalMaxConcurrency(activeDeps.env), runtimeControls, "ai_max_concurrency");
     const leaseId = createOperationId("lease");
     let hasLease = false;
 
