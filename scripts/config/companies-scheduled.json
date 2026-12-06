@@ -55613,5 +55613,705 @@
     "type": "personio",
     "target": "ccf",
     "enabled": true
+  },
+  {
+    "id": "smartrecruiters-achieve",
+    "name": "Achieve",
+    "type": "smartrecruiters",
+    "target": "Achieve1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-afry",
+    "name": "AFRY",
+    "type": "smartrecruiters",
+    "target": "AFRY",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-advens",
+    "name": "ADVENS",
+    "type": "smartrecruiters",
+    "target": "ADVENS",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-3h-partners",
+    "name": "3H Partners",
+    "type": "smartrecruiters",
+    "target": "3HPartners",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-altarea",
+    "name": "ALTAREA",
+    "type": "smartrecruiters",
+    "target": "ALTAREA",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-air-communities",
+    "name": "AIR Communities",
+    "type": "smartrecruiters",
+    "target": "AIRCommunities",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-1huddle",
+    "name": "1Huddle",
+    "type": "smartrecruiters",
+    "target": "1HUDDLE",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ahrc-nyc",
+    "name": "AHRC NYC",
+    "type": "smartrecruiters",
+    "target": "AHRCNYC1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alten",
+    "name": "ALTEN",
+    "type": "smartrecruiters",
+    "target": "ALTEN",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-apf-entreprises",
+    "name": "APF ENTREPRISES",
+    "type": "smartrecruiters",
+    "target": "APF-Entreprises",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-a2-design",
+    "name": "A2 Design",
+    "type": "smartrecruiters",
+    "target": "A2Design",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-acrelec",
+    "name": "ACRELEC",
+    "type": "smartrecruiters",
+    "target": "ACRELEC",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-4ds",
+    "name": "4DS",
+    "type": "smartrecruiters",
+    "target": "4dscorp",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-about-you-se-co-kg",
+    "name": "ABOUT YOU SE & Co. KG",
+    "type": "smartrecruiters",
+    "target": "ABOUTYOUGmbH",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-1pertinent",
+    "name": "1perTInent",
+    "type": "smartrecruiters",
+    "target": "1perTInentInc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alterea",
+    "name": "ALTEREA",
+    "type": "smartrecruiters",
+    "target": "ALTEREA",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-abinbev",
+    "name": "ABInBev",
+    "type": "smartrecruiters",
+    "target": "ABInBev1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-abp-food-group-affiliates",
+    "name": "ABP Food Group & Affiliates",
+    "type": "smartrecruiters",
+    "target": "ABPFoodGroupAndAffiliates",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-2n-telekomunikace-a-s",
+    "name": "2N TELEKOMUNIKACE a.s.",
+    "type": "smartrecruiters",
+    "target": "2NTELEKOMUNIKACEAs",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aj-bell",
+    "name": "AJ Bell",
+    "type": "smartrecruiters",
+    "target": "AJBell1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-afca",
+    "name": "AFCA",
+    "type": "smartrecruiters",
+    "target": "AFCA",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aldi-stores",
+    "name": "ALDI Stores",
+    "type": "smartrecruiters",
+    "target": "ALDIStores",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aecom",
+    "name": "AECOM",
+    "type": "smartrecruiters",
+    "target": "AECOM2",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-assystem",
+    "name": "ASSYSTEM",
+    "type": "smartrecruiters",
+    "target": "ASSYSTEM",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-asos",
+    "name": "ASOS",
+    "type": "smartrecruiters",
+    "target": "ASOS",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-arhs",
+    "name": "ARHS",
+    "type": "smartrecruiters",
+    "target": "ARHS",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aceli-africa",
+    "name": "Aceli Africa",
+    "type": "smartrecruiters",
+    "target": "AceliAfrica",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-axf",
+    "name": "AXF",
+    "type": "smartrecruiters",
+    "target": "AXF",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-atp-architekten-ingenieure",
+    "name": "ATP architekten ingenieure",
+    "type": "smartrecruiters",
+    "target": "ATParchitekteningenieure",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-accorhotel",
+    "name": "AccorHotel",
+    "type": "smartrecruiters",
+    "target": "AccorHotel",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-acumatica",
+    "name": "Acumatica",
+    "type": "smartrecruiters",
+    "target": "Acumatica",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-altex",
+    "name": "ALTEX",
+    "type": "smartrecruiters",
+    "target": "ALTEXSA",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-agbeyewa-farms",
+    "name": "Agbeyewa Farms",
+    "type": "smartrecruiters",
+    "target": "AgbeyewaFarms",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-adjective",
+    "name": "Adjective &",
+    "type": "smartrecruiters",
+    "target": "AdjectiveCo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-avanco",
+    "name": "AVANCO",
+    "type": "smartrecruiters",
+    "target": "AVANCOGmbH",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-awp-safety",
+    "name": "AWP Safety",
+    "type": "smartrecruiters",
+    "target": "AWPSafety",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-acumen-solutions",
+    "name": "Acumen Solutions",
+    "type": "smartrecruiters",
+    "target": "AcumenSolutions",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-a-n-publishing",
+    "name": "A.N. Publishing",
+    "type": "smartrecruiters",
+    "target": "ANPublishing1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-airespring",
+    "name": "AireSpring",
+    "type": "smartrecruiters",
+    "target": "AireSpring1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-adglobe",
+    "name": "AdGlobe",
+    "type": "smartrecruiters",
+    "target": "AdGlobe",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-advantage-group",
+    "name": "Advantage Group",
+    "type": "smartrecruiters",
+    "target": "AdvantageGroup3",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-agriaku",
+    "name": "Agriaku",
+    "type": "smartrecruiters",
+    "target": "Agriaku",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ace-tate",
+    "name": "Ace & Tate",
+    "type": "smartrecruiters",
+    "target": "AceTate",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-agostinhos-lda",
+    "name": "Agostinhos Lda",
+    "type": "smartrecruiters",
+    "target": "AgostinhosLda",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-akirolabs",
+    "name": "akirolabs",
+    "type": "smartrecruiters",
+    "target": "Akirolabs",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-asics",
+    "name": "ASICS",
+    "type": "smartrecruiters",
+    "target": "ASICS",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-abano-healthcare",
+    "name": "Abano Healthcare",
+    "type": "smartrecruiters",
+    "target": "AbanoHealthcare",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-apm-group",
+    "name": "APM Group",
+    "type": "smartrecruiters",
+    "target": "APMGroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-akuo",
+    "name": "Akuo",
+    "type": "smartrecruiters",
+    "target": "Akuo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ajit-vidialay-sen-sec-school",
+    "name": "Ajit Vidialay Sen Sec School",
+    "type": "smartrecruiters",
+    "target": "AjitVidialaySenSecSchool",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alco-energy-rotterdam",
+    "name": "Alco Energy Rotterdam",
+    "type": "smartrecruiters",
+    "target": "AlcoEnergyRotterdamBV",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alion-science-and-technology",
+    "name": "Alion Science and Technology",
+    "type": "smartrecruiters",
+    "target": "AlionScienceAndTechnology1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-agence-de-la-biom-decine",
+    "name": "Agence de la biomédecine",
+    "type": "smartrecruiters",
+    "target": "AgenceDeLaBiomedecine1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alphabe-insight",
+    "name": "Alphabe Insight",
+    "type": "smartrecruiters",
+    "target": "AlphabeInsightInc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alpadia-language-schools",
+    "name": "ALPADIA Language Schools",
+    "type": "smartrecruiters",
+    "target": "AlpadiaLanguageSchoolsSA",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alpha-mead-group",
+    "name": "Alpha Mead Group",
+    "type": "smartrecruiters",
+    "target": "AlphaMeadGroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ajua",
+    "name": "Ajua",
+    "type": "smartrecruiters",
+    "target": "Ajua",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aluzal-al-minyum-a",
+    "name": "Aluzal Alüminyum A.Ş.",
+    "type": "smartrecruiters",
+    "target": "AluzalAlminyumA",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alpha-technologies-inc-usa",
+    "name": "Alpha Technologies Inc USA",
+    "type": "smartrecruiters",
+    "target": "AlphaTechnologiesIncUSA1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-american-iron-and-metal",
+    "name": "American Iron and Metal",
+    "type": "smartrecruiters",
+    "target": "AmericanIronAndMetal",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-altegra-health",
+    "name": "Altegra Health",
+    "type": "smartrecruiters",
+    "target": "AltegraHealth",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alltype-engineering",
+    "name": "Alltype Engineering",
+    "type": "smartrecruiters",
+    "target": "AlltypeEngineeringPtyLtd",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-alliance-animal-health",
+    "name": "Alliance Animal Health",
+    "type": "smartrecruiters",
+    "target": "AllianceAnimalHealth",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-act-digital",
+    "name": "act digital",
+    "type": "smartrecruiters",
+    "target": "AlterSolutions",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-amalitech",
+    "name": "AmaliTech",
+    "type": "smartrecruiters",
+    "target": "AmaliTech",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ample-insight",
+    "name": "Ample Insight",
+    "type": "smartrecruiters",
+    "target": "AmpleInsightInc",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-analysys-mason",
+    "name": "Analysys Mason",
+    "type": "smartrecruiters",
+    "target": "AnalysysMason1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-anne-s-pantry",
+    "name": "Anne's Pantry",
+    "type": "smartrecruiters",
+    "target": "AnnesPantry",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-amref-health-africa",
+    "name": "Amref Health Africa",
+    "type": "smartrecruiters",
+    "target": "AmrefHealthAfrica4",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-anglo-american-de-beers-group",
+    "name": "Anglo American / De Beers Group",
+    "type": "smartrecruiters",
+    "target": "AngloAmericanDeBeersGroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-anton-paar",
+    "name": "Anton Paar",
+    "type": "smartrecruiters",
+    "target": "AntonPaar1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ardentis",
+    "name": "Ardentis",
+    "type": "smartrecruiters",
+    "target": "Ardentis1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-apex-clean-energy",
+    "name": "Apex Clean Energy",
+    "type": "smartrecruiters",
+    "target": "ApexCleanEnergy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-applaudo-studios",
+    "name": "Applaudo Studios",
+    "type": "smartrecruiters",
+    "target": "ApplaudoStudios",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-avenues",
+    "name": "Avenues",
+    "type": "smartrecruiters",
+    "target": "Avenues1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-arista-networks",
+    "name": "Arista Networks",
+    "type": "smartrecruiters",
+    "target": "AristaNetworks",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-artelia",
+    "name": "Artelia",
+    "type": "smartrecruiters",
+    "target": "Artelia",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-artemed-se",
+    "name": "Artemed SE",
+    "type": "smartrecruiters",
+    "target": "ArtemedSE",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-astapor-technologies",
+    "name": "Astapor Technologies",
+    "type": "smartrecruiters",
+    "target": "AstaporTechnologies",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-asbury-communities",
+    "name": "Asbury Communities",
+    "type": "smartrecruiters",
+    "target": "AsburyCommunities",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aspect",
+    "name": "Aspect",
+    "type": "smartrecruiters",
+    "target": "Aspect2",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-archirodon-group-n-v",
+    "name": "Archirodon Group N.V",
+    "type": "smartrecruiters",
+    "target": "ArchirodonGroup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aspen-skiing-company",
+    "name": "Aspen Skiing Company",
+    "type": "smartrecruiters",
+    "target": "AspenSkiingCompany",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-astucemedia",
+    "name": "Astucemedia",
+    "type": "smartrecruiters",
+    "target": "Astucemedia",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-augment-cxm",
+    "name": "Augment CXM",
+    "type": "smartrecruiters",
+    "target": "AugmentCXM",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aurora-housing-authority",
+    "name": "Aurora Housing Authority",
+    "type": "smartrecruiters",
+    "target": "AuroraHousingAuthority",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-augsburg-university",
+    "name": "Augsburg University",
+    "type": "smartrecruiters",
+    "target": "AugsburgUniversity-MinneapolisMN",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-audemars-piguet",
+    "name": "Audemars Piguet",
+    "type": "smartrecruiters",
+    "target": "AudemarsPiguet",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aurora-collegiate-academy",
+    "name": "Aurora Collegiate Academy",
+    "type": "smartrecruiters",
+    "target": "AuroraCollegiateAcademy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-austro-holding",
+    "name": "Austro Holding",
+    "type": "smartrecruiters",
+    "target": "AustroHolding",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-averna",
+    "name": "Averna",
+    "type": "smartrecruiters",
+    "target": "Averna1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-automation-anywhere",
+    "name": "Automation Anywhere",
+    "type": "smartrecruiters",
+    "target": "AutomationAnywhere1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ayming",
+    "name": "Ayming",
+    "type": "smartrecruiters",
+    "target": "Ayming",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-arvida",
+    "name": "Arvida",
+    "type": "smartrecruiters",
+    "target": "Arvida",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-asurequality",
+    "name": "AsureQuality",
+    "type": "smartrecruiters",
+    "target": "AsureQuality",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-avaloq",
+    "name": "Avaloq",
+    "type": "smartrecruiters",
+    "target": "Avaloq1",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-axel-springer-news-media-national",
+    "name": "Axel Springer News Media National",
+    "type": "smartrecruiters",
+    "target": "AxelSpringerNewsMediaNational",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-aviko",
+    "name": "Aviko",
+    "type": "smartrecruiters",
+    "target": "Aviko",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-besix",
+    "name": "BESIX",
+    "type": "smartrecruiters",
+    "target": "BESIX",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-bci",
+    "name": "BCI",
+    "type": "smartrecruiters",
+    "target": "BCI2",
+    "enabled": true
   }
 ]
