@@ -77,6 +77,7 @@ import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
+import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExperience';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
@@ -272,6 +273,7 @@ let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
 let hasEmployerIdentityColumn = false; // 20261206f (checklist #34), NOT APPLIED until the owner applies it
+let hasSeniorityExperienceColumns = false; // 20261206g (checklist #16), NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
@@ -358,6 +360,9 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     const { error: empIdErr } = await supabase.from('jobs').select('employer_identity').limit(1);
     hasEmployerIdentityColumn = !empIdErr;
 
+    const { error: senExpErr } = await supabase.from('jobs').select('seniority_level').limit(1);
+    hasSeniorityExperienceColumns = !senExpErr;
+
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
       const { error: supErr } = await supabase.from('jobs').select('recruiter, easy_apply').limit(1);
       hasSupplementalColumns = !supErr;
@@ -382,7 +387,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, source_id_col=${hasSourceIdColumn}`);
 }
 
 /**
@@ -1029,6 +1034,14 @@ async function main() {
                   Object.assign(row, employerIdentityIngestColumns(j));
                 } catch (empErr) {
                   console.warn(`   ⚠️ employer identity evidence failed (non-fatal): ${(empErr as Error)?.message || empErr}`);
+                }
+              }
+              if (hasSeniorityExperienceColumns) {
+                // An extraction failure must never fail a job write.
+                try {
+                  Object.assign(row, seniorityExperienceIngestColumns(j));
+                } catch (senErr) {
+                  console.warn(`   ⚠️ seniority/experience extraction failed (non-fatal): ${(senErr as Error)?.message || senErr}`);
                 }
               }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
