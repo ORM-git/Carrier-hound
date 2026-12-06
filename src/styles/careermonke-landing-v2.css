@@ -136,3 +136,5 @@
 @keyframes mcFloat{0%,100%{transform:none}50%{transform:translateY(-5px) rotate(4deg)}}
 @keyframes mcShine{to{background-position:-150% 0}}
 @media(prefers-reduced-motion:reduce){.cmv2 .mc-ring .pr{transition:none}}
+/* Footer links block: tighter vertical rhythm on mobile (owner, 6 Dec) */
+@media(max-width:899px){.cmv2 .ft-cols{gap:16px}.cmv2 .ft-cols h4{margin-bottom:2px}.cmv2 .ft-cols a{padding:3px 0;line-height:1.45}}

@@ -12,7 +12,7 @@ interface FooterProps {
 
 /* Original landing footer preserved when rendered on the landing page (/) */
 const landingFooterLinkClass =
-  "inline-flex items-center min-h-[44px] sm:min-h-[32px] text-tk-body-sm text-ink-muted hover:text-brand-700 transition-colors duration-tk-fast";
+  "inline-flex items-center min-h-[28px] sm:min-h-[32px] text-tk-body-sm text-ink-muted hover:text-brand-700 transition-colors duration-tk-fast";
 const landingBottomLinkClass = cnTokens(landingFooterLinkClass, "sm:min-h-0 text-tk-caption");
 const landingColumnHeadingClass = "text-tk-caption font-bold uppercase tracking-wider text-ink";
 
@@ -25,7 +25,6 @@ function LandingFooter() {
           <div className="lg:col-span-4">
             <Link href="/" aria-label="Career Monke Home" className="inline-flex items-center min-h-[44px] rounded-tk-lg">
               <BrandIcon variant="full" width={36} height={44} className="h-9 w-auto" />
-              <span className="ml-2 text-lg font-bold">Career Monke</span>
             </Link>
           </div>
 
