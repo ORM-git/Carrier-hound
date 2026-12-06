@@ -117,6 +117,22 @@ export function extractCookieToken(req?: Request): string | null {
   return null;
 }
 
+function isReadMethod(req?: Request): boolean {
+  const m = (req?.method || "GET").toUpperCase();
+  return m === "GET" || m === "HEAD" || m === "OPTIONS";
+}
+
+function isSameOriginRequest(req?: Request): boolean {
+  if (!req) return false;
+  const origin = req.headers.get("origin");
+  if (!origin) return false;
+  try {
+    return new URL(origin).origin === new URL(req.url).origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Verifies if the request is authorized as a verified Admin:
  * - Signed-in user's email must be in the admin list (case-insensitive)
@@ -146,7 +162,12 @@ export async function verifyAdminSession(req?: Request): Promise<{
     const bearer = extractBearerToken(req);
     const cookieToken = extractCookieToken(req);
     if (bearer) candidates.push(bearer);
-    if (cookieToken && cookieToken !== bearer) candidates.push(cookieToken);
+    // State-changing requests (POST/PUT/PATCH/DELETE) may use the cookie only when the browser says the
+    // request came from this same origin. A cross-site page cannot forge that header (CSRF defense).
+    // A Bearer header is always accepted. Reads keep the plain cookie fallback.
+    if (cookieToken && cookieToken !== bearer && (isReadMethod(req) || isSameOriginRequest(req))) {
+      candidates.push(cookieToken);
+    }
     for (const candidate of candidates) {
       const {
         data: { user },
