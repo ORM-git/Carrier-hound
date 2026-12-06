@@ -31,7 +31,11 @@ vi.mock("@/lib/supabase/client", () => ({
 }));
 vi.mock("@/lib/auth/session", async () => {
   const actual = await vi.importActual<typeof import("@/lib/auth/session")>("@/lib/auth/session");
-  return { getValidReturnUrl: actual.getValidReturnUrl, getAuthUser: async () => currentUser };
+  return {
+    getValidReturnUrl: actual.getValidReturnUrl,
+    getAuthUser: async () => currentUser,
+    getValidatedAuthUser: async () => currentUser,
+  };
 });
 
 import LoginPage from "../page";
@@ -108,5 +112,14 @@ describe("/login already-signed-in redirect", () => {
     currentUser = null;
     await mountAt("/login");
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("stale local session (server rejects it): form renders, no redirect to /jobs", async () => {
+    // Security-tester repro, 6 Dec: an expired sb cookie made /login bounce to /jobs.
+    // The page must trust only the server-validated answer (null here), never the local session.
+    currentUser = null;
+    await mountAt("/login");
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(container!.querySelector('input[type="email"]')).not.toBeNull();
   });
 });

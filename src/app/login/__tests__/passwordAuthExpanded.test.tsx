@@ -17,7 +17,7 @@ vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
 let signedInUser: { id: string } | null = null;
 vi.mock("@/lib/auth/session", async () => {
   const actual = await vi.importActual<typeof import("@/lib/auth/session")>("@/lib/auth/session");
-  return { ...actual, getAuthUser: async () => signedInUser };
+  return { ...actual, getAuthUser: async () => signedInUser, getValidatedAuthUser: async () => signedInUser };
 });
 vi.mock("@/lib/auth/onboarding", async () => {
   const actual = await vi.importActual<typeof import("@/lib/auth/onboarding")>("@/lib/auth/onboarding");

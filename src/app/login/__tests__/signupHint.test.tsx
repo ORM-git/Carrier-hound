@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ password: vi.fn(), signup: vi.fn(), replace: v
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace, push: mocks.push }) }));
 vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
-vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidReturnUrl: (_s: unknown, f: string) => f }));
+vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidatedAuthUser: async () => null, getValidReturnUrl: (_s: unknown, f: string) => f }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signInWithPassword: mocks.password, signUp: mocks.signup, signInWithOAuth: vi.fn() } }) }));
 vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
 import Login from "../page";

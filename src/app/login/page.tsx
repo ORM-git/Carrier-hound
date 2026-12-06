@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
-import { getAuthUser } from "@/lib/auth/session";
+import { getValidatedAuthUser } from "@/lib/auth/session";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
@@ -83,7 +83,8 @@ export default function LoginPage() {
       params.get("returnTo") || params.get("return_to") || params.get("next"),
       "/jobs"
     );
-    getAuthUser().then(async (user) => {
+    // Server-validated: a stale/expired cookie must render the form, not bounce to /jobs.
+    getValidatedAuthUser().then(async (user) => {
       if (cancelled || !user) return;
       const target = await resolvePostAuthDestination(createClient(), user.id, destination).catch(() =>
         onboardingRedirectFor(destination)

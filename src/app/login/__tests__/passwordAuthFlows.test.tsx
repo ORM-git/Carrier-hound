@@ -5,7 +5,7 @@ import {render,screen,fireEvent,waitFor,cleanup} from '@testing-library/react';
 const mocks=vi.hoisted(()=>({password:vi.fn(),signup:vi.fn(),google:vi.fn(),replace:vi.fn()}));
 vi.mock('next/navigation',()=>({useRouter:()=>({replace:mocks.replace,push:vi.fn()})}));
 vi.mock('@/components/GuideHeader',()=>({default:()=>null}));vi.mock('@/components/Footer',()=>({default:()=>null}));
-vi.mock('@/lib/auth/session',()=>({getAuthUser:async()=>null,getValidReturnUrl:(s:any,f:any)=>f}));
+vi.mock('@/lib/auth/session',()=>({getAuthUser:async()=>null,getValidatedAuthUser:async()=>null,getValidReturnUrl:(s:any,f:any)=>f}));
 vi.mock('@/lib/supabase/client',()=>({createClient:()=>({auth:{signInWithPassword:mocks.password,signUp:mocks.signup,signInWithOAuth:mocks.google}})}));
 vi.mock('@/lib/analytics/funnel',()=>({trackFunnelEvent:vi.fn()}));
 import Login from '../page';import Signup from '../../signup/page';
