@@ -50,7 +50,7 @@ describe("radar route wiring", () => {
   it("reads the edge cache before building credentials/clients, and writes only after a successful aggregation", () => {
     expect(src.indexOf("readEdgePayload")).toBeGreaterThan(-1);
     expect(src.indexOf("readEdgePayload")).toBeLessThan(src.indexOf("createClient(supabaseUrl"));
-    expect(src.indexOf("writeEdgePayload(edgeKey")).toBeGreaterThan(src.indexOf("await singleFlight("));
+    expect(src.lastIndexOf("writeEdgePayload(edgeKey")).toBeGreaterThan(src.indexOf("const building = rebuild()"));
   });
   it("serves the expired in-isolate aggregate instead of a 500 when the rebuild fails", () => {
     expect(src).toContain("'X-Cache': 'STALE'");

@@ -73,7 +73,8 @@ describe("singleFlight adoption on the shared TTL-miss paths", () => {
   it("radar GET coalesces the aggregation and each caller still builds its own response", () => {
     const src = read("src/app/api/radar/route.ts");
     expect(src).toContain('import { singleFlight } from "@/lib/cache/singleFlight";');
-    expect(src).toContain('await singleFlight("radar:aggregate", () => computeRadarPayload(supabase, now))');
+    expect(src).toContain('singleFlight("radar:aggregate", async () => {');
+    expect(src).toContain("await computeRadarPayload(supabase, Date.now())");
     const get = src.slice(src.indexOf("export async function GET"));
     // HIT path, MISS path and the 500 catch stay in GET
     expect(get).toContain("'X-Cache': 'HIT'");
@@ -85,6 +86,6 @@ describe("singleFlight adoption on the shared TTL-miss paths", () => {
       src.indexOf("export async function GET")
     );
     expect(compute).toContain("memoryCache = {");
-    expect(compute).toContain("from('ingest_runs')");
+    expect(read("src/lib/jobs/radarAggregate.ts")).toContain("from('ingest_runs')");
   });
 });

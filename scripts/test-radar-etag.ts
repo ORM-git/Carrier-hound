@@ -57,7 +57,7 @@ async function main() {
   const route = fs.readFileSync(path.join(__dirname, "../src/app/api/radar/route.ts"), "utf8");
   check("route success paths both use radarJsonResponse (HIT and MISS) with the same cache headers",
     /radarJsonResponse\(req, memoryCache\.payload, \{\s*'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',\s*'X-Cache': 'HIT',/.test(route)
-    && /radarJsonResponse\(req, payload, \{\s*'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',\s*'X-Cache': 'MISS',/.test(route));
+    && /radarJsonResponse\(req, payload, \{\s*\.\.\.publicHeaders,\s*'X-Cache': 'MISS',/.test(route) && /const publicHeaders = \{ 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' \}/.test(route));
   check("route error responses are unchanged",
     /\{ error: 'Supabase credentials not configured' \}, \{ status: 500 \}/.test(route) && /\{ error: err\.message \}, \{ status: 500 \}/.test(route));
 
