@@ -24,6 +24,9 @@ describe("phone preference sheet is full screen", () => {
     expect(r).toMatch(/height:\s*100dvh/);
     expect(r).toMatch(/overscroll-behavior:\s*none/);
   });
+  it("root ignores inherited sibling margins (Tailwind space-y added 8px on live, shifting the sheet down)", () => {
+    expect(rule(".cm-vf-root")).toMatch(/margin:\s*0\s*!important/);
+  });
   it("panel fills the root: no 88dvh, no rounded top, safe-area bottom padding", () => {
     const r = rule(".cm-vf-panel");
     expect(r).not.toMatch(/88dvh/);
