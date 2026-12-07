@@ -13,7 +13,7 @@ import {
   normalizeDate,
 } from '../utils/sanitizer';
 
-// DRAFT, flag OFF (not enabled by any seed). GET https://api.gem.com/job_board/v0/{slug}/job_posts/
+// GET https://api.gem.com/job_board/v0/{slug}/job_posts/
 // No auth, no pagination, whole board in one array. Trailing slash matters. 429 when read too fast.
 // Source: https://help.gem.com/databases/gem-help-center/the-job-board-api
 // Field names from https://deriverge.com/tools/job-board-api/gem/ - confirm against one real board before wiring.
