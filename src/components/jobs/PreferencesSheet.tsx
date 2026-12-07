@@ -330,6 +330,21 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const [pending, setPending] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
+  // Real skills that jobs list, most common first (from the precomputed table; empty until it exists). Fetched when the Interests group is opened.
+  const [skillSuggestions, setSkillSuggestions] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isOpen || expanded !== "interests" || skillSuggestions.length > 0 || typeof fetch !== "function") return;
+    let cancelled = false;
+    fetch("/api/jobs/skill-suggestions")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!cancelled && j && Array.isArray(j.skills)) setSkillSuggestions(j.skills.filter((x: unknown): x is string => typeof x === "string"));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, expanded, skillSuggestions.length]);
   const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false });
   useEffect(() => {
     // Readiness is never carried over: closed, a new open, a prop override, a failed or stale answer all mean false.
@@ -1107,6 +1122,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       values={draft.preferredSkills}
                       onChange={(v) => set("preferredSkills", v)}
                       placeholder="Type a skill"
+                      suggestions={skillSuggestions}
                       onClear={() => set("preferredSkills", [])}
                       clearLabel="preferred skills"
                       normalize={normalizeSkillList}
@@ -1119,6 +1135,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       values={draft.excludedSkills}
                       onChange={(v) => set("excludedSkills", v)}
                       placeholder="Type a skill"
+                      suggestions={skillSuggestions}
                       onClear={() => set("excludedSkills", [])}
                       clearLabel="excluded skills"
                       normalize={normalizeSkillList}
