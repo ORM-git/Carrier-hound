@@ -64,6 +64,23 @@ async function getSessionUserId(req: Request): Promise<string | null> {
   }
 }
 
+/**
+ * Fire-and-forget for analytics writes: on Cloudflare the response returns at once and the write finishes under
+ * ctx.waitUntil. Without a request context (tests, local dev) the write is awaited, so behaviour there is unchanged.
+ * A failed write is reported to Sentry like before and never reaches the client.
+ */
+async function deferWrite(req: Request, task: () => Promise<unknown>): Promise<void> {
+  const run = Promise.resolve().then(task).catch((err) => reportRequestErrorToSentry(req, err));
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+  try {
+    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
+    const ctx = mod?.getRequestContext();
+    if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
+  } catch {}
+  if (waitUntil) waitUntil(run);
+  else await run;
+}
+
 export async function POST(req: Request) {
   return withRouteSpan("/api/track", req, async () => {
     const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
@@ -189,6 +206,7 @@ export async function POST(req: Request) {
       }
 
       // Insert into web_vitals table via service role (strictly zero user identifiers)
+      await deferWrite(req, async () => {
       try {
         const mockAdmin = (globalThis as any).__mockSupabaseClient;
         const supabaseAdmin = mockAdmin || getSupabaseAdminClient(undefined, true);
@@ -208,6 +226,7 @@ export async function POST(req: Request) {
       } catch {
         // Fail silently
       }
+      });
 
       return NextResponse.json({ ok: true, eventType: "web-vitals" }, { status: 200 });
     }
@@ -274,6 +293,7 @@ export async function POST(req: Request) {
           : clientIp;
       const ipHash = await sha256Hex16(`${ipForHash}_careermonke_salt`);
 
+      await deferWrite(req, async () => {
       try {
         const mockAdmin = (globalThis as any).__mockSupabaseClient;
         const supabaseAdmin = mockAdmin || getSupabaseAdminClient(undefined, true);
@@ -295,6 +315,7 @@ export async function POST(req: Request) {
       } catch {
         // Fail silently - analytics must never break the client flow.
       }
+      });
 
       return NextResponse.json({ ok: true, eventType: "funnel" }, { status: 200 });
     }
@@ -324,14 +345,14 @@ export async function POST(req: Request) {
     const ipForHash = clientIp === "anonymous-client" ? (req.headers.get("x-real-ip") || "127.0.0.1") : clientIp;
     const ipHash = await sha256Hex16(`${ipForHash}_careermonke_salt`);
 
-    await recordPageView({
+    await deferWrite(req, () => recordPageView({
       path,
       referrer: referrer || null,
       userId: sessionUserId,
       ipHash,
       userAgent: userAgent ? userAgent.slice(0, 255) : null,
       createdAt: new Date().toISOString(),
-    });
+    }));
 
     return NextResponse.json({ ok: true });
   } catch (_err) {
