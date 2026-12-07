@@ -28,6 +28,8 @@ import { WeWorkRemotelyAdapter } from './weworkremotely';
 import { JsonLdAdapter } from './jsonld';
 import { HtmlListAdapter } from './htmllist';
 import { KulaAdapter } from './kula';
+import { ComeetAdapter } from './comeet';
+import { PaylocityAdapter } from './paylocity';
 import { EmbeddedJsonAdapter } from './embeddedjson';
 import { JsonApiAdapter } from './jsonapi';
 import { WpJobsAdapter } from './wpjobs';
@@ -57,6 +59,8 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   jsonld: new JsonLdAdapter(),
   htmllist: new HtmlListAdapter(),
   kula: new KulaAdapter(),
+  comeet: new ComeetAdapter(),
+  paylocity: new PaylocityAdapter(),
   embeddedjson: new EmbeddedJsonAdapter(),
   jsonapi: new JsonApiAdapter(),
   wpjobs: new WpJobsAdapter(),
@@ -74,6 +78,8 @@ export {
   JsonLdAdapter,
   HtmlListAdapter,
   KulaAdapter,
+  ComeetAdapter,
+  PaylocityAdapter,
   EmbeddedJsonAdapter,
   JsonApiAdapter,
   WpJobsAdapter,

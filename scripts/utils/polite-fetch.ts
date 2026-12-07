@@ -148,6 +148,8 @@ export const ROBOTS_OWN_HOSTS = new Set([
   'geekyants.com',
   'infevo.ai',
   'careers.kula.ai',
+  'www.comeet.com',
+  'recruiting.paylocity.com',
   'ats.rippling.com',
   'careers-here.icims.com',
   'externalsp-spplus.icims.com',
