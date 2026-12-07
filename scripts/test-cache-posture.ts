@@ -204,6 +204,25 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/admin/promo-codes/route.ts": {
+    filePath: "src/app/api/admin/promo-codes/route.ts",
+    authRequirement: "Admin Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    handlerDelegatePath: "src/lib/admin/routeGuard.ts",
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
+  "src/app/api/billing/promo/check/route.ts": {
+    filePath: "src/app/api/billing/promo/check/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
   "src/app/api/admin/runtime-controls/route.ts": {
     filePath: "src/app/api/admin/runtime-controls/route.ts",
     authRequirement: "Admin Auth (Bearer)",
@@ -829,8 +848,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 71 total files (68 endpoints + 3 helpers)", entries.length === 71 && routableEndpoints.length === 68);
-check("catalog records exact header presence counts (36 with Cache-Control, 32 none set)", sendingCacheControl.length === 36 && sendingNoneSet.length === 32);
+check("catalog contains 73 total files (70 endpoints + 3 helpers)", entries.length === 73 && routableEndpoints.length === 70);
+check("catalog records exact header presence counts (38 with Cache-Control, 32 none set)", sendingCacheControl.length === 38 && sendingNoneSet.length === 32);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)

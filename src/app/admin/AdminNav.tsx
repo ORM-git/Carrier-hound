@@ -124,6 +124,17 @@ export default function AdminNav({ adminEmail }: { adminEmail?: string }) {
               <ScrollText className="w-4 h-4 text-slate-500" />
               Audit log
             </Link>
+            <Link
+              href="/admin/promo-codes"
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                pathname === "/admin/promo-codes"
+                  ? "bg-slate-100 text-slate-900 font-semibold"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+              }`}
+            >
+              <CreditCard className="w-4 h-4 text-slate-500" />
+              Promo codes
+            </Link>
           </nav>
         </div>
 

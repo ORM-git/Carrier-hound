@@ -226,6 +226,35 @@ paths:
       responses:
         "200": { description: Override saved }
         "403": { description: Not an admin }
+  /api/admin/promo-codes:
+    get:
+      tags: [admin]
+      summary: Promo codes with open and paid order counts
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Promo code list }
+        "403": { description: Not an admin }
+    post:
+      tags: [admin]
+      summary: Create a promo code (own text or generated; audit-first)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Code created }
+        "400": { description: Invalid code, percent or limit }
+        "403": { description: Not an admin }
+        "409": { description: Code already exists }
+        "503": { description: Audit log or table unavailable }
+    patch:
+      tags: [admin]
+      summary: Rename, regenerate, enable or disable a promo code (audit-first)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Code updated }
+        "400": { description: Invalid change }
+        "403": { description: Not an admin }
+        "404": { description: Code not found }
+        "409": { description: Code already exists }
+        "503": { description: Audit log or table unavailable }
   /api/admin/replay:
     get:
       tags: [admin]
@@ -333,6 +362,22 @@ paths:
         "401": { description: Missing or invalid session }
         "429": { description: Rate limited }
         "503": { description: Billing off or plan lookup unavailable }
+  /api/billing/promo/check:
+    post:
+      tags: [billing]
+      summary: Preview a typed promo code for a plan (display only)
+      description: >-
+        Body { code, planCode }. Returns { ok, percent, plan, regularPaise, discountedPaise }. The charge is decided
+        by the order route. Unknown, disabled and malformed codes answer the same. Rate limited per user. Every
+        response sends Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Code applies }
+        "401": { description: Missing or invalid session }
+        "409": { description: First payment only, or another promo order in progress }
+        "422": { description: Code cannot be applied }
+        "429": { description: Rate limited }
+        "503": { description: Billing off or promo codes unavailable }
   /api/billing/offer:
     get:
       tags: [billing]
