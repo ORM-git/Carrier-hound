@@ -240,3 +240,44 @@ it("independent empty topcompanies UI shows country without dangling separator",
  const b=await screen.findByRole("button",{name:/Bangalore.*IN/});
  expect(b.textContent).not.toContain("·");expect(b.textContent).not.toContain("Verified Employer");
 });
+
+describe("Radar telemetry timeout", () => {
+  it("a hung /api/radar ends in the retry card after 20s instead of an endless spinner", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+        })
+      ));
+      render(<Radar />);
+      expect(screen.queryByText(/taking too long/i)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(19_000); });
+      expect(screen.queryByText(/taking too long/i)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(screen.getByText(/taking too long/i)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("a 503 (server still building the first aggregate) is retried on /api/radar, not answered with the static snapshot", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      let n = 0;
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        calls.push(url);
+        if (url === "/api/radar" && n++ === 0) return { ok: false, status: 503, json: async () => ({}) };
+        return { ok: true, status: 200, json: async () => ({ header: { totalActive: 1, totalVerified: 1, dataAsOf: "2026-12-07T00:00:00Z" }, countries: {}, cities: [city], worldwideRemote: { totalCount: 0, verifiedCount: 0 } }) };
+      }));
+      render(<Radar />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(calls.filter((u) => u === "/api/radar").length).toBe(2);
+      expect(calls).not.toContain("/data/radar.json");
+      expect(calls).not.toContain("/api/radar.json");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

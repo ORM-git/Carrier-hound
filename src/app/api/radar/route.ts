@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { resolveLocation, TRUSTED_CITIES, COUNTRY_CENTROIDS } from '@/lib/geo/cities';
 
 import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryErrorReporter';
 
@@ -8,8 +7,8 @@ import { createLogger } from "@/lib/observability/logger";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
-import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
-import { radarCompanyName } from "@/lib/jobs/radarCompanies";
+import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
+import { readRadarCacheRow, writeRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
 
 const baseLog = createLogger({ context: { route: "/api/radar" } });
 
@@ -22,215 +21,29 @@ interface CachedRadarData {
 }
 
 let memoryCache: CachedRadarData | null = null;
+// A cold rebuild is allowed this long inside one request before the client is asked to retry.
+const RADAR_BUILD_BUDGET_MS = 12_000;
+const STALE_REBUILD_COOLDOWN_MS = 60_000;
+let lastStaleRebuildAt = 0;
+
+/** Let a rebuild finish after the response (Cloudflare waitUntil). Never throws and never reaches the client. */
+async function deferRebuild(task: Promise<unknown>, req: Request): Promise<void> {
+  const run = task.catch((err) => reportRequestErrorToSentry(req, err));
+  try {
+    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
+    const ctx = mod?.getRequestContext();
+    if (ctx?.ctx?.waitUntil) ctx.ctx.waitUntil(run);
+  } catch {}
+}
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-async function fetchJobsChunks(
-  supabase: any,
-  totalActive: number | null,
-  batchSize: number = 5,
-  chunkSize: number = 1000
-): Promise<any[]> {
-  const chunkCount = Math.ceil((totalActive || 0) / chunkSize);
-  const jobs: any[] = [];
-
-  for (let b = 0; b < chunkCount; b += batchSize) {
-    const batchPromises = [];
-    const end = Math.min(b + batchSize, chunkCount);
-    for (let i = b; i < end; i++) {
-      const from = i * chunkSize;
-      const to = from + chunkSize - 1;
-      batchPromises.push(
-        supabase
-          .from('jobs_public')
-          .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified').or(VISIBLE_SOURCE_FILTER)
-          .eq('is_active', true)
-          .eq('status', 'active')
-          .range(from, to)
-      );
-    }
-    const batchResults = await Promise.all(batchPromises);
-    for (const r of batchResults) {
-      if (r.error) {
-        throw new Error(`Failed to fetch jobs chunk: ${r.error.message || JSON.stringify(r.error)}`);
-      }
-      if (r.data) {
-        jobs.push(...r.data);
-      }
-    }
-  }
-
-  return jobs;
-}
-
 async function computeRadarPayload(supabase: any, now: number): Promise<any> {
-    // 1. Fetch metadata from latest ingest_run
-    const { data: latestRun } = await supabase
-      .from('ingest_runs')
-      .select('finished_at, total_active, total_verified')
-      .order('started_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    // 2. Fetch active jobs in parallel chunks (bypassing PostgREST 1000 row cap)
-    const { count: totalActive } = await supabase
-      .from('jobs_public')
-      .select('*', { count: 'exact', head: true }).or(VISIBLE_SOURCE_FILTER)
-      .eq('is_active', true)
-      .eq('status', 'active');
-
-    const jobs = await fetchJobsChunks(supabase, totalActive);
-
-    const distinctJobIds = new Set<string>();
-    const distinctVerifiedIds = new Set<string>();
-
-    // Buckets
-    interface CityAggregate {
-      id: string;
-      name: string;
-      countryCode: string;
-      region: string;
-      coordinates: [number, number];
-      totalCount: number;
-      verifiedCount: number;
-      companies: Set<string>;
-    }
-
-    const cityMap = new Map<string, CityAggregate>();
-
-    // Pre-populate trusted cities so all major hubs exist even if 0 jobs
-    for (const c of TRUSTED_CITIES) {
-      cityMap.set(c.id, {
-        id: c.id,
-        name: c.name,
-        countryCode: c.countryCode,
-        region: c.region,
-        coordinates: c.coordinates,
-        totalCount: 0,
-        verifiedCount: 0,
-        companies: new Set(),
-      });
-    }
-
-    const countryMap = new Map<string, { total: number; verified: number; name: string; coordinates: [number, number] }>();
-    for (const [code, meta] of Object.entries(COUNTRY_CENTROIDS)) {
-      countryMap.set(code, {
-        total: 0,
-        verified: 0,
-        name: meta.name,
-        coordinates: meta.coordinates,
-      });
-    }
-
-    const worldwideRemote = {
-      id: 'worldwide-remote',
-      name: 'Worldwide Remote',
-      totalCount: 0,
-      verifiedCount: 0,
-      companies: new Set<string>(),
-    };
-
-    const unlocated = {
-      id: 'unlocated',
-      name: 'Unlocated',
-      totalCount: 0,
-      verifiedCount: 0,
-    };
-
-    // Aggregate jobs
-    for (const j of jobs) {
-      distinctJobIds.add(j.id);
-      const isVerified = Boolean(j.verified);
-      if (isVerified) distinctVerifiedIds.add(j.id);
-
-      const resolved = resolveLocation(j.location, j.country_code, j.remote_scope, j.remote_eligibility);
-
-      if (resolved.type === 'worldwide_remote') {
-        worldwideRemote.totalCount++;
-        if (isVerified) worldwideRemote.verifiedCount++;
-        { const name = radarCompanyName(j.company); if (name) worldwideRemote.companies.add(name); }
-      } else if (resolved.type === 'city') {
-        let city = cityMap.get(resolved.id);
-        if (!city && resolved.coordinates) {
-          city = {
-            id: resolved.id,
-            name: resolved.name,
-            countryCode: resolved.countryCode || 'US',
-            region: resolved.region,
-            coordinates: resolved.coordinates,
-            totalCount: 0,
-            verifiedCount: 0,
-            companies: new Set(),
-          };
-          cityMap.set(resolved.id, city);
-        }
-        if (city) {
-          city.totalCount++;
-          if (isVerified) city.verifiedCount++;
-          { const name = radarCompanyName(j.company); if (name) city.companies.add(name); }
-        }
-        if (resolved.countryCode && countryMap.has(resolved.countryCode)) {
-          const c = countryMap.get(resolved.countryCode)!;
-          c.total++;
-          if (isVerified) c.verified++;
-        }
-      } else if (resolved.type === 'country') {
-        if (resolved.countryCode && countryMap.has(resolved.countryCode)) {
-          const c = countryMap.get(resolved.countryCode)!;
-          c.total++;
-          if (isVerified) c.verified++;
-        }
-      } else {
-        unlocated.totalCount++;
-        if (isVerified) unlocated.verifiedCount++;
-      }
-    }
-
-    // Format cities list (filter out cities with 0 jobs or keep active ones)
-    const formattedCities = Array.from(cityMap.values())
-      .filter((c) => c.totalCount > 0)
-      .map((c) => ({
-        id: c.id,
-        name: c.name,
-        countryCode: c.countryCode,
-        region: c.region,
-        coordinates: c.coordinates,
-        totalCount: c.totalCount,
-        verifiedCount: c.verifiedCount,
-        topCompanies: Array.from(c.companies).slice(0, 5),
-      }))
-      .sort((a, b) => b.totalCount - a.totalCount);
-
-    const formattedCountries: Record<string, { total: number; verified: number; name: string; coordinates: [number, number] }> = {};
-    countryMap.forEach((val, code) => {
-      if (val.total > 0) {
-        formattedCountries[code] = val;
-      }
-    });
-
-    const payload = {
-      header: {
-        totalActive: totalActive || distinctJobIds.size,
-        totalVerified: distinctVerifiedIds.size,
-        dataAsOf: latestRun?.finished_at || new Date().toISOString(),
-      },
-      cities: formattedCities,
-      countries: formattedCountries,
-      worldwideRemote: {
-        id: worldwideRemote.id,
-        name: worldwideRemote.name,
-        totalCount: worldwideRemote.totalCount,
-        verifiedCount: worldwideRemote.verifiedCount,
-        topCompanies: Array.from(worldwideRemote.companies).slice(0, 5),
-      },
-      unlocated,
-    };
-
-    memoryCache = {
-      payload,
-      cachedAt: now,
-    };
-
-    return payload;
+  const payload = await buildRadarPayload(supabase);
+  memoryCache = {
+    payload,
+    cachedAt: now,
+  };
+  return payload;
 }
 
 export async function GET(req: Request) {
@@ -272,15 +85,52 @@ export async function GET(req: Request) {
     auth: { persistSession: false },
   });
 
+  const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const publicHeaders = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
+
+  // Rebuild the aggregate and refresh the stored row. Used inline on a miss and in the background on a stale row.
+  const rebuild = () =>
+    singleFlight("radar:aggregate", async () => {
+      const fresh = await computeRadarPayload(supabase, Date.now());
+      if (hasServiceRole) await writeRadarCacheRow(supabase, fresh);
+      return fresh;
+    });
+
   try {
-    // Cache stampede guard: concurrent misses share ONE aggregation (and its
-    // Supabase reads); every caller still builds its own response below.
-    const payload = await singleFlight("radar:aggregate", () => computeRadarPayload(supabase, now));
+    // Stored aggregate (one small row). Fresh: serve it. Stale: serve it now and rebuild after the response.
+    const row = hasServiceRole ? await readRadarCacheRow(supabase) : null;
+    if (row) {
+      memoryCache = { payload: row.payload, cachedAt: row.computedAt };
+      const stale = now - row.computedAt >= RADAR_ROW_FRESH_MS;
+      if (edgeKey) await writeEdgePayload(edgeKey, row.payload, stale ? 60 : CACHE_TTL_MS / 1000);
+      if (stale && now - lastStaleRebuildAt > STALE_REBUILD_COOLDOWN_MS) {
+        lastStaleRebuildAt = now; // at most one background rebuild per isolate per minute
+        await deferRebuild(rebuild(), req);
+      }
+      return radarJsonResponse(req, row.payload, {
+        'Cache-Control': stale ? 'public, s-maxage=60, stale-while-revalidate=120' : publicHeaders['Cache-Control'],
+        'X-Cache': stale ? 'ROW-STALE' : 'ROW-HIT',
+      });
+    }
+
+    // No usable row (first request after deploy, or the table is empty): build it, but never hold the request
+    // past the budget. Past it, the build keeps running after the response and the client is told to retry.
+    const building = rebuild();
+    let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+    const payload = await Promise.race([building, new Promise<null>((r) => { budgetTimer = setTimeout(() => r(null), RADAR_BUILD_BUDGET_MS); })]);
+    if (budgetTimer) clearTimeout(budgetTimer);
+    if (!payload) {
+      await deferRebuild(building, req);
+      if (memoryCache) {
+        return radarJsonResponse(req, memoryCache.payload, { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120', 'X-Cache': 'STALE' });
+      }
+      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
+    }
 
     if (edgeKey) await writeEdgePayload(edgeKey, payload, CACHE_TTL_MS / 1000);
 
     return radarJsonResponse(req, payload, {
-      'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      ...publicHeaders,
       'X-Cache': 'MISS',
     });
   } catch (err: any) {

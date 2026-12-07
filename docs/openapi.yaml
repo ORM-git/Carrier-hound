@@ -551,6 +551,7 @@ paths:
       summary: Live job-radar telemetry
       responses:
         "200": { description: Telemetry payload }
+        "503": { description: First aggregate still being built; retry after the Retry-After seconds }
   /api/stats:
     get:
       tags: [public]

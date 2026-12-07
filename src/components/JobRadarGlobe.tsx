@@ -170,6 +170,7 @@ const MARKER_GLOW_CSS = "rgba(34, 211, 238, 0.55)";
 const LAND_DOT_COLOR_HEX = 0x5eead4;
 const DOTS_BASE_TINT = 0xffffff;
 
+const RADAR_FETCH_TIMEOUT_MS = 20_000;
 const NAV_HINT_STORAGE_KEY = "cm_radar_nav_hint_dismissed";
 
 // Creates a small canvas texture with a soft radial-gradient dot, so starfield
@@ -368,13 +369,28 @@ export default function JobRadarGlobe() {
   const fetchTelemetry = useCallback(async (signal?: AbortSignal) => {
     setIsLoadingTelemetry(true);
     setTelemetryError(null);
+    // A hung request must end in the retry card, not an endless spinner: abort after 20s.
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), RADAR_FETCH_TIMEOUT_MS);
+    const onOuterAbort = () => timeoutController.abort();
+    signal?.addEventListener("abort", onOuterAbort);
+    const timeoutSignal = timeoutController.signal;
     try {
-      let res = await fetch("/api/radar", { cache: "no-store", signal });
-      if (!res.ok) {
-        res = await fetch("/api/radar.json", { signal });
+      let res = await fetch("/api/radar", { cache: "no-store", signal: timeoutSignal });
+      // 503 means the server is building the aggregate for the first time: wait a few seconds and ask again
+      // (inside the same 20s window) instead of falling back to the old static snapshot.
+      for (let attempt = 0; res.status === 503 && attempt < 3; attempt++) {
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, 4000);
+          timeoutSignal.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
+        });
+        res = await fetch("/api/radar", { cache: "no-store", signal: timeoutSignal });
       }
       if (!res.ok) {
-        res = await fetch("/data/radar.json", { signal });
+        res = await fetch("/api/radar.json", { signal: timeoutSignal });
+      }
+      if (!res.ok) {
+        res = await fetch("/data/radar.json", { signal: timeoutSignal });
       }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: Failed to load live telemetry`);
@@ -384,10 +400,16 @@ export default function JobRadarGlobe() {
       lastTelemetryAtRef.current = Date.now();
       setTelemetry(data);
     } catch (err: any) {
-      if (err?.name === "AbortError") return;
+      if (err?.name === "AbortError") {
+        if (signal?.aborted) return;
+        setTelemetryError("Live radar is taking too long to respond. Please retry.");
+        return;
+      }
       console.error("Failed to load radar telemetry:", err);
       setTelemetryError(err.message || "Failed to load radar telemetry");
     } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onOuterAbort);
       if (!signal?.aborted) {
         setIsLoadingTelemetry(false);
       }
