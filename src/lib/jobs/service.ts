@@ -589,13 +589,17 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const json = await recRes.json();
         const count = json.totalCount ?? (json.jobs?.length || 0);
+        const degradedEmpty = Boolean(json.degraded) && !(json.jobs && json.jobs.length);
         trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
         return {
           jobs: (json.jobs || []).map(normalizeLeanWireRow),
           totalCount: count,
           nextCursor: null,
           hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
-          isDegraded: false,
+          // A degraded 200 with NO jobs is a retryable state, not an empty list. A degraded 200 with a real list
+          // (plain-pool fallback) still renders.
+          isDegraded: degradedEmpty,
+          ...(degradedEmpty ? { error: "degraded" } : {}),
         };
       }
 
