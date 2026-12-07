@@ -23,6 +23,8 @@ export type SourceType =
   | 'jsonld'
   | 'htmllist'
   | 'kula'
+  | 'comeet'
+  | 'paylocity'
   | 'embeddedjson'
   | 'jsonapi'
   | 'wpjobs'

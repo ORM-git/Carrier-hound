@@ -36,7 +36,7 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs', 'comeet', 'paylocity']);
 const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
 // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
 const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
@@ -45,6 +45,8 @@ const TEAMTAILOR_REGION_RE = /^[a-z0-9-]+\.[a-z]{2,3}$/;
 const SF_HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 // oracle targets are "{tenant}.oraclecloud.com host:{siteNumber}", e.g. ebwg.fa.us2.oraclecloud.com:CX; only oracle may carry a colon here.
 const ORACLE_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.oraclecloud\.com:CX(_[0-9]+)?$/;
+// comeet targets are "{name}/{uid}" from www.comeet.com/jobs/{name}/{uid}; nothing else may carry a slash plus dot.
+const COMEET_TARGET_RE = /^[a-z0-9][a-z0-9-]{0,60}\/[A-Z0-9]{2}\.[0-9A-Z]{3}$/i;
 // jsonld targets are "host/path" of an employer careers page: no scheme, no query, no fragment, no userinfo or port.
 const JSONAPI_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?\|[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?(\?[A-Za-z0-9=&_.%-]{1,200})?$/;
 const JSONLD_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?$/;
@@ -117,10 +119,11 @@ export function validateBoardList(
       const isJsonApiTarget = ats === 'jsonapi' && JSONAPI_TARGET_RE.test(target) && !target.includes('..');
       const isJsonLdTarget = (ats === 'jsonld' || ats === 'htmllist' || ats === 'embeddedjson') && JSONLD_TARGET_RE.test(target) && !target.includes('..');
       const isWpJobsTarget = ats === 'wpjobs' && WPJOBS_TARGET_RE.test(target);
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
+      const isComeetTarget = ats === 'comeet' && COMEET_TARGET_RE.test(target);
+      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !isComeetTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
       }
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !(ats === 'ashby' && /^[a-z0-9_.-]+$/i.test(target) && !target.includes('..')) && !/^[a-z0-9_-]+$/i.test(target)) {
+      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !isComeetTarget && !(ats === 'ashby' && /^[a-z0-9_.-]+$/i.test(target) && !target.includes('..')) && !/^[a-z0-9_-]+$/i.test(target)) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
       }
 
@@ -299,6 +302,12 @@ function runSuite() {
   for (const bad of ['https://jobs.example.com', 'jobs.example.com/search', 'jobs.example.com?x=1', 'jobs example.com', 'Jobs.Example.Com ']) {
     check(`successfactors rejects target "${bad}"`, sfErrors('successfactors', bad).length > 0);
   }
+  check('comeet name/uid target is accepted', sfErrors('comeet', '365scores/B3.006').length === 0, sfErrors('comeet', '365scores/B3.006').join('; '));
+  for (const bad of ['365scores/B3.006/x', 'https://www.comeet.com/jobs/a/B3.006', '365scores/B3006']) {
+    check(`comeet rejects target "${bad}"`, sfErrors('comeet', bad).length > 0);
+  }
+  check('comeet-style target is rejected for greenhouse', sfErrors('greenhouse', '365scores/B3.006').length > 0);
+  check('paylocity guid target is accepted', sfErrors('paylocity', 'ab44a0bd-260a-4321-ba5e-0f9e774c0667').length === 0);
   check('dotted host is still rejected for greenhouse', sfErrors('greenhouse', 'jobs.example.com').length > 0);
 
   // 2d. oracle host:site exception stays narrow
