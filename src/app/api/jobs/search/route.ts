@@ -21,6 +21,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
+import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } from "@/lib/cache/guestEdgeCacheHeaders";
 import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { getCountryFilterClause } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
@@ -1190,7 +1191,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 }
 
 export async function GET(req: Request) {
-  return withRouteSpan("/api/jobs/search", req, () =>
+  const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req))
   );
+  // SEARCH_EDGE_CACHE_ENABLED (default OFF): the guest-only public Cache-Control for an edge cache rule. See guestEdgeCacheHeaders.ts.
+  let cfEnv: Record<string, any> | undefined;
+  try { cfEnv = getRequestContext()?.env as Record<string, any> | undefined; } catch {}
+  return applyGuestEdgeCache(req, res, searchEdgeCacheEnabled(getRuntimeEnv(SEARCH_EDGE_CACHE_FLAG, cfEnv)));
 }
