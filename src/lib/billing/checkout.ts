@@ -29,6 +29,7 @@ export async function handleProCheckout(
     onPending?: (payment: PendingPaymentConfirmation) => void;
     onDismiss?: () => void;
     onOfferRejected?: (code: string) => void;
+    onOrderCreated?: () => void;
   } = {}
 ) {
   const {
@@ -42,6 +43,7 @@ export async function handleProCheckout(
     onPending,
     onDismiss,
     onOfferRejected,
+    onOrderCreated,
   } = options;
 
   const supabase = createClient();
@@ -71,6 +73,7 @@ export async function handleProCheckout(
     addonCode,
     offerId,
     onOfferRejected,
+    onOrderCreated,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,
@@ -106,6 +109,7 @@ export async function openRazorpaySubscription(
     onError?: (errorMsg: string) => void;
     onSuccess?: () => void;
     onDismiss?: () => void;
+    onOrderCreated?: () => void;
   } = {}
 ) {
   if (
@@ -124,6 +128,7 @@ export async function openRazorpaySubscription(
     onError,
     onSuccess,
     onDismiss,
+    onOrderCreated,
   } = options;
 
   if (!consent || !consent.agreed) {
@@ -153,6 +158,7 @@ export async function openRazorpaySubscription(
   await openRazorpaySubscriptionGateway({
     planCode,
     consent,
+    onOrderCreated,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,
