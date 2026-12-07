@@ -32,6 +32,8 @@ export interface FlagDefinition {
 export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/radar with no stored aggregate row: one isolate starts at most one full rebuild a minute, other requests get the 503 warming answer at once. OFF = every request starts its own rebuild (today)." },
+  { envVar: "NEXT_PUBLIC_STATIC_LOGO_FALLBACK", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    description: "Company logo: after the stored and job logos fail, try the mirrored same-origin file /company-logos-static/<domain>.png (domains from the generated list) before the domain service and the letter tile. OFF = candidate order unchanged." },
   { envVar: "NEXT_PUBLIC_AUTORENEW_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Auto-renew checkout. Uses Razorpay recurring subscriptions and auto-renew lifecycle webhook handling when active." },
   { envVar: "NEXT_PUBLIC_BILLING_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
