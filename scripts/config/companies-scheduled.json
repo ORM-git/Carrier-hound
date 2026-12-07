@@ -85559,5 +85559,2819 @@
     "type": "bamboohr",
     "target": "nexamobility",
     "enabled": true
+  },
+  {
+    "id": "lever-32co",
+    "name": "32Co",
+    "type": "lever",
+    "target": "32Co",
+    "enabled": true
+  },
+  {
+    "id": "lever-above-and-beyond-therapy",
+    "name": "Above and Beyond Therapy",
+    "type": "lever",
+    "target": "abtaba",
+    "enabled": true
+  },
+  {
+    "id": "lever-21st-century-home-health-services",
+    "name": "21st Century Home Health Services",
+    "type": "lever",
+    "target": "21hhs",
+    "enabled": true
+  },
+  {
+    "id": "lever-actian",
+    "name": "Actian",
+    "type": "lever",
+    "target": "actian",
+    "enabled": true
+  },
+  {
+    "id": "lever-active-theory",
+    "name": "Active Theory",
+    "type": "lever",
+    "target": "activetheory",
+    "enabled": true
+  },
+  {
+    "id": "lever-american-tall",
+    "name": "American Tall",
+    "type": "lever",
+    "target": "americantall",
+    "enabled": true
+  },
+  {
+    "id": "lever-amity-foundation",
+    "name": "Amity Foundation",
+    "type": "lever",
+    "target": "amityfdn",
+    "enabled": true
+  },
+  {
+    "id": "lever-alif-semiconductor",
+    "name": "Alif Semiconductor",
+    "type": "lever",
+    "target": "alifsemi",
+    "enabled": true
+  },
+  {
+    "id": "lever-amar-bank",
+    "name": "Amar Bank",
+    "type": "lever",
+    "target": "amarbank",
+    "enabled": true
+  },
+  {
+    "id": "lever-appnation",
+    "name": "AppNation",
+    "type": "lever",
+    "target": "appnation",
+    "enabled": true
+  },
+  {
+    "id": "lever-apple-tree-dental",
+    "name": "Apple Tree Dental",
+    "type": "lever",
+    "target": "appletreedental",
+    "enabled": true
+  },
+  {
+    "id": "lever-athena",
+    "name": "Athena",
+    "type": "lever",
+    "target": "athenapsych",
+    "enabled": true
+  },
+  {
+    "id": "lever-buckeye-corrugated",
+    "name": "Buckeye Corrugated",
+    "type": "lever",
+    "target": "bcipkg",
+    "enabled": true
+  },
+  {
+    "id": "lever-beamy",
+    "name": "Beamy",
+    "type": "lever",
+    "target": "Beamy",
+    "enabled": true
+  },
+  {
+    "id": "lever-beauty-barrage",
+    "name": "Beauty Barrage",
+    "type": "lever",
+    "target": "beautybarrage",
+    "enabled": true
+  },
+  {
+    "id": "lever-beyond-menu",
+    "name": "Beyond Menu",
+    "type": "lever",
+    "target": "beyondmenu",
+    "enabled": true
+  },
+  {
+    "id": "lever-bloom",
+    "name": "Bloom",
+    "type": "lever",
+    "target": "bloom",
+    "enabled": true
+  },
+  {
+    "id": "lever-bolt",
+    "name": "Bolt",
+    "type": "lever",
+    "target": "boltjobs",
+    "enabled": true
+  },
+  {
+    "id": "lever-cvrx",
+    "name": "CVRx",
+    "type": "lever",
+    "target": "CVRx",
+    "enabled": true
+  },
+  {
+    "id": "lever-cartrawler",
+    "name": "CarTrawler",
+    "type": "lever",
+    "target": "cartrawler",
+    "enabled": true
+  },
+  {
+    "id": "lever-ceso",
+    "name": "CESO",
+    "type": "lever",
+    "target": "ceso",
+    "enabled": true
+  },
+  {
+    "id": "lever-coderio",
+    "name": "Coderio",
+    "type": "lever",
+    "target": "coderio",
+    "enabled": true
+  },
+  {
+    "id": "lever-cologix",
+    "name": "Cologix",
+    "type": "lever",
+    "target": "cologix",
+    "enabled": true
+  },
+  {
+    "id": "lever-curai",
+    "name": "Curai",
+    "type": "lever",
+    "target": "curai",
+    "enabled": true
+  },
+  {
+    "id": "lever-democratic-governors-association",
+    "name": "Democratic Governors Association",
+    "type": "lever",
+    "target": "dga",
+    "enabled": true
+  },
+  {
+    "id": "lever-digitalfish",
+    "name": "DigitalFish",
+    "type": "lever",
+    "target": "digitalfish",
+    "enabled": true
+  },
+  {
+    "id": "lever-d-m-auto-leasing",
+    "name": "D&M Auto Leasing",
+    "type": "lever",
+    "target": "dmautoleasing",
+    "enabled": true
+  },
+  {
+    "id": "lever-doctrine",
+    "name": "Doctrine",
+    "type": "lever",
+    "target": "doctrine",
+    "enabled": true
+  },
+  {
+    "id": "lever-enveda",
+    "name": "Enveda",
+    "type": "lever",
+    "target": "enveda",
+    "enabled": true
+  },
+  {
+    "id": "lever-fair-trade-real-estate",
+    "name": "Fair Trade Real Estate",
+    "type": "lever",
+    "target": "FairTradeRealEstate",
+    "enabled": true
+  },
+  {
+    "id": "lever-vocal-media",
+    "name": "Vocal Media",
+    "type": "lever",
+    "target": "get-vocal-pbc",
+    "enabled": true
+  },
+  {
+    "id": "lever-ghsmart",
+    "name": "ghSMART",
+    "type": "lever",
+    "target": "ghsmartjobs",
+    "enabled": true
+  },
+  {
+    "id": "lever-global-commissioning",
+    "name": "Global Commissioning",
+    "type": "lever",
+    "target": "global-cxm",
+    "enabled": true
+  },
+  {
+    "id": "lever-glacier-fish",
+    "name": "Glacier Fish",
+    "type": "lever",
+    "target": "glacierfish",
+    "enabled": true
+  },
+  {
+    "id": "lever-gradion",
+    "name": "GRADION",
+    "type": "lever",
+    "target": "gradion",
+    "enabled": true
+  },
+  {
+    "id": "lever-gridline",
+    "name": "Gridline",
+    "type": "lever",
+    "target": "gridline",
+    "enabled": true
+  },
+  {
+    "id": "lever-guidestar-eldercare",
+    "name": "GuideStar Eldercare",
+    "type": "lever",
+    "target": "guidestareldercare",
+    "enabled": true
+  },
+  {
+    "id": "lever-hasi",
+    "name": "HASI",
+    "type": "lever",
+    "target": "hasi",
+    "enabled": true
+  },
+  {
+    "id": "lever-health-services-advisory-group",
+    "name": "Health Services Advisory Group",
+    "type": "lever",
+    "target": "hsag",
+    "enabled": true
+  },
+  {
+    "id": "lever-hso",
+    "name": "HSO",
+    "type": "lever",
+    "target": "hso",
+    "enabled": true
+  },
+  {
+    "id": "lever-infraservices",
+    "name": "InfraServices",
+    "type": "lever",
+    "target": "infraservices",
+    "enabled": true
+  },
+  {
+    "id": "lever-insider-one",
+    "name": "Insider One",
+    "type": "lever",
+    "target": "insiderone",
+    "enabled": true
+  },
+  {
+    "id": "lever-insomnia-cookies",
+    "name": "Insomnia Cookies",
+    "type": "lever",
+    "target": "insomniacookies",
+    "enabled": true
+  },
+  {
+    "id": "lever-jamloop",
+    "name": "JamLoop",
+    "type": "lever",
+    "target": "jam-loop",
+    "enabled": true
+  },
+  {
+    "id": "lever-kavak",
+    "name": "Kavak",
+    "type": "lever",
+    "target": "kavak",
+    "enabled": true
+  },
+  {
+    "id": "lever-kepler-communications",
+    "name": "Kepler Communications",
+    "type": "lever",
+    "target": "kepler",
+    "enabled": true
+  },
+  {
+    "id": "lever-kixie",
+    "name": "Kixie",
+    "type": "lever",
+    "target": "kixie",
+    "enabled": true
+  },
+  {
+    "id": "lever-infinite-pl",
+    "name": "Infinite pl",
+    "type": "lever",
+    "target": "infinitepl",
+    "enabled": true
+  },
+  {
+    "id": "lever-jobgether",
+    "name": "Jobgether",
+    "type": "lever",
+    "target": "jobgether",
+    "enabled": true
+  },
+  {
+    "id": "lever-kpmg-new-zealand",
+    "name": "KPMG New Zealand",
+    "type": "lever",
+    "target": "kpmgnz",
+    "enabled": true
+  },
+  {
+    "id": "lever-level99-entertainment",
+    "name": "Level99 Entertainment",
+    "type": "lever",
+    "target": "level99",
+    "enabled": true
+  },
+  {
+    "id": "lever-laminar-projects",
+    "name": "Laminar Projects",
+    "type": "lever",
+    "target": "laminarprojects",
+    "enabled": true
+  },
+  {
+    "id": "lever-contact-government-services",
+    "name": "Contact Government Services",
+    "type": "lever",
+    "target": "cgsfederal",
+    "enabled": true
+  },
+  {
+    "id": "lever-lifestance-health",
+    "name": "LifeStance Health",
+    "type": "lever",
+    "target": "lifestance",
+    "enabled": true
+  },
+  {
+    "id": "lever-klearnow-ai",
+    "name": "KlearNow.ai",
+    "type": "lever",
+    "target": "klearnow",
+    "enabled": true
+  },
+  {
+    "id": "lever-luna-physical-therapy",
+    "name": "Luna Physical Therapy",
+    "type": "lever",
+    "target": "lunaphysicaltherapy",
+    "enabled": true
+  },
+  {
+    "id": "lever-macquarie-technology-group",
+    "name": "Macquarie Technology Group",
+    "type": "lever",
+    "target": "macquarietechnologygroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-magna-legal-services",
+    "name": "Magna Legal Services",
+    "type": "lever",
+    "target": "magnals",
+    "enabled": true
+  },
+  {
+    "id": "lever-mainspring-energy",
+    "name": "Mainspring Energy",
+    "type": "lever",
+    "target": "mainspringenergy",
+    "enabled": true
+  },
+  {
+    "id": "lever-klivvr",
+    "name": "Klivvr",
+    "type": "lever",
+    "target": "klivvr",
+    "enabled": true
+  },
+  {
+    "id": "lever-meirowitz-wasserberg-llp",
+    "name": "Meirowitz & Wasserberg",
+    "type": "lever",
+    "target": "Meirowitz-Wasserberg",
+    "enabled": true
+  },
+  {
+    "id": "lever-metr",
+    "name": "METR",
+    "type": "lever",
+    "target": "metr",
+    "enabled": true
+  },
+  {
+    "id": "lever-lucidworks",
+    "name": "Lucidworks",
+    "type": "lever",
+    "target": "lucidworks",
+    "enabled": true
+  },
+  {
+    "id": "lever-management-leadership-for-tomorrow",
+    "name": "Management Leadership For Tomorrow",
+    "type": "lever",
+    "target": "ml4t",
+    "enabled": true
+  },
+  {
+    "id": "lever-national-journal",
+    "name": "National Journal",
+    "type": "lever",
+    "target": "nationaljournal",
+    "enabled": true
+  },
+  {
+    "id": "lever-neon-pagamentos",
+    "name": "Neon Pagamentos",
+    "type": "lever",
+    "target": "neon",
+    "enabled": true
+  },
+  {
+    "id": "lever-north-america-construction-1993-ltd-nac-constructors",
+    "name": "North America Construction (1993) Ltd. - NAC Constructors",
+    "type": "lever",
+    "target": "nacsworld",
+    "enabled": true
+  },
+  {
+    "id": "lever-nphub",
+    "name": "NPHub",
+    "type": "lever",
+    "target": "nphub",
+    "enabled": true
+  },
+  {
+    "id": "lever-openx",
+    "name": "OpenX",
+    "type": "lever",
+    "target": "openx",
+    "enabled": true
+  },
+  {
+    "id": "lever-mulberry",
+    "name": "Mulberry",
+    "type": "lever",
+    "target": "mulberry",
+    "enabled": true
+  },
+  {
+    "id": "lever-peak",
+    "name": "Peak",
+    "type": "lever",
+    "target": "peakgames",
+    "enabled": true
+  },
+  {
+    "id": "lever-pillar-technology",
+    "name": "Pillar Technology",
+    "type": "lever",
+    "target": "pillartechnology",
+    "enabled": true
+  },
+  {
+    "id": "lever-pine-services-group",
+    "name": "Pine Services Group",
+    "type": "lever",
+    "target": "pine-services",
+    "enabled": true
+  },
+  {
+    "id": "lever-placemakr",
+    "name": "Placemakr",
+    "type": "lever",
+    "target": "placemakr",
+    "enabled": true
+  },
+  {
+    "id": "lever-planned-parenthood-of-the-pacific-southwest",
+    "name": "Planned Parenthood of the Pacific Southwest",
+    "type": "lever",
+    "target": "planned",
+    "enabled": true
+  },
+  {
+    "id": "lever-powerex",
+    "name": "Powerex",
+    "type": "lever",
+    "target": "powerex",
+    "enabled": true
+  },
+  {
+    "id": "lever-planned-parenthood-of-michigan",
+    "name": "Planned Parenthood of Michigan",
+    "type": "lever",
+    "target": "ppmi",
+    "enabled": true
+  },
+  {
+    "id": "lever-planned-parenthood-hudson-peconic",
+    "name": "Planned Parenthood Hudson Peconic",
+    "type": "lever",
+    "target": "pphp",
+    "enabled": true
+  },
+  {
+    "id": "lever-quad-lock",
+    "name": "Quad Lock",
+    "type": "lever",
+    "target": "quadlock",
+    "enabled": true
+  },
+  {
+    "id": "lever-realself",
+    "name": "RealSelf",
+    "type": "lever",
+    "target": "realself",
+    "enabled": true
+  },
+  {
+    "id": "lever-nextgen-federal-systems",
+    "name": "NextGen Federal Systems",
+    "type": "lever",
+    "target": "nextgenfed",
+    "enabled": true
+  },
+  {
+    "id": "lever-sait",
+    "name": "SAIT",
+    "type": "lever",
+    "target": "sait",
+    "enabled": true
+  },
+  {
+    "id": "lever-roshal-health",
+    "name": "Roshal Health",
+    "type": "lever",
+    "target": "roshalimaging",
+    "enabled": true
+  },
+  {
+    "id": "lever-scismic",
+    "name": "Scismic",
+    "type": "lever",
+    "target": "scismic",
+    "enabled": true
+  },
+  {
+    "id": "lever-soum",
+    "name": "SOUM",
+    "type": "lever",
+    "target": "soum",
+    "enabled": true
+  },
+  {
+    "id": "lever-stable-money",
+    "name": "Stable Money",
+    "type": "lever",
+    "target": "stable-money1",
+    "enabled": true
+  },
+  {
+    "id": "lever-stoneridge-software",
+    "name": "Stoneridge Software",
+    "type": "lever",
+    "target": "stoneridgesoftware",
+    "enabled": true
+  },
+  {
+    "id": "lever-steerbridge",
+    "name": "SteerBridge",
+    "type": "lever",
+    "target": "steerbridge",
+    "enabled": true
+  },
+  {
+    "id": "lever-strategic-gears",
+    "name": "Strategic Gears",
+    "type": "lever",
+    "target": "strategicgears",
+    "enabled": true
+  },
+  {
+    "id": "lever-studio-three",
+    "name": "Studio Three",
+    "type": "lever",
+    "target": "StudioThree",
+    "enabled": true
+  },
+  {
+    "id": "lever-subsense",
+    "name": "Subsense",
+    "type": "lever",
+    "target": "subsense",
+    "enabled": true
+  },
+  {
+    "id": "lever-teecom",
+    "name": "TEECOM",
+    "type": "lever",
+    "target": "teecom",
+    "enabled": true
+  },
+  {
+    "id": "lever-tevora",
+    "name": "Tevora",
+    "type": "lever",
+    "target": "tevora",
+    "enabled": true
+  },
+  {
+    "id": "lever-studypoint",
+    "name": "StudyPoint",
+    "type": "lever",
+    "target": "studypoint",
+    "enabled": true
+  },
+  {
+    "id": "lever-todaytix-group",
+    "name": "TodayTix Group",
+    "type": "lever",
+    "target": "todaytixgroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-theodo",
+    "name": "Theodo",
+    "type": "lever",
+    "target": "theodo",
+    "enabled": true
+  },
+  {
+    "id": "lever-unitq",
+    "name": "unitQ",
+    "type": "lever",
+    "target": "unitq",
+    "enabled": true
+  },
+  {
+    "id": "lever-until",
+    "name": "Until",
+    "type": "lever",
+    "target": "until",
+    "enabled": true
+  },
+  {
+    "id": "lever-unusual-ventures",
+    "name": "Unusual Ventures",
+    "type": "lever",
+    "target": "unusual",
+    "enabled": true
+  },
+  {
+    "id": "lever-united-tech",
+    "name": "United Tech",
+    "type": "lever",
+    "target": "vacancies",
+    "enabled": true
+  },
+  {
+    "id": "lever-vivrelle",
+    "name": "Vivrelle",
+    "type": "lever",
+    "target": "vivrelle",
+    "enabled": true
+  },
+  {
+    "id": "lever-viamericas",
+    "name": "Viamericas",
+    "type": "lever",
+    "target": "viamericas",
+    "enabled": true
+  },
+  {
+    "id": "lever-wasatch-global-investors",
+    "name": "Wasatch Global Investors",
+    "type": "lever",
+    "target": "wasatchglobal",
+    "enabled": true
+  },
+  {
+    "id": "lever-wep-clinical",
+    "name": "WEP Clinical",
+    "type": "lever",
+    "target": "wepclinical",
+    "enabled": true
+  },
+  {
+    "id": "lever-younited",
+    "name": "Younited",
+    "type": "lever",
+    "target": "younited",
+    "enabled": true
+  },
+  {
+    "id": "lever-zippi",
+    "name": "Zippi",
+    "type": "lever",
+    "target": "zippi",
+    "enabled": true
+  },
+  {
+    "id": "lever-adjarabet-com",
+    "name": "Adjarabet.com",
+    "type": "lever",
+    "target": "adjarabet",
+    "enabled": true
+  },
+  {
+    "id": "lever-adlook",
+    "name": "Adlook",
+    "type": "lever",
+    "target": "adlook",
+    "enabled": true
+  },
+  {
+    "id": "lever-akicita-federal",
+    "name": "Akicita Federal",
+    "type": "lever",
+    "target": "akicita-cyber",
+    "enabled": true
+  },
+  {
+    "id": "lever-allied-beverage-group",
+    "name": "Allied Beverage Group",
+    "type": "lever",
+    "target": "alliedbeverage",
+    "enabled": true
+  },
+  {
+    "id": "lever-alloy-ai",
+    "name": "Alloy.ai",
+    "type": "lever",
+    "target": "alloy",
+    "enabled": true
+  },
+  {
+    "id": "lever-alom-technologies",
+    "name": "ALOM Technologies",
+    "type": "lever",
+    "target": "alom",
+    "enabled": true
+  },
+  {
+    "id": "lever-arvor-insurance",
+    "name": "Arvor Insurance",
+    "type": "lever",
+    "target": "arvor-insurance",
+    "enabled": true
+  },
+  {
+    "id": "lever-source",
+    "name": "Source",
+    "type": "lever",
+    "target": "source",
+    "enabled": true
+  },
+  {
+    "id": "lever-ati-business-group",
+    "name": "ATI Business Group",
+    "type": "lever",
+    "target": "atibusinessgroup",
+    "enabled": true
+  },
+  {
+    "id": "lever-beckley-clinical",
+    "name": "Beckley Clinical",
+    "type": "lever",
+    "target": "beckley-clinical",
+    "enabled": true
+  },
+  {
+    "id": "lever-behaviorcare-therapy",
+    "name": "BehaviorCare Therapy",
+    "type": "lever",
+    "target": "behaviorcaretherapy",
+    "enabled": true
+  },
+  {
+    "id": "lever-carelinks-aba",
+    "name": "Carelinks ABA",
+    "type": "lever",
+    "target": "carelinks-aba",
+    "enabled": true
+  },
+  {
+    "id": "lever-circle-care-services",
+    "name": "Circle Care Services",
+    "type": "lever",
+    "target": "circlecareservices",
+    "enabled": true
+  },
+  {
+    "id": "lever-crescent-biopharma",
+    "name": "Crescent Biopharma",
+    "type": "lever",
+    "target": "crescent-biopharma",
+    "enabled": true
+  },
+  {
+    "id": "lever-pluralsight",
+    "name": "Pluralsight",
+    "type": "lever",
+    "target": "developintelligence",
+    "enabled": true
+  },
+  {
+    "id": "lever-dilitrust",
+    "name": "DiliTrust",
+    "type": "lever",
+    "target": "dilitrust",
+    "enabled": true
+  },
+  {
+    "id": "lever-design-solutions-integration",
+    "name": "Design Solutions & Integration",
+    "type": "lever",
+    "target": "dsi",
+    "enabled": true
+  },
+  {
+    "id": "lever-felix-construction",
+    "name": "Felix Construction",
+    "type": "lever",
+    "target": "felix-construction",
+    "enabled": true
+  },
+  {
+    "id": "lever-david-goliath",
+    "name": "David&Goliath",
+    "type": "lever",
+    "target": "dng",
+    "enabled": true
+  },
+  {
+    "id": "lever-field-fastener",
+    "name": "Field Fastener",
+    "type": "lever",
+    "target": "fieldfastener",
+    "enabled": true
+  },
+  {
+    "id": "lever-five-star-solutions",
+    "name": "Five Star Solutions",
+    "type": "lever",
+    "target": "getfivestar",
+    "enabled": true
+  },
+  {
+    "id": "lever-giving-home-health-care",
+    "name": "Giving Home Health Care",
+    "type": "lever",
+    "target": "givinghhc",
+    "enabled": true
+  },
+  {
+    "id": "lever-gpdq",
+    "name": "GPDQ",
+    "type": "lever",
+    "target": "gpdq",
+    "enabled": true
+  },
+  {
+    "id": "lever-grant-street-group",
+    "name": "Grant Street Group",
+    "type": "lever",
+    "target": "grantstreet",
+    "enabled": true
+  },
+  {
+    "id": "lever-happy-health",
+    "name": "Happy Health",
+    "type": "lever",
+    "target": "happy-sleep",
+    "enabled": true
+  },
+  {
+    "id": "lever-havenpoint-health",
+    "name": "HavenPoint Health",
+    "type": "lever",
+    "target": "havenpoint-health",
+    "enabled": true
+  },
+  {
+    "id": "lever-hayes-locums",
+    "name": "Hayes Locums",
+    "type": "lever",
+    "target": "hayeslocums",
+    "enabled": true
+  },
+  {
+    "id": "lever-heartworks-early-education",
+    "name": "Heartworks Early Education",
+    "type": "lever",
+    "target": "heartworksvt",
+    "enabled": true
+  },
+  {
+    "id": "lever-the-heritage-automotive-group",
+    "name": "The Heritage Automotive Group",
+    "type": "lever",
+    "target": "heritagevt",
+    "enabled": true
+  },
+  {
+    "id": "lever-horizon-blue-aba",
+    "name": "Horizon Blue ABA",
+    "type": "lever",
+    "target": "horizon-blue-aba",
+    "enabled": true
+  },
+  {
+    "id": "lever-infobase",
+    "name": "Infobase",
+    "type": "lever",
+    "target": "infobase",
+    "enabled": true
+  },
+  {
+    "id": "lever-hawthorne-health",
+    "name": "Hawthorne Health",
+    "type": "lever",
+    "target": "hawthorne-health",
+    "enabled": true
+  },
+  {
+    "id": "lever-innophos",
+    "name": "Innophos",
+    "type": "lever",
+    "target": "innophos",
+    "enabled": true
+  },
+  {
+    "id": "lever-ironflow-ai",
+    "name": "Ironflow AI",
+    "type": "lever",
+    "target": "ironflow",
+    "enabled": true
+  },
+  {
+    "id": "lever-iru",
+    "name": "Iru",
+    "type": "lever",
+    "target": "iru",
+    "enabled": true
+  },
+  {
+    "id": "lever-kestrel-intelligence",
+    "name": "Kestrel Intelligence",
+    "type": "lever",
+    "target": "kestrel-intelligence",
+    "enabled": true
+  },
+  {
+    "id": "lever-leadership-connect",
+    "name": "Leadership Connect",
+    "type": "lever",
+    "target": "leadershipconnect",
+    "enabled": true
+  },
+  {
+    "id": "lever-lb-capital",
+    "name": "LB Capital",
+    "type": "lever",
+    "target": "lb-capital",
+    "enabled": true
+  },
+  {
+    "id": "lever-logan-property-management",
+    "name": "Logan Property Management",
+    "type": "lever",
+    "target": "loganpm",
+    "enabled": true
+  },
+  {
+    "id": "lever-computer-world-services",
+    "name": "Computer World Services",
+    "type": "lever",
+    "target": "cwsc",
+    "enabled": true
+  },
+  {
+    "id": "lever-max-surgical-specialty-management",
+    "name": "MAX Surgical Specialty Management",
+    "type": "lever",
+    "target": "max-ssm",
+    "enabled": true
+  },
+  {
+    "id": "lever-marquette-associates",
+    "name": "Marquette Associates",
+    "type": "lever",
+    "target": "marquetteassociates",
+    "enabled": true
+  },
+  {
+    "id": "lever-mayer-llp",
+    "name": "Mayer",
+    "type": "lever",
+    "target": "mayer-llp",
+    "enabled": true
+  },
+  {
+    "id": "lever-minders",
+    "name": "Minders",
+    "type": "lever",
+    "target": "minders",
+    "enabled": true
+  },
+  {
+    "id": "lever-moments-hospice",
+    "name": "Moments Hospice",
+    "type": "lever",
+    "target": "momentshospice-2",
+    "enabled": true
+  },
+  {
+    "id": "lever-mylaurel",
+    "name": "myLaurel",
+    "type": "lever",
+    "target": "mylaurelhealth",
+    "enabled": true
+  },
+  {
+    "id": "lever-the-menta-education-group",
+    "name": "The Menta Education Group",
+    "type": "lever",
+    "target": "menta",
+    "enabled": true
+  },
+  {
+    "id": "lever-novara",
+    "name": "Novara",
+    "type": "lever",
+    "target": "novara",
+    "enabled": true
+  },
+  {
+    "id": "lever-o-donnell-snider-construction",
+    "name": "O'Donnell/Snider Construction",
+    "type": "lever",
+    "target": "odonnellsnider",
+    "enabled": true
+  },
+  {
+    "id": "lever-optimus-sbr",
+    "name": "Optimus SBR",
+    "type": "lever",
+    "target": "optimussbr",
+    "enabled": true
+  },
+  {
+    "id": "lever-link-rehab-and-wellness",
+    "name": "Link Rehab and Wellness",
+    "type": "lever",
+    "target": "linkrehabwellness",
+    "enabled": true
+  },
+  {
+    "id": "lever-paradigm-health",
+    "name": "Paradigm Health",
+    "type": "lever",
+    "target": "paradigm-health",
+    "enabled": true
+  },
+  {
+    "id": "lever-planned-parenthood-of-indiana-and-kentucky",
+    "name": "Planned Parenthood of Indiana and Kentucky",
+    "type": "lever",
+    "target": "ppink",
+    "enabled": true
+  },
+  {
+    "id": "lever-planned-parenthood-of-metropolitan-washington-dc",
+    "name": "Planned Parenthood of Metropolitan Washington, DC",
+    "type": "lever",
+    "target": "ppmw",
+    "enabled": true
+  },
+  {
+    "id": "lever-planned-parenthood-of-western-pennsylvania",
+    "name": "Planned Parenthood of Western Pennsylvania",
+    "type": "lever",
+    "target": "ppwp",
+    "enabled": true
+  },
+  {
+    "id": "lever-precede",
+    "name": "Precede",
+    "type": "lever",
+    "target": "precede",
+    "enabled": true
+  },
+  {
+    "id": "lever-blood",
+    "name": "Blood",
+    "type": "lever",
+    "target": "pslove-pte",
+    "enabled": true
+  },
+  {
+    "id": "lever-ravl",
+    "name": "RAVL",
+    "type": "lever",
+    "target": "ravl_io",
+    "enabled": true
+  },
+  {
+    "id": "lever-restore-dispensaries",
+    "name": "Restore Dispensaries",
+    "type": "lever",
+    "target": "restore-dispensaries",
+    "enabled": true
+  },
+  {
+    "id": "lever-paytm-payments-services",
+    "name": "Paytm Payments Services",
+    "type": "lever",
+    "target": "paytmpayments",
+    "enabled": true
+  },
+  {
+    "id": "lever-sequel-med-tech",
+    "name": "Sequel Med Tech",
+    "type": "lever",
+    "target": "sequel-med-tech",
+    "enabled": true
+  },
+  {
+    "id": "lever-acme",
+    "name": "Acme",
+    "type": "lever",
+    "target": "sigma-squared",
+    "enabled": true
+  },
+  {
+    "id": "lever-service-wire",
+    "name": "Service Wire",
+    "type": "lever",
+    "target": "servicewire",
+    "enabled": true
+  },
+  {
+    "id": "lever-seattle-art-museum",
+    "name": "Seattle Art Museum",
+    "type": "lever",
+    "target": "seattleartmuseum",
+    "enabled": true
+  },
+  {
+    "id": "lever-dnam-brands",
+    "name": "DNAM Brands",
+    "type": "lever",
+    "target": "silhouette",
+    "enabled": true
+  },
+  {
+    "id": "lever-simonmed-imaging",
+    "name": "SimonMed Imaging",
+    "type": "lever",
+    "target": "simonmed",
+    "enabled": true
+  },
+  {
+    "id": "lever-spring-oak-senior-living",
+    "name": "Spring Oak Senior Living",
+    "type": "lever",
+    "target": "springoakliving",
+    "enabled": true
+  },
+  {
+    "id": "lever-softdocs",
+    "name": "Softdocs",
+    "type": "lever",
+    "target": "softdocs",
+    "enabled": true
+  },
+  {
+    "id": "lever-streck",
+    "name": "Streck",
+    "type": "lever",
+    "target": "streck",
+    "enabled": true
+  },
+  {
+    "id": "lever-tekton",
+    "name": "Tekton",
+    "type": "lever",
+    "target": "tekton",
+    "enabled": true
+  },
+  {
+    "id": "lever-tenna",
+    "name": "Tenna",
+    "type": "lever",
+    "target": "tenna",
+    "enabled": true
+  },
+  {
+    "id": "lever-sun-studio",
+    "name": "SUN.STUDIO",
+    "type": "lever",
+    "target": "sunstudio",
+    "enabled": true
+  },
+  {
+    "id": "lever-thriving-center-of-psychology",
+    "name": "Thriving Center Of Psychology",
+    "type": "lever",
+    "target": "thrivingcenterofpsych",
+    "enabled": true
+  },
+  {
+    "id": "lever-tusker",
+    "name": "Tusker",
+    "type": "lever",
+    "target": "tusker",
+    "enabled": true
+  },
+  {
+    "id": "lever-ullico",
+    "name": "Ullico",
+    "type": "lever",
+    "target": "ullico",
+    "enabled": true
+  },
+  {
+    "id": "lever-vogo",
+    "name": "Vogo",
+    "type": "lever",
+    "target": "vogo",
+    "enabled": true
+  },
+  {
+    "id": "lever-thomas-hutton",
+    "name": "Thomas & Hutton",
+    "type": "lever",
+    "target": "tandh",
+    "enabled": true
+  },
+  {
+    "id": "lever-terrific",
+    "name": "Terrific",
+    "type": "lever",
+    "target": "terrific-innovation",
+    "enabled": true
+  },
+  {
+    "id": "lever-zambezi",
+    "name": "Zambezi",
+    "type": "lever",
+    "target": "zambezi",
+    "enabled": true
+  },
+  {
+    "id": "lever-worldscape-technology",
+    "name": "Worldscape Technology",
+    "type": "lever",
+    "target": "worldscape-technology",
+    "enabled": true
+  },
+  {
+    "id": "lever-apco-holdings",
+    "name": "APCO Holdings",
+    "type": "lever",
+    "target": "apcoholdings",
+    "enabled": true
+  },
+  {
+    "id": "lever-avenues-recovery",
+    "name": "Avenues Recovery",
+    "type": "lever",
+    "target": "avenuesrecovery",
+    "enabled": true
+  },
+  {
+    "id": "lever-biocatch",
+    "name": "BioCatch",
+    "type": "lever",
+    "target": "biocatch",
+    "enabled": true
+  },
+  {
+    "id": "lever-component-repair-technologies",
+    "name": "Component Repair Technologies",
+    "type": "lever",
+    "target": "componentrepairtechnologies",
+    "enabled": true
+  },
+  {
+    "id": "lever-markham",
+    "name": "Markham",
+    "type": "lever",
+    "target": "markham",
+    "enabled": true
+  },
+  {
+    "id": "lever-base-flowa",
+    "name": "base | flowa",
+    "type": "lever",
+    "target": "base-flowa",
+    "enabled": true
+  },
+  {
+    "id": "lever-qwoted",
+    "name": "Qwoted",
+    "type": "lever",
+    "target": "qwoted",
+    "enabled": true
+  },
+  {
+    "id": "lever-progressive-physician-associates",
+    "name": "Progressive Physician Associates",
+    "type": "lever",
+    "target": "PPA",
+    "enabled": true
+  },
+  {
+    "id": "lever-prime-electric",
+    "name": "Prime Electric",
+    "type": "lever",
+    "target": "primee",
+    "enabled": true
+  },
+  {
+    "id": "lever-reekon-tools",
+    "name": "REEKON Tools",
+    "type": "lever",
+    "target": "reekon-tools",
+    "enabled": true
+  },
+  {
+    "id": "lever-riverdale-country-school",
+    "name": "Riverdale Country School",
+    "type": "lever",
+    "target": "riverdale",
+    "enabled": true
+  },
+  {
+    "id": "lever-rocket-partners",
+    "name": "Rocket Partners",
+    "type": "lever",
+    "target": "rocketpartners",
+    "enabled": true
+  },
+  {
+    "id": "lever-mindy-support",
+    "name": "Mindy Support",
+    "type": "lever",
+    "target": "mindy",
+    "enabled": true
+  },
+  {
+    "id": "lever-trainsweateat",
+    "name": "TrainSweatEat",
+    "type": "lever",
+    "target": "trainsweateat",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sondermind",
+    "name": "SonderMind",
+    "type": "ashby",
+    "target": "Sondermind",
+    "enabled": true
+  },
+  {
+    "id": "ashby-monday-com",
+    "name": "monday.com",
+    "type": "ashby",
+    "target": "monday.com",
+    "enabled": true
+  },
+  {
+    "id": "ashby-bjak",
+    "name": "BJAK",
+    "type": "ashby",
+    "target": "bjakcareer",
+    "enabled": true
+  },
+  {
+    "id": "ashby-zuru",
+    "name": "ZURU",
+    "type": "ashby",
+    "target": "zuru",
+    "enabled": true
+  },
+  {
+    "id": "ashby-allara",
+    "name": "Allara",
+    "type": "ashby",
+    "target": "allarahealth",
+    "enabled": true
+  },
+  {
+    "id": "ashby-humanoid",
+    "name": "Humanoid",
+    "type": "ashby",
+    "target": "humanoid",
+    "enabled": true
+  },
+  {
+    "id": "ashby-positive-development",
+    "name": "Positive Development",
+    "type": "ashby",
+    "target": "positive-development",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mural-group",
+    "name": "Mural Group",
+    "type": "ashby",
+    "target": "themuralgroup",
+    "enabled": true
+  },
+  {
+    "id": "ashby-heron-power",
+    "name": "Heron Power",
+    "type": "ashby",
+    "target": "heron-power",
+    "enabled": true
+  },
+  {
+    "id": "ashby-quantexa",
+    "name": "Quantexa",
+    "type": "ashby",
+    "target": "quantexa",
+    "enabled": true
+  },
+  {
+    "id": "ashby-advanced-systems-group",
+    "name": "Advanced Systems Group",
+    "type": "ashby",
+    "target": "advanced-systems-group",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tillster",
+    "name": "Tillster",
+    "type": "ashby",
+    "target": "tillster",
+    "enabled": true
+  },
+  {
+    "id": "ashby-beyond-sports",
+    "name": "Beyond Sports",
+    "type": "ashby",
+    "target": "wearebeyondsports",
+    "enabled": true
+  },
+  {
+    "id": "ashby-openai-deployment-company",
+    "name": "OpenAI Deployment Company",
+    "type": "ashby",
+    "target": "openai-deployment-company",
+    "enabled": true
+  },
+  {
+    "id": "ashby-salma-health",
+    "name": "Salma Health",
+    "type": "ashby",
+    "target": "salma-health",
+    "enabled": true
+  },
+  {
+    "id": "ashby-andercore",
+    "name": "Andercore",
+    "type": "ashby",
+    "target": "andercore",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pencil",
+    "name": "Pencil",
+    "type": "ashby",
+    "target": "pencil",
+    "enabled": true
+  },
+  {
+    "id": "ashby-davis-chicago",
+    "name": "Davis Chicago",
+    "type": "ashby",
+    "target": "davischicago",
+    "enabled": true
+  },
+  {
+    "id": "ashby-rivermont-schools",
+    "name": "Rivermont Schools",
+    "type": "ashby",
+    "target": "Rivermont-Schools",
+    "enabled": true
+  },
+  {
+    "id": "ashby-moon-active",
+    "name": "Moon Active",
+    "type": "ashby",
+    "target": "moonactive",
+    "enabled": true
+  },
+  {
+    "id": "ashby-oaknorth",
+    "name": "OakNorth",
+    "type": "ashby",
+    "target": "oaknorth",
+    "enabled": true
+  },
+  {
+    "id": "ashby-rivet-industries",
+    "name": "Rivet Industries",
+    "type": "ashby",
+    "target": "rivet",
+    "enabled": true
+  },
+  {
+    "id": "ashby-xdof",
+    "name": "XDOF",
+    "type": "ashby",
+    "target": "xdof",
+    "enabled": true
+  },
+  {
+    "id": "ashby-poseidon-aerospace",
+    "name": "Poseidon Aerospace",
+    "type": "ashby",
+    "target": "poseidonaero",
+    "enabled": true
+  },
+  {
+    "id": "ashby-droyd",
+    "name": "Droyd",
+    "type": "ashby",
+    "target": "droyd",
+    "enabled": true
+  },
+  {
+    "id": "ashby-stackfuel",
+    "name": "StackFuel",
+    "type": "ashby",
+    "target": "stackfuel",
+    "enabled": true
+  },
+  {
+    "id": "ashby-vessl-ai",
+    "name": "VESSL AI",
+    "type": "ashby",
+    "target": "vessl-ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-xenon-pharmaceuticals",
+    "name": "Xenon Pharmaceuticals",
+    "type": "ashby",
+    "target": "xenon",
+    "enabled": true
+  },
+  {
+    "id": "ashby-nudge",
+    "name": "Nudge",
+    "type": "ashby",
+    "target": "nudge",
+    "enabled": true
+  },
+  {
+    "id": "ashby-safe-software",
+    "name": "Safe Software",
+    "type": "ashby",
+    "target": "Safe",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sitecore",
+    "name": "Sitecore",
+    "type": "ashby",
+    "target": "sitecore",
+    "enabled": true
+  },
+  {
+    "id": "ashby-revel-robotics",
+    "name": "Revel Robotics",
+    "type": "ashby",
+    "target": "revelrobotics",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tentens-tech",
+    "name": "TENTENS Tech",
+    "type": "ashby",
+    "target": "TENTENS-Tech",
+    "enabled": true
+  },
+  {
+    "id": "ashby-resolveai",
+    "name": "ResolveAI",
+    "type": "ashby",
+    "target": "ResolveAI",
+    "enabled": true
+  },
+  {
+    "id": "ashby-options-technology",
+    "name": "Options Technology",
+    "type": "ashby",
+    "target": "options-it",
+    "enabled": true
+  },
+  {
+    "id": "ashby-voyant-photonics",
+    "name": "Voyant Photonics",
+    "type": "ashby",
+    "target": "voyant-photonics",
+    "enabled": true
+  },
+  {
+    "id": "ashby-angi",
+    "name": "Angi",
+    "type": "ashby",
+    "target": "angi",
+    "enabled": true
+  },
+  {
+    "id": "ashby-simspace",
+    "name": "SimSpace",
+    "type": "ashby",
+    "target": "simspace-corporation",
+    "enabled": true
+  },
+  {
+    "id": "ashby-lyceum",
+    "name": "Lyceum",
+    "type": "ashby",
+    "target": "lyceum",
+    "enabled": true
+  },
+  {
+    "id": "ashby-quantum",
+    "name": "Quantum",
+    "type": "ashby",
+    "target": "quantum",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aios",
+    "name": "AIOS",
+    "type": "ashby",
+    "target": "aios",
+    "enabled": true
+  },
+  {
+    "id": "ashby-niantic-spatial",
+    "name": "Niantic Spatial",
+    "type": "ashby",
+    "target": "niantic-spatial",
+    "enabled": true
+  },
+  {
+    "id": "ashby-validio",
+    "name": "Validio",
+    "type": "ashby",
+    "target": "validio",
+    "enabled": true
+  },
+  {
+    "id": "ashby-chalk",
+    "name": "Chalk",
+    "type": "ashby",
+    "target": "chalk",
+    "enabled": true
+  },
+  {
+    "id": "ashby-immunic-therapeutics",
+    "name": "Immunic Therapeutics",
+    "type": "ashby",
+    "target": "immunic-therapeutics",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pelico",
+    "name": "Pelico",
+    "type": "ashby",
+    "target": "pelico",
+    "enabled": true
+  },
+  {
+    "id": "ashby-kastle",
+    "name": "Kastle",
+    "type": "ashby",
+    "target": "kastle",
+    "enabled": true
+  },
+  {
+    "id": "ashby-vertanical",
+    "name": "VERTANICAL",
+    "type": "ashby",
+    "target": "vertanical",
+    "enabled": true
+  },
+  {
+    "id": "ashby-hammes",
+    "name": "Hammes",
+    "type": "ashby",
+    "target": "hammes",
+    "enabled": true
+  },
+  {
+    "id": "ashby-endra",
+    "name": "Endra",
+    "type": "ashby",
+    "target": "endra",
+    "enabled": true
+  },
+  {
+    "id": "ashby-harmony",
+    "name": "Harmony",
+    "type": "ashby",
+    "target": "harmony",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sarj-ai",
+    "name": "Sarj.ai",
+    "type": "ashby",
+    "target": "sarjai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sequen-ai",
+    "name": "Sequen AI",
+    "type": "ashby",
+    "target": "sequen-ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-829-studios",
+    "name": "829 Studios",
+    "type": "ashby",
+    "target": "829studios",
+    "enabled": true
+  },
+  {
+    "id": "ashby-queueinc",
+    "name": "queueinc",
+    "type": "ashby",
+    "target": "queueinc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-singu",
+    "name": "SINGU",
+    "type": "ashby",
+    "target": "singu",
+    "enabled": true
+  },
+  {
+    "id": "ashby-archy",
+    "name": "Archy",
+    "type": "ashby",
+    "target": "Archy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-augustus",
+    "name": "Augustus",
+    "type": "ashby",
+    "target": "Augustus",
+    "enabled": true
+  },
+  {
+    "id": "ashby-chamelio",
+    "name": "Chamelio",
+    "type": "ashby",
+    "target": "chamelio",
+    "enabled": true
+  },
+  {
+    "id": "ashby-nebuly",
+    "name": "Nebuly",
+    "type": "ashby",
+    "target": "nebuly",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pointone",
+    "name": "PointOne",
+    "type": "ashby",
+    "target": "PointOne",
+    "enabled": true
+  },
+  {
+    "id": "ashby-heritage-holding",
+    "name": "Heritage Holding",
+    "type": "ashby",
+    "target": "heritage-holding",
+    "enabled": true
+  },
+  {
+    "id": "ashby-megazone-cloud-us",
+    "name": "Megazone Cloud US",
+    "type": "ashby",
+    "target": "megazone",
+    "enabled": true
+  },
+  {
+    "id": "ashby-petra-security",
+    "name": "Petra Security",
+    "type": "ashby",
+    "target": "petra-security",
+    "enabled": true
+  },
+  {
+    "id": "ashby-plenful",
+    "name": "Plenful",
+    "type": "ashby",
+    "target": "plenful",
+    "enabled": true
+  },
+  {
+    "id": "ashby-simile",
+    "name": "Simile",
+    "type": "ashby",
+    "target": "simile",
+    "enabled": true
+  },
+  {
+    "id": "ashby-clover-sonoma",
+    "name": "Clover Sonoma",
+    "type": "ashby",
+    "target": "clover-sonoma",
+    "enabled": true
+  },
+  {
+    "id": "ashby-council-capital",
+    "name": "Council Capital",
+    "type": "ashby",
+    "target": "council-capital",
+    "enabled": true
+  },
+  {
+    "id": "ashby-raintree-systems",
+    "name": "Raintree Systems",
+    "type": "ashby",
+    "target": "raintree-systems",
+    "enabled": true
+  },
+  {
+    "id": "ashby-emanate",
+    "name": "Emanate",
+    "type": "ashby",
+    "target": "emanate",
+    "enabled": true
+  },
+  {
+    "id": "ashby-lumin-digital",
+    "name": "Lumin Digital",
+    "type": "ashby",
+    "target": "lumin-digital",
+    "enabled": true
+  },
+  {
+    "id": "ashby-novig",
+    "name": "Novig",
+    "type": "ashby",
+    "target": "novig",
+    "enabled": true
+  },
+  {
+    "id": "ashby-comand-ai",
+    "name": "Comand AI",
+    "type": "ashby",
+    "target": "comand-ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-emora-health",
+    "name": "Emora Health",
+    "type": "ashby",
+    "target": "emora-health",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ncontracts",
+    "name": "Ncontracts",
+    "type": "ashby",
+    "target": "ncontracts",
+    "enabled": true
+  },
+  {
+    "id": "ashby-skip",
+    "name": "Skip",
+    "type": "ashby",
+    "target": "Skip",
+    "enabled": true
+  },
+  {
+    "id": "ashby-xapien",
+    "name": "Xapien",
+    "type": "ashby",
+    "target": "xapien",
+    "enabled": true
+  },
+  {
+    "id": "ashby-curvion-blue",
+    "name": "Curvion Blue",
+    "type": "ashby",
+    "target": "curvionblue",
+    "enabled": true
+  },
+  {
+    "id": "ashby-deligo",
+    "name": "Deligo",
+    "type": "ashby",
+    "target": "deligo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-dext",
+    "name": "Dext",
+    "type": "ashby",
+    "target": "Dext-Careers",
+    "enabled": true
+  },
+  {
+    "id": "ashby-haast-autonomous",
+    "name": "Haast Autonomous",
+    "type": "ashby",
+    "target": "haastautonomous",
+    "enabled": true
+  },
+  {
+    "id": "ashby-localstack",
+    "name": "LocalStack",
+    "type": "ashby",
+    "target": "localstack",
+    "enabled": true
+  },
+  {
+    "id": "ashby-halluminate",
+    "name": "Halluminate",
+    "type": "ashby",
+    "target": "halluminate",
+    "enabled": true
+  },
+  {
+    "id": "ashby-lupa-pets",
+    "name": "Lupa Pets",
+    "type": "ashby",
+    "target": "lupapets",
+    "enabled": true
+  },
+  {
+    "id": "ashby-omnifold",
+    "name": "Omnifold",
+    "type": "ashby",
+    "target": "omnifold",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pi-security",
+    "name": "Pi Security",
+    "type": "ashby",
+    "target": "pi-security",
+    "enabled": true
+  },
+  {
+    "id": "ashby-unlimited",
+    "name": "Unlimited",
+    "type": "ashby",
+    "target": "unlimitedindustries",
+    "enabled": true
+  },
+  {
+    "id": "ashby-riseguide",
+    "name": "RiseGuide",
+    "type": "ashby",
+    "target": "RiseGuide",
+    "enabled": true
+  },
+  {
+    "id": "ashby-znanylekarz",
+    "name": "ZnanyLekarz",
+    "type": "ashby",
+    "target": "znanylekarz",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ambrosia-energy",
+    "name": "Ambrosia Energy",
+    "type": "ashby",
+    "target": "Ambrosia-Energy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-bowatt",
+    "name": "BoWatt",
+    "type": "ashby",
+    "target": "bowatt",
+    "enabled": true
+  },
+  {
+    "id": "ashby-certa",
+    "name": "Certa",
+    "type": "ashby",
+    "target": "Certa",
+    "enabled": true
+  },
+  {
+    "id": "ashby-cracken",
+    "name": "Cracken",
+    "type": "ashby",
+    "target": "crackenagi",
+    "enabled": true
+  },
+  {
+    "id": "ashby-doctoralia-brasil",
+    "name": "Doctoralia Brasil",
+    "type": "ashby",
+    "target": "doctoralia-brasil",
+    "enabled": true
+  },
+  {
+    "id": "ashby-don-s-garage-doors",
+    "name": "Don's Garage Doors",
+    "type": "ashby",
+    "target": "dons-garage-doors",
+    "enabled": true
+  },
+  {
+    "id": "ashby-envision-horizons",
+    "name": "Envision Horizons",
+    "type": "ashby",
+    "target": "envision-horizons",
+    "enabled": true
+  },
+  {
+    "id": "ashby-legal-500",
+    "name": "Legal 500",
+    "type": "ashby",
+    "target": "legal-500",
+    "enabled": true
+  },
+  {
+    "id": "ashby-lighttable-ai",
+    "name": "LightTable AI",
+    "type": "ashby",
+    "target": "lighttable",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pantograph",
+    "name": "Pantograph",
+    "type": "ashby",
+    "target": "pantograph",
+    "enabled": true
+  },
+  {
+    "id": "ashby-red-oak",
+    "name": "Red Oak",
+    "type": "ashby",
+    "target": "red-oak",
+    "enabled": true
+  },
+  {
+    "id": "ashby-rematiq",
+    "name": "REMATIQ",
+    "type": "ashby",
+    "target": "rematiq-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "ashby-stemwave",
+    "name": "StemWave",
+    "type": "ashby",
+    "target": "stemwave",
+    "enabled": true
+  },
+  {
+    "id": "ashby-trovy",
+    "name": "Trovy",
+    "type": "ashby",
+    "target": "trovy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-traysar",
+    "name": "Traysar",
+    "type": "ashby",
+    "target": "traysar",
+    "enabled": true
+  },
+  {
+    "id": "ashby-valid",
+    "name": "Valid",
+    "type": "ashby",
+    "target": "Valid",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aplazo",
+    "name": "Aplazo",
+    "type": "ashby",
+    "target": "aplazo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ascertain",
+    "name": "Ascertain",
+    "type": "ashby",
+    "target": "ascertain",
+    "enabled": true
+  },
+  {
+    "id": "ashby-factor-eleven",
+    "name": "Factor Eleven",
+    "type": "ashby",
+    "target": "factor-eleven",
+    "enabled": true
+  },
+  {
+    "id": "ashby-hook-music",
+    "name": "Hook Music",
+    "type": "ashby",
+    "target": "hookmusic",
+    "enabled": true
+  },
+  {
+    "id": "ashby-futrue-neurosciences",
+    "name": "FUTRUE Neurosciences",
+    "type": "ashby",
+    "target": "futrue-neuroscience",
+    "enabled": true
+  },
+  {
+    "id": "ashby-no-a-labs",
+    "name": "Noïa Labs",
+    "type": "ashby",
+    "target": "noialabs",
+    "enabled": true
+  },
+  {
+    "id": "ashby-petual",
+    "name": "Petual",
+    "type": "ashby",
+    "target": "petual",
+    "enabled": true
+  },
+  {
+    "id": "ashby-quorum",
+    "name": "Quorum",
+    "type": "ashby",
+    "target": "quorum",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sanctuary",
+    "name": "Sanctuary",
+    "type": "ashby",
+    "target": "sanctuary",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pickle",
+    "name": "Pickle",
+    "type": "ashby",
+    "target": "shoponpickle",
+    "enabled": true
+  },
+  {
+    "id": "ashby-siepe",
+    "name": "Siepe",
+    "type": "ashby",
+    "target": "siepe",
+    "enabled": true
+  },
+  {
+    "id": "ashby-strix",
+    "name": "Strix",
+    "type": "ashby",
+    "target": "strix",
+    "enabled": true
+  },
+  {
+    "id": "ashby-uhp-unlock-human-potential",
+    "name": "UHP (Unlock Human Potential)",
+    "type": "ashby",
+    "target": "UHP-UnlockHumanPotential",
+    "enabled": true
+  },
+  {
+    "id": "ashby-agresta-storms-o-leary-pc",
+    "name": "Agresta, Storms & O’Leary, PC",
+    "type": "ashby",
+    "target": "aso-careers",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ciridae",
+    "name": "Ciridae",
+    "type": "ashby",
+    "target": "ciridae",
+    "enabled": true
+  },
+  {
+    "id": "ashby-current-surgical",
+    "name": "Current Surgical",
+    "type": "ashby",
+    "target": "currentsurgical",
+    "enabled": true
+  },
+  {
+    "id": "ashby-endeavor",
+    "name": "Endeavor",
+    "type": "ashby",
+    "target": "endeavorflow",
+    "enabled": true
+  },
+  {
+    "id": "ashby-inspiren",
+    "name": "Inspiren",
+    "type": "ashby",
+    "target": "inspiren",
+    "enabled": true
+  },
+  {
+    "id": "ashby-passionfroot",
+    "name": "Passionfroot",
+    "type": "ashby",
+    "target": "passionfroot",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sapiom",
+    "name": "Sapiom",
+    "type": "ashby",
+    "target": "sapiom",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sequence",
+    "name": "Sequence",
+    "type": "ashby",
+    "target": "sequence",
+    "enabled": true
+  },
+  {
+    "id": "ashby-shade-inc",
+    "name": "Shade.inc",
+    "type": "ashby",
+    "target": "shade-inc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tamarind-bio",
+    "name": "Tamarind Bio",
+    "type": "ashby",
+    "target": "tamarindbio",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aerovy",
+    "name": "Aerovy",
+    "type": "ashby",
+    "target": "aerovy",
+    "enabled": true
+  },
+  {
+    "id": "ashby-threataware",
+    "name": "ThreatAware",
+    "type": "ashby",
+    "target": "threataware",
+    "enabled": true
+  },
+  {
+    "id": "ashby-afference",
+    "name": "Afference",
+    "type": "ashby",
+    "target": "afference",
+    "enabled": true
+  },
+  {
+    "id": "ashby-atalanta",
+    "name": "Atalanta",
+    "type": "ashby",
+    "target": "atalanta",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aveni",
+    "name": "Aveni",
+    "type": "ashby",
+    "target": "aveni",
+    "enabled": true
+  },
+  {
+    "id": "ashby-content-growth-engine",
+    "name": "Content Growth Engine",
+    "type": "ashby",
+    "target": "cge",
+    "enabled": true
+  },
+  {
+    "id": "ashby-the-community-preservation",
+    "name": "The Community Preservation",
+    "type": "ashby",
+    "target": "community-preservation-corporation",
+    "enabled": true
+  },
+  {
+    "id": "ashby-distance-technologies",
+    "name": "Distance Technologies",
+    "type": "ashby",
+    "target": "distance",
+    "enabled": true
+  },
+  {
+    "id": "ashby-epackpro",
+    "name": "ePackPro",
+    "type": "ashby",
+    "target": "epackpro",
+    "enabled": true
+  },
+  {
+    "id": "ashby-hamster-garage",
+    "name": "Hamster Garage",
+    "type": "ashby",
+    "target": "hamstergarage",
+    "enabled": true
+  },
+  {
+    "id": "ashby-helm-ai",
+    "name": "Helm.ai",
+    "type": "ashby",
+    "target": "helm-ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-inherent",
+    "name": "Inherent",
+    "type": "ashby",
+    "target": "inherent",
+    "enabled": true
+  },
+  {
+    "id": "ashby-kantoko",
+    "name": "Kantoko",
+    "type": "ashby",
+    "target": "kantoko",
+    "enabled": true
+  },
+  {
+    "id": "ashby-kueski",
+    "name": "Kueski",
+    "type": "ashby",
+    "target": "kueski",
+    "enabled": true
+  },
+  {
+    "id": "ashby-nexos-ai",
+    "name": "nexos.ai",
+    "type": "ashby",
+    "target": "nexos-ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-openclaw-foundation",
+    "name": "OpenClaw Foundation",
+    "type": "ashby",
+    "target": "openclaw-foundation-inc",
+    "enabled": true
+  },
+  {
+    "id": "ashby-phrase",
+    "name": "Phrase",
+    "type": "ashby",
+    "target": "phrase",
+    "enabled": true
+  },
+  {
+    "id": "ashby-phylo",
+    "name": "Phylo",
+    "type": "ashby",
+    "target": "phylo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-project-expedition",
+    "name": "Project Expedition",
+    "type": "ashby",
+    "target": "project-expedition",
+    "enabled": true
+  },
+  {
+    "id": "ashby-skynrg",
+    "name": "SkyNRG",
+    "type": "ashby",
+    "target": "skynrg",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aaci-group",
+    "name": "AACI Group",
+    "type": "ashby",
+    "target": "aacigroup",
+    "enabled": true
+  },
+  {
+    "id": "ashby-adclear",
+    "name": "Adclear",
+    "type": "ashby",
+    "target": "adclear",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ai-digest",
+    "name": "AI Digest",
+    "type": "ashby",
+    "target": "aidigest",
+    "enabled": true
+  },
+  {
+    "id": "ashby-alloy-enterprises",
+    "name": "Alloy Enterprises",
+    "type": "ashby",
+    "target": "alloyenterprises",
+    "enabled": true
+  },
+  {
+    "id": "ashby-capsa",
+    "name": "Capsa",
+    "type": "ashby",
+    "target": "capsa",
+    "enabled": true
+  },
+  {
+    "id": "ashby-casper-studios",
+    "name": "Casper Studios",
+    "type": "ashby",
+    "target": "CasperStudios",
+    "enabled": true
+  },
+  {
+    "id": "ashby-dialogue-ai",
+    "name": "Dialogue AI",
+    "type": "ashby",
+    "target": "dialogueai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-circular-economy-systems",
+    "name": "Circular Economy Systems",
+    "type": "ashby",
+    "target": "circulareconomysystems",
+    "enabled": true
+  },
+  {
+    "id": "ashby-enclave",
+    "name": "Enclave",
+    "type": "ashby",
+    "target": "enclave",
+    "enabled": true
+  },
+  {
+    "id": "ashby-excelerate",
+    "name": "Excelerate",
+    "type": "ashby",
+    "target": "Excelerate",
+    "enabled": true
+  },
+  {
+    "id": "ashby-flinn",
+    "name": "Flinn",
+    "type": "ashby",
+    "target": "flinn",
+    "enabled": true
+  },
+  {
+    "id": "ashby-geordie-ai",
+    "name": "Geordie AI",
+    "type": "ashby",
+    "target": "geordieai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-intelligence",
+    "name": "Intelligence",
+    "type": "ashby",
+    "target": "intelligence",
+    "enabled": true
+  },
+  {
+    "id": "ashby-kos-ai",
+    "name": "kos.ai",
+    "type": "ashby",
+    "target": "kos.ai",
+    "enabled": true
+  },
+  {
+    "id": "ashby-m7-health",
+    "name": "M7 Health",
+    "type": "ashby",
+    "target": "m7health",
+    "enabled": true
+  },
+  {
+    "id": "ashby-melius",
+    "name": "Melius",
+    "type": "ashby",
+    "target": "melius",
+    "enabled": true
+  },
+  {
+    "id": "ashby-orion-sleep",
+    "name": "Orion Sleep",
+    "type": "ashby",
+    "target": "orionsleep",
+    "enabled": true
+  },
+  {
+    "id": "ashby-pressw",
+    "name": "PressW",
+    "type": "ashby",
+    "target": "pressw",
+    "enabled": true
+  },
+  {
+    "id": "ashby-progress-partners",
+    "name": "Progress Partners",
+    "type": "ashby",
+    "target": "progress-partners",
+    "enabled": true
+  },
+  {
+    "id": "ashby-puzzle-tech",
+    "name": "Puzzle Tech",
+    "type": "ashby",
+    "target": "puzzle-consulting-services",
+    "enabled": true
+  },
+  {
+    "id": "ashby-qorelo",
+    "name": "Qorelo",
+    "type": "ashby",
+    "target": "qorelo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-riplo",
+    "name": "Riplo",
+    "type": "ashby",
+    "target": "riplo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-rubie",
+    "name": "Rubie",
+    "type": "ashby",
+    "target": "rubie",
+    "enabled": true
+  },
+  {
+    "id": "ashby-scalar",
+    "name": "Scalar",
+    "type": "ashby",
+    "target": "scalar",
+    "enabled": true
+  },
+  {
+    "id": "ashby-sol",
+    "name": "Sol",
+    "type": "ashby",
+    "target": "sol",
+    "enabled": true
+  },
+  {
+    "id": "ashby-stryker-digital",
+    "name": "Stryker Digital",
+    "type": "ashby",
+    "target": "stryker-digital",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tetrix",
+    "name": "Tetrix",
+    "type": "ashby",
+    "target": "tetrix",
+    "enabled": true
+  },
+  {
+    "id": "ashby-uproot-clean",
+    "name": "Uproot Clean",
+    "type": "ashby",
+    "target": "uprootclean",
+    "enabled": true
+  },
+  {
+    "id": "ashby-vitesse",
+    "name": "Vitesse",
+    "type": "ashby",
+    "target": "Vitesse",
+    "enabled": true
+  },
+  {
+    "id": "ashby-2ndwave",
+    "name": "2ndWave",
+    "type": "ashby",
+    "target": "2ndwave",
+    "enabled": true
+  },
+  {
+    "id": "ashby-adexis",
+    "name": "Adexis",
+    "type": "ashby",
+    "target": "adexis",
+    "enabled": true
+  },
+  {
+    "id": "ashby-aphex",
+    "name": "Aphex",
+    "type": "ashby",
+    "target": "Aphex",
+    "enabled": true
+  },
+  {
+    "id": "ashby-base-compute",
+    "name": "Base Compute",
+    "type": "ashby",
+    "target": "basecompute",
+    "enabled": true
+  },
+  {
+    "id": "ashby-claryo",
+    "name": "Claryo",
+    "type": "ashby",
+    "target": "claryo",
+    "enabled": true
+  },
+  {
+    "id": "ashby-dealops",
+    "name": "Dealops",
+    "type": "ashby",
+    "target": "dealops",
+    "enabled": true
+  },
+  {
+    "id": "ashby-edsights",
+    "name": "EdSights",
+    "type": "ashby",
+    "target": "edsights",
+    "enabled": true
+  },
+  {
+    "id": "ashby-gigi",
+    "name": "Gigi",
+    "type": "ashby",
+    "target": "gigi",
+    "enabled": true
+  },
+  {
+    "id": "ashby-helicon",
+    "name": "Helicon",
+    "type": "ashby",
+    "target": "helicon",
+    "enabled": true
+  },
+  {
+    "id": "ashby-inclined",
+    "name": "Inclined",
+    "type": "ashby",
+    "target": "Inclined",
+    "enabled": true
+  },
+  {
+    "id": "ashby-jameda",
+    "name": "Jameda",
+    "type": "ashby",
+    "target": "jameda",
+    "enabled": true
+  },
+  {
+    "id": "ashby-kiwi-com",
+    "name": "Kiwi.com",
+    "type": "ashby",
+    "target": "kiwi-com",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ledge",
+    "name": "Ledge",
+    "type": "ashby",
+    "target": "ledge",
+    "enabled": true
+  },
+  {
+    "id": "ashby-linro",
+    "name": "Linro",
+    "type": "ashby",
+    "target": "linro",
+    "enabled": true
+  },
+  {
+    "id": "ashby-materialize",
+    "name": "Materialize",
+    "type": "ashby",
+    "target": "materialize",
+    "enabled": true
+  },
+  {
+    "id": "ashby-mobile-wave-solutions",
+    "name": "Mobile Wave Solutions",
+    "type": "ashby",
+    "target": "ndeavour",
+    "enabled": true
+  },
+  {
+    "id": "ashby-orum",
+    "name": "Orum",
+    "type": "ashby",
+    "target": "orum",
+    "enabled": true
+  },
+  {
+    "id": "ashby-scalera",
+    "name": "Scalera",
+    "type": "ashby",
+    "target": "scalera",
+    "enabled": true
+  },
+  {
+    "id": "ashby-smartleaf",
+    "name": "Smartleaf",
+    "type": "ashby",
+    "target": "smartleaf",
+    "enabled": true
+  },
+  {
+    "id": "ashby-statsports",
+    "name": "STATSports",
+    "type": "ashby",
+    "target": "statsports-careers",
+    "enabled": true
+  },
+  {
+    "id": "ashby-tabula-bio",
+    "name": "Tabula Bio",
+    "type": "ashby",
+    "target": "tabulabio",
+    "enabled": true
+  },
+  {
+    "id": "ashby-valius-sciences",
+    "name": "Valius Sciences",
+    "type": "ashby",
+    "target": "valiussciences",
+    "enabled": true
+  },
+  {
+    "id": "ashby-zero-rfi",
+    "name": "Zero RFI",
+    "type": "ashby",
+    "target": "zero",
+    "enabled": true
+  },
+  {
+    "id": "ashby-axiom-math",
+    "name": "Axiom Math",
+    "type": "ashby",
+    "target": "axiommath",
+    "enabled": true
+  },
+  {
+    "id": "ashby-ayble-health",
+    "name": "Ayble Health",
+    "type": "ashby",
+    "target": "ayblehealth",
+    "enabled": true
   }
 ]
