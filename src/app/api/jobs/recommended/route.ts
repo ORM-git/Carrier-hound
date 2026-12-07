@@ -1,3 +1,4 @@
+import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -745,7 +746,16 @@ async function getHandler(req: Request) {
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
     let moreAfterMatches = false;
     let continuationRows: any[] = [];
-    if (!cachedIds && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true") {
+    const continuationFlagOn = getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true";
+    let underfillFilled = false;
+    if (continuationPoolActive({
+      flagOn: continuationFlagOn,
+      hasCachedIds: Boolean(cachedIds),
+      explicitFilters: hasExplicitFilterParams(searchParams),
+      matchedCount: cappedJobs.length,
+      pageSize,
+    })) {
+      underfillFilled = !continuationFlagOn;
       const matchedCount = cappedJobs.length;
       if (to + 1 >= matchedCount) {
         const contOutcome = await withQueryBudget(buildPoolQuery(answers, true));
@@ -768,7 +778,9 @@ async function getHandler(req: Request) {
     }
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
-    if (cacheKeyInput && !cachedIds) {
+    // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
+    // request would lose the filled rows and differ from the first response.
+    if (cacheKeyInput && !cachedIds && !underfillFilled) {
       try {
         const value = encodeRankedListValue({
           contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,

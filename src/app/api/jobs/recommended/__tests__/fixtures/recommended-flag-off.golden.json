@@ -447,6 +447,36 @@
     "logo_url": null,
     "matchScore": 27,
     "scoreRevision": "2.f.9f27e76b"
+   },
+   {
+    "id": "e",
+    "title": "Account Executive",
+    "company": "Verified Employer",
+    "companyGroupId": "b33864d438e5",
+    "location": "Bengaluru, India",
+    "date": "Yesterday",
+    "salary": "$100,000 - $120,000 /yr",
+    "salary_display": "$100,000 - $120,000 /yr",
+    "salary_original": "$100,000 - $120,000 /yr",
+    "category": "sales",
+    "remote": false,
+    "remoteScope": "onsite",
+    "country": "IN",
+    "type": "full-time",
+    "directSource": true,
+    "applyUrl": "",
+    "applyDestination": {
+     "kind": "unknown",
+     "domain": null
+    },
+    "description": "",
+    "skills": [],
+    "postedAt": "2026-11-30T09:00:00.000Z",
+    "firstSeenAt": null,
+    "logoUrl": null,
+    "logo_url": null,
+    "matchScore": 10,
+    "scoreRevision": "2.f.bc1e0f5"
    }
   ],
   "totalCount": 4,
