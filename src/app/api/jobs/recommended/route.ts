@@ -116,7 +116,7 @@ async function getHandler(req: Request) {
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
 
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
-    const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(100, Math.floor(rawPageSize)) : 25;
+    const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
 
     let cfEnv: Record<string, any> | undefined;
     try {
