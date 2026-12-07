@@ -18,6 +18,8 @@ import { getRedis, type RedisAdapter } from "@/lib/cache/redis";
 export const SHARED_RESPONSE_CACHE_FLAG = "SHARED_RESPONSE_CACHE_ENABLED";
 export const SEARCH_RESPONSE_SCHEMA_VERSION = "search-response-v1";
 export const MAX_AGE_SECONDS = 120;
+/** Stale-while-revalidate: with `allowStale`, an entry older than MAX_AGE_SECONDS but younger than this is served once while a refresh runs. */
+export const STALE_MAX_AGE_SECONDS = 600;
 
 export type Tier = "guest" | "free" | "pro";
 export interface ResponseKeyInput { route: string; query: URLSearchParams; tier: Tier; countryScope: string; dataVersion: string; schemaVersion: string }
@@ -57,6 +59,17 @@ export function readValue(raw: string | null, want: { tier: Tier; dataVersion: s
   return Number.isFinite(age) && age >= 0 && age < MAX_AGE_SECONDS * 1000 ? v.body : null;
 }
 
+/** Like readValue, but also reports an entry that is past MAX_AGE_SECONDS and still inside STALE_MAX_AGE_SECONDS. Same tier, data version and schema checks. */
+export function readEntry(raw: string | null, want: { tier: Tier; dataVersion: string; schemaVersion: string }, now: number): { body: string; fresh: boolean } | null {
+  if (!raw) return null;
+  let v: StoredValue;
+  try { v = JSON.parse(raw); } catch { return null; }
+  if (!v || typeof v.body !== "string" || v.tier !== want.tier || v.dataVersion !== want.dataVersion || v.schemaVersion !== want.schemaVersion) return null;
+  const age = now - v.storedAt;
+  if (!Number.isFinite(age) || age < 0 || age >= STALE_MAX_AGE_SECONDS * 1000) return null;
+  return { body: v.body, fresh: age < MAX_AGE_SECONDS * 1000 };
+}
+
 /** Guest bodies only: no Pro unlock and no per-user score anywhere. */
 export function isSharedSafeBody(body: string): boolean {
   try {
@@ -66,14 +79,19 @@ export function isSharedSafeBody(body: string): boolean {
   } catch { return false; }
 }
 
-export interface SharedSearchCache { hit: Response | null; store: (res: Response) => Response | Promise<Response> }
+export interface SharedSearchCache {
+  hit: Response | null;
+  /** Only with opts.allowStale: a past-max-age guest body to serve now, while the caller refreshes it. */
+  stale?: Response | null;
+  store: (res: Response) => Response | Promise<Response>;
+}
 const PASS: SharedSearchCache = { hit: null, store: (res) => res };
 
 /**
  * OFF, signed-in, single-job (?id=), no data version or any error: { hit: null, store: identity }, the normal path.
  * `store` returns the same Response object it was given in every case.
  */
-export async function sharedSearchCache(req: Request, env: (name: string) => string | undefined, opts: { redis?: RedisAdapter; now?: () => number; route?: string } = {}): Promise<SharedSearchCache> {
+export async function sharedSearchCache(req: Request, env: (name: string) => string | undefined, opts: { redis?: RedisAdapter; now?: () => number; route?: string; allowStale?: boolean; skipRead?: boolean } = {}): Promise<SharedSearchCache> {
   if (env(SHARED_RESPONSE_CACHE_FLAG) !== "true") return PASS;
   try {
     const dataVersion = env("RANKING_POOL_VERSION");
@@ -85,15 +103,19 @@ export async function sharedSearchCache(req: Request, env: (name: string) => str
     const want = { tier: "guest" as Tier, dataVersion, schemaVersion: `${SEARCH_RESPONSE_SCHEMA_VERSION}${env("LOCK_LOCATION_SALARY_ENABLED") === "true" ? "+lock" : ""}${env("SALARY_MIN_NORMALIZED_ENABLED") === "true" ? "+salnorm" : ""}` };
     const key = buildResponseKey({ route: opts.route ?? "/api/jobs/search", query, countryScope: countryScope(query), ...want });
     const redis = opts.redis ?? getRedis({ url: env("UPSTASH_REDIS_REST_URL"), token: env("UPSTASH_REDIS_REST_TOKEN") });
-    const body = readValue(await redis.get(key), want, now());
-    if (body !== null) return { hit: new Response(body, { status: 200, headers: { "content-type": "application/json", "x-cm-shared-cache": "hit" } }), store: (r) => r };
+    const entry = opts.skipRead ? null : readEntry(await redis.get(key), want, now());
+    if (entry?.fresh) return { hit: new Response(entry.body, { status: 200, headers: { "content-type": "application/json", "x-cm-shared-cache": "hit" } }), store: (r) => r };
+    const stale = opts.allowStale && entry && !entry.fresh
+      ? new Response(entry.body, { status: 200, headers: { "content-type": "application/json", "x-cm-shared-cache": "stale" } })
+      : null;
     return {
       hit: null,
+      stale,
       store: async (res) => {
         try {
           if (res.status !== 200) return res;
           const text = await res.clone().text();
-          if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: text }), { exSeconds: MAX_AGE_SECONDS });
+          if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: text }), { exSeconds: opts.allowStale ? STALE_MAX_AGE_SECONDS : MAX_AGE_SECONDS });
         } catch { /* a failed write never touches the response */ }
         return res;
       },
