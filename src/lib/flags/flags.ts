@@ -76,6 +76,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Owner decision 5 Dec: /api/jobs/search and /api/jobs/recommended withhold location and salary (location \"\", salary \"\", salary_display/salary_original null, comp_masked true) from guests and Free; Pro keeps real values (comp_masked false). OFF = payloads unchanged. Guest shared cache entries are keyed by this state." },
   { envVar: "JOB_FUNCTION_FILTER_V2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search category param: comma-separated multi-select, each token resolved to canonical category values plus title hints (short hints whole-word, so hr no longer matches Three). Adds consulting, strategy-management, electrical-engineering, hardware-embedded, executive-admin, client-success by title phrase. OFF = old single-slug branches." },
+  { envVar: "SEARCH_ESTIMATED_COUNT_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/search: every filtered request takes the PostgREST estimated count instead of an exact count. Below the PostgREST max-rows threshold the count stays exact; above it the total becomes the planner estimate. Page contents are unchanged. OFF = exact count for every filtered request, as before." },
   { envVar: "EXPERIENCE_BANDS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search yearsBands param (0-1,1-3,3-5,5-8,8+, multi-select): overlap with jobs.min/max_experience_years; jobs stating no years are kept. Needs the service key and the experience columns. OFF = param ignored." },
   { envVar: "SALARY_MIN_NORMALIZED_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

@@ -1,5 +1,6 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -452,7 +453,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const isEligibilityFilterActive = Boolean(isEligibilityActive && normalizedUserCountries.codes.length > 0);
     // A keyword search ORs unindexed substring branches, so an exact count scans every row and runs into the
     // 15s statement timeout (then re-runs). Keyword searches take the planner estimate; the page itself is still exact.
-    const initialCountMode: "exact" | "estimated" = (hasActiveFilter && !isEligibilityFilterActive && !cleanQuery) ? "exact" : "estimated";
+    const estimatedCountFlagOn = searchEstimatedCountEnabled(getRuntimeEnv(SEARCH_ESTIMATED_COUNT_FLAG, cfEnv));
+    const hasUnindexedFilter = Boolean(
+      (jobTypeParam && jobTypeParam.trim() && jobTypeParam.toLowerCase() !== "all") ||
+      (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all") ||
+      (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") ||
+      (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") ||
+      (sourceTypeParam && sourceTypeParam.trim() && sourceTypeParam.toLowerCase() !== "all") ||
+      (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") ||
+      isRequiredYearsRangeActive(requiredYears) ||
+      Boolean(yearsBandsExpr) ||
+      excludedSkillKeys.length > 0
+    );
+    const initialCountMode: "exact" | "estimated" = searchCountMode(
+      { hasActiveFilter, eligibilityActive: isEligibilityFilterActive, hasQuery: Boolean(cleanQuery), hasUnindexedFilter },
+      estimatedCountFlagOn
+    );
     const fetchLimit = pageSize + 1; // fetch 1 extra to determine hasNextPage
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
@@ -861,6 +877,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
       totalCountScope = "unfiltered_estimate";
     } else {
+      let usedCountMode: "exact" | "estimated" = initialCountMode;
       let queryResult = await buildSearchQuery(initialCountMode);
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
@@ -881,6 +898,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         )
       ) {
         log.warn("exact count query timed out (57014); falling back to estimated count");
+        usedCountMode = "estimated";
         queryResult = await buildSearchQuery("estimated");
       }
 
@@ -960,7 +978,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             nextCursor = encodeCursor(cursorTs(lastItem.posted_at), lastItem.id, cursorKeyOpts(lastItem));
           }
         } else if (page > 1 && !cursorParam) {
-          hasNextPage = (count ? from + rows.length < count : false);
+          // An estimated count can over-state the total and show a phantom next page: with SEARCH_ESTIMATED_COUNT_ENABLED ON trust the count here only when exact (flag OFF keeps the old behavior).
+          // The extra fetched row above already says whether another page exists.
+          hasNextPage = (!(estimatedCountFlagOn && usedCountMode === "estimated") && count ? from + rows.length < count : false);
         }
       }
 
