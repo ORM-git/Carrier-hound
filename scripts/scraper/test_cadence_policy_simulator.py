@@ -122,7 +122,9 @@ def test_rejects_non_973_bundle(stats, cadence):
 
 def test_6_not_imported_by_any_run_path_and_no_apply_path():
     for py in HERE.glob("*.py"):
-        if py.name.startswith("test_") or py.name == "cadence_policy_simulator.py":
+        # adaptive_cadence.py is the one flagged (ADAPTIVE_CADENCE, default off) caller that reuses propose();
+        # test_adaptive_cadence pins it as the only importer and that it has no network/database code.
+        if py.name.startswith("test_") or py.name in ("cadence_policy_simulator.py", "adaptive_cadence.py"):
             continue
         for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
             if isinstance(node, (ast.Import, ast.ImportFrom)):

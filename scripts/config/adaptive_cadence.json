@@ -1,0 +1,9 @@
+{
+  "configVersion": "adaptive-cadence-floors-v1",
+  "note": "Row 81. Per-provider floor = the python-ingest cron period (every 4h, cron '47 2-23/4 * * *'). Adaptive cadence never fetches a board more often than its floor; only providers listed here are ever skipped. Read only when ADAPTIVE_CADENCE is dry_run or on (default off).",
+  "sources": {
+    "greenhouse": { "intervalMinutes": 240 },
+    "lever": { "intervalMinutes": 240 },
+    "ashby": { "intervalMinutes": 240 }
+  }
+}

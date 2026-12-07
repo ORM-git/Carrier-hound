@@ -1,0 +1,43 @@
+diff --git a/.github/workflows/python-ingest.yml b/.github/workflows/python-ingest.yml
+index ac569137..dfbf001c 100644
+--- a/.github/workflows/python-ingest.yml
++++ b/.github/workflows/python-ingest.yml
+@@ -182,6 +182,14 @@ jobs:
+           key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
+           restore-keys: workday-state-
+ 
++      - name: Restore adaptive cadence state
++        if: matrix.cohort == 'non-workday' && vars.ADAPTIVE_CADENCE != ''
++        uses: actions/cache/restore@v4
++        with:
++          path: .ingest-state/adaptive-cadence.json
++          key: adaptive-cadence-${{ github.run_id }}-${{ github.run_attempt }}
++          restore-keys: adaptive-cadence-
++
+       - name: Run ingestion
+         id: run
+         env:
+@@ -196,6 +204,9 @@ jobs:
+           WORKDAY_MAX_BOARDS_PER_RUN: '10'
+           WORKDAY_MAX_PAGES_PER_BOARD: '5'
+           WORKDAY_RUN_BUDGET_SECONDS: '3000'
++          # Row 81: unset repo variable = off (today's schedule). 'dry_run' reports only; 'on' skips not-due boards.
++          ADAPTIVE_CADENCE: ${{ vars.ADAPTIVE_CADENCE }}
++          ADAPTIVE_CADENCE_STATE_PATH: .ingest-state/adaptive-cadence.json
+         run: |
+           mkdir -p reports
+           case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
+@@ -228,6 +239,13 @@ jobs:
+           path: .ingest-state/workday-sources.json
+           key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
+ 
++      - name: Save adaptive cadence state
++        if: always() && matrix.cohort == 'non-workday' && vars.ADAPTIVE_CADENCE == 'on' && needs.plan.outputs.mode == 'write-production-expire' && hashFiles('.ingest-state/adaptive-cadence.json') != ''
++        uses: actions/cache/save@v4
++        with:
++          path: .ingest-state/adaptive-cadence.json
++          key: adaptive-cadence-${{ github.run_id }}-${{ github.run_attempt }}
++
+       - name: Cohort summary
+         if: always()
+         env:

@@ -56,7 +56,7 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from . import conditional_state, raw_snapshots, fetch_evidence_live
+from . import adaptive_cadence, conditional_state, raw_snapshots, fetch_evidence_live
 from .conditional_state import BoardUnchanged, ConditionalContext
 from .persistence import prevalidate_jobs, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
@@ -313,6 +313,19 @@ async def run_master_ingestion(
         raise SourceSelectionError(f"unknown source filter(s): {', '.join(unknown)}")
     selected_plan = select_sources(plan, source_filter, cohort)
     started_at = datetime.now(timezone.utc).isoformat()
+
+    # Row 81: adaptive cadence. OFF (default) reads nothing and leaves selected_plan as the same object.
+    ac_mode = adaptive_cadence.mode_from_env()
+    ac: dict[str, Any] | None = None
+    if ac_mode != "off":
+        ac_path = os.environ.get("ADAPTIVE_CADENCE_STATE_PATH") or None
+        if ac_mode == "on" and not ac_path:
+            ac_mode = "dry_run"  # nowhere to remember intervals: never skip
+        ac_boards, ac_status = adaptive_cadence.load_state(ac_path)
+        ac_floors = adaptive_cadence.load_floors()
+        selected_plan, ac_not_due = adaptive_cadence.plan(selected_plan, ac_mode, ac_floors, ac_boards, datetime.now(timezone.utc))
+        ac = {"mode": ac_mode, "state_status": ac_status, "floors": ac_floors, "path": ac_path, "boards": ac_boards,
+              "not_due": ac_not_due, "decisions": []}
 
     # Conditional fetch is OFF unless CONDITIONAL_FETCH_ATS names Layer 1 ATS types. Missing/corrupt state = full fetch.
     cond_path = os.environ.get("CONDITIONAL_STATE_PATH") or None
@@ -760,6 +773,21 @@ async def run_master_ingestion(
             workday_schedule.save_state(wd_state_path, wd_boards)
         if cond_ctx is not None and cond_ctx.dirty and not dry_run and cond_path:
             conditional_state.save_state(cond_path, cond_ctx.boards)
+        if ac is not None:
+            global_veto = bool(db_stats.get("persistence_failed")) or bool(duplicates) or orig_identity_dup
+            ac_layer1 = {p["id"] for p in selected_plan if p["kind"] == "layer1"}
+            for rep, src in zip(task_reports, source_reports):
+                if src["source_type"] not in ac["floors"] or rep["source"] not in ac_layer1:
+                    continue
+                keys = {(str(j.get("source_id") or ""), str(j.get("source_job_id") or "")) for j in rep["jobs"]}
+                unchanged = bool(rep.get("unchanged")) and rep["completed"]
+                persisted_ok = (rep["completed"] and rep["is_full_coverage"] and writes_attempted and not global_veto
+                                and not src.get("rejected") and keys <= key_sets["persisted_source_keys"])
+                ac["decisions"].append(adaptive_cadence.record(
+                    ac["boards"], rep["source"], src["source_type"], ac["floors"][src["source_type"]], now_dt,
+                    ok=bool(unchanged or persisted_ok), seen=None if unchanged else len(keys)))
+            if ac["mode"] == "on" and not dry_run and ac["path"]:
+                adaptive_cadence.save_state(ac["path"], ac["boards"])
 
         category_counts: dict[str, int] = {}
         for j in to_insert:
@@ -845,6 +873,9 @@ async def run_master_ingestion(
             },
             "guard_block_reason": guard_block_reason,
             "outcome": "noop_deferred" if noop else None,
+            **({"adaptive_cadence": {"mode": ac["mode"], "state_status": ac["state_status"], "floors": ac["floors"],
+                                     "skipped" if ac["mode"] == "on" else "would_skip": ac["not_due"],
+                                     "decisions": ac["decisions"]}} if ac is not None else {}),
             "dry_run": dry_run,
             **({"raw_snapshots": raw_snapshots.summarize(snapshot_results)} if snap_hooks else {}),
             "fetched": fetched_count,
