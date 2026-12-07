@@ -2175,9 +2175,12 @@ function JobsPageInner() {
   };
 
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
-    if (preset.search) setSearch(preset.search);
-    if (preset.category !== undefined) setSelectedCategory(preset.category);
-    if (preset.remoteOnly !== undefined) setRemoteOnly(preset.remoteOnly);
+    // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
+    // company from the previous state would AND with the preset and return rows that do not fit it.
+    handleResetFilters();
+    setSearch(preset.search ?? "");
+    setSelectedCategory(preset.category ?? "");
+    setRemoteOnly(preset.remoteOnly ?? false);
     toast.info(`Applied filter: "${preset.name}"`);
   };
 
