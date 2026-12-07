@@ -216,6 +216,17 @@ const OFFER_CSS = `
   .cm-bar.expired .cm-bar-expired { display: block; }
   .cm-bar.expired .cm-bar-live, .cm-bar.expired .cm-bar-btn { display: none; }
 
+  /* Entry choice (owner 7 Dec): Try your luck / Use promo code. Same sheet look as the wheel sheet. */
+  #cmChoiceSheet {
+    background: var(--cm-wheel-sheet);
+    color: var(--cm-wheel-text);
+    padding: 10px 22px max(22px, env(safe-area-inset-bottom));
+    z-index: 9001;
+  }
+  #cmChoiceSheet .cm-handle { background: rgba(255,255,255,0.35); }
+  .cm-choice-btns { display: grid; gap: 12px; margin: 24px 0 4px; }
+  .cm-cta.ghost { background: transparent; color: var(--cm-wheel-text); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.6); }
+
   #cmConfetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9010; }
 `;
 
@@ -452,6 +463,37 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       document.body.style.overflow = "";
       clearInterval(bulbTimer);
     }
+    /* Entry choice: shown where the wheel used to auto-open. "Try your luck" opens the wheel exactly as before;
+       "Use promo code" closes this sheet and tells the page to bring the promo box into view. */
+    const choiceSheet = $("cmChoiceSheet");
+    function openChoice() {
+      document.body.classList.add("cm-locked");
+      document.body.style.overflow = "hidden";
+      scrim.classList.add("show");
+      choiceSheet.classList.add("show");
+    }
+    function closeChoice(keepLock: boolean) {
+      choiceSheet.classList.remove("show");
+      if (keepLock) return;
+      scrim.classList.remove("show");
+      document.body.classList.remove("cm-locked");
+      document.body.style.overflow = "";
+    }
+    const onTryLuck = () => {
+      haptic.tap();
+      closeChoice(true);
+      openWheel();
+    };
+    const onUsePromo = () => {
+      haptic.tap();
+      closeChoice(false);
+      document.dispatchEvent(new CustomEvent("cm:use-promo"));
+    };
+    const tryLuckBtn = $("cmTryLuckBtn");
+    const usePromoBtn = $("cmUsePromoBtn");
+    tryLuckBtn.addEventListener("click", onTryLuck);
+    usePromoBtn.addEventListener("click", onUsePromo);
+
     const openResult = () => {
       scrim2.classList.add("show");
       resultSheet.classList.add("show");
@@ -761,7 +803,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           startTimer(saved.expiresAt);
         }, 0);
       }
-      if (!(CONFIG.showOncePerUser && saved)) autoOpenTimer = setTimeout(openWheel, CONFIG.autoOpenDelayMs);
+      if (!(CONFIG.showOncePerUser && saved)) autoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs);
     };
     startImpl.current = (token: string | null) => {
       if (!token) {
@@ -794,7 +836,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
             return; // already claimed: bar shows, wheel stays closed
           }
           if (o && (o.status === "used" || o.status === "expired")) return; // once per user
-          eligibleAutoOpenTimer = setTimeout(openWheel, CONFIG.autoOpenDelayMs); // no offer yet: eligible
+          eligibleAutoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
         } catch {
           isAuthed = false;
           localStart(); // network or auth failure: degrade gracefully
@@ -827,6 +869,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       cmBarBtnEl.removeEventListener("click", onBarClick);
       cmClaimBtnEl.removeEventListener("click", onClaimClick);
       spinBtn.removeEventListener("click", spin);
+      tryLuckBtn.removeEventListener("click", onTryLuck);
+      usePromoBtn.removeEventListener("click", onUsePromo);
       document.removeEventListener("cm:offer-revoked", onRevoked);
       hapticSuccessTimers.forEach((t) => clearTimeout(t));
       if (barHideTimer !== undefined) clearTimeout(barHideTimer);
@@ -878,6 +922,21 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </button>
       </div>
       <div className="cm-scrim" id="cmScrim"></div>
+      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle">
+        <div className="cm-handle"></div>
+        <h2 className="cm-title" id="cmChoiceTitle">
+          Unlock your <em>personal plan!</em>
+        </h2>
+        <p className="cm-sub">Pick how you want your discount.</p>
+        <div className="cm-choice-btns">
+          <button className="cm-cta" id="cmTryLuckBtn" type="button">
+            Try your luck
+          </button>
+          <button className="cm-cta ghost" id="cmUsePromoBtn" type="button">
+            Use promo code
+          </button>
+        </div>
+      </section>
       <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
         <h2 className="cm-title" id="cmTitle">
           Spin to unlock your <em>personal plan!</em>

@@ -64,6 +64,11 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
     });
+    // Entry choice shows first; "Try your luck" opens the wheel as before.
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
     const spinBtn = container.querySelector<HTMLButtonElement>("#cmSpinBtn")!;
     expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
     await act(async () => {
@@ -74,6 +79,37 @@ describe("pricing offer + mobile per-day design", () => {
       vi.advanceTimersByTime(500);
     });
   };
+
+  it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmTryLuckBtn")!.textContent).toBe("Try your luck");
+    expect(container.querySelector("#cmUsePromoBtn")!.textContent).toBe("Use promo code");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
+  });
+
+  it("Use promo code closes the choice without opening the wheel and tells the page", async () => {
+    const seen = vi.fn();
+    document.addEventListener("cm:use-promo", seen);
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmUsePromoBtn")!.click();
+    });
+    document.removeEventListener("cm:use-promo", seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
 
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
@@ -309,6 +345,11 @@ describe("signed-in offer (server API)", () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
     });
+    // Entry choice shows first; "Try your luck" opens the wheel as before.
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
     expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
     await act(async () => {
       container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
@@ -340,6 +381,11 @@ describe("signed-in offer (server API)", () => {
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(1300);
+    });
+    // Entry choice shows first; "Try your luck" opens the wheel as before.
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
     });
     await act(async () => {
       container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
@@ -406,6 +452,11 @@ describe("signed-in offer (server API)", () => {
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(1300);
+    });
+    // Entry choice shows first; "Try your luck" opens the wheel as before.
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
     });
     expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
   });
