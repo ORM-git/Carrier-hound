@@ -1,5 +1,6 @@
 "use client";
 
+import { staticLogoFor, withStaticCandidate } from "@/lib/companies/staticLogoFallback";
 import React, { useCallback, useEffect, useState } from "react";
 import { isAtsImageUrl } from "../lib/companies/atsImageHosts";
 
@@ -137,9 +138,15 @@ export default function CompanyLogo({
   // before the resolver policy existed.
   // The array literal is the fallback contract (stored -> job -> domain); the #795 policy then
   // nulls the job-logo slot when it is ATS-hosted. Keep the literal intact (guard-grepped).
-  const candidates = [companyLogoUrl, logoUrl, unavatarUrl]
-    .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
-    .filter((u): u is string => Boolean(u));
+  // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): inserted after the stored/job logos
+  // and before the domain service, so a CSP-blocked third-party logo_url still falls through to it.
+  const candidates = withStaticCandidate(
+    [companyLogoUrl, logoUrl, unavatarUrl]
+      .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
+      .filter((u): u is string => Boolean(u)),
+    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null,
+    unavatarUrl
+  );
   const [, bumpFailures] = useState(0);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
   // Always re-render this instance: another instance may already have recorded the same URL as failed.
