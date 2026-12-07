@@ -22,6 +22,7 @@ export async function handleProCheckout(
     planCode?: string;
     addonCode?: string;
     offerId?: string;
+    promoCode?: string;
     redirectTarget?: string;
     onStart?: () => void;
     onError?: (errorMsg: string) => void;
@@ -36,6 +37,7 @@ export async function handleProCheckout(
     planCode = options.addonCode ? undefined : "monthly",
     addonCode,
     offerId,
+    promoCode,
     redirectTarget,
     onStart,
     onError,
@@ -72,6 +74,7 @@ export async function handleProCheckout(
     planCode,
     addonCode,
     offerId,
+    promoCode,
     onOfferRejected,
     onOrderCreated,
     authToken: session?.access_token,

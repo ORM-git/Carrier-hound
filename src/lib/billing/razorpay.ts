@@ -38,6 +38,8 @@ export interface RazorpayCheckoutOptions {
   addonCode?: string;
   /** Server-issued spin-to-unlock offer id (monthly first-month offer only). */
   offerId?: string;
+  /** Typed promo code (first payment). Sent instead of offerId, never with it. */
+  promoCode?: string;
   /** Order creation rejected the offer (HTTP 409 OFFER_EXPIRED/USED/INVALID/PLAN_MISMATCH). */
   onOfferRejected?: (code: string) => void;
   authToken?: string;
@@ -108,6 +110,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
         planCode: options.planCode,
         addonCode: options.addonCode,
         offerId: options.offerId,
+        promoCode: options.promoCode,
       }),
     });
 
@@ -115,9 +118,10 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
       const errJson = await res.json().catch(() => ({}));
       const code = typeof errJson.code === "string" ? errJson.code : "";
       if (
-        res.status === 409 &&
         options.onOfferRejected &&
-        ["OFFER_EXPIRED", "OFFER_USED", "OFFER_INVALID", "OFFER_PLAN_MISMATCH", "OFFER_ORDER_PENDING"].includes(code)
+        ((res.status === 409 &&
+          ["OFFER_EXPIRED", "OFFER_USED", "OFFER_INVALID", "OFFER_PLAN_MISMATCH", "OFFER_ORDER_PENDING"].includes(code)) ||
+          code.startsWith("PROMO_"))
       ) {
         // Offer rejection takes over the flow (caller clears offer state and shows its own message).
         options.onOfferRejected(code);
