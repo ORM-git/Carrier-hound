@@ -178,7 +178,11 @@ describe("PreferencesSheet", () => {
       rerender(<PreferencesSheet isOpen {...props} />);
       await flush();
       openGroup("Interests");
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // Exactly these requests, nothing else: capabilities once per open (2 opens), plus the skill-suggestions list once per
+      // Interests open. Any other URL fails this assertion.
+      const urls = (fetchMock.mock.calls as unknown as unknown[][]).map((c) => String(c[0]));
+      expect(urls.filter((u) => u.includes("/api/jobs/capabilities")).length).toBe(2);
+      expect(urls.filter((u) => !u.includes("/api/jobs/capabilities") && !u.includes("/api/jobs/skill-suggestions"))).toEqual([]);
       expect(applied()).toBe(false);
     });
     it("a response that arrives after unmount does not throw or set state", async () => {

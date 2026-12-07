@@ -537,6 +537,12 @@ paths:
       summary: Search jobs
       responses:
         "200": { description: Search results }
+  /api/jobs/skill-suggestions:
+    get:
+      tags: [jobs]
+      summary: Most common skills that jobs list, for the skills fields in preferences
+      responses:
+        "200": { description: Skill name list (empty until the skill_suggestions table exists) }
   /api/jobs/suggest:
     get:
       tags: [jobs]

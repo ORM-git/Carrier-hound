@@ -74,6 +74,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | Object | Contents |
 | --- | --- |
 | `jobs` / `jobs_public` view | Job listings. The view masks paid fields (company, salary, description, apply URL) for free users. |
+| `skill_suggestions` | Public aggregate of skill names and job counts (no job ids, text or personal data). Owner-refreshed from active jobs; anon/authenticated read-only. |
 | `job_postings` / `job_postings_public` view | Dedicated high-volume job postings table for 10M scale (Document 1, Section 3.3). Raw table restricted to service_role; public view masks paid fields (company_name, salary, apply URL) for free users (20261116b, NOT APPLIED). |
 | `job_descriptions` | Full job description text. |
 | `search_alert_dispatches` | Sent-log of (alert id, job id) pairs for search alerts (20261107b, not applied). Ids only, no email or personal text. Service-role only; no client access. |
