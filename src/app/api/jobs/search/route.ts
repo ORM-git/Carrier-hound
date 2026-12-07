@@ -69,7 +69,8 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request) {
+async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
+  const tStart = Date.now();
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   try {
     const isLegacy =
@@ -77,18 +78,22 @@ async function getHandler(req: Request) {
       process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
 
     let cfEnv: Record<string, any> | undefined;
+    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx = getRequestContext();
       if (ctx?.env) {
         cfEnv = ctx.env as Record<string, any>;
       }
+      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
 
     // Latency: the guest response-cache read (one Redis round trip) starts now and runs in parallel with the
     // rate-limit check (another round trip) instead of after it. sharedSearchCache never throws (it returns PASS on error).
-    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));
+    // Stale-while-revalidate is only allowed when a waitUntil exists to run the refresh; a refresh run skips the read.
+    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true });
 
-    if (!isLegacy) {
+    // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
+    if (!isLegacy && !opts.revalidate) {
       const clientIp = getClientIpFromRequest(req);
       const ipLimit = await checkSharedRateLimit(
         `search:ip:${clientIp}`,
@@ -143,6 +148,16 @@ async function getHandler(req: Request) {
     // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
     const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
     if (sharedCache.hit) return sharedCache.hit;
+    if (sharedCache.stale && waitUntil) {
+      // Serve the slightly old guest page now and rebuild it in the background (same URL, no Authorization header).
+      waitUntil(
+        getHandler(new Request(req.url, { method: "GET", headers: req.headers }), { revalidate: true })
+          .then(() => undefined, () => undefined)
+      );
+      log.info("search_timing", { cache: "stale", totalMs: Date.now() - tStart });
+      return sharedCache.stale;
+    }
+    const tAfterCache = Date.now();
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
@@ -1094,6 +1109,14 @@ async function getHandler(req: Request) {
       }, lockOn, false);
     });
 
+    log.info("search_timing", {
+      cache: opts.revalidate ? "revalidate" : "miss",
+      preQueryMs: tAfterCache - tStart,
+      queryAndShapeMs: Date.now() - tAfterCache,
+      totalMs: Date.now() - tStart,
+      countMode: initialCountMode,
+      pageSize,
+    });
     return sharedCache.store(NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,

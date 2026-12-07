@@ -144,7 +144,7 @@ describe("row 73: wiring", () => {
   });
   it("search route: lookup read starts in parallel with the rate limit but is only used after it passes; store only on the final list response", () => {
     const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    const start = src.indexOf("const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv));");
+    const start = src.indexOf("const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), {");
     expect(start).toBeGreaterThan(-1);
     expect(start).toBeLessThan(src.indexOf("await checkSharedRateLimit("));
     const lookup = src.indexOf("const sharedCache = await sharedCachePromise;");
