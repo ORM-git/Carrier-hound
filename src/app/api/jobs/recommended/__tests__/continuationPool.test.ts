@@ -146,3 +146,13 @@ describe("flag on", () => {
     expect(new Set(order).size).toBe(order.length);
   });
 });
+
+describe("flag off, explicit filter, underfilled gated list", () => {
+  it("fills the page with the filter matches the role gate dropped, matched rows first", async () => {
+    const { body } = await call("&country_code=IN");
+    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(ids(body)).toContain("t2-in-sales");
+    expect(ids(body)).not.toContain("t1-us-frontend");
+    expect(body.totalCount).toBe(2);
+  });
+});

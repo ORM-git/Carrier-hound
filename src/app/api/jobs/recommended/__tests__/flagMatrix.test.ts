@@ -132,6 +132,7 @@ describe("baseline", () => {
   });
 });
 
+const UNDERFILLED_FILTER_CASES = new Set(["u1 last 7 days", "u1 explicit country IN"]);
 describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
   it("M1 all-OFF is byte-identical to the pre-wiring main baseline", () => {
     expect(JSON.stringify(allOffBodies(runs.T0C0P0), null, 1)).toBe(golden());
@@ -151,13 +152,16 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     r.cases.forEach((c, i) => {
       for (const b of c.bodies) expect(b, c.name).toEqual(off.cases[i].bodies[0]);
       if (c.name.startsWith("guest")) expect(c.redis, c.name).toEqual([]);
-      else expect(c.queries[1], `${c.name} second request`).toEqual(["by-id"]);
+      // Explicit-filter requests whose role-gated list is under one page are filled (underfill rule) and never stored,
+      // so a repeat recomputes instead of losing the filled rows: no by-id hit expected for those two cases.
+      else if (!UNDERFILLED_FILTER_CASES.has(c.name)) expect(c.queries[1], `${c.name} second request`).toEqual(["by-id"]);
     });
   });
   it("M5 cache entries never cross-key: one key per user and filter set, each tagged with the pool version", () => {
     const keys = Array.from(new Set(runs.T0C1P1.redis.filter((c) => c.startsWith("set ")).map((c) => c.slice(4))));
-    // u1: all/page1/page2 share one filter set (pageSize/page excluded), plus datePosted and country_code = 3; u2 = 1
-    expect(keys).toHaveLength(4);
+    // u1: all/page1/page2 share one filter set (pageSize/page excluded); datePosted and country_code are underfilled in this
+    // fixture, so they are filled and not stored (see M4); u2 = 1
+    expect(keys).toHaveLength(2);
     for (const k of keys)
       expect(k).toMatch(new RegExp("^cc:v1:ranking:u-u[12]:p-[^:]+:pv-[0-9a-f]+:pool-wave-42:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free$"));
     expect(keys.filter((k) => k.includes(":u-u2:"))).toHaveLength(1);

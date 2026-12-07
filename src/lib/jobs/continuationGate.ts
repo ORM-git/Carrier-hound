@@ -1,0 +1,26 @@
+/**
+ * When /api/jobs/recommended builds its continuation pool (matched rows first, then the rows the hard filters still
+ * allow with the role-relevance gate relaxed).
+ *
+ * CONTINUATION_POOL_ENABLED=true keeps today's rule (always). Without it, the pool is also built when the user set
+ * explicit filter-bar filters and the role-gated list is shorter than one page, so a narrow filter (e.g. Country IN +
+ * part-time) is never cut down to one or two off-target rows by the role gate. No explicit filter, or a full page of
+ * matches, behaves exactly as before.
+ */
+const ACTIVE_VALUE = (v: string | null | undefined): boolean => {
+  const t = (v || "").trim().toLowerCase();
+  return Boolean(t) && t !== "all" && t !== "all experience";
+};
+
+const FILTER_PARAMS = ["category", "country_code", "location", "jobType", "level", "workModel", "datePosted", "date", "experience", "exp", "salaryMin", "salary_min", "sourceType", "source_type", "company"] as const;
+
+export function hasExplicitFilterParams(searchParams: URLSearchParams): boolean {
+  if (searchParams.get("remoteOnly") === "true") return true;
+  return FILTER_PARAMS.some((k) => ACTIVE_VALUE(searchParams.get(k)));
+}
+
+export function continuationPoolActive(args: { flagOn: boolean; hasCachedIds: boolean; explicitFilters: boolean; matchedCount: number; pageSize: number }): boolean {
+  if (args.hasCachedIds) return false;
+  if (args.flagOn) return true;
+  return args.explicitFilters && args.matchedCount < args.pageSize;
+}
