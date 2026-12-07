@@ -7,6 +7,7 @@ import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferenc
 import type { JobFilterValues } from "./JobFilterBar";
 import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./phone-video-filters.css";
+import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 
 type Group = "basic" | "compensation" | "interests" | "company";
 type Picker = "countryCode" | "location" | "category" | "company";
@@ -121,7 +122,7 @@ export default function PhoneVideoFilters({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
   useEffect(() => {
-    if (picker) panel.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+    if (picker) focusSearchUnlessTouch(panel.current?.querySelector<HTMLInputElement>("input[type=search]"), panel.current?.querySelector<HTMLElement>("button"));
     else if (pickerTrigger.current)
       panel.current
         ?.querySelector<HTMLButtonElement>(`[data-picker-trigger="${pickerTrigger.current}"]`)

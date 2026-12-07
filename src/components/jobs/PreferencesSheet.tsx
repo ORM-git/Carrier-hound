@@ -33,6 +33,7 @@ import {
   type PreferenceGroup,
   type PreferencesDraft,
 } from "@/lib/preferences/model";
+import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 
 interface PreferencesSheetProps {
   isOpen: boolean;
@@ -397,7 +398,8 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     previousRolePickerOpen.current = rolePickerOpen;
     if (!isOpen || !changed) return;
     // Commit-time focus needs no deferred callback that can outlive the sheet.
-    (rolePickerOpen ? roleSearchRef : roleTriggerRef).current?.focus();
+    if (rolePickerOpen) focusSearchUnlessTouch(roleSearchRef.current, panelRef.current?.querySelector<HTMLElement>("button"));
+    else roleTriggerRef.current?.focus();
   }, [isOpen, rolePickerOpen]);
   const titleId = useId();
   const pendingRef = useRef(false);

@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { X, Search, ChevronRight, ChevronDown, Check } from "lucide-react";
 import { ONBOARDING_CATEGORIES } from "@/data/onboardingCategories";
+import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 
 interface JobFunctionBottomSheetProps {
   isOpen: boolean;
@@ -70,7 +71,8 @@ export default function JobFunctionBottomSheet({
 
     // Auto-focus search input
     const timer = setTimeout(() => {
-      searchInputRef.current?.focus();
+      // Touch: keep focus on the dialog, not the search box, so the keyboard and iOS zoom wait for a tap.
+      focusSearchUnlessTouch(searchInputRef.current, modalRef.current);
     }, 50);
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -189,6 +191,7 @@ export default function JobFunctionBottomSheet({
       {/* Modal / Bottom Sheet Window */}
       <div
         ref={modalRef}
+        tabIndex={-1}
         className="relative z-10 w-full sm:max-w-3xl lg:max-w-4xl max-h-[92vh] sm:max-h-[85vh] flex flex-col bg-white dark:bg-zinc-900 border-t sm:border border-zinc-200 dark:border-zinc-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden animate-in slide-in-from-bottom-5 duration-200"
       >
         {/* Handle for mobile pull affordance */}
