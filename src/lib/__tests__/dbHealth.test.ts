@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { evaluateDbHealth, parseDbHealthSnapshot, probeDbHealth } from "../health/dbHealth";
+import {
+  TABLE_SIZE_ALERT_BYTES,
+  buildTableSizeHistoryRows,
+  evaluateDbHealth,
+  evaluateTableGrowth,
+  parseDbHealthSnapshot,
+  probeDbHealth,
+} from "../health/dbHealth";
 
 const NOW = Date.parse("2026-11-08T18:00:00Z");
 function snapshot() {
@@ -104,6 +111,38 @@ describe("DB health RPC transport", () => {
     await vi.advanceTimersByTimeAsync(10000);
     await check;
     expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+});
+
+describe("table size threshold and growth (DB row 31)", () => {
+  it("alerts when one table reaches the size threshold, not just below it", () => {
+    const raw = snapshot();
+    raw.tables[0].total_bytes = TABLE_SIZE_ALERT_BYTES - 1;
+    expect(evaluateDbHealth(raw, NOW).alerts).not.toContain("table_size_threshold");
+    raw.tables[0].total_bytes = TABLE_SIZE_ALERT_BYTES;
+    expect(evaluateDbHealth(raw, NOW).alerts).toContain("table_size_threshold");
+  });
+  it("flags growth of 50% or more on tables of 100 MiB or more, ignoring new, small and shrinking tables", () => {
+    const MiB = 1024 ** 2;
+    const prev = [
+      { name: "jobs", total_bytes: 200 * MiB }, { name: "small", total_bytes: 10 * MiB },
+      { name: "shrunk", total_bytes: 400 * MiB }, { name: "steady", total_bytes: 300 * MiB },
+    ];
+    const curr = [
+      { name: "jobs", total_bytes: 300 * MiB }, { name: "small", total_bytes: 50 * MiB },
+      { name: "shrunk", total_bytes: 200 * MiB }, { name: "steady", total_bytes: 340 * MiB },
+      { name: "brand_new", total_bytes: 900 * MiB },
+    ];
+    expect(evaluateTableGrowth(prev, curr)).toEqual([
+      { name: "jobs", previousBytes: 200 * MiB, currentBytes: 300 * MiB, growthPct: 50 },
+    ]);
+    expect(evaluateTableGrowth([], curr)).toEqual([]);
+  });
+  it("builds size-history rows with names and sizes only, and rejects a corrupt snapshot", () => {
+    expect(buildTableSizeHistoryRows(snapshot())).toEqual([
+      { sampled_at: new Date(NOW).toISOString(), table_name: "jobs", total_bytes: 1000000, live_tuples: 10000 },
+    ]);
+    expect(() => buildTableSizeHistoryRows({ ...snapshot(), table_count: 5 })).toThrow("Invalid DB health snapshot");
   });
 });
 

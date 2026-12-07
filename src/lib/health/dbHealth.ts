@@ -30,6 +30,60 @@ export interface DbHealthReport {
   indexesSampled: number;
 }
 
+/** Chosen default (DB row 31), not a measured limit: one public table at 5 GiB or more raises an alert. */
+export const TABLE_SIZE_ALERT_BYTES = 5 * 1024 ** 3;
+/** Chosen defaults for growth between two history samples: only tables of 100 MiB or more, +50% or more. */
+export const TABLE_GROWTH_MIN_BYTES = 100 * 1024 ** 2;
+export const TABLE_GROWTH_RATIO = 0.5;
+
+export interface TableSizeSample {
+  name: string;
+  total_bytes: number;
+}
+export interface TableGrowthAlert {
+  name: string;
+  previousBytes: number;
+  currentBytes: number;
+  growthPct: number;
+}
+
+/**
+ * Pure comparison of two table-size history samples (older, newer). Tables that are new,
+ * shrank, or are below the floor are ignored. Returns names and byte counts only.
+ */
+export function evaluateTableGrowth(
+  previous: readonly TableSizeSample[],
+  current: readonly TableSizeSample[],
+  minBytes = TABLE_GROWTH_MIN_BYTES,
+  ratio = TABLE_GROWTH_RATIO,
+): TableGrowthAlert[] {
+  const before = new Map(previous.map((t) => [t.name, t.total_bytes]));
+  const out: TableGrowthAlert[] = [];
+  for (const t of current) {
+    const prev = before.get(t.name);
+    if (prev === undefined || prev <= 0 || t.total_bytes < minBytes) continue;
+    const growth = (t.total_bytes - prev) / prev;
+    if (growth >= ratio) {
+      out.push({
+        name: t.name, previousBytes: prev, currentBytes: t.total_bytes,
+        growthPct: Math.round(growth * 1000) / 10,
+      });
+    }
+  }
+  return out.sort((a, b) => b.growthPct - a.growthPct || a.name.localeCompare(b.name));
+}
+
+/** Rows for the size-history table, built from a validated snapshot. Names and sizes only. */
+export function buildTableSizeHistoryRows(raw: unknown): Array<{
+  sampled_at: string; table_name: string; total_bytes: number; live_tuples: number;
+}> {
+  const snapshot = parseDbHealthSnapshot(raw);
+  return snapshot.tables.map((t) => ({
+    sampled_at: snapshot.sampled_at, table_name: t.name,
+    total_bytes: t.total_bytes, live_tuples: t.live_tuples,
+  }));
+}
+
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -88,6 +142,9 @@ export function evaluateDbHealth(raw: unknown, nowMs = Date.now()): DbHealthRepo
     t.dead_tuples >= 1000 && t.dead_tuples / (t.live_tuples + t.dead_tuples) >= 0.2,
   ).length;
   if (deadTupleTables > 0) alerts.push("dead_tuple_pressure");
+  if (snapshot.tables.some((t) => t.total_bytes >= TABLE_SIZE_ALERT_BYTES)) {
+    alerts.push("table_size_threshold");
+  }
   const resetMs = snapshot.stats_reset === null ? NaN : Date.parse(snapshot.stats_reset);
   const statsOldEnough = Number.isFinite(resetMs) && nowMs - resetMs >= 7 * 86400_000;
   const unused = statsOldEnough ? snapshot.indexes.filter((i) =>
