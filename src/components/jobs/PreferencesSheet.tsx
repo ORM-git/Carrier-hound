@@ -265,7 +265,7 @@ function TagInput({
               }}
               placeholder={full ? `Limit of ${maxItems} reached` : placeholder}
               aria-describedby={listId}
-              className="h-11 w-full rounded-xl border border-[#CBD5E1] bg-white pl-9 pr-3 text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+              className="h-11 w-full rounded-xl border border-[#CBD5E1] bg-white pl-9 pr-3 text-[16px] sm:text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
             />
           </div>
           <div id={listId} aria-live="polite">
@@ -630,7 +630,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               }
             }}
             placeholder="Search roles, e.g. Data Engineer"
-            className="h-11 w-full rounded-xl border border-transparent bg-[#F1F5F9] pl-9 pr-3 text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+            className="h-11 w-full rounded-xl border border-transparent bg-[#F1F5F9] pl-9 pr-3 text-[16px] sm:text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
           />
         </div>
       </div>
@@ -860,7 +860,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       id="pref-country"
                       value={draft.countryCode}
                       onChange={(e) => set("countryCode", e.target.value)}
-                      className="h-11 max-w-[60%] rounded-xl border border-[#CBD5E1] bg-white px-3 text-[14px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                      className="h-11 max-w-[60%] rounded-xl border border-[#CBD5E1] bg-white px-3 text-[16px] sm:text-[14px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
                     >
                       {!SUPPORTED_COUNTRIES.some((c) => c.code === committedCountry) && committedCountry && (
                         <option value={committedCountry}>{getCountryName(committedCountry) || committedCountry} (saved)</option>
@@ -1011,7 +1011,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       value={currency}
                       onChange={(e) => set("salaryCurrency", e.target.value)}
                       aria-invalid={Boolean(showErrors && validation.errors.salaryCurrency)}
-                      className="h-11 w-24 shrink-0 rounded-xl border border-[#CBD5E1] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-2 text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                      className="h-11 w-24 shrink-0 rounded-xl border border-[#CBD5E1] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-2 text-[16px] sm:text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
                     >
                       <option value="">—</option>
                       {Array.from(new Set([...CURRENCIES, ...(committed.salaryCurrency ? [committed.salaryCurrency] : [])])).map((c) => (
@@ -1030,7 +1030,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       onChange={(e) => set("minSalary", e.target.value === "" ? null : Number(e.target.value))}
                       aria-invalid={Boolean(showErrors && validation.errors.minSalary)}
                       aria-describedby="pref-salary-error"
-                      className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBD5E1] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                      className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBD5E1] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[16px] sm:text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
                     />
                   </div>
                   <input
