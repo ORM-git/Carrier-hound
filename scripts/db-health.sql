@@ -47,6 +47,27 @@ from pg_stat_user_tables
 order by n_dead_tup desc
 limit 25;
 
+-- 4b. Index bloat (DB #30). READ-ONLY. Two views of the same question.
+--     (i) Ratio estimate, no extension needed: index size vs table size. An index
+--         far larger than its table, or growing faster than it, is a REINDEX
+--         candidate. This is an estimate, not measured physical bloat.
+select s.relname AS table_name, s.indexrelname AS index_name,
+       pg_size_pretty(pg_relation_size(s.indexrelid)) AS index_size,
+       pg_size_pretty(pg_relation_size(s.relid)) AS table_size,
+       round(pg_relation_size(s.indexrelid)::numeric
+             / nullif(pg_relation_size(s.relid), 0), 2) AS index_to_table_ratio
+from pg_stat_user_indexes s
+where pg_relation_size(s.indexrelid) >= 50 * 1024 * 1024
+order by pg_relation_size(s.indexrelid) desc
+limit 25;
+
+--     (ii) Measured, needs the pgstattuple extension (not enabled by this repo; the
+--          owner decides). Reads the whole index, so run one index at a time off-peak.
+--          avg_leaf_density well below ~70% or high leaf_fragmentation on a large
+--          btree index suggests bloat. Replace the index name before running.
+--     create extension if not exists pgstattuple;   -- owner decision, not run here
+--     select * from pgstatindex('public.jobs_pkey');
+
 -- 5. Table sizes (growth watch for the retention policy, DB #4/#5)
 select relname AS table_name,
        pg_size_pretty(pg_total_relation_size(relid)) AS total_size,
@@ -55,6 +76,21 @@ select relname AS table_name,
 from pg_stat_user_tables
 order by pg_total_relation_size(relid) desc
 limit 25;
+
+-- 5b. Table size history and growth (DB #31). Needs the owner-applied table
+--     public.db_table_size_history (proposed SQL, not in migrations yet). Compares
+--     the two newest samples; 50% growth on a table of 100 MiB or more matches the
+--     chosen default in src/lib/health/dbHealth.ts.
+--     with newest as (select max(sampled_at) as t from public.db_table_size_history),
+--     prev as (select max(sampled_at) as t from public.db_table_size_history
+--              where sampled_at < (select t from newest))
+--     select c.table_name, p.total_bytes as previous_bytes, c.total_bytes as current_bytes,
+--            round(100.0 * (c.total_bytes - p.total_bytes) / nullif(p.total_bytes, 0), 1) as growth_pct
+--     from public.db_table_size_history c
+--     join public.db_table_size_history p on p.table_name = c.table_name
+--     where c.sampled_at = (select t from newest) and p.sampled_at = (select t from prev)
+--       and c.total_bytes >= 100 * 1024 * 1024
+--     order by growth_pct desc nulls last;
 
 -- 6. Materialized view inventory + staleness (DB #17)
 --    Postgres does not track last-refresh time natively; cross-check

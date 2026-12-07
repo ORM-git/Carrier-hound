@@ -31,8 +31,21 @@ Chosen alert defaults:
 - The snapshot includes the largest 100 tables and indexes. Larger inventories
   produce a coverage alert, rather than a false green.
 
-Size is a current sample, not a historical growth trend or a size threshold.
-This does not measure physical index bloat. Those audit gaps remain open.
+A public table at or above 5 GiB raises `table_size_threshold` (a chosen
+default, not a measured limit; Supabase disk size is the real ceiling).
+
+Growth over time needs history. `evaluateTableGrowth` compares two samples
+(50% or more on tables of at least 100 MiB, chosen defaults). Persisting the
+samples needs a table that is NOT in migrations yet: the proposed
+`db_table_size_history` table and a service-role-only recorder function are
+delivered to the owner as a separate SQL file, to be reviewed and run by the
+owner. Until it is applied, only the current size and the threshold alert are
+live and the growth check has no data. `scripts/db-health.sql` sections 4b and
+5b hold the read-only queries (index-to-table ratio estimate, optional
+`pgstatindex` for measured bloat, and the history comparison).
+
+Physical index bloat is only estimated by ratio unless the owner enables the
+`pgstattuple` extension. Those audit gaps stay open until the SQL is applied.
 
 ## Owner activation (not performed)
 
