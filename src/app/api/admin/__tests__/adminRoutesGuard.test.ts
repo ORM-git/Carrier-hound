@@ -22,6 +22,7 @@ const post = (p: string) => new Request(`https://x.test${p}`, { method: "POST", 
 import { GET as rcGet, PUT as rcPut } from "../runtime-controls/route";
 import { GET as jobsGet } from "../jobs/route";
 import { GET as promoGet, POST as promoPost, PATCH as promoPatch } from "../promo-codes/route";
+import { GET as usageGet } from "../usage-abuse/route";
 import { GET as companiesGet } from "../companies/route";
 import { GET as flagsGet } from "../flags/route";
 
@@ -36,6 +37,7 @@ describe("new admin APIs deny non-admins before touching any data", () => {
     ["promo-codes GET", () => promoGet(get("/api/admin/promo-codes"))],
     ["promo-codes POST", () => promoPost(post("/api/admin/promo-codes"))],
     ["promo-codes PATCH", () => promoPatch(new Request("https://x.test/api/admin/promo-codes", { method: "PATCH", body: "{}" }))],
+    ["usage-abuse", () => usageGet(get("/api/admin/usage-abuse"))],
     ["companies", () => companiesGet(get("/api/admin/companies"))],
     ["runtime-controls GET", () => rcGet(get("/api/admin/runtime-controls"))],
     ["runtime-controls PUT", () => rcPut(new Request("https://x.test/api/admin/runtime-controls", { method: "PUT", body: "{}" }))],
