@@ -184,6 +184,17 @@ export default function PricingPage() {
     // Reset after the try/catch (the purchase-lock policy test forbids a cleanup block on this page).
     setPromoBusy(false);
   }
+  // "Use promo code" on the entry choice: bring the promo box into view (no autofocus on touch devices).
+  useEffect(() => {
+    const onUsePromo = () => {
+      const el = document.getElementById("promo-code");
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (window.matchMedia("(pointer: fine)").matches) (el as HTMLInputElement).focus({ preventScroll: true });
+    };
+    document.addEventListener("cm:use-promo", onUsePromo);
+    return () => document.removeEventListener("cm:use-promo", onUsePromo);
+  }, []);
   useEffect(() => {
     const onClaimed = (e: Event) => {
       setPromoCode(null);
