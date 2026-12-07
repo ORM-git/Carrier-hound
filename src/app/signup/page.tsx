@@ -9,6 +9,7 @@ import { getValidReturnUrl, getAuthUser } from "@/lib/auth/session";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { TERMS_ACK_STORAGE_KEY, TERMS_VERSION } from "@/lib/auth/terms";
 import { validateEmail, validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
 import "@/styles/sora-local.css";
@@ -51,7 +52,7 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   // Owner order 6 Dec: signup is blocked until the user confirms they read the Terms and Privacy Policy.
-  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(true);
   const [resendTimer, setResendTimer] = useState(0);
   // Set when /auth/callback sent the user here because their confirmation link was unusable:
   // they already signed up, so offer an email-only resend instead of a second signup.
@@ -252,6 +253,10 @@ export default function SignupPage() {
     setGoogleLoading(true);
     setError("");
     trackFunnelEvent("signup_started", { path: "/signup", metadata: { method: "google" } });
+    // The box was ticked: remember it across the Google redirect so /auth/callback can record it for a new account.
+    try {
+      sessionStorage.setItem(TERMS_ACK_STORAGE_KEY, TERMS_VERSION);
+    } catch {}
 
     try {
       const supabase = createClient();

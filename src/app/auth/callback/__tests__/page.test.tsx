@@ -334,6 +334,43 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs");
   });
 
+  it("Google PKCE: a NEW account that has not accepted the Terms goes to the accept page first, returnTo kept", async () => {
+    const user = fakeDb.signUp("newgoogle@example.test");
+    mockExchangeCodeForSession.mockResolvedValueOnce({
+      data: { session: { access_token: "t", user: { id: user.id, created_at: "2026-12-07T03:00:00Z", user_metadata: {} } } },
+      error: null,
+    });
+    mountAt("/auth/callback?code=t1&returnTo=%2Fjobs%2Fsaved");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("/auth/accept-terms?returnTo=%2Fjobs%2Fsaved");
+  });
+
+  it("Google PKCE: a RETURNING account (created before the cutover) is not asked, normal onboarding rule applies", async () => {
+    const user = fakeDb.signUp("oldgoogle@example.test");
+    seedCompletedAccount(fakeDb, user.id);
+    mockExchangeCodeForSession.mockResolvedValueOnce({
+      data: { session: { access_token: "t", user: { id: user.id, created_at: "2026-11-01T00:00:00Z", user_metadata: {} } } },
+      error: null,
+    });
+    mountAt("/auth/callback?code=t2&returnTo=%2Fjobs%2Fsaved");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("/jobs/saved");
+  });
+
+  it("a new account that already accepted (email signup) is not asked", async () => {
+    const user = fakeDb.signUp("accepted@example.test");
+    seedCompletedAccount(fakeDb, user.id);
+    mockExchangeCodeForSession.mockResolvedValueOnce({
+      data: { session: { access_token: "t", user: { id: user.id, created_at: "2026-12-07T03:00:00Z", user_metadata: { terms_accepted_at: "2026-12-07T03:00:01Z" } } } },
+      error: null,
+    });
+    mountAt("/auth/callback?code=t3&returnTo=%2Fjobs%2Fsaved");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledWith("/jobs/saved");
+  });
+
   it("PKCE error still goes to /login with the error and never checks onboarding", async () => {
     mockExchangeCodeForSession.mockResolvedValueOnce({ data: { session: null }, error: { message: "bad code" } });
     mountAt("/auth/callback?code=bad");

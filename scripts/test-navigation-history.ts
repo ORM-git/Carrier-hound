@@ -38,6 +38,18 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 2,
     requiredSnippets: ['router.replace("/")'],
   },
+  // Google-signup Terms gate (6 sites): leaving /auth/accept-terms (accepted, already accepted, or sent to /login) must not leave a Back-button trap on the gate page
+  {
+    file: "src/app/auth/accept-terms/page.tsx",
+    expectedCount: 6,
+    requiredSnippets: [
+      "router.replace(await resolvePostAuthDestination(supabase, userId, dest))",
+      "router.replace(onboardingRedirectFor(dest))",
+      'router.replace("/login")',
+      "router.replace(`/login?next=${encodeURIComponent(dest)}`)",
+      "router.replace(`/login?next=${encodeURIComponent(next)}`)",
+    ],
+  },
   // PKCE/OAuth callback completion removes one-time `/auth/callback` token URL from browser history
   {
     file: "src/app/auth/callback/page.tsx",
