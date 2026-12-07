@@ -72,7 +72,10 @@ async function mount(el: React.ReactElement, url: string) {
 }
 const typeInto = (id: string, value: string) => fireEvent.change(document.getElementById(id)!, { target: { value } });
 const submit = (testid: string) => fireEvent.click(screen.getByTestId(testid).querySelector('button[type="submit"]')!);
-const tick = () => fireEvent.click(screen.getByTestId("signup-terms-checkbox"));
+// The box starts ticked (owner, 7 Dec): tick() makes sure it is ticked, untick() clears it.
+const termsBox = () => screen.getByTestId("signup-terms-checkbox") as HTMLInputElement;
+const tick = () => { if (!termsBox().checked) fireEvent.click(termsBox()); };
+const untick = () => { if (termsBox().checked) fireEvent.click(termsBox()); };
 const banner = () => screen.queryByTestId("auth-error-banner")?.textContent?.trim() ?? null;
 const forbiddenCalls = () => [auth.signInWithOtp, auth.linkIdentity, auth.verifyOtp].map((f) => f.mock.calls.length).reduce((a, b) => a + b, 0);
 
@@ -220,6 +223,8 @@ describe("/signup password sign-up", () => {
     typeInto("signup-password", "long-enough-pw");
     const btn = screen.getByTestId("signup-auth-card").querySelector('button[type="submit"]') as HTMLButtonElement;
     const box = screen.getByTestId("signup-terms-checkbox") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    untick();
     expect(box.checked).toBe(false);
     expect(btn.disabled).toBe(true);
     fireEvent.submit(btn.closest("form")!);
@@ -232,6 +237,7 @@ describe("/signup password sign-up", () => {
 
   it("Google signup also needs the box ticked first", async () => {
     await mount(<SignupPage />, "/signup");
+    untick();
     fireEvent.click(screen.getByRole("button", { name: /Sign up with Google/ }));
     expect(banner()).toMatch(/Please tick the box/);
     expect(auth.signInWithOAuth).not.toHaveBeenCalled();

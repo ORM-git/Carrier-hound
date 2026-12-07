@@ -42,6 +42,29 @@ paths:
                 email: { type: string, maxLength: 320 }
       responses:
         "204": { description: Telemetry accepted or silently discarded }
+  /api/auth/accept-terms:
+    post:
+      tags: [analytics]
+      summary: Record Terms acceptance for the signed-in user
+      description: >-
+        Used after a Google or other non-email signup. Refuses with 400 terms_not_accepted unless termsAccepted is
+        true. The user is identified only by their own bearer token and only their own metadata is written
+        (terms_accepted_at, terms_version). An existing acceptance time is kept. Size-capped (1 KB). Responses are
+        private, no-store.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termsAccepted]
+              properties:
+                termsAccepted: { type: boolean }
+      responses:
+        "200": { description: Acceptance recorded (or already on file) }
+        "400": { description: Invalid request or terms_not_accepted }
+        "401": { description: Missing or invalid bearer token }
+        "413": { description: Payload too large }
   /api/auth/signup:
     post:
       tags: [analytics]

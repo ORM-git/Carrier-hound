@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
+import { termsGateDestination } from "@/lib/auth/termsGate";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import BrandIcon from "@/components/BrandIcon";
@@ -91,8 +92,11 @@ export default function AuthCallbackPage() {
       signedIn = true;
       const run = () => {
         if (cancelled) return;
-        resolvePostAuthDestination(supabase, userId, next)
-          .catch(() => onboardingRedirectFor(next))
+        // New accounts that have not accepted the Terms go to the accept page first (never throws; null = continue).
+        termsGateDestination(supabase, next)
+          .then((gate) =>
+            gate ?? resolvePostAuthDestination(supabase, userId, next).catch(() => onboardingRedirectFor(next))
+          )
           .then(navigate);
       };
       if (defer) deferTimeoutId = setTimeout(run, 0);
