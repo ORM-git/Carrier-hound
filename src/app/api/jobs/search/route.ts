@@ -1,3 +1,4 @@
+import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -781,6 +782,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit);
         }
 
+        if (queryResult.error && isRangePastEndError(queryResult.error)) {
+          queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
+        }
         if (queryResult.error) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
@@ -880,6 +884,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         queryResult = await buildSearchQuery("estimated");
       }
 
+      // Offset past the end of the result set: PostgREST answers 416 / PGRST103. That is an empty page, not a failure.
+      if (queryResult.error && isRangePastEndError(queryResult.error)) {
+        queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
+      }
       const { data, count, error } = queryResult;
 
       if (error) {
