@@ -30,6 +30,8 @@ export interface FlagDefinition {
 }
 
 export const FLAGS: readonly FlagDefinition[] = [
+  { envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/radar with no stored aggregate row: one isolate starts at most one full rebuild a minute, other requests get the 503 warming answer at once. OFF = every request starts its own rebuild (today)." },
   { envVar: "NEXT_PUBLIC_AUTORENEW_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Auto-renew checkout. Uses Razorpay recurring subscriptions and auto-renew lifecycle webhook handling when active." },
   { envVar: "NEXT_PUBLIC_BILLING_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",

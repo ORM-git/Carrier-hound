@@ -25,6 +25,11 @@ let memoryCache: CachedRadarData | null = null;
 const RADAR_BUILD_BUDGET_MS = 12_000;
 const STALE_REBUILD_COOLDOWN_MS = 60_000;
 let lastStaleRebuildAt = 0;
+// Cold-miss guard (RADAR_MISS_BUILD_COOLDOWN_ENABLED, default off). singleFlight is a per-call pass-through, so with
+// no stored row every request starts its own full aggregate read. When on, one isolate starts at most one such build
+// a minute; the other requests get the same 503 warming answer at once instead of piling on the database.
+const MISS_BUILD_COOLDOWN_MS = 60_000;
+let lastMissBuildAt = 0;
 
 /** Let a rebuild finish after the response (Cloudflare waitUntil). Never throws and never reaches the client. */
 async function deferRebuild(task: Promise<unknown>, req: Request): Promise<void> {
@@ -115,6 +120,10 @@ export async function GET(req: Request) {
 
     // No usable row (first request after deploy, or the table is empty): build it, but never hold the request
     // past the budget. Past it, the build keeps running after the response and the client is told to retry.
+    if (process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED === "true" && !memoryCache && now - lastMissBuildAt < MISS_BUILD_COOLDOWN_MS) {
+      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
+    }
+    lastMissBuildAt = now;
     const building = rebuild();
     let budgetTimer: ReturnType<typeof setTimeout> | undefined;
     const payload = await Promise.race([building, new Promise<null>((r) => { budgetTimer = setTimeout(() => r(null), RADAR_BUILD_BUDGET_MS); })]);
