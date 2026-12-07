@@ -18,6 +18,7 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin 
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
+import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { getCountryFilterClause } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -94,7 +95,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true });
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
-    if (!isLegacy && !opts.revalidate) {
+    if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
       const clientIp = getClientIpFromRequest(req);
       const ipLimit = await checkSharedRateLimit(
         `search:ip:${clientIp}`,

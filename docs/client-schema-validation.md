@@ -22,6 +22,7 @@ Low-level validators in `clientSchemas.ts` (`parseSearchJobsRows`, `parseSearchJ
 | `src/lib/api/radarResponse.ts` | None (server `/api/radar` response builder) | N/A | N/A | Server utility only |
 | `src/lib/api/routeBudget.ts` | None (server route latency logger) | N/A | N/A | Server utility only |
 | `src/lib/api/sharedRateLimit.ts` | Server-side Supabase RPC/table rate limit (`check_rate_limit`, `rate_limits`) | Server-only (`SUPABASE_SERVICE_ROLE_KEY`) | Unchanged (allowlisted server module) | Not a client response path |
+| `src/lib/api/loadTestBypass.ts` | None (server rate-limit bypass helper `loadTestBypass(req)`, used by `/api/stats`, `/api/jobs/search`, `/api/jobs/recommended`) | N/A | N/A | Server utility only. No `fetch()` or `.json()`, no response body. Returns a boolean from the `x-loadtest-token` header, the request host and `LOADTEST_BYPASS_TOKEN`, and is inert unless that token is set (32+ characters) on a `*.carrier-hound.pages.dev` preview host. |
 
 ## Newly Covered Client Fetch Paths
 

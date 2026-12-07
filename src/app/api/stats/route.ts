@@ -3,6 +3,7 @@ import { countRetainedJobsToday } from "@/lib/api/retainedJobsToday";
 import { newTodayField } from "@/lib/api/newTodayFirstSeen";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
+import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import {
@@ -59,7 +60,7 @@ function getSupabaseAdmin() {
 async function getHandler(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   try {
-    if (req) {
+    if (req && !loadTestBypass(req)) {
       const clientIp = getClientIpFromRequest(req);
       const ipLimit = await checkSharedRateLimit(
         `stats:ip:${clientIp}`,
