@@ -46,6 +46,7 @@ import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
 export const runtime = "edge";
+const MAX_API_PAGE_SIZE = 50;
 
 
 
@@ -141,7 +142,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const companyParam = searchParams.get("company") || "";
     const cursorParam = searchParams.get("cursor") || "";
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "25", 10)));
+    const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
+    // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
+    const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
 
     // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
     const sharedCache = await sharedCachePromise;

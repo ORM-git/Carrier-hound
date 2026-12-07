@@ -126,27 +126,27 @@ describe("source visibility under real PostgREST semantics", () => {
   });
 
   it("/api/jobs/search anon (jobs_public) + category=ai: NULL-source and provider rows kept, jobspy hidden", async () => {
-    const { status, body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?category=ai&pageSize=100");
+    const { status, body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?category=ai&pageSize=50");
     expect(status).toBe(200);
     expectVisibility(idsOf(body), [101, 106, 301]);
   });
 
   it("/api/jobs/search service (jobs) + category=data + location=remote: list and totalCount agree", async () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE;
-    const { body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?category=data&location=remote&pageSize=100");
+    const { body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?category=data&location=remote&pageSize=50");
     expectVisibility(idsOf(body), [103, 108]);
     expect(body.totalCount).toBe(idsOf(body).length);
   });
 
   it("/api/jobs/search service + workModel=remote,hybrid (OR) keeps hybrid and NULL-source rows, hides jobspy", async () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE;
-    const { body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?workModel=remote,hybrid&pageSize=100");
+    const { body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?workModel=remote,hybrid&pageSize=50");
     expectVisibility(idsOf(body), [102, 103, 105, 107, 108, 301, 302]);
     expect(body.totalCount).toBe(idsOf(body).length);
   });
 
   it("/api/jobs/search anon + remoteOnly=true", async () => {
-    const { body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?remoteOnly=true&pageSize=100");
+    const { body } = await call("@/app/api/jobs/search/route", "/api/jobs/search?remoteOnly=true&pageSize=50");
     expectVisibility(idsOf(body), [103, 107, 108, 301]);
   });
 
