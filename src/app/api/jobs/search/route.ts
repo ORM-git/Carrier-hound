@@ -21,6 +21,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
+import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { getCountryFilterClause } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -95,6 +96,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // rate-limit check (another round trip) instead of after it. sharedSearchCache never throws (it returns PASS on error).
     // Stale-while-revalidate is only allowed when a waitUntil exists to run the refresh; a refresh run skips the read.
     const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true, waitUntil });
+
+    // SEARCH_CACHE_BEFORE_LIMITER_ENABLED (default OFF): a fresh guest cache hit is returned before the rate limit, so it costs no
+    // database call. A miss, a stale entry, a signed-in request or any cache error falls through to the limiter unchanged.
+    if (!isLegacy && !opts.revalidate && searchCacheBeforeLimiterEnabled(getRuntimeEnv(SEARCH_CACHE_BEFORE_LIMITER_FLAG, cfEnv))) {
+      const early = await sharedCachePromise;
+      if (early.hit) {
+        log.info("search_timing", { cache: "hit-before-limiter", totalMs: Date.now() - tStart });
+        return early.hit;
+      }
+    }
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {

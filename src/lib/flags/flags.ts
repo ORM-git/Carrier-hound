@@ -74,6 +74,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Row 29: stated sponsorship/citizenship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
   { envVar: "SHARED_RESPONSE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
+  { envVar: "SEARCH_CACHE_BEFORE_LIMITER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/search: a fresh guest shared-cache hit is returned before the per-IP rate limit, so it makes no database call. Needs SHARED_RESPONSE_CACHE_ENABLED, RANKING_POOL_VERSION and Upstash. Misses, stale entries and signed-in requests still go through the limiter. OFF = limiter first, as before." },
   { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
   { envVar: "LOCK_LOCATION_SALARY_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
