@@ -211,7 +211,8 @@ export default function HomePage() {
 <div className="wrap f-in">
 <div className="f-photo ring" role="img" aria-label="Photo of Orissa Lee Patnaik"><img src="/owner.jpg" alt="" width={800} height={800} /></div>
 <h2 className="h2 f-h">Orissa here!</h2>
-<p className="f-note">Growing up in the US and living in India showed me the friction of job hunting is universal. Broken software discards qualified people, and legacy sites make every role a cattle call. I built Career Monke to cut through the noise, give candidates leverage back, and land your story directly with real people without the unnecessary hollow hustle rhetoric.</p>
+<p className="f-note">Growing up in the US and living in India showed me the friction of job hunting is universal. I&rsquo;ve watched my friends get disqualified unfairly by bots, and seen just how much competition exists on legacy sites. I built Career Monke to cut through the noise and give candidates leverage back. I want to take the workforce from saying &quot;AI took my job&quot; to &quot;AI got me hired.&quot;</p>
+<p className="f-note">My belief—your hustle should be on the job, not spent finding one.</p>
 <p className="f-sig"><b>Orissa Lee Patnaik</b><span>Creator of Career Monke</span></p>
 <div className="f-soc">
 <a href="https://www.instagram.com/orissa.patnaik" target="_blank" rel="noopener" aria-label="Instagram"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r=".8" fill="currentColor" /></svg></a>
