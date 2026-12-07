@@ -142,7 +142,11 @@ export default function ProUpgradeScreen({
         </div>
 
         {/* Primary Action Button: Links to /pricing */}
-        <div className="pt-2 space-y-2">
+        {/* Mobile: pinned to the bottom of the viewport so the CTA is visible without scrolling (owner, 7 Dec). Desktop: unchanged. */}
+        <div
+          data-testid="pro-upgrade-cta"
+          className="sticky bottom-0 z-10 -mx-6 space-y-2 border-t border-line bg-surface px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:z-auto sm:mx-0 sm:mb-0 sm:border-0 sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-2"
+        >
           <Link
             href="/pricing"
             className="w-full h-12 rounded-tk-lg bg-brand-600 hover:bg-brand-700 text-ink-inverse font-semibold flex items-center justify-center gap-2 shadow-tk-sm transition-colors cursor-pointer text-sm sm:text-base min-h-[48px]"
