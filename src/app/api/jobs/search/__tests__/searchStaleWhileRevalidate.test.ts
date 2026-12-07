@@ -56,10 +56,11 @@ describe("stale-while-revalidate on /api/jobs/search", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(storedAtMs + 200_000);
     const fromsBefore = s.froms;
+    s.pending.length = 0; // earlier cache writes also run through waitUntil now; count only what this request schedules
     const stale = await get();
     expect(stale.r.headers.get("x-cm-shared-cache")).toBe("stale");
     expect(stale.body).toBe(first.body);
-    expect(s.pending).toHaveLength(1);
+    expect(s.pending).toHaveLength(2); // the background refresh plus its own cache write
     await Promise.all(s.pending);
     expect(s.froms).toBeGreaterThan(fromsBefore); // the refresh read the DB
     const after = await get();
@@ -71,9 +72,10 @@ describe("stale-while-revalidate on /api/jobs/search", () => {
     await get();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 700_000);
+    s.pending.length = 0;
     const r = await get();
     expect(r.r.headers.get("x-cm-shared-cache")).toBeNull();
-    expect(s.pending).toHaveLength(0);
+    expect(s.pending).toHaveLength(1); // only this miss's own cache write, no background refresh
   });
   it("without a waitUntil there is no stale serving (nothing could refresh it)", async () => {
     on();
