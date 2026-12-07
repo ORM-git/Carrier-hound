@@ -12,7 +12,7 @@ instead of every 4 hours. From 5 Dec 2026 the owner wants an hourly run (a run t
 
 ## 2. Cloudflare Worker `workers/ingest-ts-trigger`
 - Cron `7,37 * * * *`. Reads recent runs of `ingest.yml` on `main`; if nothing is queued or running and the newest real run is
-  older than `STALE_MINUTES` (75; set in wrangler.toml, or override the variable in the Cloudflare dashboard without redeploying code), it calls `workflow_dispatch` once with `ref: main` and no inputs (same behaviour as the cron).
+  older than `STALE_MINUTES` (1440 = backstop only, since the nightly schedule in ingest.yml is primary; set in wrangler.toml, or override the variable in the Cloudflare dashboard without redeploying code), it calls `workflow_dispatch` once with `ref: main` and no inputs (same behaviour as the cron).
 - No HTTP surface (404). Never retries a failed dispatch inside a tick. The token is never logged.
 
 ### What the owner must create (once)

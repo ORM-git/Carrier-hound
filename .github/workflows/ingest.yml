@@ -2,12 +2,16 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 
 on:
   schedule:
-    # Owner 5 Dec 2026 (WhatsApp 20:38 IST): scrape every hour for maximum jobs. GitHub's schedule trigger is best
-    # effort and has skipped fires, so it fires hourly (at :17) and the `guard` job below skips a scheduled fire when
-    # a real run started within the last 50 minutes or one is still running. A run takes about 45 minutes, so the
-    # effective cadence is about hourly; a late or dropped fire is made up by the next one. The external Cloudflare
-    # cron (workers/ingest-ts-trigger, STALE_MINUTES=75) is the second backup.
-    - cron: '17 * * * *'
+    # Owner 7 Dec 2026 (WhatsApp 19:51 IST): one big full run at night (about 01:30 IST), smaller runs through the day,
+    # and skip when DB connections are high. GitHub cron is UTC and best effort.
+    # FULL: 20:00 UTC = 01:30 IST, all 12 shards plus corpus cleanup.
+    - cron: '0 20 * * *'
+    # FULL RETRY: 22:00 UTC = 03:30 IST. Runs only if no real run started in the last 150 minutes (the 20:00 UTC full run counts, the 17:17 UTC light run does not) (so only when the 01:30
+    # fire was skipped for high DB connections or dropped by GitHub), and it passes the same DB pre-flight.
+    - cron: '0 22 * * *'
+    # LIGHT: hourly at :17 UTC from 01:17 to 17:17 UTC (06:47 to 22:47 IST). Each fire runs 2 of the 12 shards,
+    # rotating, so every shard is refreshed about every 6 hours in the daytime. No cleanup on light runs.
+    - cron: '17 1-17 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -51,7 +55,58 @@ jobs:
       contents: read
     outputs:
       skip: ${{ steps.check.outputs.skip }}
+      profile: ${{ steps.profile.outputs.profile }}
+      light_shards: ${{ steps.profile.outputs.light_shards }}
     steps:
+      - name: Pick run profile (full at night, light by day)
+        id: profile
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          PROFILE=full
+          LIGHT=""
+          if [ "$EVENT" = "schedule" ] && [ "$CRON" != "0 20 * * *" ] && [ "$CRON" != "0 22 * * *" ]; then
+            PROFILE=light
+            H=$(date -u +%-H)
+            A=$(( (H * 2) % 12 ))
+            LIGHT=",${A},$(( A + 1 )),"
+          fi
+          echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
+          echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
+          echo "Profile: ${PROFILE} ${LIGHT}"
+
+      - name: DB connection pre-flight (read-only, scheduled fires only)
+        id: dbcheck
+        env:
+          EVENT: ${{ github.event_name }}
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          # Skip a scheduled fire when connections in use are at or above this percent of max_connections.
+          MAX_CONN_PCT: '70'
+        run: |
+          set -uo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" != "schedule" ]; then echo "Not a schedule fire: no pre-flight."; exit 0; fi
+          if [ -z "${SB_URL:-}" ] || [ -z "${SB_KEY:-}" ]; then echo "No Supabase secrets: pre-flight cannot run, proceeding."; exit 0; fi
+          # Calls the read-only RPC public.ingest_db_connection_usage() (see supabase/migrations/20261207e_ingest_db_connection_usage.sql).
+          # Fail open: if the RPC is missing or errors, the run proceeds (the next fire is not made worse by a broken check).
+          RESP=$(curl -sS --max-time 20 -X POST "${SB_URL}/rest/v1/rpc/ingest_db_connection_usage" \
+            -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" -H "Content-Type: application/json" -d '{}' ) || RESP=""
+          IN_USE=$(echo "$RESP" | jq -r '.in_use // empty' 2>/dev/null || true)
+          MAXC=$(echo "$RESP" | jq -r '.max_connections // empty' 2>/dev/null || true)
+          if [ -z "$IN_USE" ] || [ -z "$MAXC" ] || [ "$MAXC" -le 0 ] 2>/dev/null; then
+            echo "::warning::DB connection pre-flight unavailable (RPC missing or error). Proceeding."
+            exit 0
+          fi
+          PCT=$(( IN_USE * 100 / MAXC ))
+          echo "DB connections in use: ${IN_USE}/${MAXC} (${PCT}%), skip at >= ${MAX_CONN_PCT}%"
+          if [ "$PCT" -ge "$MAX_CONN_PCT" ]; then
+            echo "::notice::Skipping this scheduled fire: DB connections high (${PCT}%). The next fire retries."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check for a recent real run (scheduled fires only)
         id: check
         env:
@@ -59,9 +114,14 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           EVENT: ${{ github.event_name }}
-          RECENT_MINUTES: '50'
+          RECENT_MINUTES: ${{ github.event.schedule == '0 22 * * *' && '150' || '50' }}
+          DB_SKIP: ${{ steps.dbcheck.outputs.skip }}
         run: |
           set -euo pipefail
+          if [ "$DB_SKIP" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$EVENT" != "schedule" ]; then
             echo "Not a schedule fire ($EVENT): always run."
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -88,7 +148,7 @@ jobs:
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.
@@ -121,19 +181,36 @@ jobs:
             label: "12-of-12"
 
     steps:
+      - name: Select (light runs cover only 2 rotating shards)
+        id: sel
+        env:
+          PROFILE: ${{ needs.guard.outputs.profile }}
+          LIGHT: ${{ needs.guard.outputs.light_shards }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$PROFILE" = "light" ] && [[ "$LIGHT" != *",${SHARD},"* ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Shard ${SHARD} not in this light run."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout Code
+        if: steps.sel.outputs.run == 'true'
         uses: actions/checkout@v7
 
       - name: Setup Node.js 22
+        if: steps.sel.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: 'npm'
 
       - name: Install Dependencies
+        if: steps.sel.outputs.run == 'true'
         run: npm ci
 
       - name: Run Job Ingestion Shard
+        if: steps.sel.outputs.run == 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
@@ -188,7 +265,9 @@ jobs:
 
   cleanup:
     name: Run Corpus Cleanup
-    needs: ingest
+    needs: [guard, ingest]
+    # Corpus cleanup only after a FULL run (light daytime runs skip it).
+    if: ${{ needs.guard.outputs.profile == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
