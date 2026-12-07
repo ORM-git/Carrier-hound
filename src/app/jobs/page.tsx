@@ -1313,6 +1313,7 @@ function JobsPageInner() {
     let grew = false;
     let stalled = false;
 
+    try {
     while (!stalled && gen === chainGenRef.current && hasNextPageRef.current && loadedPageRef.current < refillTargetRef.current) {
       const nextPage = loadedPageRef.current + 1;
       const sentCursor = cursorRef.current;
@@ -1373,9 +1374,15 @@ function JobsPageInner() {
       );
       if (outcome !== "applied") break;
     }
+    } catch {
+      // An unexpected throw must end as the Retry state, never leave "Loading Positions..." on screen.
+      outcome = "error";
+    }
     // A stale chain belongs to an old query or an unmounted page; its reset already cleared state.
-    if (outcome === "stale" || gen !== chainGenRef.current) return;
+    // Superseded by a query reset: the reset owns the flags. A stale outcome on the CURRENT generation clears its own label.
+    if (gen !== chainGenRef.current) return;
     setLoadingMore(false);
+    if (outcome === "stale") return;
     if (outcome === "error") {
       // Recovery is the Retry button at this same continuation, never a queued refill.
       pendingRefillRef.current = false;
