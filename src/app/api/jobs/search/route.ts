@@ -92,7 +92,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Latency: the guest response-cache read (one Redis round trip) starts now and runs in parallel with the
     // rate-limit check (another round trip) instead of after it. sharedSearchCache never throws (it returns PASS on error).
     // Stale-while-revalidate is only allowed when a waitUntil exists to run the refresh; a refresh run skips the read.
-    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true });
+    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true, waitUntil });
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {

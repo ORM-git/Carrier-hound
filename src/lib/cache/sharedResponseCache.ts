@@ -91,7 +91,7 @@ const PASS: SharedSearchCache = { hit: null, store: (res) => res };
  * OFF, signed-in, single-job (?id=), no data version or any error: { hit: null, store: identity }, the normal path.
  * `store` returns the same Response object it was given in every case.
  */
-export async function sharedSearchCache(req: Request, env: (name: string) => string | undefined, opts: { redis?: RedisAdapter; now?: () => number; route?: string; allowStale?: boolean; skipRead?: boolean } = {}): Promise<SharedSearchCache> {
+export async function sharedSearchCache(req: Request, env: (name: string) => string | undefined, opts: { redis?: RedisAdapter; now?: () => number; route?: string; allowStale?: boolean; skipRead?: boolean; waitUntil?: (p: Promise<unknown>) => void } = {}): Promise<SharedSearchCache> {
   if (env(SHARED_RESPONSE_CACHE_FLAG) !== "true") return PASS;
   try {
     const dataVersion = env("RANKING_POOL_VERSION");
@@ -112,11 +112,19 @@ export async function sharedSearchCache(req: Request, env: (name: string) => str
       hit: null,
       stale,
       store: async (res) => {
-        try {
-          if (res.status !== 200) return res;
-          const text = await res.clone().text();
-          if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: text }), { exSeconds: opts.allowStale ? STALE_MAX_AGE_SECONDS : MAX_AGE_SECONDS });
-        } catch { /* a failed write never touches the response */ }
+        if (res.status !== 200) return res;
+        // The clone is taken synchronously, before the response is handed on. With opts.waitUntil the Redis write
+        // runs after the response is sent, so a cache miss no longer waits for one more round trip to the cache.
+        let copy: Response;
+        try { copy = res.clone(); } catch { return res; } // an unclonable response is served without caching
+        const write = (async () => {
+          try {
+            const text = await copy.text();
+            if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: text }), { exSeconds: opts.allowStale ? STALE_MAX_AGE_SECONDS : MAX_AGE_SECONDS });
+          } catch { /* a failed write never touches the response */ }
+        })();
+        if (opts.waitUntil) { try { opts.waitUntil(write); return res; } catch { /* no usable waitUntil: wait for the write */ } }
+        await write;
         return res;
       },
     };
