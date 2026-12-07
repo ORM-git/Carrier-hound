@@ -1,0 +1,75 @@
+diff --git a/.github/workflows/row82-alerts.yml b/.github/workflows/row82-alerts.yml
+new file mode 100644
+index 00000000..d82e09d2
+--- /dev/null
++++ b/.github/workflows/row82-alerts.yml
+@@ -0,0 +1,69 @@
++name: Row 82 Source Alerts
++
++# Row 82: duplicate/repost rates, freshness-lag p50/p90/p99, country x occupation coverage, and the Workday
++# freshness-lag evaluator on the latest python-ingest workday report. Thresholds: scripts/config/row82-alerts.json.
++# Delivery (source-health email + Sentry) only when the repo variable ROW82_ALERTS_DELIVER is 'true' (default off:
++# the run prints metrics and would-be alerts). A metric alert never turns the run red; exit 2 = DB/config unavailable.
++# workflow_dispatch with test_alert=true sends one labelled TEST alert to prove delivery (no DB read).
++
++on:
++  schedule:
++    - cron: '45 5 * * *' # daily 05:45 UTC, after the 04:30 source-health gate
++  workflow_dispatch:
++    inputs:
++      test_alert:
++        description: 'Send one TEST alert through email + Sentry (no metrics)'
++        type: boolean
++        default: false
++
++permissions:
++  contents: read
++  actions: read # download the latest python-ingest workday report
++
++concurrency:
++  group: row82-alerts
++  cancel-in-progress: false
++
++jobs:
++  row82-alerts:
++    runs-on: ubuntu-latest
++    timeout-minutes: 10
++    steps:
++      - uses: actions/checkout@v7
++
++      - uses: actions/setup-node@v7
++        with:
++          node-version-file: .node-version
++          cache: npm
++
++      - run: npm ci
++
++      - name: Fetch latest workday ingest report (optional)
++        if: ${{ !inputs.test_alert }}
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: |
++          id=$(gh run list -R "$GITHUB_REPOSITORY" -w python-ingest.yml -L 1 --json databaseId -q '.[0].databaseId' || true)
++          if [ -n "$id" ]; then gh run download "$id" -R "$GITHUB_REPOSITORY" -p "python-ingest-workday-*" -D ingest-report || true; fi
++          f=$(find ingest-report -name 'python-ingest-workday.json' 2>/dev/null | head -n1)
++          echo "REPORT=$f" >> "$GITHUB_ENV"
++
++      - name: Evaluate (and deliver when enabled)
++        env:
++          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
++          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
++          APPS_SCRIPT_MAIL_URL: ${{ secrets.APPS_SCRIPT_MAIL_URL }}
++          APPS_SCRIPT_MAIL_SECRET: ${{ secrets.APPS_SCRIPT_MAIL_SECRET }}
++          SOURCE_HEALTH_ALERT_EMAIL: ${{ secrets.SOURCE_HEALTH_ALERT_EMAIL }}
++          EARLY_ACCESS_NOTIFY_EMAIL: ${{ secrets.EARLY_ACCESS_NOTIFY_EMAIL }}
++          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
++          DELIVER: ${{ vars.ROW82_ALERTS_DELIVER }}
++          TEST_ALERT: ${{ inputs.test_alert }}
++        run: |
++          args=()
++          if [ "$TEST_ALERT" = "true" ]; then args+=(--test-alert)
++          else
++            [ "$DELIVER" = "true" ] && args+=(--deliver)
++            [ -n "$REPORT" ] && args+=(--report "$REPORT")
++          fi
++          npx tsx scripts/row82-alerts.ts "${args[@]}"

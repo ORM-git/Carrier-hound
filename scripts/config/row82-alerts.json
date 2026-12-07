@@ -1,0 +1,18 @@
+{
+  "status": "PROPOSAL",
+  "note": "Row 82 thresholds, the one place they live. PROPOSAL values (from the alert_metrics fixture warn levels), not owner policy: capture live baselines with docs/proposed/row82_alert_baselines.READONLY.sql first. Delivery stays off unless the workflow passes --deliver.",
+  "thresholds": {
+    "maxFreshnessLagP90Hours": 72,
+    "maxDuplicateRate": 0.05,
+    "maxRepostRate": 0.1,
+    "minJobsPerCoverageCell": 5
+  },
+  "workdayFreshnessLag": {
+    "warningMs": 86400000,
+    "criticalMs": 259200000
+  },
+  "trackedCoverage": {
+    "countries": ["US", "IN", "GB", "DE", "CA"],
+    "categories": ["SDE", "AI_ML", "CLOUD", "DATA"]
+  }
+}

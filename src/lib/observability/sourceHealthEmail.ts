@@ -15,6 +15,8 @@ export interface SourceHealthAlert {
   summary: string;
   runUrl?: string;
   at: string;
+  /** Optional sub-alert label (e.g. "row82"). Keeps its own daily dedupe key so it never collides with the gate's. */
+  topic?: string;
 }
 
 export interface SourceHealthMail {
@@ -43,7 +45,7 @@ export function sourceHealthRecipient(env: SourceHealthEmailEnv): string | null 
 
 export function buildSourceHealthMail(alert: SourceHealthAlert, to: string): SourceHealthMail {
   const day = alert.at.slice(0, 10);
-  const label = alert.kind === "degraded" ? "DEGRADED" : "evidence unavailable";
+  const label = (alert.topic ? `${alert.topic} ` : "") + (alert.kind === "degraded" ? "DEGRADED" : "evidence unavailable");
   const summary = alert.summary.replace(/[\r\n]+/g, " ").slice(0, 600);
   return {
     to,
@@ -61,7 +63,7 @@ export function buildSourceHealthMail(alert: SourceHealthAlert, to: string): Sou
         : "The check could not read enough ingest evidence to judge health. That is not a pass: check that ingest is writing ingest_runs.",
     ].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n"),
     kind: "source-health",
-    dedupeKey: `source-health-${alert.kind}-${day}`,
+    dedupeKey: `source-health-${alert.topic ? `${alert.topic}-` : ""}${alert.kind}-${day}`,
   };
 }
 

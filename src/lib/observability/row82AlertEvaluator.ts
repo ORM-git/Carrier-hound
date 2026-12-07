@@ -1,6 +1,6 @@
 /**
- * Row 82 offline alert evaluator. Pure and UNWIRED: nothing imports it, it sends, persists and schedules
- * nothing. Source of truth: docs/proposed/row82-alert-contract.md (#854). Thresholds are caller policy only;
+ * Row 82 alert evaluator. Pure: it sends, persists and schedules nothing itself. Its one caller is
+ * scripts/row82-alerts.ts (--report), which delivers the events through the source-health email + Sentry path. Source of truth: docs/proposed/row82-alert-contract.md (#854). Thresholds are caller policy only;
  * there are no defaults. Event candidates are returned, never delivered.
  */
 import { percentile } from "@/lib/observability/slo";
