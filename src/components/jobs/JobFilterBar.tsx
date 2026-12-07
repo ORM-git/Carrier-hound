@@ -958,29 +958,43 @@ export default function JobFilterBar({
                   </button>
                 </div>
 
-                <div className="space-y-1">
-                  {[
-                    { val: "", label: "Any salary" },
-                    { val: "50000", label: "$50k+/year" },
-                    { val: "80000", label: "$80k+/year" },
-                    { val: "100000", label: "$100k+/year" },
-                    { val: "120000", label: "$120k+/year" },
-                    { val: "150000", label: "$150k+/year" },
-                    { val: "200000", label: "$200k+/year" },
-                  ].map((s) => (
-                    <button
-                      key={s.val || "any"}
-                      type="button"
-                      onClick={() => setDraftFilters((prev) => ({ ...prev, salaryMin: s.val }))}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg transition text-[13px] ${
-                        (!draftFilters.salaryMin && !s.val) || String(draftFilters.salaryMin) === s.val
-                          ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold"
-                          : "text-[#334155] hover:bg-slate-50"
-                      }`}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
+                <div className="space-y-2 px-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] text-[#0F172A]">
+                      {draftFilters.salaryMin ? `$${Number(draftFilters.salaryMin) / 1000}k+/year` : "Any salary"}
+                    </span>
+                    <div className="inline-flex items-center gap-2 text-[13px] text-[#0F172A]">
+                      Open to all
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!draftFilters.salaryMin}
+                        aria-label="Open to all salaries"
+                        onClick={() => setDraftFilters((prev) => ({ ...prev, salaryMin: prev.salaryMin ? "" : "50000" }))}
+                        className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${!draftFilters.salaryMin ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
+                      >
+                        <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${!draftFilters.salaryMin ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={250000}
+                    step={10000}
+                    value={Number(draftFilters.salaryMin) || 0}
+                    aria-label="Minimum annual salary"
+                    aria-valuetext={draftFilters.salaryMin ? `$${Number(draftFilters.salaryMin) / 1000}k or more per year` : "Any salary"}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setDraftFilters((prev) => ({ ...prev, salaryMin: v > 0 ? String(v) : "" }));
+                    }}
+                    className="w-full accent-[#2563EB] cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[11px] text-[#64748B]" aria-hidden="true">
+                    <span>Any</span>
+                    <span>$250k+</span>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">

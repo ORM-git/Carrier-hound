@@ -1006,6 +1006,19 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                   >
                     Minimum annual salary
                   </FieldLabel>
+                  <div className="mb-2 flex items-center justify-between text-[13px] text-[#0F172A]">
+                    Open to all
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={draft.minSalary == null}
+                      aria-label="Open to all salaries"
+                      onClick={() => set("minSalary", draft.minSalary == null ? (SALARY_STEP[currency] ?? 5000) * 10 : null)}
+                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${draft.minSalary == null ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
+                    >
+                      <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${draft.minSalary == null ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
+                    </button>
+                  </div>
                   <div className="flex gap-2">
                     <label htmlFor="pref-currency" className="sr-only">Currency</label>
                     <select
