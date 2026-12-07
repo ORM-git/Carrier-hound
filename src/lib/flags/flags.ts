@@ -76,6 +76,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
   { envVar: "SEARCH_CACHE_BEFORE_LIMITER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search: a fresh guest shared-cache hit is returned before the per-IP rate limit, so it makes no database call. Needs SHARED_RESPONSE_CACHE_ENABLED, RANKING_POOL_VERSION and Upstash. Misses, stale entries and signed-in requests still go through the limiter. OFF = limiter first, as before." },
+  { envVar: "SEARCH_EDGE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/search: guest first-page 200 responses (no Authorization header, no id, no cursor, page 1) get Cache-Control public s-maxage=30 stale-while-revalidate=60 so a Cloudflare Cache Rule can serve them from the edge. Signed-in, deep-page and session responses are untouched. Needs a Cache Rule that bypasses requests with an Authorization header. OFF = no header, as before." },
   { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
   { envVar: "LOCK_LOCATION_SALARY_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
