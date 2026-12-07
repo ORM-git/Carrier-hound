@@ -205,16 +205,16 @@ export default function PricingPage() {
     setLoadingCheckout("confirmation");
     setPendingPayment({...refs, retry: async () => {
       // After a refresh the signature is deliberately gone. Read the owner's recorded order only.
-      let data: {status?:string}|null = null, error: unknown = null;
+      let data: {status?:string; plan_code?:string|null; addon_code?:string|null}|null = null, error: unknown = null;
       try {
         const mode=getRazorpayKeyMode(process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID);
         if(mode==="unknown")return;
-        const result = await createClient().from("payment_orders").select("status").eq("user_id",user.id).eq("provider_order_id",refs.orderId).eq("mode",mode).maybeSingle();
+        const result = await createClient().from("payment_orders").select("status, plan_code, addon_code").eq("user_id",user.id).eq("provider_order_id",refs.orderId).eq("mode",mode).maybeSingle();
         data=result.data;error=result.error;
       } catch {return;}
       if (activeUserRef.current !== user.id || ownerGenerationRef.current !== recoveryGeneration) return;
       if (!error && data?.status === "paid") {
-        phCapture("payment_completed", { mode: "recovered" });
+        phCapture("payment_completed", { mode: "recovered", plan: data?.plan_code || data?.addon_code || "unknown" });
         try {sessionStorage.removeItem(pendingKey)} catch {}
         setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
         window.dispatchEvent(new Event("careermonke_pro_updated"));
@@ -289,10 +289,11 @@ export default function PricingPage() {
       };
 
       try {
-        phCapture("payment_started", { plan: "monthly", mode: "subscription" });
         await openRazorpaySubscription({
           planCode: "monthly",
           consent: consentRecord,
+          // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
+          onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
           redirectTarget: "/pricing",
           onError: (errMsg) => {
             resetLock();
@@ -316,9 +317,10 @@ export default function PricingPage() {
     const checkoutUserId = currentUser.id;
     const checkoutGeneration = ownerGenerationRef.current;
     try {
-      phCapture("payment_started", { plan: planCode, mode: "one_time" });
       await handleProCheckout({
         planCode,
+        // Fires once the server has created the order, so failed order creation is not counted as a started payment.
+        onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "one_time" }),
         offerId: offer ? offer.offerId || undefined : undefined,
         onOfferRejected: (code) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;

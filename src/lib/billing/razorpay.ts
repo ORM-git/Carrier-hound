@@ -48,6 +48,8 @@ export interface RazorpayCheckoutOptions {
   onError?: (err: any) => void;
   onPending?: (payment: PendingPaymentConfirmation) => void;
   onDismiss?: () => void;
+  /** Analytics hook: called once the server has created the order, before the modal opens. Errors are swallowed. */
+  onOrderCreated?: () => void;
 }
 
 /**
@@ -130,6 +132,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     options.onError?.(new Error(err?.message || "Network error while creating payment order"));
     return;
   }
+  try { options.onOrderCreated?.(); } catch {}
 
   // 3. Ensure Razorpay Checkout SDK is ready
   const isLoaded = await scriptPromise;
@@ -255,6 +258,8 @@ export interface RazorpaySubscriptionOptions {
   onSuccess?: (result: { subscriptionId: string; paymentId: string }) => void;
   onError?: (err: any) => void;
   onDismiss?: () => void;
+  /** Analytics hook: called once the server has created the subscription, before the modal opens. Errors are swallowed. */
+  onOrderCreated?: () => void;
 }
 
 /**
@@ -326,6 +331,7 @@ export async function openRazorpaySubscription(
     options.onError?.(new Error(err?.message || "Network error while creating subscription"));
     return;
   }
+  try { options.onOrderCreated?.(); } catch {}
 
   // 2. Load Razorpay Checkout SDK
   const isLoaded = await loadRazorpayScript();
