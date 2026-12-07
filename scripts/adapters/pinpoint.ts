@@ -12,7 +12,6 @@ import {
   detectRemoteEligibility,
 } from '../utils/sanitizer';
 
-// DRAFT, flag OFF (no seed or schedule references it).
 // Pinpoint public postings feed: GET https://{slug}.pinpointhq.com/postings.json -> { data: [ ...postings ] }
 // Shape confirmed live on 2026-12-01 against cfra (5 postings) and infor (238 postings). No pagination and no
 // provider total were observed, so the report carries the returned count only (reportedTotal stays null).

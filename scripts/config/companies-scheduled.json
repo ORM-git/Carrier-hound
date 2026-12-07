@@ -88373,5 +88373,1545 @@
     "type": "ashby",
     "target": "ayblehealth",
     "enabled": true
+  },
+  {
+    "id": "rippling-truecomp",
+    "name": "TrueComp",
+    "type": "rippling",
+    "target": "truecomp",
+    "enabled": true
+  },
+  {
+    "id": "rippling-partnerco",
+    "name": "Partner.Co | PartnerCo",
+    "type": "rippling",
+    "target": "partnerco",
+    "enabled": true
+  },
+  {
+    "id": "rippling-celebrityhh",
+    "name": "Celebrity Home Health",
+    "type": "rippling",
+    "target": "celebrityhh",
+    "enabled": true
+  },
+  {
+    "id": "rippling-royalbrassandhose",
+    "name": "Royal Brass and Hose",
+    "type": "rippling",
+    "target": "royalbrassandhose",
+    "enabled": true
+  },
+  {
+    "id": "rippling-pediatrica-health-group",
+    "name": "Pediatrica Health Group",
+    "type": "rippling",
+    "target": "pediatrica-health-group-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-cloudpoint-geospatial",
+    "name": "Cloudpoint Geospatial",
+    "type": "rippling",
+    "target": "cloudpoint-geospatial",
+    "enabled": true
+  },
+  {
+    "id": "rippling-bad-birdie",
+    "name": "Bad Birdie",
+    "type": "rippling",
+    "target": "bad-birdie",
+    "enabled": true
+  },
+  {
+    "id": "rippling-overland-ai",
+    "name": "Overland AI | Overland AI",
+    "type": "rippling",
+    "target": "overland-ai",
+    "enabled": true
+  },
+  {
+    "id": "rippling-rebel-athletic",
+    "name": "Rebel Athletic | Rebel Athletic",
+    "type": "rippling",
+    "target": "rebel-athletic",
+    "enabled": true
+  },
+  {
+    "id": "rippling-pathos",
+    "name": "Pathos",
+    "type": "rippling",
+    "target": "pathos",
+    "enabled": true
+  },
+  {
+    "id": "rippling-solv-health",
+    "name": "Solv Health",
+    "type": "rippling",
+    "target": "solv-health",
+    "enabled": true
+  },
+  {
+    "id": "rippling-rentspree",
+    "name": "Open Positions | RentSpree",
+    "type": "rippling",
+    "target": "rentspree",
+    "enabled": true
+  },
+  {
+    "id": "rippling-servicesanitation",
+    "name": "Service Sanitation",
+    "type": "rippling",
+    "target": "servicesanitation",
+    "enabled": true
+  },
+  {
+    "id": "rippling-pacific-exteriors",
+    "name": "Pacific Exteriors",
+    "type": "rippling",
+    "target": "pacific-exteriors-llc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-athennian",
+    "name": "Athennian",
+    "type": "rippling",
+    "target": "athennian",
+    "enabled": true
+  },
+  {
+    "id": "rippling-orion180",
+    "name": "Orion180 Insurance Services",
+    "type": "rippling",
+    "target": "orion180",
+    "enabled": true
+  },
+  {
+    "id": "rippling-del-mar-vacations",
+    "name": "Del Mar Vacations",
+    "type": "rippling",
+    "target": "del-mar-vacations",
+    "enabled": true
+  },
+  {
+    "id": "rippling-manta-health",
+    "name": "Manta Health",
+    "type": "rippling",
+    "target": "manta-health",
+    "enabled": true
+  },
+  {
+    "id": "rippling-radian-generation",
+    "name": "Radian Generation",
+    "type": "rippling",
+    "target": "radian-generation",
+    "enabled": true
+  },
+  {
+    "id": "rippling-contour-education",
+    "name": "Contour Education",
+    "type": "rippling",
+    "target": "contour-education",
+    "enabled": true
+  },
+  {
+    "id": "rippling-hunterstrategy",
+    "name": "Hunter Strategy - Open Positions",
+    "type": "rippling",
+    "target": "hunterstrategy",
+    "enabled": true
+  },
+  {
+    "id": "rippling-the-tech",
+    "name": "The Tech Interactive",
+    "type": "rippling",
+    "target": "the-tech",
+    "enabled": true
+  },
+  {
+    "id": "rippling-linkly",
+    "name": "Linkly",
+    "type": "rippling",
+    "target": "linkly",
+    "enabled": true
+  },
+  {
+    "id": "rippling-auris-practice-solutions",
+    "name": "Auris Practice Solutions | Auris Practice Solutions",
+    "type": "rippling",
+    "target": "auris-practice-solutions",
+    "enabled": true
+  },
+  {
+    "id": "rippling-partners-behavioral-healthcare",
+    "name": "Open Positions | Partners Behavioral Healthcare",
+    "type": "rippling",
+    "target": "partners-behavioral-healthcare",
+    "enabled": true
+  },
+  {
+    "id": "rippling-urban-sdk",
+    "name": "Open Opportunities | Urban SDK",
+    "type": "rippling",
+    "target": "urban-sdk",
+    "enabled": true
+  },
+  {
+    "id": "rippling-capacity",
+    "name": "Capacity",
+    "type": "rippling",
+    "target": "capacity",
+    "enabled": true
+  },
+  {
+    "id": "rippling-enlightenailabs",
+    "name": "Enlighten AI Labs",
+    "type": "rippling",
+    "target": "enlightenailabs",
+    "enabled": true
+  },
+  {
+    "id": "rippling-stem-school-highlands-ranch",
+    "name": "2026-27 Open Position | Stem School Highlands Ranch",
+    "type": "rippling",
+    "target": "stem-school-highlands-ranch",
+    "enabled": true
+  },
+  {
+    "id": "rippling-revolution-mortgage",
+    "name": "Revolution Mortgage",
+    "type": "rippling",
+    "target": "revolution-mortgage",
+    "enabled": true
+  },
+  {
+    "id": "rippling-lemonaid-health",
+    "name": "Lemonaid Health",
+    "type": "rippling",
+    "target": "lemonaid-health",
+    "enabled": true
+  },
+  {
+    "id": "rippling-timberlakechurch",
+    "name": "Timberlake Church",
+    "type": "rippling",
+    "target": "timberlakechurch",
+    "enabled": true
+  },
+  {
+    "id": "rippling-ulrich",
+    "name": "Ulrich Lifestyle Structures",
+    "type": "rippling",
+    "target": "ulrich",
+    "enabled": true
+  },
+  {
+    "id": "rippling-psomagen",
+    "name": "Psomagen",
+    "type": "rippling",
+    "target": "psomagen",
+    "enabled": true
+  },
+  {
+    "id": "rippling-netwrix",
+    "name": "Netwrix",
+    "type": "rippling",
+    "target": "netwrix-corporation",
+    "enabled": true
+  },
+  {
+    "id": "rippling-smooth-media",
+    "name": "Smooth — The knowledge creator company",
+    "type": "rippling",
+    "target": "smooth-media",
+    "enabled": true
+  },
+  {
+    "id": "rippling-protecs",
+    "name": "PROTECS",
+    "type": "rippling",
+    "target": "protecs-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-legalontech",
+    "name": "LegalOn Technologies | LegalOn Technologies",
+    "type": "rippling",
+    "target": "legalontech",
+    "enabled": true
+  },
+  {
+    "id": "rippling-patriot-erectors",
+    "name": "Patriot Erectors",
+    "type": "rippling",
+    "target": "patriot-erectors-llc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-wa-opportunities",
+    "name": "WA Opportunities | Walker Advertising",
+    "type": "rippling",
+    "target": "wa-opportunities",
+    "enabled": true
+  },
+  {
+    "id": "rippling-circle-u-foods",
+    "name": "Circle U Foods",
+    "type": "rippling",
+    "target": "circle-u-foods-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-inseego",
+    "name": "Current Opportunities | Inseego",
+    "type": "rippling",
+    "target": "inseego",
+    "enabled": true
+  },
+  {
+    "id": "rippling-wah-mei",
+    "name": "Wah Mei",
+    "type": "rippling",
+    "target": "wah-mei",
+    "enabled": true
+  },
+  {
+    "id": "rippling-harvest",
+    "name": "Harvest Christian Fellowship",
+    "type": "rippling",
+    "target": "harvest",
+    "enabled": true
+  },
+  {
+    "id": "rippling-womens-coaching-alliance",
+    "name": "Women's Coaching Alliance",
+    "type": "rippling",
+    "target": "womens-coaching-alliance",
+    "enabled": true
+  },
+  {
+    "id": "rippling-western-camps",
+    "name": "Western Camps",
+    "type": "rippling",
+    "target": "western-camps-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-cloud-synapps",
+    "name": "Cloud SynApps",
+    "type": "rippling",
+    "target": "cloud-synapps-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-multiplayer-studio",
+    "name": "Multiplayer",
+    "type": "rippling",
+    "target": "multiplayer-studio",
+    "enabled": true
+  },
+  {
+    "id": "rippling-entropico",
+    "name": "Work at Entropico",
+    "type": "rippling",
+    "target": "entropico",
+    "enabled": true
+  },
+  {
+    "id": "rippling-spreeai",
+    "name": "SpreeAI",
+    "type": "rippling",
+    "target": "spreeai",
+    "enabled": true
+  },
+  {
+    "id": "rippling-sports-basement",
+    "name": "Sports Basement",
+    "type": "rippling",
+    "target": "sports-basement",
+    "enabled": true
+  },
+  {
+    "id": "rippling-pets-in-need",
+    "name": "Pets in Need",
+    "type": "rippling",
+    "target": "pets-in-need",
+    "enabled": true
+  },
+  {
+    "id": "rippling-character-biosciences",
+    "name": "Character Biosciences",
+    "type": "rippling",
+    "target": "character-biosciences",
+    "enabled": true
+  },
+  {
+    "id": "rippling-westmichiganacademyofenvironmentalscience",
+    "name": "West Michigan Academy of Environmental Science | Choice Schools Associates",
+    "type": "rippling",
+    "target": "westmichiganacademyofenvironmentalscience",
+    "enabled": true
+  },
+  {
+    "id": "rippling-lynx-software-technologies",
+    "name": "Join our team at Lynx! | Lynx Software Technologies",
+    "type": "rippling",
+    "target": "lynx-software-technologies",
+    "enabled": true
+  },
+  {
+    "id": "rippling-florida-and-texas-currency-exchange",
+    "name": "Florida and Texas Currency Exchange",
+    "type": "rippling",
+    "target": "florida-and-texas-currency-exchange",
+    "enabled": true
+  },
+  {
+    "id": "rippling-advanced-medaesthetic-partners",
+    "name": "Advanced MedAesthetic Partners",
+    "type": "rippling",
+    "target": "advanced-medaesthetic-partners-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-tmc-hospitality",
+    "name": "TMC Hospitality | TMC Group",
+    "type": "rippling",
+    "target": "tmc-hospitality",
+    "enabled": true
+  },
+  {
+    "id": "rippling-padel-haus",
+    "name": "Padel Haus",
+    "type": "rippling",
+    "target": "padel-haus",
+    "enabled": true
+  },
+  {
+    "id": "rippling-youlify",
+    "name": "Youlify - Open Positions | Youlify",
+    "type": "rippling",
+    "target": "youlify-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-rockingham-harrisonburg-spca",
+    "name": "Rockingham Harrisonburg SPCA",
+    "type": "rippling",
+    "target": "rockingham-harrisonburg-spca",
+    "enabled": true
+  },
+  {
+    "id": "rippling-texas-democratic-party",
+    "name": "Texas Democratic Party",
+    "type": "rippling",
+    "target": "texas-democratic-party",
+    "enabled": true
+  },
+  {
+    "id": "rippling-moleskine",
+    "name": "Moleskine America",
+    "type": "rippling",
+    "target": "moleskine",
+    "enabled": true
+  },
+  {
+    "id": "rippling-conductor",
+    "name": "Conductor",
+    "type": "rippling",
+    "target": "conductor",
+    "enabled": true
+  },
+  {
+    "id": "rippling-animal-farm-family",
+    "name": "Join Our Team | Animal Farm Family",
+    "type": "rippling",
+    "target": "animal-farm-family-llc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-kelcoindustries",
+    "name": "Kelco Industries",
+    "type": "rippling",
+    "target": "kelcoindustries",
+    "enabled": true
+  },
+  {
+    "id": "rippling-icon-property-management",
+    "name": "Icon Property Management",
+    "type": "rippling",
+    "target": "icon-property-management",
+    "enabled": true
+  },
+  {
+    "id": "rippling-invita-healthcare-technologies",
+    "name": "InVita Healthcare Technologies",
+    "type": "rippling",
+    "target": "invita-healthcare-technologies",
+    "enabled": true
+  },
+  {
+    "id": "rippling-armilla-ai",
+    "name": "Armilla AI",
+    "type": "rippling",
+    "target": "armilla-ai",
+    "enabled": true
+  },
+  {
+    "id": "rippling-duku-ai",
+    "name": "Duku AI",
+    "type": "rippling",
+    "target": "duku-ai",
+    "enabled": true
+  },
+  {
+    "id": "rippling-mainline",
+    "name": "Mainline",
+    "type": "rippling",
+    "target": "mainline",
+    "enabled": true
+  },
+  {
+    "id": "rippling-chapman-management-group",
+    "name": "Chapman Management Group",
+    "type": "rippling",
+    "target": "chapman-management-group",
+    "enabled": true
+  },
+  {
+    "id": "rippling-qoria",
+    "name": "Discover Qoria",
+    "type": "rippling",
+    "target": "qoria",
+    "enabled": true
+  },
+  {
+    "id": "rippling-agelessrx",
+    "name": "Openings | AgelessRx",
+    "type": "rippling",
+    "target": "agelessrx",
+    "enabled": true
+  },
+  {
+    "id": "rippling-current-energy-group",
+    "name": "Current Energy Group",
+    "type": "rippling",
+    "target": "current-energy-group",
+    "enabled": true
+  },
+  {
+    "id": "rippling-goddard-technologies",
+    "name": "Join Goddard in shaping the future of transformative technology – together. | Goddard Technologies",
+    "type": "rippling",
+    "target": "goddard-technologies",
+    "enabled": true
+  },
+  {
+    "id": "rippling-supernova-technology",
+    "name": "Supernova Technology",
+    "type": "rippling",
+    "target": "supernova-technology",
+    "enabled": true
+  },
+  {
+    "id": "rippling-mira-home",
+    "name": "Mira Home",
+    "type": "rippling",
+    "target": "mira-home",
+    "enabled": true
+  },
+  {
+    "id": "rippling-meritus-property-group",
+    "name": "Join our team! | Meritus Property Group",
+    "type": "rippling",
+    "target": "meritus-property-group",
+    "enabled": true
+  },
+  {
+    "id": "rippling-edgehog-trading",
+    "name": "Edgehog Trading",
+    "type": "rippling",
+    "target": "edgehog-trading",
+    "enabled": true
+  },
+  {
+    "id": "rippling-vip-hospitality",
+    "name": "Work with VIP, Apply Today! | VIP Hospitality",
+    "type": "rippling",
+    "target": "vip-hospitality-llc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-nexcess",
+    "name": "Nexcess",
+    "type": "rippling",
+    "target": "nexcess",
+    "enabled": true
+  },
+  {
+    "id": "rippling-jikonilondon",
+    "name": "Jikoni",
+    "type": "rippling",
+    "target": "jikonilondon",
+    "enabled": true
+  },
+  {
+    "id": "rippling-icanotes",
+    "name": "ICANotes",
+    "type": "rippling",
+    "target": "icanotes-llc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-advanced-navigation",
+    "name": "Advanced Navigation",
+    "type": "rippling",
+    "target": "advanced-navigation",
+    "enabled": true
+  },
+  {
+    "id": "rippling-memryx",
+    "name": "MemryX - Current Openings",
+    "type": "rippling",
+    "target": "memryx",
+    "enabled": true
+  },
+  {
+    "id": "rippling-packetlabs",
+    "name": "Open Positions at Packetlabs",
+    "type": "rippling",
+    "target": "packetlabs",
+    "enabled": true
+  },
+  {
+    "id": "rippling-peakhealth-ai",
+    "name": "Peakhealth AI",
+    "type": "rippling",
+    "target": "peakhealth-ai",
+    "enabled": true
+  },
+  {
+    "id": "rippling-strong-technical-services",
+    "name": "Strong Technical Services",
+    "type": "rippling",
+    "target": "strong-technical-services-inc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-arion-care-referrals",
+    "name": "Arion Care- Internal Referrals | Arion Care Solutions",
+    "type": "rippling",
+    "target": "arion-care-referrals",
+    "enabled": true
+  },
+  {
+    "id": "rippling-steamroller-animation",
+    "name": "Current Openings | Steamroller Animation",
+    "type": "rippling",
+    "target": "steamroller-animation",
+    "enabled": true
+  },
+  {
+    "id": "rippling-martin-company",
+    "name": "Martin & Company",
+    "type": "rippling",
+    "target": "martin-company",
+    "enabled": true
+  },
+  {
+    "id": "rippling-sparq",
+    "name": "Sparq Opportunities | Sparq Holdings",
+    "type": "rippling",
+    "target": "sparq",
+    "enabled": true
+  },
+  {
+    "id": "rippling-gradguard",
+    "name": "GradGuard",
+    "type": "rippling",
+    "target": "gradguard",
+    "enabled": true
+  },
+  {
+    "id": "rippling-gigawatt-ai",
+    "name": "Gigawatt AI",
+    "type": "rippling",
+    "target": "gigawatt-ai",
+    "enabled": true
+  },
+  {
+    "id": "rippling-mytra",
+    "name": "Mytra",
+    "type": "rippling",
+    "target": "mytra",
+    "enabled": true
+  },
+  {
+    "id": "rippling-dealeron",
+    "name": "DealerOn",
+    "type": "rippling",
+    "target": "dealeron",
+    "enabled": true
+  },
+  {
+    "id": "rippling-ladybird",
+    "name": "Ladybird Grove & Mess Hall | Lady Bird Atlanta",
+    "type": "rippling",
+    "target": "ladybird",
+    "enabled": true
+  },
+  {
+    "id": "rippling-olfactory-nyc",
+    "name": "Olfactory NYC",
+    "type": "rippling",
+    "target": "olfactory-nyc",
+    "enabled": true
+  },
+  {
+    "id": "rippling-arine",
+    "name": "Current Openings at Arine",
+    "type": "rippling",
+    "target": "arine",
+    "enabled": true
+  },
+  {
+    "id": "gem-leap-tools",
+    "name": "Leap Tools",
+    "type": "gem",
+    "target": "leap-tools",
+    "enabled": true
+  },
+  {
+    "id": "gem-modular",
+    "name": "Modular",
+    "type": "gem",
+    "target": "modular",
+    "enabled": true
+  },
+  {
+    "id": "gem-brewbird",
+    "name": "BrewBird",
+    "type": "gem",
+    "target": "brewbird",
+    "enabled": true
+  },
+  {
+    "id": "gem-cartwheel",
+    "name": "Cartwheel",
+    "type": "gem",
+    "target": "cartwheel-1",
+    "enabled": true
+  },
+  {
+    "id": "gem-theseus-us",
+    "name": "Theseus Us",
+    "type": "gem",
+    "target": "theseus-us",
+    "enabled": true
+  },
+  {
+    "id": "gem-scuba",
+    "name": "Scuba",
+    "type": "gem",
+    "target": "scuba",
+    "enabled": true
+  },
+  {
+    "id": "gem-tektome-com",
+    "name": "tektome.com",
+    "type": "gem",
+    "target": "tektome-com",
+    "enabled": true
+  },
+  {
+    "id": "gem-afori",
+    "name": "Afori",
+    "type": "gem",
+    "target": "afori",
+    "enabled": true
+  },
+  {
+    "id": "gem-hacktron-ai",
+    "name": "Hacktron AI",
+    "type": "gem",
+    "target": "hacktron",
+    "enabled": true
+  },
+  {
+    "id": "gem-lower",
+    "name": "Lower",
+    "type": "gem",
+    "target": "lower-llc",
+    "enabled": true
+  },
+  {
+    "id": "gem-better-auth",
+    "name": "Better Auth",
+    "type": "gem",
+    "target": "better-auth",
+    "enabled": true
+  },
+  {
+    "id": "gem-marqvision",
+    "name": "MarqVision",
+    "type": "gem",
+    "target": "marqvision",
+    "enabled": true
+  },
+  {
+    "id": "gem-ocient",
+    "name": "Ocient",
+    "type": "gem",
+    "target": "ocient-inc-",
+    "enabled": true
+  },
+  {
+    "id": "gem-bilt-rewards",
+    "name": "Bilt Rewards",
+    "type": "gem",
+    "target": "bilt",
+    "enabled": true
+  },
+  {
+    "id": "gem-samba",
+    "name": "Samba",
+    "type": "gem",
+    "target": "samba",
+    "enabled": true
+  },
+  {
+    "id": "gem-elm-ai",
+    "name": "Elm AI",
+    "type": "gem",
+    "target": "elm-ai-com",
+    "enabled": true
+  },
+  {
+    "id": "gem-ntop",
+    "name": "nTop",
+    "type": "gem",
+    "target": "ntop",
+    "enabled": true
+  },
+  {
+    "id": "gem-aeropay",
+    "name": "Aeropay",
+    "type": "gem",
+    "target": "aeropay",
+    "enabled": true
+  },
+  {
+    "id": "gem-wonolo",
+    "name": "Wonolo",
+    "type": "gem",
+    "target": "wonolo",
+    "enabled": true
+  },
+  {
+    "id": "gem-guardrail-ai",
+    "name": "Guardrail.ai",
+    "type": "gem",
+    "target": "guardrail-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-rf-renovo-management-company",
+    "name": "RF Renovo Management Company",
+    "type": "gem",
+    "target": "rf-renovo-management-company-llc",
+    "enabled": true
+  },
+  {
+    "id": "gem-snout",
+    "name": "Snout",
+    "type": "gem",
+    "target": "snout",
+    "enabled": true
+  },
+  {
+    "id": "gem-rex",
+    "name": "Rex",
+    "type": "gem",
+    "target": "rex",
+    "enabled": true
+  },
+  {
+    "id": "gem-promentrs",
+    "name": "Promentrs",
+    "type": "gem",
+    "target": "promentrs",
+    "enabled": true
+  },
+  {
+    "id": "gem-pae",
+    "name": "PAE",
+    "type": "gem",
+    "target": "pae",
+    "enabled": true
+  },
+  {
+    "id": "gem-time-to-perform",
+    "name": "Time To Perform",
+    "type": "gem",
+    "target": "timetoperform",
+    "enabled": true
+  },
+  {
+    "id": "gem-data-masters",
+    "name": "Data Masters",
+    "type": "gem",
+    "target": "data-masters",
+    "enabled": true
+  },
+  {
+    "id": "gem-revenue-ai",
+    "name": "Revenue.AI",
+    "type": "gem",
+    "target": "revenue-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-simplycure",
+    "name": "Simplycure",
+    "type": "gem",
+    "target": "simplycure",
+    "enabled": true
+  },
+  {
+    "id": "gem-work-with-us",
+    "name": "Work with us!",
+    "type": "gem",
+    "target": "supio",
+    "enabled": true
+  },
+  {
+    "id": "gem-bull-moose-xyz",
+    "name": "bull-moose.xyz",
+    "type": "gem",
+    "target": "bull-moose-xyz",
+    "enabled": true
+  },
+  {
+    "id": "gem-massman-construction",
+    "name": "Massman Construction",
+    "type": "gem",
+    "target": "massman-construction-co-",
+    "enabled": true
+  },
+  {
+    "id": "gem-marble-studio",
+    "name": "Marble Studio",
+    "type": "gem",
+    "target": "marble-studio",
+    "enabled": true
+  },
+  {
+    "id": "gem-luzern-risk",
+    "name": "Luzern Risk",
+    "type": "gem",
+    "target": "luzernrisk",
+    "enabled": true
+  },
+  {
+    "id": "gem-the-swift-group",
+    "name": "The Swift Group",
+    "type": "gem",
+    "target": "the-swift-group",
+    "enabled": true
+  },
+  {
+    "id": "gem-ironsite",
+    "name": "Ironsite",
+    "type": "gem",
+    "target": "ironsite-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-benbase-com",
+    "name": "benbase.com",
+    "type": "gem",
+    "target": "benbase",
+    "enabled": true
+  },
+  {
+    "id": "gem-sway",
+    "name": "Sway",
+    "type": "gem",
+    "target": "sway",
+    "enabled": true
+  },
+  {
+    "id": "gem-precision-ai",
+    "name": "Precision AI",
+    "type": "gem",
+    "target": "precision-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-securevision",
+    "name": "SecureVision",
+    "type": "gem",
+    "target": "securevision",
+    "enabled": true
+  },
+  {
+    "id": "gem-revv",
+    "name": "Revv",
+    "type": "gem",
+    "target": "revv",
+    "enabled": true
+  },
+  {
+    "id": "gem-project-method",
+    "name": "Project Method",
+    "type": "gem",
+    "target": "project-method",
+    "enabled": true
+  },
+  {
+    "id": "gem-supersonik",
+    "name": "Supersonik",
+    "type": "gem",
+    "target": "supersonik-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-elloe-ai",
+    "name": "Elloe AI",
+    "type": "gem",
+    "target": "elloe-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-grit",
+    "name": "Grit",
+    "type": "gem",
+    "target": "grit",
+    "enabled": true
+  },
+  {
+    "id": "gem-talmenta",
+    "name": "Talmenta",
+    "type": "gem",
+    "target": "talmenta",
+    "enabled": true
+  },
+  {
+    "id": "gem-function-health",
+    "name": "Function Health",
+    "type": "gem",
+    "target": "function-health",
+    "enabled": true
+  },
+  {
+    "id": "gem-expedition-technology",
+    "name": "Expedition Technology",
+    "type": "gem",
+    "target": "expedition-technology",
+    "enabled": true
+  },
+  {
+    "id": "gem-chef-robotics",
+    "name": "Chef Robotics",
+    "type": "gem",
+    "target": "chef-robotics",
+    "enabled": true
+  },
+  {
+    "id": "gem-deep-infra",
+    "name": "Deep Infra",
+    "type": "gem",
+    "target": "deep-infra",
+    "enabled": true
+  },
+  {
+    "id": "gem-blaze-ai",
+    "name": "Blaze Ai",
+    "type": "gem",
+    "target": "blaze-ai",
+    "enabled": true
+  },
+  {
+    "id": "gem-fetch",
+    "name": "Fetch",
+    "type": "gem",
+    "target": "fetch",
+    "enabled": true
+  },
+  {
+    "id": "gem-nominal",
+    "name": "Nominal",
+    "type": "gem",
+    "target": "nominal",
+    "enabled": true
+  },
+  {
+    "id": "gem-fabric",
+    "name": "Fabric",
+    "type": "gem",
+    "target": "fabrichealth",
+    "enabled": true
+  },
+  {
+    "id": "gem-vesta-eco",
+    "name": "vesta.eco",
+    "type": "gem",
+    "target": "vesta-eco",
+    "enabled": true
+  },
+  {
+    "id": "gem-binarly",
+    "name": "Binarly",
+    "type": "gem",
+    "target": "binarly",
+    "enabled": true
+  },
+  {
+    "id": "gem-venture-guides",
+    "name": "Venture Guides",
+    "type": "gem",
+    "target": "venture-guides",
+    "enabled": true
+  },
+  {
+    "id": "gem-firestorm",
+    "name": "Firestorm",
+    "type": "gem",
+    "target": "firestorm",
+    "enabled": true
+  },
+  {
+    "id": "gem-andrenam-com",
+    "name": "andrenam.com",
+    "type": "gem",
+    "target": "andrenam",
+    "enabled": true
+  },
+  {
+    "id": "gem-faraday",
+    "name": "Faraday",
+    "type": "gem",
+    "target": "faraday",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-wood-rodgers",
+    "name": "Wood Rodgers",
+    "type": "pinpoint",
+    "target": "woodrodgers",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-forterro",
+    "name": "Forterro",
+    "type": "pinpoint",
+    "target": "forterro",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-online-river",
+    "name": "Online River",
+    "type": "pinpoint",
+    "target": "onlineriver",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-judge-priestley-llp",
+    "name": "Judge & Priestley",
+    "type": "pinpoint",
+    "target": "judge-priestley",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-globeleq",
+    "name": "Globeleq",
+    "type": "pinpoint",
+    "target": "globeleq",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-serefin",
+    "name": "Serefin",
+    "type": "pinpoint",
+    "target": "serefin",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-aspen-contracting",
+    "name": "Aspen Contracting",
+    "type": "pinpoint",
+    "target": "roofsbyaspen",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-vintage-com",
+    "name": "Vintage.com",
+    "type": "pinpoint",
+    "target": "vintagecashcow",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-trading-technologies",
+    "name": "Trading Technologies",
+    "type": "pinpoint",
+    "target": "tradingtechnologies",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-eptura",
+    "name": "Eptura",
+    "type": "pinpoint",
+    "target": "eptura",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-ttep-uk-i-investments",
+    "name": "TTEP UK&I Investments",
+    "type": "pinpoint",
+    "target": "epuki",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-miller-homes",
+    "name": "Miller Homes",
+    "type": "pinpoint",
+    "target": "miller",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-holland-america-princess-alaska-yukon-land-operations",
+    "name": "Holland America/Princess Alaska-Yukon Land Operations",
+    "type": "pinpoint",
+    "target": "hollandamericaprincess",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-fidelitone",
+    "name": "FIDELITONE",
+    "type": "pinpoint",
+    "target": "fidelitone",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-menzies-llp",
+    "name": "Menzies",
+    "type": "pinpoint",
+    "target": "menzies",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-langham-hall",
+    "name": "Langham Hall",
+    "type": "pinpoint",
+    "target": "langhamhall",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-rwdi",
+    "name": "RWDI",
+    "type": "pinpoint",
+    "target": "rwdi",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-vines-group",
+    "name": "Vines Group",
+    "type": "pinpoint",
+    "target": "vinesgroup",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-bighat-biosciences",
+    "name": "BigHat Biosciences",
+    "type": "pinpoint",
+    "target": "bighatbiosciences",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-djh",
+    "name": "DJH",
+    "type": "pinpoint",
+    "target": "djh",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-kempinski-hotels",
+    "name": "Kempinski Hotels",
+    "type": "pinpoint",
+    "target": "kempinski",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-human8",
+    "name": "Human8",
+    "type": "pinpoint",
+    "target": "wearehuman8",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-bright-software-group",
+    "name": "Bright Software Group",
+    "type": "pinpoint",
+    "target": "bright",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-the-christian-reformed-church-in-north-america",
+    "name": "The Christian Reformed Church in North America",
+    "type": "pinpoint",
+    "target": "crcna",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-scurri",
+    "name": "Scurri",
+    "type": "pinpoint",
+    "target": "scurri",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-portnox",
+    "name": "Portnox",
+    "type": "pinpoint",
+    "target": "portnox",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-napier-ai",
+    "name": "Napier AI",
+    "type": "pinpoint",
+    "target": "napier",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-fs-curtis",
+    "name": "FS-Curtis",
+    "type": "pinpoint",
+    "target": "fscurtis",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-safetywing",
+    "name": "SafetyWing",
+    "type": "pinpoint",
+    "target": "safetywing",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-blue-stream-fiber",
+    "name": "Blue Stream Fiber",
+    "type": "pinpoint",
+    "target": "bluestreamfiber",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-ogier",
+    "name": "Ogier",
+    "type": "pinpoint",
+    "target": "ogier",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-sjsu-student-union",
+    "name": "SJSU Student Union",
+    "type": "pinpoint",
+    "target": "sjsustudentunion",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-algomarketing",
+    "name": "Algomarketing®",
+    "type": "pinpoint",
+    "target": "algomarketing",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-inmusic",
+    "name": "inMusic",
+    "type": "pinpoint",
+    "target": "inmusicbrands",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-the-cfo-centre",
+    "name": "The CFO Centre",
+    "type": "pinpoint",
+    "target": "thecfocentre",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-mapp",
+    "name": "MAPP",
+    "type": "pinpoint",
+    "target": "wearemapp",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-the-ameswell-hotel",
+    "name": "The Ameswell Hotel",
+    "type": "pinpoint",
+    "target": "ameswellhotel",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-wyld",
+    "name": "WYLD",
+    "type": "pinpoint",
+    "target": "wyld",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-w-m-keck-observatory",
+    "name": "W. M. Keck Observatory",
+    "type": "pinpoint",
+    "target": "keck",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-lv-care-group",
+    "name": "LV Care Group",
+    "type": "pinpoint",
+    "target": "lvcaregroup",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-ebiquity",
+    "name": "Ebiquity",
+    "type": "pinpoint",
+    "target": "ebiquity",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-benchmark-construction-company",
+    "name": "Benchmark Construction Company",
+    "type": "pinpoint",
+    "target": "benchmarkgc",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-blue-mantis",
+    "name": "Blue Mantis",
+    "type": "pinpoint",
+    "target": "bluemantis",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-imagemaker",
+    "name": "Imagemaker",
+    "type": "pinpoint",
+    "target": "imagemaker",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-the-new-york-public-library",
+    "name": "The New York Public Library",
+    "type": "pinpoint",
+    "target": "nypl",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-butlin-s",
+    "name": "Butlin's",
+    "type": "pinpoint",
+    "target": "butlins",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-made-tech",
+    "name": "Made Tech",
+    "type": "pinpoint",
+    "target": "made-tech",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-her-campus-media",
+    "name": "Her Campus Media",
+    "type": "pinpoint",
+    "target": "hercampusmedia",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-franklin-electric",
+    "name": "Franklin Electric",
+    "type": "pinpoint",
+    "target": "franklin-electric",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-aston-martin-f1",
+    "name": "Aston Martin F1",
+    "type": "pinpoint",
+    "target": "astonmartinf1",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-aria",
+    "name": "ARIA",
+    "type": "pinpoint",
+    "target": "aria",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-disturbia",
+    "name": "Disturbia",
+    "type": "pinpoint",
+    "target": "disturbia",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-ymca-of-greater-boston",
+    "name": "YMCA of Greater Boston",
+    "type": "pinpoint",
+    "target": "ymcaboston",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-gemba-advantage",
+    "name": "Gemba Advantage",
+    "type": "pinpoint",
+    "target": "gembaadvantage",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-zinc",
+    "name": "Zinc",
+    "type": "pinpoint",
+    "target": "zincwork",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-gardiner-and-theobald-llp",
+    "name": "Gardiner and Theobald",
+    "type": "pinpoint",
+    "target": "gardiner",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-itchen-sixth-form-college",
+    "name": "Itchen Sixth Form College",
+    "type": "pinpoint",
+    "target": "itchen",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-jersey-post-group",
+    "name": "Jersey Post Group",
+    "type": "pinpoint",
+    "target": "jerseypost",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-securian-canada",
+    "name": "Securian Canada",
+    "type": "pinpoint",
+    "target": "securiancanada",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-premier-roofing-company",
+    "name": "Premier Roofing Company",
+    "type": "pinpoint",
+    "target": "premier-roofing",
+    "enabled": true
   }
 ]

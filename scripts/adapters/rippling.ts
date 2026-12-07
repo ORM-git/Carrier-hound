@@ -11,7 +11,6 @@ import {
   detectRemoteEligibility,
 } from '../utils/sanitizer';
 
-// DRAFT, flag OFF (no seed or schedule references it).
 // Rippling Job Board API v2 (documented at developer.rippling.com/documentation/job-board-api-v2):
 //   GET https://ats.rippling.com/api/v2/board/{slug}/jobs?page=0&pageSize=100
 //   -> { items:[{ id, name, url, department:{name,displayName}, locations:[{name,country,countryCode,state,stateCode,city,workplaceType}], language }],
