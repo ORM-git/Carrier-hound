@@ -6,6 +6,10 @@
   height: 100vh;
   height: 100dvh;
   overscroll-behavior: none;
+  /* The sheet is a later sibling inside a Tailwind space-y container, whose sibling rule adds margin-top: 0.5rem
+     (specificity 0,3,0). On a fixed box that shifts the whole sheet down 8px: a gap above the header and the
+     bottom 8px, with the home-bar padding, pushed off screen. !important is the only way to beat that rule. */
+  margin: 0 !important;
   z-index: 90;
   font-family: Arial, sans-serif;
   color: #17202e;
