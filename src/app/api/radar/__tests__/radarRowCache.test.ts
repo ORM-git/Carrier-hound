@@ -139,3 +139,28 @@ describe("radar row size cap counts UTF-8 bytes", () => {
     expect(sent.payload_bytes).toBe(new TextEncoder().encode(JSON.stringify(small)).length);
   });
 });
+
+describe("/api/radar cold-miss cooldown (RADAR_MISS_BUILD_COOLDOWN_ENABLED)", () => {
+  it("OFF: every cold request starts its own build", async () => {
+    delete process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED;
+    h.jobsFail = true;
+    vi.resetModules();
+    const { GET } = await import("../route");
+    await GET(new Request("https://careermonke.com/api/radar"));
+    const first = h.jobsReads;
+    await GET(new Request("https://careermonke.com/api/radar"));
+    expect(h.jobsReads).toBeGreaterThan(first);
+  });
+  it("ON: second cold request in the minute is a fast 503 and reads no jobs", async () => {
+    process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED = "true";
+    h.jobsFail = true;
+    vi.resetModules();
+    const { GET } = await import("../route");
+    await GET(new Request("https://careermonke.com/api/radar"));
+    const first = h.jobsReads;
+    const res = await GET(new Request("https://careermonke.com/api/radar"));
+    expect(res.status).toBe(503);
+    expect(h.jobsReads).toBe(first);
+    delete process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED;
+  });
+});
