@@ -21,6 +21,7 @@ flagged cron follow-up below.
 | `src/lib/account/exportHandler.ts` | `for (const table of ACCOUNT_EXPORT_USER_ID_TABLES)` | Bounded: fixed constant table-list fan-out for export. |
 | `src/lib/account/exportHandler.ts` | `for (const table of ACCOUNT_EXPORT_EMAIL_TABLES)` | Bounded: fixed constant table-list fan-out for export. |
 | `src/lib/events/failedEvents.ts` | `for (const event of events)` | Bounded: retry-queue batch processor; the loop iterates one fetched batch of dead-letter events (batch size capped by the select limit), and per-event state transitions are individual updates by design. |
+| `src/app/api/admin/promo-codes/route.ts` | `for (let i = 0; i < MAX_TRIES; i++)` | Bounded: a retry loop, not per-record. At most 5 tries (MAX_TRIES) to find a free random code name after a unique-key clash; normally one pass. Admin-only, one code per request. |
 | `src/lib/billing/pendingMandate.ts` | `for (const invoice of paid)` | Bounded: the paid invoices of one Razorpay subscription (at most its total_count, 52 for weekly; normally one) when a stale pending mandate turns out to be paid. Each payment must go through the idempotent per-payment `fulfil_subscription_renewal` RPC; rare reconcile path, not a hot path. |
 | `src/lib/companies/logoQueue.ts` | `for (let i = 0; i < unique.length; i += BATCH)` | Bounded batching, not per-record: the loop walks the id list in slices of 500 and makes ONE `enqueue_company_logos` RPC per slice (a set-based call), so N ids cost ceil(N/500) round trips. Callers pass one ingest run's company ids; fail-open and stops on the first error. |
 
@@ -36,4 +37,5 @@ pattern: src/lib/account/exportHandler.ts | for (const table of ACCOUNT_EXPORT_E
 pattern: src/lib/events/failedEvents.ts | for (const event of events)
 pattern: src/lib/billing/pendingMandate.ts | for (const invoice of paid)
 pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i += BATCH)
+pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
 ```

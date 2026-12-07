@@ -55,6 +55,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/admin/jobs/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin job lookup sends `private, no-store`. |
 | `src/app/api/admin/flags/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin feature-flag read sends `private, no-store`. |
 | `src/app/api/admin/replay/route.ts` | GET, POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Admin dead-letter inspection and replay lacks explicit `no-store`. |
+| `src/app/api/admin/promo-codes/route.ts` | GET, POST, PATCH | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin promo-code list and changes send `no-store` on every response. |
 | `src/app/api/admin/runtime-controls/route.ts` | GET, PUT | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin runtime-control read/mutation (audit-first) sends `private, no-store`. |
 | `src/app/api/admin/scrapers/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin scraper source health read sends `private, no-store`. |
 | `src/app/api/admin/stats/route.ts` | GET | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Internal admin analytics read without `private, no-store`. |
@@ -70,6 +71,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/auth/security-event/route.ts` | POST | Public | `none set` | `intentionally uncached` | ✅ **Aligned**: Security telemetry ingest returning `204`. |
 | `src/app/api/auth/signup/route.ts` | POST | Public | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Email+password signup with server-enforced Terms consent; every response sends `private, no-store`. |
 | `src/app/api/billing/razorpay/order/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation lacks explicit `no-store`. |
+| `src/app/api/billing/promo/check/route.ts` | POST | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user promo code preview sends `no-store` on every response. |
 | `src/app/api/billing/offer/route.ts` | GET, POST | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user pricing offer state sends `no-store` on every response. |
 | `src/app/api/billing/plan-eligibility/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Per-user owned-plan state sends `no-store` on every response. |
 | `src/app/api/billing/razorpay/receipt/route.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Read-only payment receipt for the caller's own paid order sends `no-store` on success and on every error response. |

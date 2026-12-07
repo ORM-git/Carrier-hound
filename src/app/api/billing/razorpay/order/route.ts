@@ -10,6 +10,7 @@ import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
 import { validateOfferForOrder, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
+import { validatePromoForOrder } from "@/lib/billing/promoCodes";
 import { getOwnedPlan, planRefusal } from "@/lib/billing/planEligibility";
 import type { PlanCode } from "@/lib/billing/quota";
 
@@ -410,7 +411,39 @@ export async function POST(req: Request) {
     // so a user is never charged full price for an offer they were shown.
     let amountInPaise = pricing.amount_paise;
     let appliedOffer: { offerId: string; percent: number } | null = null;
-    if (body.offerId !== undefined && body.offerId !== null && body.offerId !== "") {
+    let appliedPromo: { promoId: string; percent: number } | null = null;
+    const hasOffer = body.offerId !== undefined && body.offerId !== null && body.offerId !== "";
+    const hasPromo = body.promoCode !== undefined && body.promoCode !== null && body.promoCode !== "";
+    // A typed promo code and the spin offer are alternatives: never both on one order.
+    if (hasOffer && hasPromo) {
+      return NextResponse.json(
+        { error: "Choose either the offer or the promo code", code: "DISCOUNT_CHOICE_REQUIRED" },
+        { status: 409 }
+      );
+    }
+    if (hasPromo) {
+      const promoCheck = await validatePromoForOrder(supabaseAdmin, user.id, body.promoCode, pricing);
+      if (!promoCheck.ok) {
+        return NextResponse.json(
+          { error: "This promo code cannot be applied to this order", code: promoCheck.code },
+          { status: promoCheck.status }
+        );
+      }
+      if (promoCheck.openOrder) {
+        const o = promoCheck.openOrder;
+        if (o.provider_order_id && o.plan_code === pricing.code && o.amount_paise === promoCheck.amountPaise && o.mode === resolvedMode) {
+          // Same unpaid checkout again: no new Razorpay order, no new row.
+          return NextResponse.json({ orderId: o.provider_order_id, amount: o.amount_paise, currency: o.currency || pricing.currency, keyId });
+        }
+        return NextResponse.json(
+          { error: "An order with this promo code is already in progress", code: "PROMO_ORDER_PENDING" },
+          { status: 409 }
+        );
+      }
+      amountInPaise = promoCheck.amountPaise;
+      appliedPromo = { promoId: promoCheck.promoId, percent: promoCheck.percent };
+    }
+    if (hasOffer) {
       const offerCheck = await validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing);
       if (!offerCheck.ok) {
         return NextResponse.json(
@@ -463,6 +496,7 @@ export async function POST(req: Request) {
           type: pricing.type,
           code: pricing.code,
           ...(appliedOffer ? { offer_id: appliedOffer.offerId, offer_percent: String(appliedOffer.percent) } : {}),
+          ...(appliedPromo ? { promo_code_id: appliedPromo.promoId, promo_percent: String(appliedPromo.percent) } : {}),
         },
       }),
     });
@@ -489,6 +523,7 @@ export async function POST(req: Request) {
       status: "created",
       mode: resolvedMode,
       ...(appliedOffer ? { offer_id: appliedOffer.offerId } : {}),
+      ...(appliedPromo ? { promo_code_id: appliedPromo.promoId } : {}),
     });
 
     let orderRow: any = null;
@@ -507,6 +542,13 @@ export async function POST(req: Request) {
       // Lost the race to a parallel offer order: the partial unique index allows one non-failed order per offer.
       return NextResponse.json(
         { error: "An order for this offer is already in progress", code: "OFFER_ORDER_PENDING" },
+        { status: 409 }
+      );
+    }
+    if (insertErr && appliedPromo && (insertErr as any).code === "23505") {
+      // Lost the race to a parallel order with the same code by the same user (partial unique index).
+      return NextResponse.json(
+        { error: "An order with this promo code is already in progress", code: "PROMO_ORDER_PENDING" },
         { status: 409 }
       );
     }

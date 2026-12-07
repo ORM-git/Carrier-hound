@@ -134,13 +134,65 @@ export default function PricingPage() {
   // the payment server re-validates the offerId and computes the charge.
   type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
   const [offer, setOffer] = useState<ClaimedOffer | null>(null);
+  // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
+  // A promo code and the spin offer are alternatives; applying one replaces the other.
+  const [promoCode, setPromoCode] = useState<string | null>(null);
+  const promoRef = useRef<string | null>(null);
+  promoRef.current = promoCode;
+  const [promoInput, setPromoInput] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoMsg, setPromoMsg] = useState("");
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("cm_promo_input");
+      if (saved) { setPromoInput(saved); sessionStorage.removeItem("cm_promo_input"); }
+    } catch {}
+  }, []);
+  function removePromo() {
+    setPromoCode(null);
+    setOffer(null);
+    setPromoMsg("");
+  }
+  async function applyPromo() {
+    const code = promoInput.trim();
+    if (!code || promoBusy) return;
+    setPromoBusy(true);
+    setPromoMsg("");
+    try {
+      const { data: { session } } = await createClient().auth.getSession();
+      if (!session) { try { sessionStorage.setItem("cm_promo_input", code); } catch {} setPromoBusy(false); window.location.href = `/login?next=${encodeURIComponent("/pricing")}`; return; }
+      const res = await fetch("/api/billing/promo/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ code, planCode: "monthly" }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPromoMsg(
+          out.code === "PROMO_FIRST_PAYMENT_ONLY" ? "Promo codes work on your first payment only."
+          : out.code === "RATE_LIMITED" ? "Too many tries. Please wait a bit."
+          : "This promo code cannot be applied."
+        );
+      } else {
+        setPromoCode(code);
+        setOffer({ offer: out.percent, firstMonth: out.discountedPaise / 100, regular: out.regularPaise / 100, offerId: null });
+        setSelectedPlan("monthly");
+      }
+    } catch {
+      setPromoMsg("Could not check the code. Please try again.");
+    }
+    // Reset after the try/catch (the purchase-lock policy test forbids a cleanup block on this page).
+    setPromoBusy(false);
+  }
   useEffect(() => {
     const onClaimed = (e: Event) => {
+      setPromoCode(null);
       setOffer((e as CustomEvent<ClaimedOffer>).detail);
       setSelectedPlan("monthly");
     };
-    const onExpired = () => setOffer(null);
+    const onExpired = () => { if (!promoRef.current) setOffer(null); };
     const onReset = () => {
+      setPromoCode(null);
       setOffer(null);
       setSelectedPlan("monthly");
     };
@@ -321,17 +373,23 @@ export default function PricingPage() {
         planCode,
         // Fires once the server has created the order, so failed order creation is not counted as a started payment.
         onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "one_time" }),
-        offerId: offer ? offer.offerId || undefined : undefined,
+        offerId: offer && !promoCode ? offer.offerId || undefined : undefined,
+        promoCode: promoCode || undefined,
         onOfferRejected: (code) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
           // Server rejected the offer at order creation: drop the local offer state.
           setOffer(null);
+          setPromoCode(null);
           document.dispatchEvent(new CustomEvent("cm:offer-revoked"));
           resetLock();
           toast.error(
             code === "OFFER_USED"
               ? "Your offer was already used. The regular price applies."
-              : "Your offer is no longer valid. The regular price applies."
+              : code === "PROMO_ORDER_PENDING"
+                ? "This code is tied to a payment already in progress. Finish that one, or try again later."
+                : code.startsWith("PROMO_")
+                  ? "This promo code cannot be applied. The regular price applies."
+                  : "Your offer is no longer valid. The regular price applies."
           );
         },
         onPending: (payment) => {
@@ -419,6 +477,21 @@ export default function PricingPage() {
       </header>
 
       {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
+
+      {isBillingEnabled && promoCode && (
+        <p className="-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+          Code {promoCode} applied.{" "}
+          <button type="button" onClick={removePromo} className="underline font-medium text-[#2563EB]">Remove code</button>
+        </p>
+      )}
+      {isBillingEnabled && !promoCode && (
+        <form className="-mt-6 mx-auto flex w-full max-w-[520px] flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
+          <label htmlFor="promo-code" className="text-slate-600 dark:text-slate-400">Have a promo code?</label>
+          <input id="promo-code" value={promoInput} onChange={(e) => setPromoInput(e.target.value)} maxLength={24} autoComplete="off" className="w-40 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
+          <button type="submit" disabled={promoBusy || !promoInput.trim()} className="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
+          {promoMsg && <p role="status" className="w-full text-center text-xs text-red-600">{promoMsg}</p>}
+        </form>
+      )}
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
           md+: the three cards side by side, unchanged. */}

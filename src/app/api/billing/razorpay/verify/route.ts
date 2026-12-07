@@ -197,7 +197,7 @@ export async function POST(req: Request) {
     // Look up order in payment_orders table belonging to user (REQUIRED - Fail closed)
     const { data: orderRow, error: orderErr } = await supabaseAdmin
       .from("payment_orders")
-      .select("id, provider, mode, provider_order_id, plan_code, addon_code, amount_paise, currency, status")
+      .select("id, provider, mode, provider_order_id, plan_code, addon_code, amount_paise, currency, status, promo_code_id")
       .eq("provider_order_id", orderId)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -427,6 +427,25 @@ export async function POST(req: Request) {
         { error: "Payment currency does not match recorded order currency", code: "CURRENCY_MISMATCH" },
         { status: 400 }
       );
+    }
+
+    // Promo order: first payment only. The money is already captured, so a user who paid something else in
+    // the meantime is still fulfilled; the case is recorded for the admin to review (never silently lost).
+    if (orderRow.promo_code_id) {
+      try {
+        const { data: earlier } = await supabaseAdmin
+          .from("payment_orders").select("id").eq("user_id", user.id).eq("status", "paid").neq("id", orderRow.id).limit(1);
+        if (Array.isArray(earlier) && earlier.length > 0) {
+          log.warn("Promo order paid after an earlier paid order", { orderId });
+          await recordFailedEvent({
+            source: "razorpay_verify_promo_review",
+            eventId: `verify-promo:${serverMode}:${paymentId}`,
+            payload: { order_id: orderId, user_id: user.id, promo_code_id: orderRow.promo_code_id },
+            error: new Error("promo order paid after an earlier paid order"),
+            supabaseClient: supabaseAdmin,
+          });
+        }
+      } catch (_) {}
     }
 
     // Fulfillment happens only through the atomic SQL RPC fulfil_payment_order
