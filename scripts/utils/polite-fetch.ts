@@ -9,6 +9,15 @@ const USER_AGENT = 'CareerMonkeBot/1.0';
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RETRIES = 2;
 const MIN_DOMAIN_INTERVAL_MS = 1000; // 1 request per second per domain
+// Hosts that get a slower per-process floor than the default (one page GET per board, many boards on one host).
+// Each shard process throttles on its own, so the aggregate across parallel shards is still higher than this per-process rate.
+export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
+  'recruiting.paylocity.com': 2000,
+  'www.comeet.com': 2000,
+};
+export function minIntervalForHost(hostname: string, requestedMs?: number): number {
+  return Math.max(requestedMs || MIN_DOMAIN_INTERVAL_MS, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
+}
 
 // Track timestamp of last request per domain (keyed on registrable domain)
 export const lastRequestByDomain = new Map<string, number>();
@@ -857,7 +866,7 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
   let lastError: Error | null = null;
 
   while (attempt <= retries) {
-    await throttleDomain(regDomain, rateLimitMs || MIN_DOMAIN_INTERVAL_MS);
+    await throttleDomain(regDomain, minIntervalForHost(parsedUrl.hostname, rateLimitMs));
 
     try {
       const controller = new AbortController();
