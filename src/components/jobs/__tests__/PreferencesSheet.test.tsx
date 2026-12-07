@@ -557,6 +557,19 @@ describe("PreferencesSheet", () => {
 
 
 describe("Preferences focus lifecycle", () => {
+  it("touch device: opening the Job function picker does not focus its search box", () => {
+    (window as any).matchMedia = (q: string) => ({ matches: q.includes("coarse"), media: q });
+    try {
+      setup();
+      openGroup("Basic");
+      fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+      const box = screen.getByRole("searchbox", { name: "Search job functions" });
+      expect(box).toBeTruthy();
+      expect(document.activeElement).not.toBe(box);
+    } finally {
+      delete (window as any).matchMedia;
+    }
+  });
   it("focuses committed picker nodes synchronously and never schedules stale focus", () => {
     setup();
     openGroup("Basic");

@@ -65,6 +65,19 @@ describe("Actual phone Jobs filter contract", () => {
     rerender(<PhoneVideoFilters isOpen filters={base} onApply={onApply} onClose={onClose} />);
     expect(screen.getByLabelText("Full-time")).not.toBeChecked();
   });
+  it("touch device: opening a picker does not focus the search box (no keyboard, no iOS zoom)", () => {
+    (window as any).matchMedia = (q: string) => ({ matches: q.includes("coarse"), media: q });
+    try {
+      const { container } = setup({ ...base, countryCode: "US" });
+      fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
+      const buttons = container.querySelectorAll<HTMLButtonElement>(".cm-vf-group-body .cm-vf-add");
+      fireEvent.click(buttons[0]);
+      expect(screen.getByRole("searchbox")).toBeTruthy();
+      expect(document.activeElement).not.toBe(screen.getByRole("searchbox"));
+    } finally {
+      delete (window as any).matchMedia;
+    }
+  });
   it("nested country search selection stays draft; Escape returns, second Escape closes", () => {
     const { onApply, onClose, container } = setup({ ...base, countryCode: "US" });
     fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));

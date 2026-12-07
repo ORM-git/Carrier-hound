@@ -388,7 +388,7 @@ async function runMobileOnboardingSuite() {
     assert.ok(code.includes('e.key === "Tab"'), "CountryPickerModal must trap Tab focus");
     assert.ok(code.includes('role="dialog"'), "CountryPickerModal must have role=dialog");
     assert.ok(code.includes('aria-modal="true"'), "CountryPickerModal must have aria-modal=true");
-    assert.ok(code.includes("searchInputRef.current?.focus()"), "CountryPickerModal must autofocus search input");
+    assert.ok(code.includes("focusSearchUnlessTouch(searchInputRef.current"), "CountryPickerModal must focus search only on non-touch (never autofocus on phones)");
   });
 
   await test("JobFunctionBottomSheet implements Escape key listener and focus trap", () => {
@@ -397,7 +397,7 @@ async function runMobileOnboardingSuite() {
     assert.ok(code.includes('e.key === "Tab"'), "JobFunctionBottomSheet must trap Tab focus");
     assert.ok(code.includes('role="dialog"'), "JobFunctionBottomSheet must have role=dialog");
     assert.ok(code.includes('aria-modal="true"'), "JobFunctionBottomSheet must have aria-modal=true");
-    assert.ok(code.includes("searchInputRef.current?.focus()"), "JobFunctionBottomSheet must autofocus search input");
+    assert.ok(code.includes("focusSearchUnlessTouch(searchInputRef.current"), "JobFunctionBottomSheet must focus search only on non-touch (never autofocus on phones)");
   });
 
   // -----------------------------------------------------------------------------
