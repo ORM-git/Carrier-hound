@@ -1,5 +1,6 @@
 import { createClient } from "../supabase/client";
 import { normalizeSkillList } from "../jobs/skillKey";
+import { normalizeIndustryList } from "../preferences/advancedFilters";
 import { normalizeRequiredYearsRange } from "../jobs/requiredYears";
 import { UserPreferences, emptyUserPreferences } from "./types";
 import { COUNTRY_MIGRATION, isMissingCountryColumnError } from "./countryColumns";
@@ -204,6 +205,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         };
         Object.assign(prefs, await readFeedConstraintColumns(supabase, userId, prefs.remotePreference));
         Object.assign(prefs, await readAdvancedColumns(supabase, userId));
+        Object.assign(prefs, await readIndustryColumns(supabase, userId));
         if (typeof window !== "undefined") {
           localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
         }
@@ -314,6 +316,42 @@ async function readAdvancedColumns(supabase: any, userId: string): Promise<Parti
     };
   } catch {
     return { advancedPreferencesAvailable: false };
+  }
+}
+
+/**
+ * Industry lists live in their own columns and their own read/write, so an unmigrated schema can never
+ * break skills, years or any other preference: missing columns read as "none saved" and a failed write is logged.
+ */
+export const INDUSTRY_PREFERENCES_MIGRATION = "20261208a_industry_preferences.sql";
+async function readIndustryColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
+  try {
+    const { data: row, error } = await supabase.from("user_preferences").select("preferred_industries, excluded_industries").eq("user_id", userId).maybeSingle();
+    if (error) return {};
+    return {
+      preferredIndustries: normalizeIndustryList(row?.preferred_industries),
+      excludedIndustries: normalizeIndustryList(row?.excluded_industries),
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function writeIndustryColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
+  if (p.advancedPreferencesAvailable === false) return;
+  if (p.preferredIndustries === undefined && p.excludedIndustries === undefined) return;
+  // Inline literal keys so the mass-assignment guard sees a reviewed shape; undefined keys are dropped on send.
+  try {
+    const { error } = await supabase
+      .from("user_preferences")
+      .update({
+        preferred_industries: p.preferredIndustries !== undefined ? normalizeIndustryList(p.preferredIndustries) : undefined,
+        excluded_industries: p.excludedIndustries !== undefined ? normalizeIndustryList(p.excludedIndustries) : undefined,
+      })
+      .eq("user_id", userId);
+    if (error) log.warn("user_preferences industry columns not saved", { migration: INDUSTRY_PREFERENCES_MIGRATION, code: error.code });
+  } catch {
+    log.warn("user_preferences industry columns not saved", { migration: INDUSTRY_PREFERENCES_MIGRATION });
   }
 }
 
@@ -442,6 +480,8 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
       log.error("Failed to save user_preferences", { error: upsertError });
       throw new Error(`Failed to save preferences: ${upsertError.message || upsertError}`);
     }
+
+    await writeIndustryColumns(supabase, userId, updatedPrefs);
 
   }
 

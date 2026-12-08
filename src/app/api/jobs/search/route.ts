@@ -3,7 +3,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
@@ -440,7 +440,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
 
+    // Industry include/exclude: real companies.category only, decided in the database before paging. While the
+    // owner flag / gate / service key is not ready the saved industry params are IGNORED (never a 503): a saved
+    // industry must not degrade anyone's feed, and the sheet already says it is "saved, not applied". Two relation
+    // RPCs cannot be combined, so industry together with excluded skills fails closed (retryable) once the flag is on.
+    const industryParse = parseIndustryParams(searchParams);
+    if (!industryParse.ok) {
+      return NextResponse.json({ ok: false, error: "Invalid industries" }, { status: 400 });
+    }
+    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const industryInclude = industryReady ? industryParse.include : [];
+    const industryExclude = industryReady ? industryParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+    if (industryActive && excludedSkillKeys.length > 0) {
+      return NextResponse.json(
+        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { status: 503 }
+      );
+    }
+
     const hasActiveFilter = Boolean(
+      industryActive ||
       hasFeedConstraints(feedConstraints) ||
       isRequiredYearsRangeActive(requiredYears) ||
       Boolean(yearsBandsExpr) ||
@@ -478,6 +498,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") ||
       isRequiredYearsRangeActive(requiredYears) ||
       Boolean(yearsBandsExpr) ||
+      industryActive ||
       excludedSkillKeys.length > 0
     );
     const initialCountMode: "exact" | "estimated" = searchCountMode(
@@ -511,10 +532,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       selectOverride?: string,
       titleOnlyOr?: string
     ) => {
+      const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
         ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, countMode ? { count: countMode } : undefined)
-        : supabaseAdmin.from(targetTable))
-        .select(selectOverride ?? selectColumns, countMode && !excludedSkillKeys.length ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
+        : industryActive
+          ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, countMode ? { count: countMode } : undefined)
+          : supabaseAdmin.from(targetTable))
+        .select(selectOverride ?? selectColumns, countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
 
@@ -694,7 +718,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           isPro
             ? `title.ilike.%${term}%,company.ilike.%${term}%,location.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`
             : `title.ilike.%${term}%,location.ilike.%${term}%`;
-        if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length, ftsDisabled })) {
+        if (isPro && shouldAttemptFts({ cleanQuery, targetTable, hasServiceKey, excludedSkillCount: excludedSkillKeys.length + (industryActive ? 1 : 0), ftsDisabled })) {
           // Rows 63/64: indexed FTS match ORed with the full legacy substring predicate
           // (zero recall regression). One-shot legacy fallback below if the column is absent.
           query = query.or(ftsOrClause(cleanQuery));
@@ -941,7 +965,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
       // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
-      if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && isStatementTimeout(queryResult.error)) {
+      if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
         log.warn("verified-first query timed out (57014); retrying once in posted_at order");
         verifiedOrderDropped = true;
         queryResult = await buildSearchQuery("estimated");
@@ -968,7 +992,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // title-only, 2.5s budget), then with the latest title-token matches (stage C) if still empty. Exact rows stay first,
       // rows are deduped by id, and any failure or timeout just leaves the exact result as is (never an error screen).
       // No payload field is added. Page 1 only, no cursor, no excluded-skills RPC.
-      if (cleanQuery && page === 1 && !cursorParam && !excludedSkillKeys.length && rows.length < pageSize) {
+      if (cleanQuery && page === 1 && !cursorParam && !excludedSkillKeys.length && !industryActive && rows.length < pageSize) {
         const have = new Set(rows.map((r: any) => String(r.id)));
         const topUp = async (clause: string | null, budgetMs: number) => {
           if (!clause) return;

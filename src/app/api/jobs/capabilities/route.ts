@@ -31,6 +31,7 @@ export async function GET() {
     hasServiceKey,
     excludedSkillsRpcFlag: getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv),
     preferredSkillsRankingFlag: getRuntimeEnv("CM_PREFERRED_SKILLS_RANKING", cfEnv),
+    industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
     requiredYearsQueryable,
   });
   return NextResponse.json(caps, { headers: { "Cache-Control": "no-store" } });

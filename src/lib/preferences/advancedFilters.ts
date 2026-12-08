@@ -97,6 +97,12 @@ export interface AdvancedCapabilities {
   /** Excluded skills are applied: RPC applied + readiness flag + service key. Same for Free and Pro. */
   excludedSkillsFilter: boolean;
   /**
+   * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.category
+   * values only; jobs without a known company category never match an include and are always kept by an
+   * exclude. Same for Free and Pro.
+   */
+  industryFilter: boolean;
+  /**
    * Preferred skills move jobs up for PRO accounts only (skills are a paid scoring input; Free never gets a boost).
    * Owner flag CM_PREFERRED_SKILLS_RANKING=1 plus the service key. Global, not per account: the UI must say Pro.
    */
@@ -115,13 +121,87 @@ export function computeAdvancedCapabilities(input: {
   hasServiceKey: boolean;
   excludedSkillsRpcFlag: string | undefined | null;
   preferredSkillsRankingFlag: string | undefined | null;
+  industryFilterRpcFlag?: string | undefined | null;
   /** Result of probeRequiredYearsColumns; false when not probed. */
   requiredYearsQueryable?: boolean;
 }): AdvancedCapabilities {
   return {
     savedConstraintsApplied: input.enforced,
     excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsRpcReady(input.excludedSkillsRpcFlag),
+    industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",
     requiredYearsFilter: input.enforced && input.hasServiceKey && input.requiredYearsQueryable === true,
   };
+}
+
+// --- Industry include / exclude ---------------------------------------------------------------------
+// Real companies.category values only (the 4 schema enum values; never the heuristic detection). A job whose
+// company has no category, or no linked company, NEVER matches an include list and is ALWAYS kept by an
+// exclude list (excluded-skills semantics: unknown is not a match). Membership is decided in the database by
+// the jobs_matching_industry_filter RPC BEFORE paging, never by filtering a fetched page. Free and Pro both
+// get the filter. Off until the owner applies the migration and sets the readiness flag. The UI must say the
+// filter only covers jobs with a known company category.
+export const INDUSTRY_INCLUDE_PARAM = "industriesInclude";
+export const INDUSTRY_EXCLUDE_PARAM = "industriesExclude";
+export const INDUSTRY_FILTER_RPC = "jobs_matching_industry_filter";
+
+/** Real companies.category values (supabase schema check constraint). */
+export const COMPANY_CATEGORY_IDS = ["MNC_BIGTECH", "HIGH_PRODUCT_YC", "OTHER_STARTUPS", "INDIAN_IT_AND_OTHER"] as const;
+export type CompanyCategoryId = (typeof COMPANY_CATEGORY_IDS)[number];
+export const COMPANY_CATEGORY_LABELS: Record<CompanyCategoryId, string> = {
+  MNC_BIGTECH: "MNC / Big Tech",
+  HIGH_PRODUCT_YC: "Product / YC",
+  OTHER_STARTUPS: "Startups",
+  INDIAN_IT_AND_OTHER: "Indian IT & Other",
+};
+
+/** Keeps only known category ids, deduplicated, order preserved. Unknown values are dropped (client side). */
+export function normalizeIndustryList(values: readonly string[] | null | undefined): CompanyCategoryId[] {
+  const out: CompanyCategoryId[] = [];
+  for (const v of values ?? []) {
+    if ((COMPANY_CATEGORY_IDS as readonly string[]).includes(v) && !out.includes(v as CompanyCategoryId)) out.push(v as CompanyCategoryId);
+  }
+  return out;
+}
+
+export function appendIndustryParams(params: URLSearchParams, include: readonly string[] | null | undefined, exclude: readonly string[] | null | undefined): void {
+  const inc = normalizeIndustryList(include);
+  const exc = normalizeIndustryList(exclude);
+  if (inc.length) params.set(INDUSTRY_INCLUDE_PARAM, JSON.stringify(inc));
+  if (exc.length) params.set(INDUSTRY_EXCLUDE_PARAM, JSON.stringify(exc));
+}
+
+export type IndustryParse = { ok: true; include: CompanyCategoryId[]; exclude: CompanyCategoryId[] } | { ok: false };
+
+/**
+ * Server side. BOTH params absent = no filter. A PRESENT param must be a strict JSON array of 0..4 known
+ * category ids without duplicates; anything else is invalid and the route must reject (400) before any query:
+ * a malformed saved filter never turns into an unfiltered feed. A valid empty array is a no-op.
+ */
+export function parseIndustryParams(params: URLSearchParams): IndustryParse {
+  const parseList = (raw: string | null): CompanyCategoryId[] | null => {
+    if (raw === null) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(parsed) || parsed.length > COMPANY_CATEGORY_IDS.length) return null;
+    const out: CompanyCategoryId[] = [];
+    for (const v of parsed) {
+      if (typeof v !== "string" || !(COMPANY_CATEGORY_IDS as readonly string[]).includes(v) || out.includes(v as CompanyCategoryId)) return null;
+      out.push(v as CompanyCategoryId);
+    }
+    return out;
+  };
+  const include = parseList(params.get(INDUSTRY_INCLUDE_PARAM));
+  const exclude = parseList(params.get(INDUSTRY_EXCLUDE_PARAM));
+  if (include === null || exclude === null) return { ok: false };
+  return { ok: true, include, exclude };
+}
+
+/** Owner readiness flag: the RPC must be applied and cost-checked before this is set. */
+export function industryFilterRpcReady(value: string | undefined | null): boolean {
+  return value === "1";
 }
