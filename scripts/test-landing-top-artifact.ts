@@ -36,8 +36,8 @@ async function runTests() {
 
   console.log("Test 1: hero copy is the owner HTML verbatim...");
   assert.ok(/\bcmv2\b/.test(page), 'page.tsx must scope the landing under a "cmv2" class');
+  assert.ok(!page.includes("Skip LinkedIn"), 'landing must not contain "Skip LinkedIn" text (owner call Dec 8)');
   for (const marker of [
-    "Skip LinkedIn competition",
     "Start",
     "jobma",
     "ing",
