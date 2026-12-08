@@ -1,5 +1,6 @@
 "use client";
 
+import { adminAuthHeaders } from "./adminAuthHeaders";
 import { useEffect, useState } from "react";
 
 type Row = Record<string, unknown>;
@@ -47,7 +48,7 @@ export default function AdminDataView<T>({ title, subtitle, url, render }: { tit
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch(url, { credentials: "same-origin" })
+    adminAuthHeaders().then((headers) => fetch(url, { credentials: "same-origin", headers }))
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body?.error || `Request failed (${res.status})`);
