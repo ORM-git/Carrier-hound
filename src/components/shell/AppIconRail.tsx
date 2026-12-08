@@ -100,8 +100,8 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
             /* Expanded Mode Header: Brand Mark + Career Monke Text + Collapse Button */
             <div className="flex items-center justify-between w-full pb-3 border-b border-[#E2E8F0] px-1">
               <Link
-                href="/jobs"
-                aria-label="Career Monke Jobs"
+                href="/"
+                aria-label="Career Monke home"
                 className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <BrandIcon variant="full" height={32} className="h-8 w-auto" />
@@ -121,8 +121,8 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
             /* Narrow Mode Header: Logo Mark + Expand Button */
             <div className="flex flex-col items-center gap-2 w-full">
               <Link
-                href="/jobs"
-                aria-label="Career Monke Jobs"
+                href="/"
+                aria-label="Career Monke home"
                 className="w-[48px] h-[48px] flex items-center justify-center rounded-xl hover:bg-[#F8FAFC] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center p-0.5 border border-[#E2E8F0] shadow-xs shrink-0">

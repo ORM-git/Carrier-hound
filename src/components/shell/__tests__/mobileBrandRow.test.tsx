@@ -17,7 +17,7 @@ describe("shared mobile brand row", () => {
     const row = screen.getByTestId("app-mobile-brand-row");
     expect(row.className).toContain("md:hidden");
     const brand = screen.getByTestId("app-mobile-brand");
-    expect(brand.getAttribute("href")).toBe("/jobs");
+    expect(brand.getAttribute("href")).toBe("/");
     expect(brand.querySelector("img")).toBeTruthy(); // wordmark logo image
     const profile = screen.getByRole("link", { name: "Open my profile" });
     expect(profile.getAttribute("href")).toBe("/profile");
