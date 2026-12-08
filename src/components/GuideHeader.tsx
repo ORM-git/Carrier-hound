@@ -186,7 +186,7 @@ export default function GuideHeader() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between gap-4">
           {/* Left: Brand Logo */}
           <Link
-            href={user ? "/jobs" : "/"}
+            href="/"
             aria-label="Career Monke Home"
             className="flex items-center shrink-0 min-h-[44px] rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
           >
@@ -406,7 +406,7 @@ export default function GuideHeader() {
           {/* Drawer Header: Logo + Close */}
           <div className="flex items-center justify-between pb-4 border-b border-[#E2E8F0]">
             <Link
-              href={user ? "/jobs" : "/"}
+              href="/"
               onClick={() => setDrawerOpen(false)}
               aria-label="Career Monke Home"
               className="flex items-center"

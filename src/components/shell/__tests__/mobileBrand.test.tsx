@@ -10,8 +10,8 @@ describe("shared mobile app brand", () => {
   it.each(["SETTINGS", "JOBS", "PROFILE", "RESUME", "TRACKER", "RADAR", "PRICING"])("keeps the brand home link and page identity on %s", (pageLabel) => {
     render(<AppTopBar pageLabel={pageLabel} />);
     const brand=screen.getByTestId("app-mobile-brand");
-    expect(brand.getAttribute("href")).toBe("/jobs");
-    expect(brand.getAttribute("aria-label")).toBe("Career Monke Jobs");
+    expect(brand.getAttribute("href")).toBe("/");
+    expect(brand.getAttribute("aria-label")).toBe("Career Monke home");
     expect(brand.querySelector("img")).toBeTruthy();
     expect(screen.getByRole("heading", { name: pageLabel })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open navigation menu" }));

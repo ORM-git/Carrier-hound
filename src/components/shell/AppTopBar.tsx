@@ -163,8 +163,8 @@ export default function AppTopBar({
             </button>
           )}
           <Link
-            href="/jobs"
-            aria-label="Career Monke Jobs"
+            href="/"
+            aria-label="Career Monke home"
             data-testid="app-mobile-brand"
             className="inline-flex items-center min-h-[44px] shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
           >
@@ -516,9 +516,9 @@ export default function AppTopBar({
           {/* Header: Brand Logo + Close */}
           <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
             <Link
-              href="/jobs"
+              href="/"
               onClick={() => setDrawerOpen(false)}
-              aria-label="Career Monke Jobs"
+              aria-label="Career Monke home"
               className="flex items-center min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
             >
               <BrandIcon variant="full" width={32} height={39} className="h-8 w-auto" />

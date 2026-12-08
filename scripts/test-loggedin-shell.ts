@@ -75,7 +75,7 @@ function run() {
   }
 
   // 1b. Career Monke logo mark at the top
-  const hasBrandIcon = railCode.includes("BrandIcon") && railCode.includes('aria-label="Career Monke Jobs"');
+  const hasBrandIcon = railCode.includes("BrandIcon") && railCode.includes('aria-label="Career Monke home"');
   if (!hasBrandIcon) {
     failures.push("RAIL FAIL: Rail must have Career Monke logo mark at the top.");
   } else {
