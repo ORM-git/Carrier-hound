@@ -72,6 +72,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
   { envVar: "WORK_AUTH_REQUIREMENTS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 29: stated sponsorship/citizenship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
+  { envVar: "STATS_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/stats: the anonymous body (jobsToday, updatedAt, newToday) and the verified signed-in aggregate body are cached 45 s in Upstash so repeat visits skip the Supabase counts. Neither body has per-user data. Needs Upstash credentials; without them nothing is cached. OFF = counts run per request, as before." },
   { envVar: "SHARED_RESPONSE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
   { envVar: "SEARCH_CACHE_BEFORE_LIMITER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

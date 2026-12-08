@@ -18,6 +18,7 @@ import { computeWeakEtag, notModifiedResponse } from "@/lib/api/etag";
 import { createLogger } from "@/lib/observability/logger";
 import { readPublicPayload, writePublicPayload } from "@/lib/cache/publicEdgeCache";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { readStatsCache, writeStatsCache } from "@/lib/cache/statsSharedCache";
 
 const baseLog = createLogger({ context: { route: "/api/stats" } });
 
@@ -95,11 +96,12 @@ async function getHandler(req: Request) {
 
     const authHeader = req?.headers?.get("authorization") || req?.headers?.get("Authorization");
 
+    const publicHitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Authorization" };
     // Anonymous callers only (no Authorization header at all): shared edge cache of the public payload.
     if (req && !authHeader) {
       const cachedPublic = await readPublicPayload<Record<string, unknown>>(req.url, "stats:public:v1");
       if (cachedPublic && typeof cachedPublic.jobsToday === "number") {
-        const hitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Authorization" };
+        const hitHeaders = publicHitHeaders;
         const hitEtag = await computeWeakEtag(cachedPublic);
         const hitNotModified = notModifiedResponse(req, hitEtag, hitHeaders);
         if (hitNotModified) return hitNotModified;
@@ -124,6 +126,21 @@ async function getHandler(req: Request) {
         }
       } catch (authErr) {
         log.warn("Token verification error", { error: String(authErr) });
+      }
+    }
+
+    // Shared Upstash cache (STATS_SHARED_CACHE_ENABLED, default OFF): same body for every caller of this kind.
+    {
+      const sharedHit = await readStatsCache(isAuthenticated ? "auth" : "anon");
+      if (sharedHit) {
+        if (!isAuthenticated) {
+          const sharedHeaders = authHeader ? { "Cache-Control": "no-store", Vary: "Authorization" } : publicHitHeaders;
+          const sharedEtag = await computeWeakEtag(sharedHit);
+          const sharedNotModified = notModifiedResponse(req, sharedEtag, sharedHeaders);
+          if (sharedNotModified) return sharedNotModified;
+          return NextResponse.json(sharedHit, { headers: { ...sharedHeaders, ETag: sharedEtag, "x-cm-shared-cache": "hit" } });
+        }
+        return NextResponse.json(sharedHit, { headers: { "Cache-Control": "no-store", Vary: "Authorization", "x-cm-shared-cache": "hit" } });
       }
     }
 
@@ -168,6 +185,7 @@ async function getHandler(req: Request) {
         Vary: "Authorization",
       };
       if (!authHeader) await writePublicPayload(req.url, "stats:public:v1", publicStats);
+      await writeStatsCache("anon", publicStats);
       const etag = await computeWeakEtag(publicStats);
       const notModified = notModifiedResponse(req, etag, publicHeaders);
       if (notModified) return notModified;
@@ -213,23 +231,17 @@ async function getHandler(req: Request) {
       );
     }
 
-    return NextResponse.json(
-      {
-        activeJobs: totalActive ?? 0,
-        companies: companyCount ?? 0,
-        jobsToday: recentJobs,
-        totalJobs: totalActive ?? 0,
-        companiesScanned: companyCount ?? 0,
-        updatedAt: isoNow,
-        ...(await newTodayField(supabase)),
-      },
-      {
-        headers: {
-          "Cache-Control": "no-store",
-          Vary: "Authorization",
-        },
-      }
-    );
+    const authBody = {
+      activeJobs: totalActive ?? 0,
+      companies: companyCount ?? 0,
+      jobsToday: recentJobs,
+      totalJobs: totalActive ?? 0,
+      companiesScanned: companyCount ?? 0,
+      updatedAt: isoNow,
+      ...(await newTodayField(supabase)),
+    };
+    await writeStatsCache("auth", authBody);
+    return NextResponse.json(authBody, { headers: { "Cache-Control": "no-store", Vary: "Authorization" } });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
