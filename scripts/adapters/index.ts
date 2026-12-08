@@ -31,6 +31,7 @@ import { KulaAdapter } from './kula';
 import { ComeetAdapter } from './comeet';
 import { PaylocityAdapter } from './paylocity';
 import { ManatalAdapter } from './manatal';
+import { CareerPlugAdapter } from './careerplug';
 import { EmbeddedJsonAdapter } from './embeddedjson';
 import { JsonApiAdapter } from './jsonapi';
 import { WpJobsAdapter } from './wpjobs';
@@ -63,6 +64,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   comeet: new ComeetAdapter(),
   paylocity: new PaylocityAdapter(),
   manatal: new ManatalAdapter(),
+  careerplug: new CareerPlugAdapter(),
   embeddedjson: new EmbeddedJsonAdapter(),
   jsonapi: new JsonApiAdapter(),
   wpjobs: new WpJobsAdapter(),
@@ -83,6 +85,7 @@ export {
   ComeetAdapter,
   PaylocityAdapter,
   ManatalAdapter,
+  CareerPlugAdapter,
   EmbeddedJsonAdapter,
   JsonApiAdapter,
   WpJobsAdapter,
