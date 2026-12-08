@@ -473,15 +473,15 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div className="w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 pt-12 max-md:pt-[49px] pb-8 md:py-20 flex flex-col gap-12 md:gap-20 cm-pricing-font">
+    <div className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
-        <h1 className="text-3xl sm:text-5xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
+        <h1 className="text-3xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
           Plans and pricing
         </h1>
-        <p className="mt-4 text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
-          <span className="sm:block">Full access to verified jobs you won't find on regular job boards.</span>{" "}
-          <span className="hidden md:block whitespace-normal break-words sm:whitespace-nowrap">
+        <p className="mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+          <span className="">Full access to verified jobs you won't find on regular job boards.</span>{" "}
+          <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
           </span>
         </p>
@@ -506,7 +506,7 @@ export default function PricingPage() {
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
           md+: the three cards side by side, unchanged. */}
-      <fieldset data-testid="mobile-plan-picker" className="md:hidden -mb-6 max-w-[520px] mx-auto w-full">
+      <fieldset data-testid="mobile-plan-picker" className=" -mb-6 max-w-[520px] mx-auto w-full">
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
@@ -555,7 +555,7 @@ export default function PricingPage() {
         </div>
       </fieldset>
 
-      <section aria-label="Plans" className="grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 items-stretch max-md:max-w-[520px] max-md:mx-auto max-md:w-full">
+      <section aria-label="Plans" className="grid grid-cols-1 gap-5 items-stretch min-[0px]:max-w-[520px] min-[0px]:mx-auto min-[0px]:w-full">
         {paidPlansToDisplay.map((plan) => {
           const isPopular = plan.id === "monthly";
           const durationDays = PLAN_PRICING[plan.id].duration_days;
@@ -570,22 +570,22 @@ export default function PricingPage() {
               key={plan.id}
               data-plan-card={plan.id}
               className={cnTokens(
-                "flex flex-col rounded-2xl p-6 sm:p-8 bg-white dark:bg-slate-950 min-w-0",
-                selectedPlan !== plan.id && "max-md:hidden",
+                "flex flex-col rounded-2xl p-6 bg-white dark:bg-slate-950 min-w-0",
+                selectedPlan !== plan.id && "min-[0px]:hidden",
                 isPopular
-                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 max-md:border-[#D4F73A] max-md:shadow-[0_10px_30px_rgba(140,170,0,0.18)]"
-                  : "border border-slate-200 dark:border-slate-800 max-md:border-2 max-md:border-[#2563EB]"
+                  ? "border-2 border-[#2563EB] shadow-lg shadow-blue-600/10 min-[0px]:border-[#D4F73A] min-[0px]:shadow-[0_10px_30px_rgba(140,170,0,0.18)]"
+                  : "border border-slate-200 dark:border-slate-800 min-[0px]:border-2 min-[0px]:border-[#2563EB]"
               )}
             >
               {isPopular && (
-                <div className="md:hidden -mx-6 -mt-6 mb-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                <div className=" -mx-6 -mt-6 mb-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
                   ❤️ Recommended for you
                 </div>
               )}
-              <div className="flex items-center justify-between gap-2 min-h-[28px] max-md:min-h-0">
-                <h2 className="text-xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
+              <div className="flex items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
+                <h2 className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
                 {isPopular && (
-                  <span className="max-md:hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
+                  <span className="hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
                     Most popular
                   </span>
                 )}
@@ -596,7 +596,7 @@ export default function PricingPage() {
                 const discounted = !!offer;
                 const shownPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
                 return (
-                  <div className="md:hidden mt-4">
+                  <div className=" mt-4">
                     <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] border-b border-[#E2E8F0] dark:border-slate-800">
                       {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
                       <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
@@ -621,7 +621,7 @@ export default function PricingPage() {
                 );
               })()}
 
-              <div className="max-md:hidden mt-6 flex items-baseline gap-2">
+              <div className="hidden mt-6 flex items-baseline gap-2">
                 <span className="text-4xl font-semibold text-[#090E34] dark:text-white tracking-tight">
                   {formatPriceINR(plan.price)}
                 </span>
@@ -629,17 +629,17 @@ export default function PricingPage() {
                   {isPopular && isAutoRenewEnabled ? "/month" : "one-time"}
                 </span>
               </div>
-              <p className="max-md:hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
+              <p className="hidden mt-1 text-sm text-slate-500 dark:text-slate-400">
                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
               </p>
 
-              <ul className="mt-8 max-md:mt-[23px] space-y-3 text-sm max-md:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
+              <ul className="mt-8 min-[0px]:mt-[23px] space-y-3 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
-                  <li key={feature} className="flex items-start gap-2.5 max-md:gap-3">
+                  <li key={feature} className="flex items-start gap-2.5 min-[0px]:gap-3">
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 16 20"
-                      className="md:hidden h-5 w-4 shrink-0 text-[#2563EB]"
+                      className=" h-5 w-4 shrink-0 text-[#2563EB]"
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="2"
@@ -649,7 +649,7 @@ export default function PricingPage() {
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 20 20"
-                      className="max-md:hidden mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]"
+                      className="hidden mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]"
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="2.25"
@@ -661,7 +661,7 @@ export default function PricingPage() {
                 ))}
               </ul>
 
-              <div className="mt-8 max-md:mt-7">
+              <div className="mt-8 min-[0px]:mt-7">
                 {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
@@ -686,7 +686,7 @@ export default function PricingPage() {
                     disabled={isCheckoutLocked || planLocked || (isPopular && isAutoRenewEnabled && !offer && !autoRenewConsent)}
                     onClick={() => handleBuyPlan(plan.id)}
                     className={cnTokens(
-                      "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed max-md:bg-[#2563EB] max-md:text-white max-md:hover:bg-[#1D4ED8] max-md:dark:bg-[#2563EB] max-md:dark:text-white",
+                      "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed min-[0px]:bg-[#2563EB] min-[0px]:text-white min-[0px]:hover:bg-[#1D4ED8] min-[0px]:dark:bg-[#2563EB] min-[0px]:dark:text-white",
                       isPopular
                         ? "bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
                         : "bg-[#090E34] text-white hover:bg-slate-800 dark:bg-white dark:text-[#090E34] dark:hover:bg-slate-200"
@@ -724,7 +724,7 @@ export default function PricingPage() {
       </section>
 
       {/* Owner's pricing HTML (5 Dec): proof line under the plan card, mobile framing. */}
-      <p className="md:hidden max-w-[520px] mx-auto w-full mt-[18px] px-1 flex items-start gap-2.5 text-[15px] leading-[22px] font-medium text-[#090E34] dark:text-white">
+      <p className=" max-w-[520px] mx-auto w-full mt-[18px] px-1 flex items-start gap-2.5 text-[15px] leading-[22px] font-medium text-[#090E34] dark:text-white">
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[22px] w-[22px] shrink-0 text-[#2540E8]" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="12" cy="12" r="10" />
           <circle cx="12" cy="12" r="6" />
@@ -734,16 +734,16 @@ export default function PricingPage() {
       </p>
 
       {/* FAQ */}
-      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl max-md:max-w-[520px] mx-auto">
-        <h2 id="pricing-faq-heading" className="text-xl md:text-2xl max-md:leading-[normal] font-semibold text-[#090E34] dark:text-white text-center max-md:text-left">
+      <section aria-labelledby="pricing-faq-heading" className="w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto">
+        <h2 id="pricing-faq-heading" className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white text-center min-[0px]:text-left">
           Frequently asked questions
         </h2>
-        <div className="mt-8 max-md:mt-2 divide-y divide-slate-200 dark:divide-slate-800 border-y max-md:border-t-0 border-slate-200 dark:border-slate-800">
+        <div className="mt-8 min-[0px]:mt-2 divide-y divide-slate-200 dark:divide-slate-800 border-y min-[0px]:border-t-0 border-slate-200 dark:border-slate-800">
           {faqItems.map((item) => (
-            <details key={item.q} className="group py-5 max-md:py-4">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm max-md:leading-[normal] md:text-base font-medium text-[#0F172A] md:text-[#090E34] dark:text-white [&::-webkit-details-marker]:hidden">
+            <details key={item.q} className="group py-5 min-[0px]:py-4">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm min-[0px]:leading-[normal] font-medium text-[#0F172A] dark:text-white [&::-webkit-details-marker]:hidden">
                 <span className="min-w-0">{item.q}</span>
-                <span aria-hidden="true" className="shrink-0 text-[#64748B] md:text-slate-400 transition-transform group-open:rotate-45 text-sm max-md:leading-[normal] md:text-xl md:leading-none">
+                <span aria-hidden="true" className="shrink-0 text-[#64748B] transition-transform group-open:rotate-45 text-sm min-[0px]:leading-[normal] ">
                   +
                 </span>
               </summary>
@@ -754,20 +754,20 @@ export default function PricingPage() {
       </section>
 
       {/* Final-sale note and policy links */}
-      <div className="w-full max-w-3xl max-md:max-w-[520px] mx-auto text-center space-y-3 max-md:space-y-0 text-xs leading-[18px] text-[#64748B] md:text-slate-500 dark:text-slate-400">
-        <p className="font-semibold max-md:font-bold text-[13px] max-md:text-[#0F172A] text-[#090E34] dark:text-white max-md:mb-2">All sales final · no refunds</p>
-        <p className="max-md:hidden">
+      <div className="w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto text-center space-y-3 min-[0px]:space-y-0 text-xs leading-[18px] text-[#64748B] dark:text-slate-400">
+        <p className="font-semibold min-[0px]:font-bold text-[13px] min-[0px]:text-[#0F172A] text-[#090E34] dark:text-white min-[0px]:mb-2">All sales final · no refunds</p>
+        <p className="hidden">
           {isAutoRenewEnabled
             ? `Monthly plan auto-renews at flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.`
             : `Plans are prepaid for a fixed duration and do not auto-renew. (${PREPAID_PRICE_SUMMARY}). Access ends automatically when the plan period expires.`}
         </p>
-        <p className="md:hidden">Payments in INR via Razorpay: UPI, NetBanking and cards.</p>
-        <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 max-md:gap-y-1 max-md:mt-3 max-md:text-[#2563EB]">
+        <p className="">Payments in INR via Razorpay: UPI, NetBanking and cards.</p>
+        <nav aria-label="Policies" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 min-[0px]:gap-y-1 min-[0px]:mt-3 min-[0px]:text-[#2563EB]">
           {policyLinks.map((link) => (
             <Link
               key={link.href}
               href={link.href}
-              className="hover:text-[#2563EB] dark:hover:text-blue-400 underline max-md:no-underline underline-offset-2 transition-colors"
+              className="hover:text-[#2563EB] dark:hover:text-blue-400 underline min-[0px]:no-underline underline-offset-2 transition-colors"
             >
               {link.label}
             </Link>

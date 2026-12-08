@@ -107,7 +107,7 @@ export default function PaywallModal({
         {/* Pro Upgrade Content */}
         <div className="overflow-y-auto flex-1 min-h-0 overscroll-contain">
           {/* Header */}
-          <div className="bg-surface border-b border-line p-5 sm:p-4 relative pr-14">
+          <div className="bg-surface border-b border-line p-5 relative pr-14">
             <div className="flex items-center gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-tk-full text-xs font-bold uppercase tracking-wider bg-brand-50 text-brand-700 border border-brand-200">
                 <Sparkles className="w-3.5 h-3.5 text-brand-600" /> Pro Member Access
@@ -116,16 +116,16 @@ export default function PaywallModal({
                 <ShieldCheck className="w-3.5 h-3.5 text-success-600" /> Verified Direct
               </span>
             </div>
-            <h3 className="text-xl sm:text-2xl font-black text-ink tracking-tight leading-snug">
+            <h3 className="text-xl font-black text-ink tracking-tight leading-snug">
               {title}
             </h3>
-            <p className="text-ink-muted text-xs sm:text-sm mt-1.5 leading-relaxed">
+            <p className="text-ink-muted text-xs mt-1.5 leading-relaxed">
               {subtitle}
             </p>
           </div>
 
           {/* Content Body */}
-          <div className="p-5 sm:p-4 space-y-4 sm:space-y-3 pb-8 sm:pb-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
+          <div className="p-5 space-y-4 pb-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
             {/* Pro Plans Selector */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-ink-muted uppercase tracking-wider block">

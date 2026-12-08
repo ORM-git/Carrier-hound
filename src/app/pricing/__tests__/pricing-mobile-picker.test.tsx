@@ -54,18 +54,18 @@ describe("mobile plan picker (item 23)", () => {
     expect(container.querySelector('[data-testid="mobile-plan-picker"] legend')?.textContent).toBe("Choose a plan");
     expect(radios().map((r) => r.value)).toEqual(["weekly", "monthly", "quarterly"]);
     expect(radios().find((r) => r.checked)?.value).toBe("monthly");
-    expect(card("monthly").className).not.toContain("max-md:hidden");
-    expect(card("weekly").className).toContain("max-md:hidden");
-    expect(card("quarterly").className).toContain("max-md:hidden");
+    expect(card("monthly").className).not.toContain("min-[0px]:hidden");
+    expect(card("weekly").className).toContain("min-[0px]:hidden");
+    expect(card("quarterly").className).toContain("min-[0px]:hidden");
   });
 
   it("selecting Weekly/Quarterly moves the visible card and its CTA without starting checkout", async () => {
     await act(async () => radios()[0].click());
-    expect(card("weekly").className).not.toContain("max-md:hidden");
-    expect(card("monthly").className).toContain("max-md:hidden");
+    expect(card("weekly").className).not.toContain("min-[0px]:hidden");
+    expect(card("monthly").className).toContain("min-[0px]:hidden");
     expect(card("weekly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Weekly");
     await act(async () => radios()[2].click());
-    expect(card("quarterly").className).not.toContain("max-md:hidden");
+    expect(card("quarterly").className).not.toContain("min-[0px]:hidden");
     expect(card("quarterly").querySelector("button[data-plan-code]")?.textContent).toBe("Buy Quarterly");
     expect(mockHandleProCheckout).not.toHaveBeenCalled();
     expect(mockOpenSubscription).not.toHaveBeenCalled();
