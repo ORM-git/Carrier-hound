@@ -88,7 +88,7 @@ const PENDING_CONSTRAINT_STORAGE = "Waiting for a storage update on our side; th
 const NOT_APPLIED = "Saved, but not applied to your feed yet: whether saved filters may hide jobs is still being decided.";
 
 function NotAppliedNote() {
-  return <p className="mt-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[12px] text-[#64748B]">{NOT_APPLIED}</p>;
+  return <p className="mt-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[12px] text-[#8A94AE]">{NOT_APPLIED}</p>;
 }
 
 function formatMoney(amount: number, currency: string): string {
@@ -105,14 +105,14 @@ function formatMoney(amount: number, currency: string): string {
 
 function Pill({ children, onRemove, removeLabel }: { children: React.ReactNode; onRemove?: () => void; removeLabel?: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-lg border border-transparent bg-[#DBEAFE] px-2.5 py-1 text-[13px] font-medium text-[#0F172A]">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-lg border border-transparent bg-[#DCE5FF] px-2.5 py-1 text-[13px] font-medium text-[#0B1437]">
       <span className="truncate" title={typeof children === "string" ? children : undefined}>{children}</span>
       {onRemove && (
         <button
           type="button"
           onClick={onRemove}
           aria-label={removeLabel}
-          className="-my-2 -mr-2 inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-full text-[#1E40AF] hover:text-rose-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+          className="-my-2 -mr-2 inline-flex h-11 w-9 shrink-0 items-center justify-center rounded-full text-[#1C41BA] hover:text-rose-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -126,11 +126,11 @@ function SummaryLine({ label, items }: { label: string; items: string[] }) {
   if (!items.length) return null;
   const { shown, more } = summarize(items);
   return (
-    <p className="flex min-w-0 items-center gap-1 text-[12px] text-[#475569]">
+    <p className="flex min-w-0 items-center gap-1 text-[12px] text-[#3A4566]">
       <span className="min-w-0 truncate">
-        <span className="font-semibold text-[#0F172A]">{label}:</span> {shown.join(", ")}
+        <span className="font-semibold text-[#0B1437]">{label}:</span> {shown.join(", ")}
       </span>
-      {more > 0 && <span className="shrink-0 rounded-full bg-[#E2E8F0] px-1.5 text-[11px] font-semibold text-[#334155]">+{more}</span>}
+      {more > 0 && <span className="shrink-0 rounded-full bg-[#E2E6EE] px-1.5 text-[11px] font-semibold text-[#3A4566]">+{more}</span>}
     </p>
   );
 }
@@ -139,10 +139,10 @@ function FieldLabel({ id, children, help, action }: { id?: string; children: Rea
   return (
     <div className="mb-2">
       <div className="flex items-center justify-between">
-        <p id={id} className="text-[13px] font-bold text-[#0F172A]">{children}</p>
+        <p id={id} className="text-[13px] font-bold text-[#0B1437]">{children}</p>
         {action}
       </div>
-      {help && <p className="mt-0.5 text-[12px] leading-snug text-[#64748B]">{help}</p>}
+      {help && <p className="mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p>}
     </div>
   );
 }
@@ -150,7 +150,7 @@ function FieldLabel({ id, children, help, action }: { id?: string; children: Rea
 function LabelClear({ show, label, onClear, text = "Clear" }: { show: boolean; label: string; onClear: () => void; text?: string }) {
   if (!show) return null;
   return (
-    <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="ml-2 min-h-[44px] shrink-0 px-1 text-[12px] font-semibold text-[#2563EB]">
+    <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="ml-2 min-h-[44px] shrink-0 px-1 text-[12px] font-semibold text-[#1C41BA]">
       {text}
     </button>
   );
@@ -160,7 +160,7 @@ function FieldClear({ show, label, onClear, text = "Clear" }: { show: boolean; l
   if (!show) return <div className="clear-both" />;
   return (
     <>
-      <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="float-right -my-3 min-h-[44px] px-1 text-[12px] font-semibold text-[#2563EB]">
+      <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="float-right -my-3 min-h-[44px] px-1 text-[12px] font-semibold text-[#1C41BA]">
         {text}
       </button>
       <div className="clear-both" />
@@ -180,14 +180,14 @@ const CHIP_STRIP_LIMIT = 6; // reference: first six selections, then "+N"
 function CheckOption({ checked, onChange, children, disabled }: { checked: boolean; onChange: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <label
-      className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-2 text-[13px] transition focus-within:ring-2 focus-within:ring-[#2563EB] ${
-        checked ? "border-transparent bg-[#F1F5F9] font-medium text-[#0F172A]" : "border-transparent bg-[#F1F5F9] text-[#334155] hover:bg-[#E8EDF5]"
+      className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-2 text-[13px] transition focus-within:ring-2 focus-within:ring-[#1C41BA] ${
+        checked ? "border-transparent bg-[#F3F5FA] font-medium text-[#0B1437]" : "border-transparent bg-[#F3F5FA] text-[#3A4566] hover:bg-[#EAEEF7]"
       } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
     >
       <input type="checkbox" className="sr-only" checked={checked} onChange={onChange} disabled={disabled} />
       <span
         aria-hidden="true"
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${checked ? "border-[#2563EB] bg-[#2563EB] text-white" : "border-[#CBD5E1] bg-white"}`}
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${checked ? "border-[#1C41BA] bg-[#1C41BA] text-white" : "border-[#C5CCDA] bg-white"}`}
       >
         {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
       </span>
@@ -242,12 +242,12 @@ function TagInput({
   return (
     <div>
       <div className="flex items-center justify-between">
-        <label htmlFor={inputId} className="block text-[13px] font-bold text-[#0F172A]">{label}</label>
+        <label htmlFor={inputId} className="block text-[13px] font-bold text-[#0B1437]">{label}</label>
         {onClear && <LabelClear show={values.length > 0 && !disabled} label={clearLabel || label} onClear={onClear} />}
       </div>
-      {help && <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#64748B]">{help}</p>}
+      {help && <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p>}
       {disabled ? (
-        <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#64748B]">{disabledReason}</p>
+        <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#8A94AE]">{disabledReason}</p>
       ) : (
         <>
           <div className="relative">
@@ -266,7 +266,7 @@ function TagInput({
               }}
               placeholder={full ? `Limit of ${maxItems} reached` : placeholder}
               aria-describedby={listId}
-              className="h-11 w-full rounded-xl border border-[#CBD5E1] bg-white pl-9 pr-3 text-[16px] sm:text-[14px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+              className="h-11 w-full rounded-xl border border-[#C5CCDA] bg-white pl-9 pr-3 text-[16px] sm:text-[14px] text-[#0B1437] placeholder:text-[#94A3B8] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
             />
           </div>
           <div id={listId} aria-live="polite">
@@ -274,13 +274,13 @@ function TagInput({
               <ul className="mt-1.5 space-y-1">
                 {matches.map((m) => (
                   <li key={m}>
-                    <button type="button" onClick={() => add(m)} className="min-h-[44px] w-full rounded-lg px-3 text-left text-[13px] text-[#0F172A] hover:bg-[#F1F5F9] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]">
+                    <button type="button" onClick={() => add(m)} className="min-h-[44px] w-full rounded-lg px-3 text-left text-[13px] text-[#0B1437] hover:bg-[#F3F5FA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]">
                       {m}
                     </button>
                   </li>
                 ))}
                 <li>
-                  <button type="button" onClick={() => add(text)} className="min-h-[44px] w-full rounded-lg px-3 text-left text-[13px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]">
+                  <button type="button" onClick={() => add(text)} className="min-h-[44px] w-full rounded-lg px-3 text-left text-[13px] font-semibold text-[#1C41BA] hover:bg-[#EEF2FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]">
                     {matches.length ? "" : "No suggestions. "}Add “{text.trim()}”
                   </button>
                 </li>
@@ -305,13 +305,13 @@ function TagInput({
 /** A requested control that has no data source yet: visible, labelled, never saved or counted. */
 function PendingControl({ label, reason }: { label: string; reason: string }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5" aria-disabled="true">
+    <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-[#C5CCDA] bg-[#F8FAFC] px-3 py-2.5" aria-disabled="true">
       <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
       <div className="min-w-0">
-        <p className="text-[13px] font-semibold text-[#475569]">
-          {label} <span className="ml-1 rounded-full bg-[#E2E8F0] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#475569]">Unavailable</span>
+        <p className="text-[13px] font-semibold text-[#3A4566]">
+          {label} <span className="ml-1 rounded-full bg-[#E2E6EE] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#3A4566]">Unavailable</span>
         </p>
-        <p className="mt-0.5 text-[12px] leading-snug text-[#64748B]">{reason}</p>
+        <p className="mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{reason}</p>
       </div>
     </div>
   );
@@ -585,23 +585,23 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     const open = expanded === id;
     const count = counts[id];
     return (
-      <section className="mx-4 my-3 overflow-hidden rounded-2xl bg-white shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
+      <section className="mx-4 my-2.5 overflow-hidden rounded-[14px] bg-white">
         <h3>
           <button
             type="button"
             aria-expanded={open}
             aria-controls={`pref-group-${id}`}
             onClick={() => setExpanded(open ? null : id)}
-            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-5 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2563EB]"
+            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-5 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1C41BA]"
           >
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2 text-[15px] font-bold text-[#0F172A]">
+              <span className="flex items-center gap-2 text-[15px] font-bold text-[#0B1437]">
                 {title}
-                {count > 0 && <span className="rounded-full bg-[#2563EB] px-1.5 text-[11px] font-bold text-white">{count}</span>}
+                {count > 0 && <span className="rounded-full bg-[#0B1437] px-1.5 text-[11px] font-bold text-white">{count}</span>}
               </span>
-              {!open && <span className="mt-1 block truncate text-[12px] text-[#64748B]" data-testid={`pref-group-sub-${id}`}>{GROUP_SUBTEXT[id]}</span>}
+              {!open && <span className="mt-1 block truncate text-[12px] text-[#8A94AE]" data-testid={`pref-group-sub-${id}`}>{GROUP_SUBTEXT[id]}</span>}
             </span>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9]"><ChevronDown className={`h-4 w-4 text-[#0F172A] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" /></span>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F3F5FA]"><ChevronDown className={`h-4 w-4 text-[#0B1437] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" /></span>
           </button>
         </h3>
         {open && (
@@ -616,14 +616,14 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const roleList = (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 px-5 pb-1 pt-2">
-        <h3 className="text-[20px] font-bold text-[#0F172A]">Job Function</h3>
+        <h3 className="text-[20px] font-bold text-[#0B1437]">Job Function</h3>
         <button
           type="button"
           onClick={() => {
             setRolePickerOpen(false);
           }}
           aria-label="Back"
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E2E8F0] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3F5FA] text-[#0B1437] hover:bg-[#E2E6EE] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -647,11 +647,11 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               }
             }}
             placeholder="Search roles, e.g. Data Engineer"
-            className="h-11 w-full rounded-xl border border-transparent bg-[#F1F5F9] pl-9 pr-3 text-[16px] sm:text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+            className="h-11 w-full rounded-xl border border-transparent bg-[#F3F5FA] pl-9 pr-3 text-[16px] sm:text-[14px] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
           />
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#EEF2F9] px-4 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7] px-4 py-3">
         {ONBOARDING_CATEGORIES.map((cat) => {
           const subgroups = cat.subgroups
             .map((sg) => ({ ...sg, roles: roleQ ? sg.roles.filter((r) => r.toLowerCase().includes(roleQ)) : sg.roles }))
@@ -665,22 +665,22 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 type="button"
                 aria-expanded={open}
                 onClick={() => setOpenCategory(openCategory === cat.id ? null : cat.id)}
-                className="flex min-h-[48px] w-full items-center justify-between gap-2 text-left text-[14px] font-semibold text-[#0F172A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                className="flex min-h-[48px] w-full items-center justify-between gap-2 text-left text-[14px] font-semibold text-[#0B1437] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
               >
                 <span>
                   {cat.name}
-                  {selectedHere > 0 && <span className="ml-2 rounded-full bg-[#DBEAFE] px-1.5 text-[11px] font-bold text-[#1E40AF]">{selectedHere}</span>}
+                  {selectedHere > 0 && <span className="ml-2 rounded-full bg-[#DCE5FF] px-1.5 text-[11px] font-bold text-[#1C41BA]">{selectedHere}</span>}
                 </span>
-                <ChevronDown className={`h-4 w-4 text-[#0F172A] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+                <ChevronDown className={`h-4 w-4 text-[#0B1437] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
               </button>
               {open && (
                 <div className="space-y-3 pb-3">
                   {subgroups.map((sg) => (
                     <fieldset key={sg.name}>
-                      <legend className="mb-2 text-[14px] font-bold text-[#0F172A]">{sg.name}</legend>
+                      <legend className="mb-2 text-[14px] font-bold text-[#0B1437]">{sg.name}</legend>
                       <div className="flex flex-wrap gap-2">
                         {sg.roles.map((r) => (
-                          <label key={r} className={`inline-flex min-h-[36px] cursor-pointer items-center rounded-lg px-3 text-[13px] focus-within:ring-2 focus-within:ring-[#2563EB] ${draft.roles.includes(r) ? "bg-[#DBEAFE] font-medium text-[#1E3A8A]" : "bg-[#F1F5F9] text-[#334155]"}`}>
+                          <label key={r} className={`inline-flex min-h-[36px] cursor-pointer items-center rounded-lg px-3 text-[13px] focus-within:ring-2 focus-within:ring-[#1C41BA] ${draft.roles.includes(r) ? "bg-[#DCE5FF] font-medium text-[#1C41BA]" : "bg-[#F3F5FA] text-[#3A4566]"}`}>
                             <input type="checkbox" className="sr-only" checked={draft.roles.includes(r)} onChange={() => set("roles", toggleIn(draft.roles, r))} />
                             {r}
                           </label>
@@ -694,7 +694,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
           );
         })}
         {roleQ && !ONBOARDING_CATEGORIES.some((c) => c.subgroups.some((sg) => sg.roles.some((r) => r.toLowerCase().includes(roleQ)))) && (
-          <p className="py-4 text-[13px] text-[#64748B]">No matching roles in our list.</p>
+          <p className="py-4 text-[13px] text-[#8A94AE]">No matching roles in our list.</p>
         )}
         {roleQ && (
           <button
@@ -703,7 +703,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               set("roles", normalizeTextList([...draft.roles, roleQuery]));
               setRoleQuery("");
             }}
-            className="mt-2 min-h-[44px] w-full rounded-xl border border-dashed border-[#93C5FD] px-3 text-left text-[13px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+            className="mt-2 min-h-[44px] w-full rounded-xl border border-dashed border-[#BFCBF3] px-3 text-left text-[13px] font-semibold text-[#1C41BA] hover:bg-[#EEF2FF]"
           >
             Add “{roleQuery.trim()}” as a custom role
           </button>
@@ -715,21 +715,21 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   // Portalled so a transformed/animated feed ancestor can't offset the fixed overlay.
   return createPortal(
     <div className="cm-sheet-preferences fixed inset-0 z-[80]" data-sheet-state={exiting ? "closing" : "open"} ref={(element) => { if (element) element.inert = exiting; }} aria-hidden={exiting || undefined} data-testid="preferences-sheet">
-      <button type="button" tabIndex={-1} aria-label="Close preferences" className="cm-sheet-backdrop absolute inset-0 border-0 bg-slate-900/40" onClick={close} />
+      <button type="button" tabIndex={-1} aria-label="Close preferences" className="cm-sheet-backdrop absolute inset-0 border-0 bg-[rgba(11,20,55,0.5)]" onClick={close} />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="cm-sheet-panel absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-3xl bg-white shadow-2xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[480px] sm:rounded-none sm:rounded-l-2xl"
+        className="cm-sheet-panel absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-[20px] bg-[#F1F3F7] shadow-2xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[480px] sm:rounded-none sm:rounded-l-2xl"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <div className="mx-auto mb-1 mt-3 h-1.5 w-12 shrink-0 rounded-full bg-slate-300 sm:hidden" aria-hidden="true" />
-        <div className={`shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] px-5 py-2.5 max-[359px]:px-3 ${rolePickerOpen ? "hidden" : "flex"}`}>
+        <div className={`shrink-0 items-center justify-between gap-2 px-5 py-2.5 max-[359px]:px-3 ${rolePickerOpen ? "hidden" : "flex"}`}>
           <div className="flex min-w-0 items-center gap-2">
-            <h2 id={titleId} className="min-w-0 truncate text-[17px] font-bold text-[#0F172A] max-[359px]:text-[16px]">Preferences</h2>
+            <h2 id={titleId} className="min-w-0 truncate text-[17px] font-bold text-[#0B1437] max-[359px]:text-[16px]">Preferences</h2>
             {draftCount > 0 && (
-              <span className="shrink-0 rounded-full bg-[#2563EB] px-2 py-0.5 text-[11px] font-bold text-white" aria-label={`${draftCount} active preference${draftCount === 1 ? "" : "s"}`}>
+              <span className="shrink-0 rounded-full bg-[#0B1437] px-2 py-0.5 text-[12.5px] font-bold text-white" aria-label={`${draftCount} active preference${draftCount === 1 ? "" : "s"}`}>
                 {draftCount}
               </span>
             )}
@@ -740,7 +740,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               onClick={handleUpdate}
               disabled={pending}
               aria-busy={pending}
-              className="flex h-11 min-w-[88px] shrink-0 items-center justify-center rounded-full bg-[#2563EB] px-5 text-[13px] max-[359px]:min-w-[72px] max-[359px]:px-4 font-bold text-white shadow-sm transition hover:bg-[#1D4ED8] disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              className="flex h-11 min-w-[88px] shrink-0 items-center justify-center rounded-full bg-[#D8FF49] px-5 text-[13px] max-[359px]:min-w-[72px] max-[359px]:px-4 font-extrabold text-[#0B1437] transition hover:bg-[#C6F02E] active:bg-[#C6F02E] disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C41BA]"
             >
               <span className="uppercase tracking-wide">{pending ? "Saving…" : "Update"}</span>
             </button>
@@ -750,7 +750,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               onClick={close}
               disabled={pending}
               aria-label="Close preferences without saving"
-              className="flex h-11 w-11 items-center justify-center rounded-full text-[#475569] max-[359px]:h-10 max-[359px]:w-10 hover:bg-slate-100 hover:text-[#0F172A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+              className="flex h-11 w-11 items-center justify-center rounded-full text-[#3A4566] max-[359px]:h-10 max-[359px]:w-10 hover:bg-slate-100 hover:text-[#0B1437] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -769,23 +769,23 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
         {rolePickerOpen ? (
           roleList
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#EEF2F9]" data-testid="preferences-scroll-body" ref={scrollBodyRef} style={{ overflowAnchor: "none" }}>
-            <div className="flex items-center justify-end px-5 pt-1 text-[12px] text-[#64748B]">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7]" data-testid="preferences-scroll-body" ref={scrollBodyRef} style={{ overflowAnchor: "none" }}>
+            <div className="flex items-center justify-end px-5 pt-1 text-[12px] text-[#8A94AE]">
               <span className="sr-only">
                 Update saves these to your account and refreshes Recommended.
                 {isDirty && " Unsaved changes."}
               </span>
-              <button type="button" onClick={resetAll} className="ml-3 min-h-[32px] shrink-0 px-1 font-semibold text-[#475569] underline-offset-2 hover:underline">
+              <button type="button" onClick={resetAll} className="ml-3 min-h-[32px] shrink-0 px-1 font-semibold text-[#3A4566] underline-offset-2 hover:underline">
                 Clear all
               </button>
             </div>
             {activeChips.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 px-5 pt-1 pb-1" data-testid="preferences-chips" aria-label="Selected preferences" role="list">
                 {(chipsExpanded ? activeChips : activeChips.slice(0, CHIP_STRIP_LIMIT)).map((c, i) => (
-                  <span key={`${c.kind}-${c.text}-${i}`} data-chip={c.kind} role="listitem" className="max-w-full truncate rounded-md bg-[#E2E8F0] px-[5px] py-[3px] text-[11px] font-medium leading-[15px] text-[#0F172A]">{c.text}</span>
+                  <span key={`${c.kind}-${c.text}-${i}`} data-chip={c.kind} role="listitem" className="max-w-full truncate rounded-md bg-[#E2E6EE] px-[5px] py-[3px] text-[11px] font-medium leading-[15px] text-[#0B1437]">{c.text}</span>
                 ))}
                 {activeChips.length > CHIP_STRIP_LIMIT && (
-                  <button type="button" aria-expanded={chipsExpanded} onClick={() => setChipsExpanded((v) => !v)} className="relative rounded-md bg-white px-[5px] py-[3px] text-[11px] font-medium leading-[15px] text-[#0F172A] before:absolute before:-inset-2 before:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]">
+                  <button type="button" aria-expanded={chipsExpanded} onClick={() => setChipsExpanded((v) => !v)} className="relative rounded-md bg-white px-[5px] py-[3px] text-[11px] font-medium leading-[15px] text-[#0B1437] before:absolute before:-inset-2 before:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]">
                     {chipsExpanded ? "Less" : `+${activeChips.length - CHIP_STRIP_LIMIT}`}
                   </button>
                 )}
@@ -795,7 +795,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
             {group(
               "basic",
               "Basic Job Criteria",
-              <span className="block text-[12px] text-[#64748B]">Function / Type / Work model / Location / Level / Posted</span>,
+              <span className="block text-[12px] text-[#8A94AE]">Function / Type / Work model / Location / Level / Posted</span>,
               <>
                 <div>
                   <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title.">Job function</FieldLabel>
@@ -812,7 +812,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     onClick={() => setRolePickerOpen(true)}
                     aria-label={draft.roles.length ? "Add job function" : "Choose job functions"}
                     aria-haspopup="dialog"
-                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 text-[14px] font-medium text-[#0F172A] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#C5CCDA] bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                   >
                     <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {draft.roles.length ? "Add" : "Choose job functions"}
@@ -831,7 +831,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 {constraintsAvailable && !constraintsApplied && <NotAppliedNote />}
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0F172A]">Job type</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Job type</legend>
                     <FieldClear show={draft.employmentTypes.length > 0} label="job type" onClear={() => set("employmentTypes", [])} />
                   <div className="grid grid-cols-2 gap-2">
                     {JOB_TYPE_OPTIONS.map((o) => (
@@ -843,7 +843,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </fieldset>
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0F172A]">Work model</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Work model</legend>
                     <FieldClear show={draft.workModels.length > 0} label="work model" onClear={() => set("workModels", [])} />
                   <div className="grid grid-cols-3 gap-2">
                     {WORK_MODELS.map((m) => (
@@ -861,7 +861,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                  <p className="mt-1.5 text-[12px] text-[#64748B]">
+                  <p className="mt-1.5 text-[12px] text-[#8A94AE]">
                     {!constraintsAvailable
                       ? "One choice for now: saving several needs a storage update on our side."
                       : draft.workModels.length > 1
@@ -872,12 +872,12 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
 
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="pref-country" className="text-[13px] font-bold text-[#0F172A]">Location</label>
+                    <label htmlFor="pref-country" className="text-[13px] font-bold text-[#0B1437]">Location</label>
                     <select
                       id="pref-country"
                       value={draft.countryCode}
                       onChange={(e) => set("countryCode", e.target.value)}
-                      className="h-11 max-w-[60%] rounded-xl border border-[#CBD5E1] bg-white px-3 text-[16px] sm:text-[14px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                      className="h-11 max-w-[60%] rounded-xl border border-[#C5CCDA] bg-white px-3 text-[16px] sm:text-[14px] text-[#0B1437] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
                     >
                       {!SUPPORTED_COUNTRIES.some((c) => c.code === committedCountry) && committedCountry && (
                         <option value={committedCountry}>{getCountryName(committedCountry) || committedCountry} (saved)</option>
@@ -913,7 +913,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     <button
                       type="button"
                       onClick={() => setLocationAddOpen(true)}
-                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#93C5FD] px-3 text-[13px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#BFCBF3] px-3 text-[13px] font-semibold text-[#1C41BA] hover:bg-[#EEF2FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                     >
                       <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Add
@@ -922,19 +922,19 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="mb-2 text-[13px] font-bold text-[#0F172A]">Experience level</legend>
+                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]">Experience level</legend>
                   <div className="grid grid-cols-2 gap-2">
                     {CANONICAL_EXPERIENCE_LEVELS.map((lvl) => (
                       <div
                         key={lvl}
-                        className={`flex min-h-[44px] items-center rounded-lg border border-transparent bg-[#F1F5F9] pl-3 pr-1 text-[13px] focus-within:ring-2 focus-within:ring-[#2563EB] ${
-                          selectedLevels.includes(lvl) ? "font-medium text-[#0F172A]" : "text-[#334155]"
+                        className={`flex min-h-[44px] items-center rounded-lg border border-transparent bg-[#F3F5FA] pl-3 pr-1 text-[13px] focus-within:ring-2 focus-within:ring-[#1C41BA] ${
+                          selectedLevels.includes(lvl) ? "font-medium text-[#0B1437]" : "text-[#3A4566]"
                         }`}
                       >
                         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch py-2">
                           <input
                             type="checkbox"
-                            className="h-4 w-4 shrink-0 accent-[#2563EB]"
+                            className="h-4 w-4 shrink-0 accent-[#1C41BA]"
                             checked={selectedLevels.includes(lvl)}
                             onChange={() => toggleLevel(lvl)}
                           />
@@ -950,14 +950,14 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                           aria-label={`About ${SHEET_LEVEL_LABELS[lvl]}`}
                           aria-expanded={levelHelp === lvl}
                           onClick={() => setLevelHelp(levelHelp === lvl ? null : lvl)}
-                          className="flex h-11 w-8 shrink-0 items-center justify-center rounded-full text-[#64748B] hover:text-[#2563EB] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                          className="flex h-11 w-8 shrink-0 items-center justify-center rounded-full text-[#8A94AE] hover:text-[#1C41BA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                         >
                           <HelpCircle className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
                     ))}
                   </div>
-                  {levelHelp && <p className="mt-1.5 text-[12px] text-[#64748B]">{SHEET_LEVEL_HELP[levelHelp]}</p>}
+                  {levelHelp && <p className="mt-1.5 text-[12px] text-[#8A94AE]">{SHEET_LEVEL_HELP[levelHelp]}</p>}
                   {!constraintsApplied && <NotAppliedNote />}
                 </fieldset>
                 {advancedAvailable ? (
@@ -967,7 +967,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       onChange={(r) => setDraft((d) => ({ ...d, requiredYearsMin: r ? r.min : null, requiredYearsMax: r ? r.max : null }))}
                       action={<LabelClear show={yearsActive} label="years of experience" onClear={() => setDraft((d) => ({ ...d, requiredYearsMin: null, requiredYearsMax: null }))} text="Clear All" />}
                     />
-                    <p className="mt-1 text-[12px] text-[#64748B]">
+                    <p className="mt-1 text-[12px] text-[#8A94AE]">
                       {constraintsApplied
                         ? "Shows jobs whose stated years overlap this range. Jobs that state no years stay in."
                         : "Saved, but not applied to your feed yet. Jobs that state no years stay in once it is."}
@@ -978,7 +978,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 )}
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0F172A]">Date posted</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Date posted</legend>
                     <FieldClear show={constraintsAvailable && draft.datePosted !== null} label="date posted" onClear={() => set("datePosted", null)} text="Clear All" />
                   {constraintsAvailable ? (
                     <>
@@ -986,20 +986,20 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                         {DATE_OPTIONS.filter((o) => o.id !== null).map((o) => (
                           <label
                             key={o.id}
-                            className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-transparent bg-[#F1F5F9] px-3 text-[13px] focus-within:ring-2 focus-within:ring-[#2563EB] ${
-                              draft.datePosted === o.id ? "font-medium text-[#0F172A]" : "text-[#334155]"
+                            className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-transparent bg-[#F3F5FA] px-3 text-[13px] focus-within:ring-2 focus-within:ring-[#1C41BA] ${
+                              draft.datePosted === o.id ? "font-medium text-[#0B1437]" : "text-[#3A4566]"
                             }`}
                           >
-                            <input type="radio" name="pref-date" className="h-4 w-4 accent-[#2563EB]" checked={draft.datePosted === o.id} onChange={() => set("datePosted", o.id)} onClick={() => { if (draft.datePosted === o.id) set("datePosted", null); }} />
+                            <input type="radio" name="pref-date" className="h-4 w-4 accent-[#1C41BA]" checked={draft.datePosted === o.id} onChange={() => set("datePosted", o.id)} onClick={() => { if (draft.datePosted === o.id) set("datePosted", null); }} />
                             {o.label}
                           </label>
                         ))}
                       </div>
-                      {draft.datePosted !== null && <p className="mt-1.5 text-[12px] text-[#64748B]">Jobs whose source gives no posting date are left out while a window is set.</p>}
+                      {draft.datePosted !== null && <p className="mt-1.5 text-[12px] text-[#8A94AE]">Jobs whose source gives no posting date are left out while a window is set.</p>}
                       {!constraintsApplied && <NotAppliedNote />}
                     </>
                   ) : (
-                    <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#64748B]">{PENDING_CONSTRAINT_STORAGE}</p>
+                    <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#8A94AE]">{PENDING_CONSTRAINT_STORAGE}</p>
                   )}
                 </fieldset>
               </>
@@ -1021,7 +1021,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                   >
                     Minimum annual salary
                   </FieldLabel>
-                  <div className="mb-2 flex items-center justify-between text-[13px] text-[#0F172A]">
+                  <div className="mb-2 flex items-center justify-between text-[13px] text-[#0B1437]">
                     Open to all
                     <button
                       type="button"
@@ -1029,7 +1029,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       aria-checked={draft.minSalary == null}
                       aria-label="Open to all salaries"
                       onClick={() => set("minSalary", draft.minSalary == null ? (SALARY_STEP[currency] ?? 5000) * 10 : null)}
-                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${draft.minSalary == null ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
+                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${draft.minSalary == null ? "bg-[#1C41BA]" : "bg-[#CBD5E1]"}`}
                     >
                       <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${draft.minSalary == null ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
                     </button>
@@ -1041,7 +1041,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       value={currency}
                       onChange={(e) => set("salaryCurrency", e.target.value)}
                       aria-invalid={Boolean(showErrors && validation.errors.salaryCurrency)}
-                      className="h-11 w-24 shrink-0 rounded-xl border border-[#CBD5E1] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-2 text-[16px] sm:text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                      className="h-11 w-24 shrink-0 rounded-xl border border-[#C5CCDA] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-2 text-[16px] sm:text-[14px] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
                     >
                       <option value="">—</option>
                       {Array.from(new Set([...CURRENCIES, ...(committed.salaryCurrency ? [committed.salaryCurrency] : [])])).map((c) => (
@@ -1060,7 +1060,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       onChange={(e) => set("minSalary", e.target.value === "" ? null : Number(e.target.value))}
                       aria-invalid={Boolean(showErrors && validation.errors.minSalary)}
                       aria-describedby="pref-salary-error"
-                      className="h-11 min-w-0 flex-1 rounded-xl border border-[#CBD5E1] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[16px] sm:text-[14px] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#BFDBFE]"
+                      className="h-11 min-w-0 flex-1 rounded-xl border border-[#C5CCDA] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[16px] sm:text-[14px] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
                     />
                   </div>
                   <input
@@ -1072,9 +1072,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     value={Math.min(draft.minSalary ?? 0, sliderMax)}
                     onChange={(e) => set("minSalary", Number(e.target.value) || null)}
                     aria-valuetext={draft.minSalary ? `${currency ? formatMoney(draft.minSalary, currency) : draft.minSalary} per year` : "No minimum"}
-                    className="mt-3 h-11 w-full accent-[#2563EB]"
+                    className="mt-3 h-11 w-full accent-[#1C41BA]"
                   />
-                  <div className="flex justify-between text-[11px] text-[#64748B]" aria-hidden="true">
+                  <div className="flex justify-between text-[11px] text-[#8A94AE]" aria-hidden="true">
                     <span>No minimum</span>
                     <span>{currency ? formatMoney(sliderMax, currency) : sliderMax.toLocaleString()}+</span>
                   </div>
@@ -1084,8 +1084,8 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="text-[13px] font-bold text-[#0F172A]">{isUS ? "Work authorization and H-1B sponsorship" : "Work authorization"}</legend>
-                  <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#64748B]">
+                  <legend className="text-[13px] font-bold text-[#0B1437]">{isUS ? "Work authorization and H-1B sponsorship" : "Work authorization"}</legend>
+                  <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">
                     Saved to your profile. It doesn’t filter jobs yet, and we can’t confirm which employers sponsor visas.
                   </p>
                   <div className="space-y-2">
@@ -1110,7 +1110,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                   <SummaryLine label={`Excluded skills${excludedSkillsApplied ? "" : " (saved, not applied)"}`} items={draft.excludedSkills} />
                 </>
               ) : (
-                <p className="text-[12px] text-[#64748B]">{advancedAvailable ? "No skills set" : "Not available yet"}</p>
+                <p className="text-[12px] text-[#8A94AE]">{advancedAvailable ? "No skills set" : "Not available yet"}</p>
               ),
               <>
                 <PendingControl label="Industries to include / exclude" reason="Jobs and companies don't have a verified industry classification yet." />
@@ -1142,7 +1142,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       keyOf={skillKey}
                       maxItems={MAX_SKILLS}
                     />
-                    <p className="text-[12px] text-[#64748B]">Matches skills exactly as a job lists them. A to Z ignore case. Other letters must match exactly. Your resume skills are unchanged.</p>
+                    <p className="text-[12px] text-[#8A94AE]">Matches skills exactly as a job lists them. A to Z ignore case. Other letters must match exactly. Your resume skills are unchanged.</p>
                     {showErrors && validation.errors.skills && (
                       <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">{validation.errors.skills}</p>
                     )}
