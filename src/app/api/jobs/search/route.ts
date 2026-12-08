@@ -347,7 +347,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
           : { companyGroupId: singleGroupId }),
         location: jobRow.location || (jobRow.remote ? "Remote (Worldwide)" : "Remote"),
-        category: jobRow.category || "engineering",
+        category: jobRow.category || "other",
         role_category: singleRoleCategory,
         company_category: singleCompanyCategory,
         ...(isPro && !isInactive ? {
@@ -1186,7 +1186,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           salary: displaySalary || originalSalary || "",
           salary_display: displaySalary,
           salary_original: originalSalary,
-          category: row.category || "engineering",
+          category: row.category || "other",
           role_category: resolvedRoleCategory,
           company_category: resolvedCompanyCategory,
           company_domain: resolvedDomain,
@@ -1226,7 +1226,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         salary: userId ? (displaySalary || originalSalary || "") : "",
         salary_display: userId ? displaySalary : null,
         salary_original: userId ? originalSalary : null,
-        category: row.category || "engineering",
+        category: row.category || "other",
         role_category: resolvedRoleCategory,
         company_category: null,
         top_keywords: resolvedTopKeywords,
