@@ -1,5 +1,6 @@
 "use client";
 
+import { adminAuthHeaders } from "../../adminAuthHeaders";
 import { useState } from "react";
 
 /** Force logout, export and delete for one user. Delete needs the user's exact email typed as confirmation. */
@@ -12,7 +13,7 @@ export default function UserActions({ userId, email }: { userId: string; email: 
   async function post(url: string, body: Record<string, unknown>, okText: string) {
     setBusy(true); setMsg(null);
     try {
-      const res = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", ...(await adminAuthHeaders()) }, body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
       setMsg(res.ok ? { ok: true, text: okText } : { ok: false, text: data?.error || `Failed (${res.status})` });
       return res.ok;

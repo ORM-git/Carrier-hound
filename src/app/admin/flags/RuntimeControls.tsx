@@ -1,5 +1,6 @@
 "use client";
 
+import { adminAuthHeaders } from "../adminAuthHeaders";
 import { useEffect, useState } from "react";
 
 interface Info { tableReady: boolean; keys: string[]; env: Record<string, boolean | number>; overrides: { key: string; value: boolean | number }[] }
@@ -8,13 +9,13 @@ const LABELS: Record<string, string> = { ai_disabled: "AI kill switch (true = AI
 export default function RuntimeControls() {
   const [info, setInfo] = useState<Info | null>(null);
   const [msg, setMsg] = useState("");
-  const load = () => fetch("/api/admin/runtime-controls", { credentials: "same-origin" }).then((r) => r.json()).then(setInfo).catch(() => setMsg("Could not load controls"));
+  const load = () => adminAuthHeaders().then((headers) => fetch("/api/admin/runtime-controls", { credentials: "same-origin", headers })).then((r) => r.json()).then(setInfo).catch(() => setMsg("Could not load controls"));
   useEffect(() => { load(); }, []);
   async function save(key: string, raw: string | null) {
     setMsg("");
     let value: unknown = null;
     if (raw !== null) value = key === "ai_disabled" ? raw === "true" : Number(raw);
-    const res = await fetch("/api/admin/runtime-controls", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, value }) });
+    const res = await fetch("/api/admin/runtime-controls", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json", ...(await adminAuthHeaders()) }, body: JSON.stringify({ key, value }) });
     const body = await res.json().catch(() => ({}));
     setMsg(res.ok ? `Saved ${key}. ${body.note ?? ""}` : body.error || `Failed (${res.status})`);
     load();

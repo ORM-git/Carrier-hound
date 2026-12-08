@@ -1,5 +1,6 @@
 "use client";
 
+import { adminAuthHeaders } from "../adminAuthHeaders";
 import { useState } from "react";
 import AdminDataView, { fmtCell } from "../AdminDataView";
 
@@ -13,7 +14,7 @@ export default function AdminPromoCodesPage() {
 
   async function call(method: "POST" | "PATCH", body: Record<string, unknown>, ok: string) {
     setMsg("");
-    const res = await fetch("/api/admin/promo-codes", { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch("/api/admin/promo-codes", { method, credentials: "same-origin", headers: { "Content-Type": "application/json", ...(await adminAuthHeaders()) }, body: JSON.stringify(body) });
     const out = await res.json().catch(() => ({}));
     setMsg(res.ok ? `${ok}${out.code ? `: ${out.code}` : ""}` : out.error || `Failed (${res.status})`);
     setTick((n) => n + 1);
