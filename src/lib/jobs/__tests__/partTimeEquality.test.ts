@@ -16,6 +16,13 @@ describe("Canonical job types filter by equality", () => {
     expect(jobTypeOrClause("internship")).toBe("job_type.eq.internship");
     expect(jobTypeOrClause("contract")).toBe("job_type.eq.contract,job_type.eq.contractor");
   });
+  it("client mirror agrees with the server equality for every canonical value", () => {
+    const stored = ["full-time", "full_time", "part-time", "contract", "contractor", "internship", "other", "job"];
+    const serverMatches = (type: string, sel: string) => (jobTypeOrClause(sel) || "").split(",").some((c) => c === `job_type.eq.${type}`);
+    for (const sel of ["full-time", "part-time", "contract", "internship"]) {
+      for (const t of stored) expect(matchesJobTypeFilter(t, sel), `${sel} vs ${t}`).toBe(serverMatches(t, sel));
+    }
+  });
   it("client mirror still matches part-time and never matches other types", () => {
     expect(matchesJobTypeFilter("part-time", "part-time")).toBe(true);
     expect(matchesJobTypeFilter("full-time", "part-time")).toBe(false);
