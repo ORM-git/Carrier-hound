@@ -248,10 +248,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const preferredCurrency = searchParams.get("currency") || userSalaryCurrency || undefined;
     const normalizedUserCountries = normalizeUserCountries(userLocations);
 
+    // The non-Pro list mapper hardcodes company "Verified Employer" and logoUrl null, so it never reads the companies join: only Pro selects it.
     const selectColumns = (isPro && hasServiceKey)
       ? "*, companies(name, logo_url, category, canonical_domain, domain)"
       : hasServiceKey
-      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
+      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
 
     const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, userId, cfEnv);
@@ -799,7 +800,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
-      const scanSize = Math.max(pageSize, 100);
+      const scanSize = isEligibilityFilterActive ? Math.max(pageSize, 100) : pageSize; // this branch only runs when eligibility is active; the guard keeps any other caller at pageSize
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         windowCount++;
         const isFirst = windowCount === 1;
