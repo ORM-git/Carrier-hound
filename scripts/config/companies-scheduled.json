@@ -115918,5 +115918,2280 @@
     "type": "manatal",
     "target": "noves",
     "enabled": true
+  },
+  {
+    "id": "jazzhr-10xhealthsystem",
+    "name": "10X Health System",
+    "type": "jazzhr",
+    "target": "10xhealthsystem",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-7brewsouthern",
+    "name": "Southern Brew dba 7 Brew",
+    "type": "jazzhr",
+    "target": "7brewsouthern",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-36pix",
+    "name": "36Pix",
+    "type": "jazzhr",
+    "target": "36pix",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-7brewtxflok",
+    "name": "7Crew Enterprises",
+    "type": "jazzhr",
+    "target": "7brewtxflok",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aamco",
+    "name": "AAMCO Transmissions and Total Car Care",
+    "type": "jazzhr",
+    "target": "aamco",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aapc",
+    "name": "AAPC",
+    "type": "jazzhr",
+    "target": "aapc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-able2",
+    "name": "Able2 - Enhancing Potential",
+    "type": "jazzhr",
+    "target": "able2",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-abodeenergymanagement",
+    "name": "Abode Energy Management",
+    "type": "jazzhr",
+    "target": "abodeenergymanagement",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aboutplay",
+    "name": "About Play",
+    "type": "jazzhr",
+    "target": "aboutplay",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-accesseducationaladvisor",
+    "name": "Access Educational Advisors",
+    "type": "jazzhr",
+    "target": "accesseducationaladvisor",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-accordcare",
+    "name": "Accord Care",
+    "type": "jazzhr",
+    "target": "accordcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-acceleratedental",
+    "name": "Accelerate Dental",
+    "type": "jazzhr",
+    "target": "acceleratedental",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-achievementprep",
+    "name": "Achievement Prep Public Charter Schools",
+    "type": "jazzhr",
+    "target": "achievementprep",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-acmefreight",
+    "name": "Acme Freight",
+    "type": "jazzhr",
+    "target": "acmefreight",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-acore",
+    "name": "ACORE",
+    "type": "jazzhr",
+    "target": "acore",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-acresecurity",
+    "name": "Acre Security",
+    "type": "jazzhr",
+    "target": "acresecurity",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-activeprospect",
+    "name": "ActiveProspect",
+    "type": "jazzhr",
+    "target": "activeprospect",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-acutepeturgentcare",
+    "name": "AcutePet Urgent Care",
+    "type": "jazzhr",
+    "target": "acutepeturgentcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-advertimavisionag",
+    "name": "Advertima Vision AG",
+    "type": "jazzhr",
+    "target": "advertimavisionag",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aermor",
+    "name": "AERMOR",
+    "type": "jazzhr",
+    "target": "aermor",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aerospecinc",
+    "name": "AeroSpec",
+    "type": "jazzhr",
+    "target": "aerospecinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-agatlaboratories",
+    "name": "AGAT Laboratories",
+    "type": "jazzhr",
+    "target": "agatlaboratories",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-afj",
+    "name": "Alliance for Justice",
+    "type": "jazzhr",
+    "target": "afj",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-afterschoolmatters",
+    "name": "After School Matters",
+    "type": "jazzhr",
+    "target": "afterschoolmatters",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aircontrolconcepts",
+    "name": "AIR Control Concepts",
+    "type": "jazzhr",
+    "target": "aircontrolconcepts",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-akesafetyequipment",
+    "name": "AKE Safety Equipment",
+    "type": "jazzhr",
+    "target": "akesafetyequipment",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-albarriecanadalimited",
+    "name": "Albarrie Canada Limited",
+    "type": "jazzhr",
+    "target": "albarriecanadalimited",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alexandriainsights",
+    "name": "Alexandria Insights",
+    "type": "jazzhr",
+    "target": "alexandriainsights",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alfreduniversity",
+    "name": "Alfred University",
+    "type": "jazzhr",
+    "target": "alfreduniversity",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alleghenyfamilynetwork",
+    "name": "Allegheny Family Network",
+    "type": "jazzhr",
+    "target": "alleghenyfamilynetwork",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alliancebeveragedistributing",
+    "name": "Alliance Beverage Distributing",
+    "type": "jazzhr",
+    "target": "alliancebeveragedistributing",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alllinestechnology",
+    "name": "All Lines Technology",
+    "type": "jazzhr",
+    "target": "alllinestechnology",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alloytherapeutics",
+    "name": "Alloy Therapeutics",
+    "type": "jazzhr",
+    "target": "alloytherapeutics",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-allstatportable",
+    "name": "All-Stat Portable",
+    "type": "jazzhr",
+    "target": "allstatportable",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alluvionic",
+    "name": "Alluvionic",
+    "type": "jazzhr",
+    "target": "alluvionic",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alphamedical",
+    "name": "Hello Alpha",
+    "type": "jazzhr",
+    "target": "alphamedical",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alpinhaus",
+    "name": "Alpin Haus",
+    "type": "jazzhr",
+    "target": "alpinhaus",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alsassociation",
+    "name": "The ALS Association",
+    "type": "jazzhr",
+    "target": "alsassociation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-amaziwater",
+    "name": "Amazi Water",
+    "type": "jazzhr",
+    "target": "amaziwater",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-alwaysmkt",
+    "name": "Always Marketing Malaysia Sdn Bhd",
+    "type": "jazzhr",
+    "target": "alwaysmkt",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-ambacinternational",
+    "name": "AMBAC International",
+    "type": "jazzhr",
+    "target": "ambacinternational",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-ambatovy",
+    "name": "Ambatovy",
+    "type": "jazzhr",
+    "target": "ambatovy",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-americanbridgecompany",
+    "name": "American Bridge",
+    "type": "jazzhr",
+    "target": "americanbridgecompany",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-americanforthearts",
+    "name": "Americans For The Arts",
+    "type": "jazzhr",
+    "target": "americanforthearts",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-americanjournalexpertsaje",
+    "name": "MPS North America",
+    "type": "jazzhr",
+    "target": "americanjournalexpertsaje",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-amigosdeguadalupe",
+    "name": "Amigos de Guadalupe",
+    "type": "jazzhr",
+    "target": "amigosdeguadalupe",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-analuisa",
+    "name": "Ana Luisa",
+    "type": "jazzhr",
+    "target": "analuisa",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-analyticallc",
+    "name": "Analytica",
+    "type": "jazzhr",
+    "target": "analyticallc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-andrewwilderinc",
+    "name": "Innovative Metrics",
+    "type": "jazzhr",
+    "target": "andrewwilderinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-antelopepets",
+    "name": "Antelope Pets",
+    "type": "jazzhr",
+    "target": "antelopepets",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-antler",
+    "name": "Antler",
+    "type": "jazzhr",
+    "target": "antler",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aokallc",
+    "name": "Aoka",
+    "type": "jazzhr",
+    "target": "aokallc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-apeironsumus",
+    "name": "Apeiron Sumus",
+    "type": "jazzhr",
+    "target": "apeironsumus",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-appalachianregionalcommission",
+    "name": "Appalachian Regional Commission",
+    "type": "jazzhr",
+    "target": "appalachianregionalcommission",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-apturagroup",
+    "name": "APTURA Group",
+    "type": "jazzhr",
+    "target": "apturagroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-arangodb",
+    "name": "Arango",
+    "type": "jazzhr",
+    "target": "arangodb",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-arizonaautismunited",
+    "name": "Arizona Autism United",
+    "type": "jazzhr",
+    "target": "arizonaautismunited",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-artisandirect",
+    "name": "Artisan Direct",
+    "type": "jazzhr",
+    "target": "artisandirect",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-artsinaction",
+    "name": "Arts in Action",
+    "type": "jazzhr",
+    "target": "artsinaction",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-asianamericansforequality",
+    "name": "Asian Americans for Equality",
+    "type": "jazzhr",
+    "target": "asianamericansforequality",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aspenmedical",
+    "name": "Aspen Medical",
+    "type": "jazzhr",
+    "target": "aspenmedical",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-associatedspring",
+    "name": "Associated Metal Forming Technologies",
+    "type": "jazzhr",
+    "target": "associatedspring",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-athletesglobalcorporation",
+    "name": "Athletes Global",
+    "type": "jazzhr",
+    "target": "athletesglobalcorporation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-autoscribe",
+    "name": "Autoscribe",
+    "type": "jazzhr",
+    "target": "autoscribe",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-autorabit",
+    "name": "AutoRABIT Holding",
+    "type": "jazzhr",
+    "target": "autorabit",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-aventisadvisors",
+    "name": "Aventis Capital Sp. z o.o.",
+    "type": "jazzhr",
+    "target": "aventisadvisors",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-avi",
+    "name": "Non Emergency Medical Transportation",
+    "type": "jazzhr",
+    "target": "avi",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-axalptech",
+    "name": "Axalp Technologies AG",
+    "type": "jazzhr",
+    "target": "axalptech",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-b2bcfo",
+    "name": "B2B CFO",
+    "type": "jazzhr",
+    "target": "b2bcfo",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-backroadstouring",
+    "name": "Back-Roads Touring",
+    "type": "jazzhr",
+    "target": "backroadstouring",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bankabc",
+    "name": "Bank ABC",
+    "type": "jazzhr",
+    "target": "bankabc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-baptisthousingseniorsliving",
+    "name": "Baptist Housing Seniors Living",
+    "type": "jazzhr",
+    "target": "baptisthousingseniorsliving",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-barrowhanleyglobal",
+    "name": "Barrow Hanley Global Investors",
+    "type": "jazzhr",
+    "target": "barrowhanleyglobal",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-basin",
+    "name": "Basin",
+    "type": "jazzhr",
+    "target": "basin",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bathplanet",
+    "name": "Bath Planet",
+    "type": "jazzhr",
+    "target": "bathplanet",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bciconstructioninc",
+    "name": "BCI Construction",
+    "type": "jazzhr",
+    "target": "bciconstructioninc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bcrta",
+    "name": "Butler County Regional Transit Authority",
+    "type": "jazzhr",
+    "target": "bcrta",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-beamorganics",
+    "name": "Beam Organics",
+    "type": "jazzhr",
+    "target": "beamorganics",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-beasleymediagroup",
+    "name": "Beasley Media Group",
+    "type": "jazzhr",
+    "target": "beasleymediagroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bedfordstuyvesantearlychildhooddevelopmentcenterinc",
+    "name": "Bedstuy Early Childhood Development",
+    "type": "jazzhr",
+    "target": "bedfordstuyvesantearlychildhooddevelopmentcenterinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-beesweetcitrus",
+    "name": "Bee Sweet Citrus",
+    "type": "jazzhr",
+    "target": "beesweetcitrus",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-behindthedesign",
+    "name": "Behind the Design",
+    "type": "jazzhr",
+    "target": "behindthedesign",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bella",
+    "name": "Bella Information Systems",
+    "type": "jazzhr",
+    "target": "bella",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-beleafmedical",
+    "name": "BeLeaf Medical",
+    "type": "jazzhr",
+    "target": "beleafmedical",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-belaytechnologies",
+    "name": "Belay Technologies",
+    "type": "jazzhr",
+    "target": "belaytechnologies",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bellemeadeanimalhospital",
+    "name": "Belle Meade Animal Hospital",
+    "type": "jazzhr",
+    "target": "bellemeadeanimalhospital",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bernssteakhouse",
+    "name": "Bern's Steak House",
+    "type": "jazzhr",
+    "target": "bernssteakhouse",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bhproperties",
+    "name": "BH Properties",
+    "type": "jazzhr",
+    "target": "bhproperties",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-billhighway",
+    "name": "re:Members",
+    "type": "jazzhr",
+    "target": "billhighway",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-biofabtechnologies",
+    "name": "Biofab Technologies",
+    "type": "jazzhr",
+    "target": "biofabtechnologies",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-biotabhealthcare",
+    "name": "BioTAB Healthcare",
+    "type": "jazzhr",
+    "target": "biotabhealthcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-blackcape",
+    "name": "Black Cape",
+    "type": "jazzhr",
+    "target": "blackcape",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bloomhealthcare",
+    "name": "Bloom Healthcare",
+    "type": "jazzhr",
+    "target": "bloomhealthcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-blueacornici",
+    "name": "Blue Acorn iCi",
+    "type": "jazzhr",
+    "target": "blueacornici",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-blueiguana",
+    "name": "Blue Iguana Car Wash",
+    "type": "jazzhr",
+    "target": "blueiguana",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-blueprintschoolsnetwo",
+    "name": "Blueprint Schools Network",
+    "type": "jazzhr",
+    "target": "blueprintschoolsnetwo",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-boardinternationalsa",
+    "name": "Board International",
+    "type": "jazzhr",
+    "target": "boardinternationalsa",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bookminders",
+    "name": "Bookminders",
+    "type": "jazzhr",
+    "target": "bookminders",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bookofthemonth",
+    "name": "Book of the Month",
+    "type": "jazzhr",
+    "target": "bookofthemonth",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-boomtherapygroup",
+    "name": "Boom Therapy Group",
+    "type": "jazzhr",
+    "target": "boomtherapygroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bpi",
+    "name": "Building Products",
+    "type": "jazzhr",
+    "target": "bpi",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bradysullivan",
+    "name": "Brady Sullivan Properties",
+    "type": "jazzhr",
+    "target": "bradysullivan",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-branchinternational",
+    "name": "Branch International",
+    "type": "jazzhr",
+    "target": "branchinternational",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-brennancenter",
+    "name": "Brennan Center for Justice",
+    "type": "jazzhr",
+    "target": "brennancenter",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-brightvisiontechnologies",
+    "name": "Bright Vision Technologies",
+    "type": "jazzhr",
+    "target": "brightvisiontechnologies",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-brightwayscounselinggroup",
+    "name": "Brightways Counseling Group",
+    "type": "jazzhr",
+    "target": "brightwayscounselinggroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-broadstreet",
+    "name": "Broadstreet Properties",
+    "type": "jazzhr",
+    "target": "broadstreet",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-broetjeautomation",
+    "name": "Broetje Automation",
+    "type": "jazzhr",
+    "target": "broetjeautomation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bubblesexpresscarwash",
+    "name": "Bubbles Express Car Wash",
+    "type": "jazzhr",
+    "target": "bubblesexpresscarwash",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bubblynet",
+    "name": "BubblyNet",
+    "type": "jazzhr",
+    "target": "bubblynet",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-buffalogroveparkdistrict",
+    "name": "Buffalo Grove Park District",
+    "type": "jazzhr",
+    "target": "buffalogroveparkdistrict",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-buckinstitute",
+    "name": "Buck Institute",
+    "type": "jazzhr",
+    "target": "buckinstitute",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-bulldoggroupinc",
+    "name": "Bulldog Group",
+    "type": "jazzhr",
+    "target": "bulldoggroupinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-burrellcollegeofhealthsciences",
+    "name": "Burrell College of Health Sciences",
+    "type": "jazzhr",
+    "target": "burrellcollegeofhealthsciences",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-busbud",
+    "name": "Terra Mobility",
+    "type": "jazzhr",
+    "target": "busbud",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-burrwoodvet",
+    "name": "Burrwood Veterinary",
+    "type": "jazzhr",
+    "target": "burrwoodvet",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-burnmanufacturing",
+    "name": "BURN MANUFACTURING",
+    "type": "jazzhr",
+    "target": "burnmanufacturing",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-businesstoday",
+    "name": "Business Today",
+    "type": "jazzhr",
+    "target": "businesstoday",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-buyerlink",
+    "name": "Buyerlink",
+    "type": "jazzhr",
+    "target": "buyerlink",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cablestrongenterprisesllc",
+    "name": "Cable's Roofing",
+    "type": "jazzhr",
+    "target": "cablestrongenterprisesllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-calyxcontainers",
+    "name": "Calyx Containers",
+    "type": "jazzhr",
+    "target": "calyxcontainers",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cambridgeinternationalsystems",
+    "name": "Cambridge International Systems",
+    "type": "jazzhr",
+    "target": "cambridgeinternationalsystems",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cambridgeschoolofculinaryarts",
+    "name": "The Cambridge School of Culinary Arts",
+    "type": "jazzhr",
+    "target": "cambridgeschoolofculinaryarts",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-camgiancorporation",
+    "name": "Camgian",
+    "type": "jazzhr",
+    "target": "camgiancorporation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-canartaluminumextrusion",
+    "name": "Can Art Aluminum Extrusion",
+    "type": "jazzhr",
+    "target": "canartaluminumextrusion",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-caprion",
+    "name": "CellCarta",
+    "type": "jazzhr",
+    "target": "caprion",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-carawayhome",
+    "name": "Caraway Home",
+    "type": "jazzhr",
+    "target": "carawayhome",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-careandhelphomecare",
+    "name": "Care and Help Home Care",
+    "type": "jazzhr",
+    "target": "careandhelphomecare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-careviso",
+    "name": "careviso",
+    "type": "jazzhr",
+    "target": "careviso",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cassia",
+    "name": "Cassia",
+    "type": "jazzhr",
+    "target": "cassia",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cater2me",
+    "name": "Cater2.me",
+    "type": "jazzhr",
+    "target": "cater2me",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-ccofpc",
+    "name": "Christian Center of Park City",
+    "type": "jazzhr",
+    "target": "ccofpc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cdcare",
+    "name": "Centers for Dialysis Care",
+    "type": "jazzhr",
+    "target": "cdcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-celeste",
+    "name": "Celeste",
+    "type": "jazzhr",
+    "target": "celeste",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cennox",
+    "name": "Cennox",
+    "type": "jazzhr",
+    "target": "cennox",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-centerforglobaldevelopment",
+    "name": "Center for Global Development",
+    "type": "jazzhr",
+    "target": "centerforglobaldevelopment",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-centerfornycneighborhoods",
+    "name": "Center for NYC Neighborhoods",
+    "type": "jazzhr",
+    "target": "centerfornycneighborhoods",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-centerforpopulardemocracy",
+    "name": "Popular Democracy",
+    "type": "jazzhr",
+    "target": "centerforpopulardemocracy",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-centimark",
+    "name": "CentiMark",
+    "type": "jazzhr",
+    "target": "centimark",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-centralkentuckycommunityactioncouncilinc",
+    "name": "Central Kentucky Community Action Council",
+    "type": "jazzhr",
+    "target": "centralkentuckycommunityactioncouncilinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cfocussoftware",
+    "name": "cFocus Software Incorporated",
+    "type": "jazzhr",
+    "target": "cfocussoftware",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-certainaffinityinc",
+    "name": "Certain Affinity",
+    "type": "jazzhr",
+    "target": "certainaffinityinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cfcs",
+    "name": "Alba Ministries",
+    "type": "jazzhr",
+    "target": "cfcs",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-chadwellsupply",
+    "name": "Chadwell Supply",
+    "type": "jazzhr",
+    "target": "chadwellsupply",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-chalicebrands",
+    "name": "APCO",
+    "type": "jazzhr",
+    "target": "chalicebrands",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-charlestononcology",
+    "name": "Charleston Oncology",
+    "type": "jazzhr",
+    "target": "charlestononcology",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-chatsports",
+    "name": "Chat Sports",
+    "type": "jazzhr",
+    "target": "chatsports",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cherrytreedental",
+    "name": "Cherry Tree Dental",
+    "type": "jazzhr",
+    "target": "cherrytreedental",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-chiefdeliveryllc",
+    "name": "Chief Delivery",
+    "type": "jazzhr",
+    "target": "chiefdeliveryllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-childdevelopmentinstitute",
+    "name": "Child Development Institute",
+    "type": "jazzhr",
+    "target": "childdevelopmentinstitute",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-childhealthanddevelopmentinstituteofconnecticut",
+    "name": "Child Health and Development Institute of Connecticut",
+    "type": "jazzhr",
+    "target": "childhealthanddevelopmentinstituteofconnecticut",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-chirla",
+    "name": "CHIRLA",
+    "type": "jazzhr",
+    "target": "chirla",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-chinatowncdc",
+    "name": "Chinatown Community Development Center",
+    "type": "jazzhr",
+    "target": "chinatowncdc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cielaseniorliving",
+    "name": "Ciela Senior Living",
+    "type": "jazzhr",
+    "target": "cielaseniorliving",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cimaseniorliving",
+    "name": "Cima Senior Living",
+    "type": "jazzhr",
+    "target": "cimaseniorliving",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cipriani",
+    "name": "Cipriani",
+    "type": "jazzhr",
+    "target": "cipriani",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofbeaumont",
+    "name": "City of Beaumont",
+    "type": "jazzhr",
+    "target": "cityofbeaumont",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofbelleville",
+    "name": "City of Belleville",
+    "type": "jazzhr",
+    "target": "cityofbelleville",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofottawa",
+    "name": "City of Ottawa",
+    "type": "jazzhr",
+    "target": "cityofottawa",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofprovidence",
+    "name": "City of Providence",
+    "type": "jazzhr",
+    "target": "cityofprovidence",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofsomerville",
+    "name": "City of Somerville",
+    "type": "jazzhr",
+    "target": "cityofsomerville",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofwindsor",
+    "name": "City of Windsor",
+    "type": "jazzhr",
+    "target": "cityofwindsor",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityofwoodstock",
+    "name": "City of Woodstock",
+    "type": "jazzhr",
+    "target": "cityofwoodstock",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityparksfoundation",
+    "name": "City Parks Foundation",
+    "type": "jazzhr",
+    "target": "cityparksfoundation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-citywidejani",
+    "name": "City Wide Jani",
+    "type": "jazzhr",
+    "target": "citywidejani",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cityvisionuniversity",
+    "name": "City Vision University",
+    "type": "jazzhr",
+    "target": "cityvisionuniversity",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-clausenmillerpc",
+    "name": "Clausen Miller P.C.",
+    "type": "jazzhr",
+    "target": "clausenmillerpc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cleancapital",
+    "name": "CleanCapital",
+    "type": "jazzhr",
+    "target": "cleancapital",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-clearinvestmentgroup",
+    "name": "Clear Investment Group",
+    "type": "jazzhr",
+    "target": "clearinvestmentgroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-clearnotehealth",
+    "name": "ClearNote Health",
+    "type": "jazzhr",
+    "target": "clearnotehealth",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-clementsfluids",
+    "name": "Clements Fluids",
+    "type": "jazzhr",
+    "target": "clementsfluids",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-clgt",
+    "name": "CLOVEHITCH",
+    "type": "jazzhr",
+    "target": "clgt",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cliffberryinc",
+    "name": "Cliff Berry",
+    "type": "jazzhr",
+    "target": "cliffberryinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-clinpathdiagnostics",
+    "name": "Clinpath Diagnostics",
+    "type": "jazzhr",
+    "target": "clinpathdiagnostics",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cloudli",
+    "name": "Cloudli Communications",
+    "type": "jazzhr",
+    "target": "cloudli",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cmccfoundation",
+    "name": "CMCC Foundation",
+    "type": "jazzhr",
+    "target": "cmccfoundation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-coatscompany",
+    "name": "Coats",
+    "type": "jazzhr",
+    "target": "coatscompany",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-codekeeper",
+    "name": "Codekeeper",
+    "type": "jazzhr",
+    "target": "codekeeper",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-coheretechnology",
+    "name": "Cohere Technology Group",
+    "type": "jazzhr",
+    "target": "coheretechnology",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-collider",
+    "name": "Collider",
+    "type": "jazzhr",
+    "target": "collider",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-colonycourt",
+    "name": "Colony Court",
+    "type": "jazzhr",
+    "target": "colonycourt",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-commservetechnologies",
+    "name": "CommServe Technologies",
+    "type": "jazzhr",
+    "target": "commservetechnologies",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-company3",
+    "name": "Company3",
+    "type": "jazzhr",
+    "target": "company3",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-computercraft",
+    "name": "Computercraft",
+    "type": "jazzhr",
+    "target": "computercraft",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-context",
+    "name": "Context Travel",
+    "type": "jazzhr",
+    "target": "context",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cornercleanllc",
+    "name": "CornerClean",
+    "type": "jazzhr",
+    "target": "cornercleanllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cotopaxi",
+    "name": "Cotopaxi",
+    "type": "jazzhr",
+    "target": "cotopaxi",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-counselinginschools",
+    "name": "Counseling in Schools",
+    "type": "jazzhr",
+    "target": "counselinginschools",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-countyofbrant",
+    "name": "County of Brant",
+    "type": "jazzhr",
+    "target": "countyofbrant",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-countyofessex",
+    "name": "County of Essex",
+    "type": "jazzhr",
+    "target": "countyofessex",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cpasurvey",
+    "name": "Control Point Associates",
+    "type": "jazzhr",
+    "target": "cpasurvey",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-crescentcityschools",
+    "name": "Crescent City Schools",
+    "type": "jazzhr",
+    "target": "crescentcityschools",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-crisis1",
+    "name": "LaunchPointPEO",
+    "type": "jazzhr",
+    "target": "crisis1",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-crisispreventioninstitute",
+    "name": "Crisis Prevention Institute",
+    "type": "jazzhr",
+    "target": "crisispreventioninstitute",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-croccoatingsllc",
+    "name": "Croc Coatings",
+    "type": "jazzhr",
+    "target": "croccoatingsllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-crunchfitness",
+    "name": "Crunch Fitness - CR Holdings",
+    "type": "jazzhr",
+    "target": "crunchfitness",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-ctstatecommunitycollege",
+    "name": "Connecticut State Community College",
+    "type": "jazzhr",
+    "target": "ctstatecommunitycollege",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cubicmachinery",
+    "name": "Cubic Machinery",
+    "type": "jazzhr",
+    "target": "cubicmachinery",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cure",
+    "name": "CURE International Children's Hospitals",
+    "type": "jazzhr",
+    "target": "cure",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-customfiltersdirect",
+    "name": "Custom Filters Direct",
+    "type": "jazzhr",
+    "target": "customfiltersdirect",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cyberriskalliance",
+    "name": "CyberRisk Alliance",
+    "type": "jazzhr",
+    "target": "cyberriskalliance",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cxperts",
+    "name": "cxperts",
+    "type": "jazzhr",
+    "target": "cxperts",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cyclebarsandbox",
+    "name": "CycleBar - Sandbox",
+    "type": "jazzhr",
+    "target": "cyclebarsandbox",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-cyclotroninc",
+    "name": "Cyclotron",
+    "type": "jazzhr",
+    "target": "cyclotroninc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-danceonetoursllc",
+    "name": "DanceOne",
+    "type": "jazzhr",
+    "target": "danceonetoursllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dashealth",
+    "name": "DAS Health",
+    "type": "jazzhr",
+    "target": "dashealth",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-davisbrothershvac",
+    "name": "Davis Brothers HVAC",
+    "type": "jazzhr",
+    "target": "davisbrothershvac",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dashingdiva",
+    "name": "Dashing Diva",
+    "type": "jazzhr",
+    "target": "dashingdiva",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-daytonearlycollegeacademy",
+    "name": "Dayton Early College Academy",
+    "type": "jazzhr",
+    "target": "daytonearlycollegeacademy",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-deanadventurecamps",
+    "name": "DEAN Camps",
+    "type": "jazzhr",
+    "target": "deanadventurecamps",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-decisionpoint",
+    "name": "Decision Point",
+    "type": "jazzhr",
+    "target": "decisionpoint",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-defensestorm",
+    "name": "DefenseStorm",
+    "type": "jazzhr",
+    "target": "defensestorm",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-delve",
+    "name": "Delve",
+    "type": "jazzhr",
+    "target": "delve",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dentologie",
+    "name": "Dentologie",
+    "type": "jazzhr",
+    "target": "dentologie",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-depelchinchildrenscenter",
+    "name": "DePelchin Children’s Center",
+    "type": "jazzhr",
+    "target": "depelchinchildrenscenter",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-diclementesiegeldesigninc",
+    "name": "DiClemente Siegel Design",
+    "type": "jazzhr",
+    "target": "diclementesiegeldesigninc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-digitalauxilius",
+    "name": "Digital Auxilius",
+    "type": "jazzhr",
+    "target": "digitalauxilius",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-digitalharborfoundation",
+    "name": "Digital Harbor Foundation",
+    "type": "jazzhr",
+    "target": "digitalharborfoundation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-digitalgreen",
+    "name": "Digital Green",
+    "type": "jazzhr",
+    "target": "digitalgreen",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-discoverycommunitycollege",
+    "name": "Discovery Community College",
+    "type": "jazzhr",
+    "target": "discoverycommunitycollege",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-distinguishedprograms",
+    "name": "Distinguished Programs",
+    "type": "jazzhr",
+    "target": "distinguishedprograms",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-diu",
+    "name": "Defense Innovation Unit",
+    "type": "jazzhr",
+    "target": "diu",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-donegalinsurancegroup",
+    "name": "Donegal Insurance Group",
+    "type": "jazzhr",
+    "target": "donegalinsurancegroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-doughzoneusa",
+    "name": "Dough Zone USA",
+    "type": "jazzhr",
+    "target": "doughzoneusa",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-downhomenc",
+    "name": "Down Home North Carolina",
+    "type": "jazzhr",
+    "target": "downhomenc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dropoffinc",
+    "name": "Dropoff",
+    "type": "jazzhr",
+    "target": "dropoffinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dtexsystems",
+    "name": "DTEX Systems",
+    "type": "jazzhr",
+    "target": "dtexsystems",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dunsky",
+    "name": "Dunsky Energy + Climate Advisors",
+    "type": "jazzhr",
+    "target": "dunsky",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dutchesscountyspcainc",
+    "name": "Dutchess County SPCA",
+    "type": "jazzhr",
+    "target": "dutchesscountyspcainc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-dynatronsoftware",
+    "name": "Dynatron",
+    "type": "jazzhr",
+    "target": "dynatronsoftware",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eaglecreekre",
+    "name": "Eagle Creek Renewable Energy",
+    "type": "jazzhr",
+    "target": "eaglecreekre",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eaglesnestfoundation",
+    "name": "Eagle's Nest Foundation",
+    "type": "jazzhr",
+    "target": "eaglesnestfoundation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eaiti",
+    "name": "EAi Technologies",
+    "type": "jazzhr",
+    "target": "eaiti",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eammoscacorporation",
+    "name": "EAM-Mosca",
+    "type": "jazzhr",
+    "target": "eammoscacorporation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-earthelementsdesigncenter",
+    "name": "Earth Elements Design Center",
+    "type": "jazzhr",
+    "target": "earthelementsdesigncenter",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-easternctstateuniversity",
+    "name": "Eastern CT State University",
+    "type": "jazzhr",
+    "target": "easternctstateuniversity",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-easttexasprecast",
+    "name": "East Texas Precast",
+    "type": "jazzhr",
+    "target": "easttexasprecast",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eclipsefoundation",
+    "name": "Eclipse Foundation",
+    "type": "jazzhr",
+    "target": "eclipsefoundation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-econtrols",
+    "name": "EControls",
+    "type": "jazzhr",
+    "target": "econtrols",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-educationunlimited",
+    "name": "Education Unlimited",
+    "type": "jazzhr",
+    "target": "educationunlimited",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-edwardmkennedycommunityhealthcenterinc",
+    "name": "Edward M. Kennedy Community Health Center",
+    "type": "jazzhr",
+    "target": "edwardmkennedycommunityhealthcenterinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-edynamiclearning",
+    "name": "eDynamic Learning",
+    "type": "jazzhr",
+    "target": "edynamiclearning",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-efgb1",
+    "name": "EFB",
+    "type": "jazzhr",
+    "target": "efgb1",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eicipgh",
+    "name": "Energy Innovation Center Institute",
+    "type": "jazzhr",
+    "target": "eicipgh",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eldoradoresort",
+    "name": "Eldorado Resort",
+    "type": "jazzhr",
+    "target": "eldoradoresort",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-elevated",
+    "name": "ElevatEd",
+    "type": "jazzhr",
+    "target": "elevated",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-elucid",
+    "name": "Elucid",
+    "type": "jazzhr",
+    "target": "elucid",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-emergingtech",
+    "name": "Emerging Tech",
+    "type": "jazzhr",
+    "target": "emergingtech",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eminenceorganics",
+    "name": "Eminence Organic Skin Care",
+    "type": "jazzhr",
+    "target": "eminenceorganics",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-enerfab",
+    "name": "Enerfab",
+    "type": "jazzhr",
+    "target": "enerfab",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-enkoeducation",
+    "name": "Enko Education",
+    "type": "jazzhr",
+    "target": "enkoeducation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-entravision",
+    "name": "Entravision",
+    "type": "jazzhr",
+    "target": "entravision",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-enterprise64",
+    "name": "Enterprise64",
+    "type": "jazzhr",
+    "target": "enterprise64",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-eqaschools",
+    "name": "EQA Schools",
+    "type": "jazzhr",
+    "target": "eqaschools",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-erinoakkidscenterfortreatmentanddevelopment",
+    "name": "ErinoakKids Center for Treatment and Development",
+    "type": "jazzhr",
+    "target": "erinoakkidscenterfortreatmentanddevelopment",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-estatactuation",
+    "name": "Estat Actuation",
+    "type": "jazzhr",
+    "target": "estatactuation",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-ethosveterinaryhealth",
+    "name": "Ethos Veterinary Health",
+    "type": "jazzhr",
+    "target": "ethosveterinaryhealth",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-etrigue",
+    "name": "eTrigue",
+    "type": "jazzhr",
+    "target": "etrigue",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-evansvillegoodwillindustriesinc",
+    "name": "Evansville Goodwill Industries",
+    "type": "jazzhr",
+    "target": "evansvillegoodwillindustriesinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-evertz",
+    "name": "Evertz Microsystems Limited",
+    "type": "jazzhr",
+    "target": "evertz",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-everythingbutthehouse",
+    "name": "Everything But The House",
+    "type": "jazzhr",
+    "target": "everythingbutthehouse",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-evolvetechnologysystemsinc",
+    "name": "E-volve Technology Systems",
+    "type": "jazzhr",
+    "target": "evolvetechnologysystemsinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-ewgrobbelsons",
+    "name": "EW Grobbel",
+    "type": "jazzhr",
+    "target": "ewgrobbelsons",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-expedient",
+    "name": "Expedient",
+    "type": "jazzhr",
+    "target": "expedient",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-extanthealthcare",
+    "name": "Extant Healthcare",
+    "type": "jazzhr",
+    "target": "extanthealthcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-extendedfamilyhomecare",
+    "name": "Extended Family Home Care",
+    "type": "jazzhr",
+    "target": "extendedfamilyhomecare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fairhavencommunityhealthcare",
+    "name": "Fair Haven Community Health Care",
+    "type": "jazzhr",
+    "target": "fairhavencommunityhealthcare",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-familyconnections",
+    "name": "Family Connections",
+    "type": "jazzhr",
+    "target": "familyconnections",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-familylifeacademycharterschools",
+    "name": "Family Life Academy Charter Schools",
+    "type": "jazzhr",
+    "target": "familylifeacademycharterschools",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-famous",
+    "name": "Famous Supply",
+    "type": "jazzhr",
+    "target": "famous",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-farmaceuticalrx",
+    "name": "FarmaceuticalRX",
+    "type": "jazzhr",
+    "target": "farmaceuticalrx",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-farmersfridge",
+    "name": "Farmer's Fridge",
+    "type": "jazzhr",
+    "target": "farmersfridge",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fas",
+    "name": "FAS",
+    "type": "jazzhr",
+    "target": "fas",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fedtech",
+    "name": "FedTech",
+    "type": "jazzhr",
+    "target": "fedtech",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-federalsherpallc",
+    "name": "Federal Sherpa",
+    "type": "jazzhr",
+    "target": "federalsherpallc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-feedmystarvingchildren",
+    "name": "Feed My Starving Children",
+    "type": "jazzhr",
+    "target": "feedmystarvingchildren",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-feesersfooddistributors",
+    "name": "Feeser's Food Distributors",
+    "type": "jazzhr",
+    "target": "feesersfooddistributors",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fincons",
+    "name": "Fincons Group",
+    "type": "jazzhr",
+    "target": "fincons",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-firstlineschools",
+    "name": "FirstLine Schools",
+    "type": "jazzhr",
+    "target": "firstlineschools",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-floridasheriffsyouthranches",
+    "name": "Florida Sheriffs Youth Ranches",
+    "type": "jazzhr",
+    "target": "floridasheriffsyouthranches",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fonemed",
+    "name": "Fonemed",
+    "type": "jazzhr",
+    "target": "fonemed",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-foodchainidgroupinc",
+    "name": "FoodChain ID Group",
+    "type": "jazzhr",
+    "target": "foodchainidgroupinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-forensicriskalliance",
+    "name": "Forensic Risk Alliance",
+    "type": "jazzhr",
+    "target": "forensicriskalliance",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fortmyersbroadcastingco",
+    "name": "Fort Myers Broadcasting",
+    "type": "jazzhr",
+    "target": "fortmyersbroadcastingco",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fotona",
+    "name": "Fotona",
+    "type": "jazzhr",
+    "target": "fotona",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-foundationai",
+    "name": "Foundation AI",
+    "type": "jazzhr",
+    "target": "foundationai",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fortstjohnassociationforcommunityliving",
+    "name": "Fort St. John Association for Community Living",
+    "type": "jazzhr",
+    "target": "fortstjohnassociationforcommunityliving",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fourcornerstaverngroup",
+    "name": "Four Corners",
+    "type": "jazzhr",
+    "target": "fourcornerstaverngroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-foxconnassemblyllc",
+    "name": "Foxconn Industrial Internet - FII",
+    "type": "jazzhr",
+    "target": "foxconnassemblyllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-foxconnggroup",
+    "name": "Foxconn Industrial Internet",
+    "type": "jazzhr",
+    "target": "foxconnggroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-foxdale",
+    "name": "Foxdale",
+    "type": "jazzhr",
+    "target": "foxdale",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-franklinpierceuniversity",
+    "name": "Franklin Pierce University",
+    "type": "jazzhr",
+    "target": "franklinpierceuniversity",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-franklinmedicalcenter",
+    "name": "Franklin Medical Center",
+    "type": "jazzhr",
+    "target": "franklinmedicalcenter",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-freethink",
+    "name": "Big Think",
+    "type": "jazzhr",
+    "target": "freethink",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-frionaindustries",
+    "name": "Friona Industries",
+    "type": "jazzhr",
+    "target": "frionaindustries",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-frontlineperformancegroup",
+    "name": "Frontline Performance Group",
+    "type": "jazzhr",
+    "target": "frontlineperformancegroup",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-furnishedquarters",
+    "name": "Furnished Quarters",
+    "type": "jazzhr",
+    "target": "furnishedquarters",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-fusemachines",
+    "name": "Fusemachines",
+    "type": "jazzhr",
+    "target": "fusemachines",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-futuretechenterpriseinc",
+    "name": "Future Tech Enterprise",
+    "type": "jazzhr",
+    "target": "futuretechenterpriseinc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-g2ops",
+    "name": "G2 Ops",
+    "type": "jazzhr",
+    "target": "g2ops",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gaamha",
+    "name": "GAAMHA",
+    "type": "jazzhr",
+    "target": "gaamha",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-galleryresidential",
+    "name": "Gallery Residential",
+    "type": "jazzhr",
+    "target": "galleryresidential",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gammaphibeta",
+    "name": "Gamma Phi Beta",
+    "type": "jazzhr",
+    "target": "gammaphibeta",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-generalfasteners",
+    "name": "General Fasteners",
+    "type": "jazzhr",
+    "target": "generalfasteners",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gentlegiantmoving",
+    "name": "Gentle Giant Moving",
+    "type": "jazzhr",
+    "target": "gentlegiantmoving",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gerberconstructioninc",
+    "name": "Gerber Construction",
+    "type": "jazzhr",
+    "target": "gerberconstructioninc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gerberchildrenswear",
+    "name": "Gerber Childrenswear",
+    "type": "jazzhr",
+    "target": "gerberchildrenswear",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-getjob",
+    "name": "Sheltering Arms",
+    "type": "jazzhr",
+    "target": "getjob",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-giamed",
+    "name": "GiaCare",
+    "type": "jazzhr",
+    "target": "giamed",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gigatecllc",
+    "name": "GIGATEC Engineering",
+    "type": "jazzhr",
+    "target": "gigatecllc",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gliacelltechnologies",
+    "name": "GliaCell Technologies",
+    "type": "jazzhr",
+    "target": "gliacelltechnologies",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gmhillengineering",
+    "name": "GM Hill Engineering",
+    "type": "jazzhr",
+    "target": "gmhillengineering",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gogovan",
+    "name": "GoGoX",
+    "type": "jazzhr",
+    "target": "gogovan",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-goodwillmidmichigan",
+    "name": "Goodwill Mid Michigan",
+    "type": "jazzhr",
+    "target": "goodwillmidmichigan",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-goodpower",
+    "name": "GoodPower",
+    "type": "jazzhr",
+    "target": "goodpower",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-goodwinbrothersconstructioncompany",
+    "name": "Goodwin Brothers Construction",
+    "type": "jazzhr",
+    "target": "goodwinbrothersconstructioncompany",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-governorsisland",
+    "name": "Governors Island Corporation d/b/a The Trust for Governors Island",
+    "type": "jazzhr",
+    "target": "governorsisland",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gpltechnologies",
+    "name": "GPL Technologies",
+    "type": "jazzhr",
+    "target": "gpltechnologies",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gracehill",
+    "name": "Grace Hill",
+    "type": "jazzhr",
+    "target": "gracehill",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-grandmeadowseniorliving",
+    "name": "Grand Meadow Senior Living",
+    "type": "jazzhr",
+    "target": "grandmeadowseniorliving",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-greatereasttexascommunityaction",
+    "name": "Greater East Texas Community Action",
+    "type": "jazzhr",
+    "target": "greatereasttexascommunityaction",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-greenlightfund",
+    "name": "GreenLight Fund",
+    "type": "jazzhr",
+    "target": "greenlightfund",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-greenwoodcounty",
+    "name": "Greenwood County",
+    "type": "jazzhr",
+    "target": "greenwoodcounty",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-grubbproperties",
+    "name": "Grubb Properties",
+    "type": "jazzhr",
+    "target": "grubbproperties",
+    "enabled": true
+  },
+  {
+    "id": "jazzhr-gulfmanagement",
+    "name": "Gulf Management",
+    "type": "jazzhr",
+    "target": "gulfmanagement",
+    "enabled": true
   }
 ]

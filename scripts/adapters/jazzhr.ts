@@ -12,7 +12,7 @@ import {
   detectRemoteEligibility,
 } from '../utils/sanitizer';
 
-// DRAFT, flag OFF. JazzHR keyless XML export, one request per company, descriptions included:
+// JazzHR keyless XML export, one request per company, descriptions included:
 //   GET https://app.jazz.co/feeds/export/jobs/{company}
 // Shape confirmed live 2026-12-01 (pura, jobget, landing, xanadu): <jobs><company/><job> with
 //   id, internalcode, status, title, department, url, city, state, country, postalcode, description (HTML), type, experience, buttons.
