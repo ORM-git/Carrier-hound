@@ -120944,5 +120944,2084 @@
     "type": "jazzhr",
     "target": "zymochem",
     "enabled": true
+  },
+  {
+    "id": "careerplug-1-800-water-damage-careers",
+    "name": "1-800-Water Damage",
+    "type": "careerplug",
+    "target": "1-800-water-damage-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-a-e-plumbing-heating-air",
+    "name": "A&E Plumbing, Heating & Air",
+    "type": "careerplug",
+    "target": "a-e-plumbing-heating-air",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-above-all-else-llc",
+    "name": "Above All Else",
+    "type": "careerplug",
+    "target": "above-all-else-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-absolute-recomp",
+    "name": "Absolute Recomp",
+    "type": "careerplug",
+    "target": "absolute-recomp",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-afc-urgent-care-san-diego",
+    "name": "AFC Urgent Care San Diego",
+    "type": "careerplug",
+    "target": "afc-urgent-care-san-diego",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-alvies",
+    "name": "Alvies",
+    "type": "careerplug",
+    "target": "alvies",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-amato-automotive",
+    "name": "Amato Automotive Group",
+    "type": "careerplug",
+    "target": "amato-automotive",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-american-swim-academy",
+    "name": "American Swim Academy",
+    "type": "careerplug",
+    "target": "american-swim-academy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-amerispec-usa-careers",
+    "name": "AmeriSpec USA",
+    "type": "careerplug",
+    "target": "amerispec-usa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ampera-inc",
+    "name": "AMPERA INC",
+    "type": "careerplug",
+    "target": "ampera-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-animal-health-care-center",
+    "name": "Animal Health Care Center",
+    "type": "careerplug",
+    "target": "animal-health-care-center",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-anatomy-fitness",
+    "name": "Anatomy",
+    "type": "careerplug",
+    "target": "anatomy-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-annettes-corral-llc-dba-golden-corral",
+    "name": "Annette's Corral, LLC dba Golden Corral",
+    "type": "careerplug",
+    "target": "annettes-corral-llc-dba-golden-corral",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-anylabtestnowcareers",
+    "name": "Any Lab Test Now",
+    "type": "careerplug",
+    "target": "anylabtestnowcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-archadeck-careers",
+    "name": "Archadeck",
+    "type": "careerplug",
+    "target": "archadeck-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-arizona-sunrays",
+    "name": "Arizona Sunrays",
+    "type": "careerplug",
+    "target": "arizona-sunrays",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-atlanta-swim-academy",
+    "name": "Atlanta Swim Academy",
+    "type": "careerplug",
+    "target": "atlanta-swim-academy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-art-of-drawers-careers",
+    "name": "Art of Drawers",
+    "type": "careerplug",
+    "target": "art-of-drawers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ayscareers",
+    "name": "At Your Side",
+    "type": "careerplug",
+    "target": "ayscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-barron-swim-school",
+    "name": "Barron Sports",
+    "type": "careerplug",
+    "target": "barron-swim-school",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bath-tune-up-careers",
+    "name": "Bath Tune-Up",
+    "type": "careerplug",
+    "target": "bath-tune-up-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bearsfit",
+    "name": "Bears Fit",
+    "type": "careerplug",
+    "target": "bearsfit",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-behnke-inc",
+    "name": "Behnke",
+    "type": "careerplug",
+    "target": "behnke-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-beef-o-bradys-careers",
+    "name": "Beef 'O' Brady's",
+    "type": "careerplug",
+    "target": "beef-o-bradys-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-benjamin-franklin-plumbing-careers",
+    "name": "Benjamin Franklin Plumbing",
+    "type": "careerplug",
+    "target": "benjamin-franklin-plumbing-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bemobile",
+    "name": "BeMobile",
+    "type": "careerplug",
+    "target": "bemobile",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bestinclasseducationcareers",
+    "name": "Best in Class Education",
+    "type": "careerplug",
+    "target": "bestinclasseducationcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bestpack",
+    "name": "BestPack",
+    "type": "careerplug",
+    "target": "bestpack",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-birds-barbershop",
+    "name": "Birds Barbershop",
+    "type": "careerplug",
+    "target": "birds-barbershop",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bison-restoration-services",
+    "name": "BISON Restoration Services",
+    "type": "careerplug",
+    "target": "bison-restoration-services",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-blue-kangaroo-packoutz-careers",
+    "name": "Blue Kangaroo Packoutz",
+    "type": "careerplug",
+    "target": "blue-kangaroo-packoutz-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-body20-careers",
+    "name": "BODY20",
+    "type": "careerplug",
+    "target": "body20-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bodyrok-careers",
+    "name": "BODYROK",
+    "type": "careerplug",
+    "target": "bodyrok-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bluefrog-careers",
+    "name": "bluefrog Plumbing + Drain",
+    "type": "careerplug",
+    "target": "bluefrog-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-boomzeal",
+    "name": "BoomZeal Enterprises",
+    "type": "careerplug",
+    "target": "boomzeal",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bosco-s-automotive-inc",
+    "name": "Bosco's Automotive",
+    "type": "careerplug",
+    "target": "bosco-s-automotive-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bretkoenig",
+    "name": "Bret Koenig - State Farm Agent",
+    "type": "careerplug",
+    "target": "bretkoenig",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-brothersgutterscareers",
+    "name": "Brothers That Just Do Gutters",
+    "type": "careerplug",
+    "target": "brothersgutterscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-brownsfit",
+    "name": "Browns Fit",
+    "type": "careerplug",
+    "target": "brownsfit",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-brownsville-preparatory-institute",
+    "name": "Brownsville Preparatory Institute",
+    "type": "careerplug",
+    "target": "brownsville-preparatory-institute",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bundlebee-insurance-agency",
+    "name": "BundleBee Insurance Agency",
+    "type": "careerplug",
+    "target": "bundlebee-insurance-agency",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cambri-ventures",
+    "name": "Cambri Ventures",
+    "type": "careerplug",
+    "target": "cambri-ventures",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cabo-bobs-llc",
+    "name": "Cabo Bob's",
+    "type": "careerplug",
+    "target": "cabo-bobs-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-capriottis-careers",
+    "name": "Capriotti's Sandwich Shop",
+    "type": "careerplug",
+    "target": "capriottis-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-capriottis-corp-shops",
+    "name": "Capriotti's Corp Shops",
+    "type": "careerplug",
+    "target": "capriottis-corp-shops",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-carshay-llc",
+    "name": "Carshay",
+    "type": "careerplug",
+    "target": "carshay-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-carver-enterprises",
+    "name": "Carver Enterprises",
+    "type": "careerplug",
+    "target": "carver-enterprises",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-carter-hospitality-group",
+    "name": "Carter Hospitality Group",
+    "type": "careerplug",
+    "target": "carter-hospitality-group",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cataloochee-ski-area",
+    "name": "Cataloochee Ski Area",
+    "type": "careerplug",
+    "target": "cataloochee-ski-area",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cci-careers",
+    "name": "Creative Colors International",
+    "type": "careerplug",
+    "target": "cci-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chads-coalition-for-mental-health",
+    "name": "CHADS COALITION FOR MENTAL HEALTH",
+    "type": "careerplug",
+    "target": "chads-coalition-for-mental-health",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chem-dry-careers",
+    "name": "Chem-Dry",
+    "type": "careerplug",
+    "target": "chem-dry-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chhj-corporate",
+    "name": "College Hunks Hauling Junk and Moving - Corp Office",
+    "type": "careerplug",
+    "target": "chhj-corporate",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chick-fil-a-terrell",
+    "name": "Chick-fil-A Terrell",
+    "type": "careerplug",
+    "target": "chick-fil-a-terrell",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chick-fil-a-woodbury",
+    "name": "Chick-fil-A Woodbury",
+    "type": "careerplug",
+    "target": "chick-fil-a-woodbury",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chick-fil-a-yoder-plaza",
+    "name": "Chick-fil-A Yoder Plaza",
+    "type": "careerplug",
+    "target": "chick-fil-a-yoder-plaza",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chiquita",
+    "name": "Chiquita Brands",
+    "type": "careerplug",
+    "target": "chiquita",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chiefsfit",
+    "name": "Chiefs Fit",
+    "type": "careerplug",
+    "target": "chiefsfit",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-clean-windows-of-north-texas-inc",
+    "name": "Clean Windows of North Texas",
+    "type": "careerplug",
+    "target": "clean-windows-of-north-texas-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-code-ninjas-careers",
+    "name": "Code Ninjas",
+    "type": "careerplug",
+    "target": "code-ninjas-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-comforcarecareers",
+    "name": "ComForCare",
+    "type": "careerplug",
+    "target": "comforcarecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-comforcare-careerdays",
+    "name": "ComForCare Career Days",
+    "type": "careerplug",
+    "target": "comforcare-careerdays",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cortavo",
+    "name": "Cortavo",
+    "type": "careerplug",
+    "target": "cortavo",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-creative-beginnings",
+    "name": "Creative Beginnings Child Development Center",
+    "type": "careerplug",
+    "target": "creative-beginnings",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-crunch-fitness-corporate",
+    "name": "Crunch Fitness Corporate",
+    "type": "careerplug",
+    "target": "crunch-fitness-corporate",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-6tx",
+    "name": "Culligan 6TX",
+    "type": "careerplug",
+    "target": "culligan-6tx",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-83ia",
+    "name": "Culligan 83IA",
+    "type": "careerplug",
+    "target": "culligan-83ia",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-careers",
+    "name": "Culligan",
+    "type": "careerplug",
+    "target": "culligan-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-of-canada",
+    "name": "Culligan of Canada",
+    "type": "careerplug",
+    "target": "culligan-of-canada",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-daisy-co-careers",
+    "name": "Daisy Co.",
+    "type": "careerplug",
+    "target": "daisy-co-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-disaster-kleenup-specialists-inc",
+    "name": "Disaster Kleenup Specialists",
+    "type": "careerplug",
+    "target": "disaster-kleenup-specialists-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-diesel-barbershop-careers",
+    "name": "Diesel Barbershop",
+    "type": "careerplug",
+    "target": "diesel-barbershop-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-dreaming-out-loud-inc",
+    "name": "DREAMING OUT LOUD INC",
+    "type": "careerplug",
+    "target": "dreaming-out-loud-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-dryer-vent-superheroes-careers",
+    "name": "Dryer Vent Superheroes",
+    "type": "careerplug",
+    "target": "dryer-vent-superheroes-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-drymedic-bloomfield-hills-mi",
+    "name": "DRYmedic Bloomfield Hills, MI",
+    "type": "careerplug",
+    "target": "drymedic-bloomfield-hills-mi",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-drymedic-careers",
+    "name": "DRYmedic Restoration Services",
+    "type": "careerplug",
+    "target": "drymedic-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-dynamic-fitness",
+    "name": "Dynamic Fitness",
+    "type": "careerplug",
+    "target": "dynamic-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-efkcareers",
+    "name": "Engineering for Kids",
+    "type": "careerplug",
+    "target": "efkcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-elevate-fitness",
+    "name": "Elevate Fitness",
+    "type": "careerplug",
+    "target": "elevate-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-elite-spectrum-care-llc",
+    "name": "Elite Spectrum Care",
+    "type": "careerplug",
+    "target": "elite-spectrum-care-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-emagine-entertainment",
+    "name": "Emagine Entertainment",
+    "type": "careerplug",
+    "target": "emagine-entertainment",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-energy-fitness",
+    "name": "Energy Fitness",
+    "type": "careerplug",
+    "target": "energy-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-exact-solar",
+    "name": "Exact Solar",
+    "type": "careerplug",
+    "target": "exact-solar",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-f45-training-cp006803",
+    "name": "F45 Training CP006803",
+    "type": "careerplug",
+    "target": "f45-training-cp006803",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastest-labs-careers",
+    "name": "Fastest Labs",
+    "type": "careerplug",
+    "target": "fastest-labs-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-10606",
+    "name": "FASTSIGNS #10606",
+    "type": "careerplug",
+    "target": "fastsigns-10606",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-11401",
+    "name": "FASTSIGNS #11401",
+    "type": "careerplug",
+    "target": "fastsigns-11401",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-15101",
+    "name": "FASTSIGNS #15101",
+    "type": "careerplug",
+    "target": "fastsigns-15101",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-131101",
+    "name": "FASTSIGNS #131101",
+    "type": "careerplug",
+    "target": "fastsigns-131101",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-280301",
+    "name": "FASTSIGNS #280301",
+    "type": "careerplug",
+    "target": "fastsigns-280301",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-321301",
+    "name": "FASTSIGNS #321301",
+    "type": "careerplug",
+    "target": "fastsigns-321301",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-480101",
+    "name": "FASTSIGNS #480101",
+    "type": "careerplug",
+    "target": "fastsigns-480101",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-65001",
+    "name": "FASTSIGNS #65001",
+    "type": "careerplug",
+    "target": "fastsigns-65001",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-finboa-inc",
+    "name": "FINBOA",
+    "type": "careerplug",
+    "target": "finboa-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-first-montgomery-group",
+    "name": "First Montgomery Group",
+    "type": "careerplug",
+    "target": "first-montgomery-group",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fitness-formula-clubs-ffc",
+    "name": "Fitness Formula Clubs (FFC)",
+    "type": "careerplug",
+    "target": "fitness-formula-clubs-ffc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-floor-coverings-international-careers",
+    "name": "Floor Coverings International",
+    "type": "careerplug",
+    "target": "floor-coverings-international-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-foster-plumbing-and-heating-inc",
+    "name": "Foster Plumbing & Heating",
+    "type": "careerplug",
+    "target": "foster-plumbing-and-heating-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-freedom-motors-usa",
+    "name": "Freedom Motors USA",
+    "type": "careerplug",
+    "target": "freedom-motors-usa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-freight-wizards-llc",
+    "name": "Freight Wizards",
+    "type": "careerplug",
+    "target": "freight-wizards-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-frsteam-restoration-careers",
+    "name": "FRSTeam Restoration",
+    "type": "careerplug",
+    "target": "frsteam-restoration-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fuel-fitness-holdings-llc",
+    "name": "Fuel Fitness Holdings",
+    "type": "careerplug",
+    "target": "fuel-fitness-holdings-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-furniture-medic-usa-careers",
+    "name": "Furniture Medic USA",
+    "type": "careerplug",
+    "target": "furniture-medic-usa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-furry-land-careers",
+    "name": "Furry Land",
+    "type": "careerplug",
+    "target": "furry-land-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gambuzzas-barber-shop",
+    "name": "Gambuzza's Barbershop",
+    "type": "careerplug",
+    "target": "gambuzzas-barber-shop",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-garage-kings-careers",
+    "name": "Garage Kings",
+    "type": "careerplug",
+    "target": "garage-kings-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-golden-heart-walnut-creek",
+    "name": "Golden Heart Walnut Creek",
+    "type": "careerplug",
+    "target": "golden-heart-walnut-creek",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-goldfish-careers",
+    "name": "Goldfish",
+    "type": "careerplug",
+    "target": "goldfish-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-good-feet-store-careers",
+    "name": "The Good Feet Store",
+    "type": "careerplug",
+    "target": "good-feet-store-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-grand-canyon-resort-corp",
+    "name": "Grand Canyon Resort Corporation",
+    "type": "careerplug",
+    "target": "grand-canyon-resort-corp",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-granite-garage-floors-careers",
+    "name": "Granite Garage Floors",
+    "type": "careerplug",
+    "target": "granite-garage-floors-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-grout-medic-careers",
+    "name": "The Grout Medic",
+    "type": "careerplug",
+    "target": "grout-medic-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gym-guyz-nw-washington",
+    "name": "GYMGUYZ NW Washington",
+    "type": "careerplug",
+    "target": "gym-guyz-nw-washington",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gymguyz-suncoast",
+    "name": "GYMGUYZ Suncoast",
+    "type": "careerplug",
+    "target": "gymguyz-suncoast",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-haitian-centers-council-inc",
+    "name": "Haitian Centers Council",
+    "type": "careerplug",
+    "target": "haitian-centers-council-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-hallpass",
+    "name": "HallPass",
+    "type": "careerplug",
+    "target": "hallpass",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-happydaycatering",
+    "name": "Happy Day Catering",
+    "type": "careerplug",
+    "target": "happydaycatering",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-harbors-home-health-hospice",
+    "name": "Harbors Home Health & Hospice",
+    "type": "careerplug",
+    "target": "harbors-home-health-hospice",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-healthsource-chiropractic-careers",
+    "name": "HealthSource Chiropractic",
+    "type": "careerplug",
+    "target": "healthsource-chiropractic-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-heating-air-paramedics-careers",
+    "name": "Heating + Air Paramedics",
+    "type": "careerplug",
+    "target": "heating-air-paramedics-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-hhau-careers",
+    "name": "HHAU",
+    "type": "careerplug",
+    "target": "hhau-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-home-helpers-san-mateo-county",
+    "name": "Home Helpers of San Mateo County",
+    "type": "careerplug",
+    "target": "home-helpers-san-mateo-county",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-hole-in-the-wall-careers",
+    "name": "Hole in the Wall",
+    "type": "careerplug",
+    "target": "hole-in-the-wall-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-horizon-sign-company",
+    "name": "Horizon Sign Company",
+    "type": "careerplug",
+    "target": "horizon-sign-company",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-housemaster-careers",
+    "name": "HouseMaster",
+    "type": "careerplug",
+    "target": "housemaster-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-huddle-house-careers",
+    "name": "Huddle House",
+    "type": "careerplug",
+    "target": "huddle-house-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-iicrc-careers",
+    "name": "IICRC",
+    "type": "careerplug",
+    "target": "iicrc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-jewish-federation-of-middlesex-monmouth",
+    "name": "JEWISH FEDERATION OF MIDDLESEX & MONMOUTH",
+    "type": "careerplug",
+    "target": "jewish-federation-of-middlesex-monmouth",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-john-neill-painting-and-decorating",
+    "name": "John Neill Painting and Decorating",
+    "type": "careerplug",
+    "target": "john-neill-painting-and-decorating",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-k-sports-complex",
+    "name": "K Sports Complex",
+    "type": "careerplug",
+    "target": "k-sports-complex",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kaskaid-careers",
+    "name": "Kaskaid Hospitality",
+    "type": "careerplug",
+    "target": "kaskaid-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kelli-swart-insurance-agency-inc",
+    "name": "KELLI SWART INSURANCE AGENCY INC",
+    "type": "careerplug",
+    "target": "kelli-swart-insurance-agency-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kidstrong-kleinburg",
+    "name": "KidStrong Kleinburg",
+    "type": "careerplug",
+    "target": "kidstrong-kleinburg",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kidtokidcareers",
+    "name": "Kid-to-Kid",
+    "type": "careerplug",
+    "target": "kidtokidcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kind-senior-care",
+    "name": "Kind Senior Care",
+    "type": "careerplug",
+    "target": "kind-senior-care",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kitchen-solvers-careers",
+    "name": "Kitchen Solvers",
+    "type": "careerplug",
+    "target": "kitchen-solvers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kitchentuneupcareers",
+    "name": "Kitchen Tune-Up",
+    "type": "careerplug",
+    "target": "kitchentuneupcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ladybirdtaco",
+    "name": "Ladybird Taco",
+    "type": "careerplug",
+    "target": "ladybirdtaco",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-landers-appliance",
+    "name": "Landers Appliance",
+    "type": "careerplug",
+    "target": "landers-appliance",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lash-lounge-careers",
+    "name": "The Lash Lounge",
+    "type": "careerplug",
+    "target": "lash-lounge-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-layes-tire-service",
+    "name": "Laye's Tire Service",
+    "type": "careerplug",
+    "target": "layes-tire-service",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-learning-my-way-montessori",
+    "name": "Learning My Way Montessori",
+    "type": "careerplug",
+    "target": "learning-my-way-montessori",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-levco-technologies",
+    "name": "LevCo Technologies",
+    "type": "careerplug",
+    "target": "levco-technologies",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-levi-s-building-components",
+    "name": "Levi's Building Components",
+    "type": "careerplug",
+    "target": "levi-s-building-components",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lil-kickers-cleveland",
+    "name": "Lost Nation Sports Park East",
+    "type": "careerplug",
+    "target": "lil-kickers-cleveland",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-livesayismyagent",
+    "name": "Mike Livesay - State Farm Agent",
+    "type": "careerplug",
+    "target": "livesayismyagent",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lowellmanagement",
+    "name": "Gold's Gym - Lowell Group",
+    "type": "careerplug",
+    "target": "lowellmanagement",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-massnaela-careers",
+    "name": "MassNAELA",
+    "type": "careerplug",
+    "target": "massnaela-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mega-group-careers",
+    "name": "Mega Group",
+    "type": "careerplug",
+    "target": "mega-group-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-meineke-careers",
+    "name": "Meineke",
+    "type": "careerplug",
+    "target": "meineke-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mathnasium-careers",
+    "name": "Mathnasium",
+    "type": "careerplug",
+    "target": "mathnasium-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mental-health-resource-center",
+    "name": "Mental Health Resource Center",
+    "type": "careerplug",
+    "target": "mental-health-resource-center",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mid-state-sales",
+    "name": "Mid-State Sales",
+    "type": "careerplug",
+    "target": "mid-state-sales",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-millicare-careers",
+    "name": "milliCare",
+    "type": "careerplug",
+    "target": "millicare-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-modern-do-it-best-hardware",
+    "name": "Modern Do it Best Hardware",
+    "type": "careerplug",
+    "target": "modern-do-it-best-hardware",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mosquitohunterscareers",
+    "name": "Mosquito Hunters Careers V2",
+    "type": "careerplug",
+    "target": "mosquitohunterscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mosquitonix-careers",
+    "name": "MosquitoNix",
+    "type": "careerplug",
+    "target": "mosquitonix-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-national-radon-defense",
+    "name": "Radon Defense Midwest",
+    "type": "careerplug",
+    "target": "national-radon-defense",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-napaa-careers",
+    "name": "NAPAA",
+    "type": "careerplug",
+    "target": "napaa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-nerdstogo-careers",
+    "name": "NerdsToGo",
+    "type": "careerplug",
+    "target": "nerdstogo-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-nino-salvaggio",
+    "name": "Nino Salvaggio International Marketplace",
+    "type": "careerplug",
+    "target": "nino-salvaggio",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-octaviussmith",
+    "name": "Octavius Smith - State Farm Agent",
+    "type": "careerplug",
+    "target": "octaviussmith",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-one-love-agency",
+    "name": "One Love Agency",
+    "type": "careerplug",
+    "target": "one-love-agency",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-one-you-love-careers",
+    "name": "One You Love Homecare",
+    "type": "careerplug",
+    "target": "one-you-love-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-orangetheory-franchise-0279",
+    "name": "Orangetheory - Franchise #0279",
+    "type": "careerplug",
+    "target": "orangetheory-franchise-0279",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-outdoor-lighting-perspectives-careers",
+    "name": "Outdoor Lighting Perspectives",
+    "type": "careerplug",
+    "target": "outdoor-lighting-perspectives-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pa-foot-and-ankle-associates",
+    "name": "PA Foot and Ankle Associates",
+    "type": "careerplug",
+    "target": "pa-foot-and-ankle-associates",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-p-terry-s-burger-stand",
+    "name": "P. Terry's Burger Stand",
+    "type": "careerplug",
+    "target": "p-terry-s-burger-stand",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-paymax-holdings-llc",
+    "name": "Three Creeks Kitchen + Cocktails",
+    "type": "careerplug",
+    "target": "paymax-holdings-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-penrose-associates-physical-therapy",
+    "name": "Penrose & Associates Physical Therapy",
+    "type": "careerplug",
+    "target": "penrose-associates-physical-therapy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pestmaster-careers",
+    "name": "Pestmaster",
+    "type": "careerplug",
+    "target": "pestmaster-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pf-pfmanagementgroup",
+    "name": "PF Management Group",
+    "type": "careerplug",
+    "target": "pf-pfmanagementgroup",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pfloveland",
+    "name": "Rocky Mountain Planet Fitness",
+    "type": "careerplug",
+    "target": "pfloveland",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pip-careers",
+    "name": "PIP",
+    "type": "careerplug",
+    "target": "pip-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pirtek-careers",
+    "name": "Pirtek",
+    "type": "careerplug",
+    "target": "pirtek-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pizzainncareers",
+    "name": "Pizza Inn",
+    "type": "careerplug",
+    "target": "pizzainncareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-postnet-careers",
+    "name": "PostNet",
+    "type": "careerplug",
+    "target": "postnet-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-premier-academy-walnut-inc",
+    "name": "PREMIER ACADEMY WALNUT INC",
+    "type": "careerplug",
+    "target": "premier-academy-walnut-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-premier-rental-purchase-careers",
+    "name": "Premier Rental-Purchase",
+    "type": "careerplug",
+    "target": "premier-rental-purchase-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-prime-car-wash-careers",
+    "name": "Prime Car Wash",
+    "type": "careerplug",
+    "target": "prime-car-wash-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-primrose-school-corporate",
+    "name": "Primrose School Franchising Company",
+    "type": "careerplug",
+    "target": "primrose-school-corporate",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pure-barre-careers",
+    "name": "Pure Barre",
+    "type": "careerplug",
+    "target": "pure-barre-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-puroclean",
+    "name": "PuroClean",
+    "type": "careerplug",
+    "target": "puroclean",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-rancatores-ice-cream-inc",
+    "name": "RANCATORES ICE CREAM INC",
+    "type": "careerplug",
+    "target": "rancatores-ice-cream-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-restoration-specialties-careers",
+    "name": "Restoration Specialties",
+    "type": "careerplug",
+    "target": "restoration-specialties-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-retrofitnesscareers",
+    "name": "Retro Fitness",
+    "type": "careerplug",
+    "target": "retrofitnesscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-rpmcareers",
+    "name": "Real Property Management",
+    "type": "careerplug",
+    "target": "rpmcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-safesplash-south-plainfield",
+    "name": "SafeSplash South Plainfield",
+    "type": "careerplug",
+    "target": "safesplash-south-plainfield",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-safesplash-careers",
+    "name": "SafeSplash Swim School",
+    "type": "careerplug",
+    "target": "safesplash-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-saullopez-1",
+    "name": "Saul Lopez - State Farm Agent",
+    "type": "careerplug",
+    "target": "saullopez-1",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sbzoo",
+    "name": "Santa Barbara Zoo",
+    "type": "careerplug",
+    "target": "sbzoo",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-school-is-easy-careers",
+    "name": "School is Easy Tutoring",
+    "type": "careerplug",
+    "target": "school-is-easy-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-screenmobilecareers",
+    "name": "Screenmobile",
+    "type": "careerplug",
+    "target": "screenmobilecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-service-master-building-services",
+    "name": "Service Master Building Services",
+    "type": "careerplug",
+    "target": "service-master-building-services",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster--premier-restoration-services-5422",
+    "name": "ServiceMaster Premier Restoration Services 5422",
+    "type": "careerplug",
+    "target": "servicemaster--premier-restoration-services-5422",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-bldg-maint-of-swan-island",
+    "name": "ServiceMaster Bldg. Maint. of Swan Island",
+    "type": "careerplug",
+    "target": "servicemaster-bldg-maint-of-swan-island",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-building-maintenance-service-by-weeks",
+    "name": "ServiceMaster Building Maintenance by Weeks",
+    "type": "careerplug",
+    "target": "servicemaster-building-maintenance-service-by-weeks",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-chesapeake",
+    "name": "ServiceMaster Chesapeake",
+    "type": "careerplug",
+    "target": "servicemaster-chesapeake",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-clean-careers",
+    "name": "ServiceMaster Clean",
+    "type": "careerplug",
+    "target": "servicemaster-clean-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-commercial-cleaning-by-j-and-e-spears",
+    "name": "ServiceMaster Cleaning Pros",
+    "type": "careerplug",
+    "target": "servicemaster-commercial-cleaning-by-j-and-e-spears",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-prof-bldg-maint-co-by-gibson",
+    "name": "ServiceMaster Prof. Bldg. Maint. Co. by Gibson",
+    "type": "careerplug",
+    "target": "servicemaster-prof-bldg-maint-co-by-gibson",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-professional-building-maintenance-makadia",
+    "name": "ServiceMaster Professional Building Maintenance by Makadia",
+    "type": "careerplug",
+    "target": "servicemaster-professional-building-maintenance-makadia",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-twin-cities",
+    "name": "ServiceMaster Twin Cities",
+    "type": "careerplug",
+    "target": "servicemaster-twin-cities",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicenet",
+    "name": "ServiceNet",
+    "type": "careerplug",
+    "target": "servicenet",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-twins-2996",
+    "name": "ServiceMaster by Twins 2996",
+    "type": "careerplug",
+    "target": "servicemaster-twins-2996",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servpro-corpus-christi-east-11323",
+    "name": "SERVPRO Corpus Christi East - 11323",
+    "type": "careerplug",
+    "target": "servpro-corpus-christi-east-11323",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-shinecareers",
+    "name": "Shine",
+    "type": "careerplug",
+    "target": "shinecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sir-grout-careers",
+    "name": "Sir Grout",
+    "type": "careerplug",
+    "target": "sir-grout-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sir-speedy-careers",
+    "name": "Sir Speedy",
+    "type": "careerplug",
+    "target": "sir-speedy-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-snapfitnesscareers",
+    "name": "Snap Fitness",
+    "type": "careerplug",
+    "target": "snapfitnesscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-softroc-careers",
+    "name": "Softroc",
+    "type": "careerplug",
+    "target": "softroc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sparkle-squad-of--miami",
+    "name": "Sparkle Squad of Miami",
+    "type": "careerplug",
+    "target": "sparkle-squad-of--miami",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-speedee-oil-change-careers",
+    "name": "SpeeDee Oil Change",
+    "type": "careerplug",
+    "target": "speedee-oil-change-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-stand-strong-fencing-careers",
+    "name": "Stand Strong Fencing",
+    "type": "careerplug",
+    "target": "stand-strong-fencing-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-statefarm-kyle-tx",
+    "name": "Cory Pack - State Farm Agent",
+    "type": "careerplug",
+    "target": "statefarm-kyle-tx",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-stem-coding-lab",
+    "name": "Stem Coding Lab",
+    "type": "careerplug",
+    "target": "stem-coding-lab",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-steri-clean-careers",
+    "name": "Steri-Clean",
+    "type": "careerplug",
+    "target": "steri-clean-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sugaringla-careers",
+    "name": "sugaringLA",
+    "type": "careerplug",
+    "target": "sugaringla-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-storm-guard-careers",
+    "name": "Storm Guard",
+    "type": "careerplug",
+    "target": "storm-guard-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sullys-steamers-careers",
+    "name": "Sully's Steamers",
+    "type": "careerplug",
+    "target": "sullys-steamers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-surface-experts-careers",
+    "name": "Surface Experts",
+    "type": "careerplug",
+    "target": "surface-experts-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sushi-tokyo-inc",
+    "name": "Sushi Tokyo",
+    "type": "careerplug",
+    "target": "sushi-tokyo-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-team-tutor",
+    "name": "TEAM TUTOR",
+    "type": "careerplug",
+    "target": "team-tutor",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-teamlogic-it-careers",
+    "name": "TeamLogic IT",
+    "type": "careerplug",
+    "target": "teamlogic-it-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-texas-multispecialty-group",
+    "name": "Texas Multi-Specialty Group",
+    "type": "careerplug",
+    "target": "texas-multispecialty-group",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-the-brass-tap-careers",
+    "name": "The Brass Tap",
+    "type": "careerplug",
+    "target": "the-brass-tap-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-the-washington-house-bucks-county",
+    "name": "The Washington House",
+    "type": "careerplug",
+    "target": "the-washington-house-bucks-county",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-theglassgurucoloradosprings",
+    "name": "The Glass Guru of Colorado Springs",
+    "type": "careerplug",
+    "target": "theglassgurucoloradosprings",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-themysticcafe",
+    "name": "Mystic Cafe",
+    "type": "careerplug",
+    "target": "themysticcafe",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-thrive-health-systems",
+    "name": "Thrive Health Systems",
+    "type": "careerplug",
+    "target": "thrive-health-systems",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-thrifty-white-pharmacy",
+    "name": "Thrifty White Pharmacy",
+    "type": "careerplug",
+    "target": "thrifty-white-pharmacy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tld-it-and-av-solutions-provider",
+    "name": "TLD - IT & AV Solutions Provider",
+    "type": "careerplug",
+    "target": "tld-it-and-av-solutions-provider",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-thunderzone-llc",
+    "name": "THUNDERZONE",
+    "type": "careerplug",
+    "target": "thunderzone-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tribeca-physical-therapy",
+    "name": "Tribeca Physical Therapy",
+    "type": "careerplug",
+    "target": "tribeca-physical-therapy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tropical-smoothie-cafe",
+    "name": "Tropical Smoothie Cafe",
+    "type": "careerplug",
+    "target": "tropical-smoothie-cafe",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tuffy-careers",
+    "name": "Tuffy Auto Centers",
+    "type": "careerplug",
+    "target": "tuffy-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tuffy-tire-auto-10013",
+    "name": "Tuffy Tire & Auto 10013",
+    "type": "careerplug",
+    "target": "tuffy-tire-auto-10013",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-vista-valencia-golf-course",
+    "name": "Vista Valencia Golf Course",
+    "type": "careerplug",
+    "target": "vista-valencia-golf-course",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-vitalitybowlscareers",
+    "name": "Vitality Bowls",
+    "type": "careerplug",
+    "target": "vitalitybowlscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-vondohlen-enterprises-inc",
+    "name": "VonDohlen Enterprises",
+    "type": "careerplug",
+    "target": "vondohlen-enterprises-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-voda-careers",
+    "name": "Voda Cleaning & Restoration",
+    "type": "careerplug",
+    "target": "voda-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-woodhousecareers",
+    "name": "Woodhouse Day Spa Careers - Updated",
+    "type": "careerplug",
+    "target": "woodhousecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-young-ninjas-usa",
+    "name": "Young Ninjas USA",
+    "type": "careerplug",
+    "target": "young-ninjas-usa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-zanys",
+    "name": "Zany's",
+    "type": "careerplug",
+    "target": "zanys",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-zero-impact-solutions",
+    "name": "Zero Impact Solutions",
+    "type": "careerplug",
+    "target": "zero-impact-solutions",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-zmc-careers",
+    "name": "ZMC Hotels",
+    "type": "careerplug",
+    "target": "zmc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-360clean-careers",
+    "name": "360clean",
+    "type": "careerplug",
+    "target": "360clean-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-serotonin-careers",
+    "name": "Serotonin Centers",
+    "type": "careerplug",
+    "target": "serotonin-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-alphagraphics-careers",
+    "name": "AlphaGraphics",
+    "type": "careerplug",
+    "target": "alphagraphics-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-american-family-care-careers",
+    "name": "American Family Care",
+    "type": "careerplug",
+    "target": "american-family-care-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-aspcareers",
+    "name": "America's Swimming Pool",
+    "type": "careerplug",
+    "target": "aspcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-batonrougeneworleansslidellwoodhousespas",
+    "name": "The Woodhouse Day Spa - Baton Rouge, New Orleans & Slidell",
+    "type": "careerplug",
+    "target": "batonrougeneworleansslidellwoodhousespas",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-big-i-south-carolina-careers",
+    "name": "Big I South Carolina",
+    "type": "careerplug",
+    "target": "big-i-south-carolina-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-britishswimschool-careers",
+    "name": "British Swim School",
+    "type": "careerplug",
+    "target": "britishswimschool-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-oklahoma-city",
+    "name": "ComForCare Home Care - Oklahoma City",
+    "type": "careerplug",
+    "target": "oklahoma-city",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-d1-training-careers",
+    "name": "D1 Training",
+    "type": "careerplug",
+    "target": "d1-training-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ellie-mental-health-041",
+    "name": "Ellie Mental Health - 041",
+    "type": "careerplug",
+    "target": "ellie-mental-health-041",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-careers",
+    "name": "FASTSIGNS",
+    "type": "careerplug",
+    "target": "fastsigns-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-firehousefranchiseejobs",
+    "name": "Firehouse Subs",
+    "type": "careerplug",
+    "target": "firehousefranchiseejobs",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fishwindowcleaningcareers",
+    "name": "Fish Window Cleaning",
+    "type": "careerplug",
+    "target": "fishwindowcleaningcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fitness-gurus",
+    "name": "Crunch - Fitness Gurus",
+    "type": "careerplug",
+    "target": "fitness-gurus",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-generator-supercenter-careers",
+    "name": "Generator Supercenter",
+    "type": "careerplug",
+    "target": "generator-supercenter-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ghscareers",
+    "name": "Green Home Solutions",
+    "type": "careerplug",
+    "target": "ghscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-goldfish-swim-school",
+    "name": "Goldfish Swim School",
+    "type": "careerplug",
+    "target": "goldfish-swim-school",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gymguyz-careers",
+    "name": "GYMGUYZ",
+    "type": "careerplug",
+    "target": "gymguyz-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-handandstonecareers",
+    "name": "Hand & Stone",
+    "type": "careerplug",
+    "target": "handandstonecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-heyday-skincare-careers",
+    "name": "Heyday Skincare",
+    "type": "careerplug",
+    "target": "heyday-skincare-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-i9-sports-careers",
+    "name": "i9 Sports",
+    "type": "careerplug",
+    "target": "i9-sports-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-jackson-hewitt-1766",
+    "name": "Jackson Hewitt - 1766",
+    "type": "careerplug",
+    "target": "jackson-hewitt-1766",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lil-kickers-careers",
+    "name": "Lil' Kickers",
+    "type": "careerplug",
+    "target": "lil-kickers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-little-gym-careers",
+    "name": "The Little Gym",
+    "type": "careerplug",
+    "target": "little-gym-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-maid-brigade-careers",
+    "name": "Maid Brigade",
+    "type": "careerplug",
+    "target": "maid-brigade-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-massageheightscareers",
+    "name": "Massage Heights",
+    "type": "careerplug",
+    "target": "massageheightscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mathnasium-2700307",
+    "name": "Mathnasium (ID: 2700307)",
+    "type": "careerplug",
+    "target": "mathnasium-2700307",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-office-pride-careers",
+    "name": "Office Pride",
+    "type": "careerplug",
+    "target": "office-pride-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-merrymaidscareers",
+    "name": "Merry Maids",
+    "type": "careerplug",
+    "target": "merrymaidscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-miracle-method-careers",
+    "name": "Miracle Method",
+    "type": "careerplug",
+    "target": "miracle-method-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-nbc-careers",
+    "name": "Nothing Bundt Cakes Careers - Corporate Owned Locations",
+    "type": "careerplug",
+    "target": "nbc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-otrecruitca-careers",
+    "name": "Orangetheory Fitness Canada",
+    "type": "careerplug",
+    "target": "otrecruitca-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pauldavismn",
+    "name": "Paul Davis Restoration of Greater MSP and the Northland",
+    "type": "careerplug",
+    "target": "pauldavismn",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-perkins-careers",
+    "name": "Perkins",
+    "type": "careerplug",
+    "target": "perkins-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-perkins-restaurant-bakery-cyhawk-hospitality",
+    "name": "Perkins Restaurant & Bakery - CyHawk Hospitality",
+    "type": "careerplug",
+    "target": "perkins-restaurant-bakery-cyhawk-hospitality",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pf-austin-dfw-tulsa-nwa",
+    "name": "Planet Fitness - Excel Fitness",
+    "type": "careerplug",
+    "target": "pf-austin-dfw-tulsa-nwa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-puroclean-howell",
+    "name": "PuroClean of Howell",
+    "type": "careerplug",
+    "target": "puroclean-howell",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-restore-hyper-wellness-careers",
+    "name": "Restore Hyper Wellness",
+    "type": "careerplug",
+    "target": "restore-hyper-wellness-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-commercial-cleaning-of-jackson",
+    "name": "ServiceMaster Commercial Cleaning of Jackson",
+    "type": "careerplug",
+    "target": "servicemaster-commercial-cleaning-of-jackson",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-restoration-dsi-3419",
+    "name": "ServiceMaster Restoration by DSI 3419",
+    "type": "careerplug",
+    "target": "servicemaster-restoration-dsi-3419",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-restore-usa-careers",
+    "name": "ServiceMaster Restore USA",
+    "type": "careerplug",
+    "target": "servicemaster-restore-usa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servpro-bear-new-castle-upper-darby",
+    "name": "SERVPRO of Bear/New Castle/Upper Darby",
+    "type": "careerplug",
+    "target": "servpro-bear-new-castle-upper-darby",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servpro-friermuth",
+    "name": "SERVPRO Team Friermuth",
+    "type": "careerplug",
+    "target": "servpro-friermuth",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-soccershots-southeastpa",
+    "name": "Soccer Shots - Southeast PA",
+    "type": "careerplug",
+    "target": "soccershots-southeastpa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-the-goddard-school-of-doylestown-farm-lane-pa",
+    "name": "The Goddard School of Doylestown (Farm Lane), PA",
+    "type": "careerplug",
+    "target": "the-goddard-school-of-doylestown-farm-lane-pa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tle-careers",
+    "name": "The Learning Experience",
+    "type": "careerplug",
+    "target": "tle-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-uptowncheapskatecareers",
+    "name": "Uptown Cheapskate",
+    "type": "careerplug",
+    "target": "uptowncheapskatecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ufc-gym-careers",
+    "name": "UFC Gym",
+    "type": "careerplug",
+    "target": "ufc-gym-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-usa-insulation-careers",
+    "name": "USA Insulation",
+    "type": "careerplug",
+    "target": "usa-insulation-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-visiting-angels-myrtle-beach",
+    "name": "Visiting Angels of Myrtle Beach",
+    "type": "careerplug",
+    "target": "visiting-angels-myrtle-beach",
+    "enabled": true
   }
 ]
