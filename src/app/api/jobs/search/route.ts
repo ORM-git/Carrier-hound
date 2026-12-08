@@ -487,7 +487,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     const sortByParam = searchParams.get("sortBy") || "match";
     // Only the match sort leads with verified, so only its cursor carries that key.
-    const cursorKeyOpts = (r: { verified?: boolean | null }) => (sortByParam === "match" ? { verified: r.verified ?? null } : undefined);
+    // Timeout-only fallback (guest/Free list path): set when the verified-first query hit a statement timeout (57014) and the
+    // query is re-issued in plain date order. Never set on a normal search, so normal ordering and cursors are unchanged.
+    let verifiedOrderDropped = false;
+    const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
+    const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
     const stableEnv = { [STABLE_SEARCH_FLAG]: getRuntimeEnv(STABLE_SEARCH_FLAG, cfEnv), [FEED_SESSION_SECRET_ENV]: getRuntimeEnv(FEED_SESSION_SECRET_ENV, cfEnv) };
     const stableOn = isFlagEnabled(STABLE_SEARCH_FLAG, stableEnv);
@@ -720,20 +724,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
       // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
       const kc = { ...winCursor, id: String(winCursor.id) };
-      query = query.or(keysetAfterFilter(sortByParam === "match" ? kc : { ...kc, verified: undefined }));
-      if (sortByParam === "match") {
+      query = query.or(keysetAfterFilter(matchLeadsWithVerified() ? kc : { ...kc, verified: undefined }));
+      if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(winLimit);
     } else if (page > 1 && !cursorParam && winFrom > 0) {
       // Legacy offset pagination fallback for backward compatibility
-      if (sortByParam === "match") {
+      if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(winFrom, winFrom + winLimit - 1);
     } else {
       // Page 1 initial keyset query
-      if (sortByParam === "match") {
+      if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(winLimit);
@@ -928,6 +932,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         queryResult = await buildSearchQuery("estimated");
       }
 
+      // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
+      // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
+      if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && isStatementTimeout(queryResult.error)) {
+        log.warn("verified-first query timed out (57014); retrying once in posted_at order");
+        verifiedOrderDropped = true;
+        queryResult = await buildSearchQuery("estimated");
+        usedCountMode = "estimated";
+      }
+
       // Offset past the end of the result set: PostgREST answers 416 / PGRST103. That is an empty page, not a failure.
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
@@ -1008,6 +1021,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           // The extra fetched row above already says whether another page exists.
           hasNextPage = (!(estimatedCountFlagOn && usedCountMode === "estimated") && count ? from + rows.length < count : false);
         }
+      }
+
+      if (verifiedOrderDropped) {
+        // Stable sort: verified first, date order kept inside each group. The cursor above already came from the date-last row.
+        rows = [...rows].sort((x: any, y: any) => Number(Boolean(y.verified)) - Number(Boolean(x.verified)));
       }
 
       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
@@ -1203,6 +1221,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     );
   }
 }
+
+const isStatementTimeout = (e: any) =>
+  e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
 
 export async function GET(req: Request) {
   const res = await withRouteSpan("/api/jobs/search", req, () =>
