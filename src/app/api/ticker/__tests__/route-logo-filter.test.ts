@@ -87,6 +87,50 @@ describe("ticker route only shows companies with a real logo", () => {
     counts.forEach((n) => expect(n).toBeLessThanOrEqual(2));
   });
 
+  it("reaches logoed companies that sit beyond the old 500-row scan limit", async () => {
+    jobs = [];
+    for (let i = 1; i <= 900; i++) jobs.push(job(`NoLogo Co ${i}`, i));
+    for (let i = 901; i <= 960; i++) {
+      const co = ((i - 901) % 10) + 1;
+      jobs.push(job(`LogoCo ${co}`, i, { company_id: `c-logo-${co}` }));
+    }
+    companies = [];
+    for (let co = 1; co <= 10; co++) {
+      companies.push({ id: `c-logo-${co}`, name: `LogoCo ${co}`, logo_url: `${H}lc${co}.png` });
+    }
+    const list = await run();
+    expect(list).toHaveLength(20);
+    expect(list.every((r: any) => r.company.startsWith("LogoCo"))).toBe(true);
+  });
+
+  it("stops at the candidate cap (1200 rows) and never scans further", async () => {
+    jobs = [];
+    for (let i = 1; i <= 1300; i++) jobs.push(job(`NoLogo Co ${i}`, i));
+    for (let i = 1301; i <= 1320; i++) jobs.push(job(`LogoCo ${i}`, i, { company_id: "c-late" }));
+    companies = [{ id: "c-late", name: "LogoCo", logo_url: `${H}late.png` }];
+    const { GET } = await import("../route");
+    const res = await GET(new Request("http://localhost/api/ticker"));
+    const body: any = await res.json();
+    expect(Array.isArray(body) ? body : body.jobs).toEqual([]);
+  });
+
+  it("issues a bounded number of Supabase queries in the worst case (cap scan, nothing logoed)", async () => {
+    jobs = [];
+    for (let i = 1; i <= 1300; i++) jobs.push(job(`NoLogo Co ${i}`, i));
+    companies = [];
+    let calls = 0;
+    const sb: any = await import("@supabase/supabase-js");
+    const orig = sb.createClient;
+    sb.createClient = () => ({ from: (t: string) => { calls++; return orig().from(t); } });
+    try {
+      vi.resetModules();
+      const { GET } = await import("../route");
+      await GET(new Request("http://localhost/api/ticker"));
+    } finally { sb.createClient = orig; }
+    expect(calls).toBeGreaterThanOrEqual(12);
+    expect(calls).toBeLessThanOrEqual(40);
+  });
+
   it("returns an empty list when no company has a logo (client hides the strip)", async () => {
     jobs = [job("NoLogo Labs", 1), job("Warp", 2)];
     companies = [];
