@@ -2647,10 +2647,10 @@ function JobsPageInner() {
                 />
               </div>
 
-              {/* Jobs List Feed & Right Rail (Main Column ~973px, Right Rail ~316px, Gap 32px on Desktop) */}
+              {/* Jobs List Feed & Right Rail (Main Column ~1240px, Right Rail ~316px, Gap 32px on Desktop) */}
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
-                {/* Left Feed Column: about 973px max on wide desktop, flex-1 */}
-                <div className="w-full lg:max-w-[973px] flex-1 space-y-3 min-w-0">
+                {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
+                <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
                   {loadingJobs ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
