@@ -5,7 +5,7 @@ import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./sheet-motion.css";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, ChevronDown, Plus, Search, Check, Lock, HelpCircle, RotateCcw } from "lucide-react";
+import { X, ChevronDown, Plus, Search, Check, Lock, RotateCcw } from "lucide-react";
 import type { UserPreferences } from "@/lib/auth/types";
 import { getUserPreferences } from "@/lib/auth/session";
 import { ONBOARDING_CATEGORIES, JOB_TYPE_OPTIONS, LOCATION_OPTIONS, WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
@@ -150,7 +150,9 @@ function FieldLabel({ id, children, help, action }: { id?: string; children: Rea
   return (
     <div className="mb-2">
       <div className="flex items-center justify-between">
-        <p id={id} className="text-[13px] font-bold text-[#0B1437]">{children}</p>
+        <p id={id} className="text-[13px] font-bold leading-[1.45] text-[#0B1437]">
+          {children}
+        </p>
         {action}
       </div>
       {help && <p className="mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p>}
@@ -193,14 +195,14 @@ const CHIP_STRIP_LIMIT = 6; // reference: first six selections, then "+N"
 function CheckOption({ checked, onChange, children, disabled }: { checked: boolean; onChange: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <label
-      className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-2 text-[13px] transition focus-within:ring-2 focus-within:ring-[#1C41BA] ${
+      className={`flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-[7px] text-[13px] transition focus-within:ring-2 focus-within:ring-[#1C41BA] ${
         checked ? "border-transparent bg-[#F3F5FA] font-medium text-[#0B1437]" : "border-transparent bg-[#F3F5FA] text-[#3A4566] hover:bg-[#EAEEF7]"
       } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
     >
       <input type="checkbox" className="sr-only" checked={checked} onChange={onChange} disabled={disabled} />
       <span
         aria-hidden="true"
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${checked ? "border-[#1C41BA] bg-[#1C41BA] text-white" : "border-[#C5CCDA] bg-white"}`}
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] ${checked ? "border-[#1C41BA] bg-[#1C41BA] text-white" : "border-[#C5CCDA] bg-white"}`}
       >
         {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
       </span>
@@ -259,10 +261,12 @@ function TagInput({
   return (
     <div>
       <div className="flex items-center justify-between">
-        <label htmlFor={inputId} className="block text-[13px] font-bold text-[#0B1437]">{label}</label>
-        {onClear && <LabelClear show={values.length > 0 && !disabled} label={clearLabel || label} onClear={onClear} />}
+        <span className="block text-[13px] font-bold leading-[1.45] text-[#0B1437]">
+          <label htmlFor={inputId}>{label}</label>
+        </span>
+        {onClear && <LabelClear show={values.length > 0 && !disabled} label={clearLabel || label} onClear={onClear} text="Clear All" />}
       </div>
-      {help && <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p>}
+      {help ? <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p> : <div className="mb-2" />}
       {disabled ? (
         <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#8A94AE]">{disabledReason}</p>
       ) : (
@@ -968,7 +972,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                           onClick={() => setLevelHelp(levelHelp === lvl ? null : lvl)}
                           className="flex h-11 w-8 shrink-0 items-center justify-center rounded-full text-[#8A94AE] hover:text-[#1C41BA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                         >
-                          <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                          <span className="grid h-[18px] w-[18px] place-items-center rounded-full border-[1.5px] border-[#3A4566] text-[11px] font-bold leading-none text-[#3A4566]" aria-hidden="true">?</span>
                         </button>
                       </div>
                     ))}
