@@ -14,6 +14,7 @@ const MIN_DOMAIN_INTERVAL_MS = 1000; // 1 request per second per domain
 export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
   'recruiting.paylocity.com': 2000,
   'www.comeet.com': 2000,
+  'api.manatal.com': 2000,
 };
 export function minIntervalForHost(hostname: string, requestedMs?: number): number {
   return Math.max(requestedMs || MIN_DOMAIN_INTERVAL_MS, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
@@ -159,6 +160,7 @@ export const ROBOTS_OWN_HOSTS = new Set([
   'careers.kula.ai',
   'www.comeet.com',
   'recruiting.paylocity.com',
+  'api.manatal.com',
   'ats.rippling.com',
   'careers-here.icims.com',
   'externalsp-spplus.icims.com',

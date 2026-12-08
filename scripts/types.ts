@@ -25,6 +25,7 @@ export type SourceType =
   | 'kula'
   | 'comeet'
   | 'paylocity'
+  | 'manatal'
   | 'embeddedjson'
   | 'jsonapi'
   | 'wpjobs'
