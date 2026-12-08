@@ -82,9 +82,16 @@ describe("All Filters drawer (desktop, five sections)", () => {
 
   it("controls without a data backing are honest notes, not enabled controls", () => {
     open();
-    expect(screen.getByText(/Visa sponsorship .* not available in this drawer yet/)).toBeTruthy();
-    expect(screen.getByText(/Industry, skill and role-type filters are not available in this drawer yet/)).toBeTruthy();
-    expect(screen.getByText(/Company stage and staffing-agency exclusion are not available yet/)).toBeTruthy();
+    // Phone-sheet parity: one disabled "Unavailable" row per item, never an enabled control.
+    for (const label of [
+      /^H1B sponsorship/, /Exclude jobs requiring security clearance/, /Exclude US-citizen-only jobs/,
+      /Industries to include \/ exclude/, /^Skills/, /Individual contributor or manager/,
+      /Company stage \(Early, Growth, Late, Public\)/, /Exclude staffing agencies/,
+    ]) {
+      const row = screen.getByText(label).closest('[aria-disabled="true"]');
+      expect(row).toBeTruthy();
+      expect(row!.textContent).toContain("Unavailable");
+    }
     expect(screen.queryByLabelText(/H1B/i)).toBeNull();
     expect(screen.queryByLabelText(/Add Excluded Title/)).toBeNull();
   });
