@@ -250,7 +250,7 @@ describe("PreferencesSheet", () => {
   });
   it("is a labelled dialog with a top count, compact summaries and +N overflow", () => {
     setup();
-    const dialog = screen.getByRole("dialog", { name: "Preferences" });
+    const dialog = screen.getByRole("dialog", { name: "Preference" });
     // 3 roles + 1 work model + country: every selected value, same as the chips
     expect(within(dialog).getByLabelText("5 active preferences")).toBeTruthy();
     expect(chipTexts("function")).toEqual(["Frontend Developer", "Backend Engineer", "My Custom Role"]);
@@ -294,7 +294,7 @@ describe("PreferencesSheet", () => {
     openGroup("Basic");
     fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
     expect(screen.getByRole("heading", { name: "Job Function" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Preferences", hidden: true }).parentElement?.parentElement?.className).toContain("hidden");
+    expect(screen.getByRole("heading", { name: "Preference", hidden: true }).parentElement?.parentElement?.className).toContain("hidden");
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "data eng" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Data Engineer" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -305,7 +305,7 @@ describe("PreferencesSheet", () => {
 
   it("header stays on one row at 320: title truncates, badge and Update never shrink", () => {
     setup({ roles: ["A", "B"] });
-    const h2 = screen.getByRole("heading", { name: "Preferences" });
+    const h2 = screen.getByRole("heading", { name: "Preference" });
     expect(h2.className).toContain("truncate");
     expect(screen.getByLabelText(/active preference/).className).toContain("shrink-0");
     expect(screen.getByRole("button", { name: "Update" }).className).toContain("shrink-0");
@@ -589,7 +589,7 @@ describe("Preferences focus lifecycle", () => {
 
 // The collapsed Basic summary's "Location:" line (country first, then saved locations), display only.
 const chipTexts = (kind: string) =>
-  Array.from(screen.getByRole("dialog", { name: "Preferences" }).querySelectorAll(`[data-testid="preferences-chips"] [data-chip="${kind}"]`)).map((c) => c.textContent || "");
+  Array.from(screen.getByRole("dialog", { name: "Preference" }).querySelectorAll(`[data-testid="preferences-chips"] [data-chip="${kind}"]`)).map((c) => c.textContent || "");
 const locationLine = () => "Location: " + chipTexts("location").join(", ");
 
 describe("PreferencesSheet Clear on salary and company lists", () => {
@@ -710,7 +710,7 @@ describe("Job function selected chips", () => {
     expect(screen.getByRole("button",{name:/^Basic/}).textContent).toMatch(/2/);
     first.unmount();
     setup({roles:[],employmentTypes:[],workModels:[],remotePreference:"any",countryCode:"",country:"",experienceLevel:"intern,entry,mid,senior,lead,director"});
-    expect(screen.queryByLabelText(/active preferences/)).toBeNull();
+    expect(screen.getByLabelText("0 active preferences").textContent).toBe("0"); // reference: the count badge always shows, including 0
   });
 
 });
