@@ -29,3 +29,6 @@
   .cm-jobhub__stats dd{font-size:38px;line-height:42px}
   .cm-jobhub__stat + .cm-jobhub__stat{margin-top:12px;padding-top:12px}
 }
+/* Room for the tilted ticker band, whose top overhangs the line it sits on (.tapes is height 0). Band rules untouched. */
+.cm-jobhub{padding-bottom:112px}
+@media (min-width:768px){.cm-jobhub{padding-bottom:150px}}
