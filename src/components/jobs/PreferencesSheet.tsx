@@ -5,7 +5,7 @@ import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./sheet-motion.css";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, ChevronDown, Plus, Search, Check, Lock, HelpCircle } from "lucide-react";
+import { X, ChevronDown, Plus, Search, Check, Lock, RotateCcw } from "lucide-react";
 import type { UserPreferences } from "@/lib/auth/types";
 import { getUserPreferences } from "@/lib/auth/session";
 import { ONBOARDING_CATEGORIES, JOB_TYPE_OPTIONS, LOCATION_OPTIONS, WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
@@ -136,11 +136,23 @@ function SummaryLine({ label, items }: { label: string; items: string[] }) {
   );
 }
 
+/** Red "*" for the four fields the reference marks required. Visual only: Update stays non-blocking. */
+function Req() {
+  return <span className="mr-1 text-[#E5484D]" aria-hidden="true">*</span>;
+}
+/** Reference validation line, shown while the field is empty (display only; nothing blocks saving). */
+function ReqHint({ show, children }: { show: boolean; children: React.ReactNode }) {
+  if (!show) return null;
+  return <p className="mt-2 text-[13px] font-medium text-[#E5484D]" data-testid="pref-required-hint">{children}</p>;
+}
+
 function FieldLabel({ id, children, help, action }: { id?: string; children: React.ReactNode; help?: string; action?: React.ReactNode }) {
   return (
     <div className="mb-2">
       <div className="flex items-center justify-between">
-        <p id={id} className="text-[13px] font-bold text-[#0B1437]">{children}</p>
+        <p id={id} className="text-[13px] font-bold leading-[1.45] text-[#0B1437]">
+          {children}
+        </p>
         {action}
       </div>
       {help && <p className="mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p>}
@@ -151,7 +163,8 @@ function FieldLabel({ id, children, help, action }: { id?: string; children: Rea
 function LabelClear({ show, label, onClear, text = "Clear" }: { show: boolean; label: string; onClear: () => void; text?: string }) {
   if (!show) return null;
   return (
-    <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="ml-2 min-h-[44px] shrink-0 px-1 text-[12px] font-semibold text-[#1C41BA]">
+    <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="ml-2 inline-flex min-h-[44px] shrink-0 items-center gap-1 px-1 text-[12.5px] font-medium text-[#3A4566]">
+      <RotateCcw className="h-[13px] w-[13px]" aria-hidden="true" />
       {text}
     </button>
   );
@@ -161,7 +174,8 @@ function FieldClear({ show, label, onClear, text = "Clear" }: { show: boolean; l
   if (!show) return <div className="clear-both" />;
   return (
     <>
-      <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="float-right -my-3 min-h-[44px] px-1 text-[12px] font-semibold text-[#1C41BA]">
+      <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="float-right -my-3 inline-flex min-h-[44px] items-center gap-1 px-1 text-[12.5px] font-medium text-[#3A4566]">
+        <RotateCcw className="h-[13px] w-[13px]" aria-hidden="true" />
         {text}
       </button>
       <div className="clear-both" />
@@ -181,14 +195,14 @@ const CHIP_STRIP_LIMIT = 6; // reference: first six selections, then "+N"
 function CheckOption({ checked, onChange, children, disabled }: { checked: boolean; onChange: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <label
-      className={`flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border px-2 text-[13px] transition focus-within:ring-2 focus-within:ring-[#1C41BA] ${
+      className={`flex min-h-[36px] cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-[7px] text-[13px] transition focus-within:ring-2 focus-within:ring-[#1C41BA] ${
         checked ? "border-transparent bg-[#F3F5FA] font-medium text-[#0B1437]" : "border-transparent bg-[#F3F5FA] text-[#3A4566] hover:bg-[#EAEEF7]"
       } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
     >
       <input type="checkbox" className="sr-only" checked={checked} onChange={onChange} disabled={disabled} />
       <span
         aria-hidden="true"
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${checked ? "border-[#1C41BA] bg-[#1C41BA] text-white" : "border-[#C5CCDA] bg-white"}`}
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] ${checked ? "border-[#1C41BA] bg-[#1C41BA] text-white" : "border-[#C5CCDA] bg-white"}`}
       >
         {checked && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
       </span>
@@ -247,16 +261,17 @@ function TagInput({
   return (
     <div>
       <div className="flex items-center justify-between">
-        <label htmlFor={inputId} className="block text-[13px] font-bold text-[#0B1437]">{label}</label>
-        {onClear && <LabelClear show={values.length > 0 && !disabled} label={clearLabel || label} onClear={onClear} />}
+        <span className="block text-[13px] font-bold leading-[1.45] text-[#0B1437]">
+          <label htmlFor={inputId}>{label}</label>
+        </span>
+        {onClear && <LabelClear show={values.length > 0 && !disabled} label={clearLabel || label} onClear={onClear} text="Clear All" />}
       </div>
-      {help && <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p>}
+      {help ? <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{help}</p> : <div className="mb-2" />}
       {disabled ? (
         <p className="rounded-xl bg-[#F8FAFC] px-3 py-2 text-[12px] text-[#8A94AE]">{disabledReason}</p>
       ) : (
         <>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" aria-hidden="true" />
             <input
               id={inputId}
               type="text"
@@ -269,9 +284,10 @@ function TagInput({
                   if (text.trim()) add(matches[0] && keyOf(matches[0]) === keyOf(text) ? matches[0] : text);
                 }
               }}
-              placeholder={full ? `Limit of ${maxItems} reached` : placeholder}
+              placeholder={full ? `Limit of ${maxItems} reached` : "+ Add"}
+              title={placeholder}
               aria-describedby={listId}
-              className="h-11 w-full rounded-xl border border-[#C5CCDA] bg-white pl-9 pr-3 text-[16px] sm:text-[14px] text-[#0B1437] placeholder:text-[#94A3B8] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
+              className="h-11 w-full rounded-[10px] border border-[#E1E7F3] bg-white px-3 text-center text-[16px] sm:text-[14px] font-medium text-[#0B1437] placeholder:font-medium placeholder:text-[#0B1437] focus:border-[#1C41BA] focus:text-left focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
             />
           </div>
           <div id={listId} aria-live="polite">
@@ -325,7 +341,7 @@ function PendingControl({ label, reason }: { label: string; reason: string }) {
 export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, onSave, triggerRef, capabilities, accountPlan = "unknown" }: PreferencesSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<PreferencesDraft>(() => draftFromPreferences(committed));
-  const [expanded, setExpanded] = useState<PreferenceGroup | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<PreferenceGroup>>(() => new Set());
   const [rolePickerOpen, setRolePickerOpen] = useState(false);
   const [chipsExpanded, setChipsExpanded] = useState(false);
   const [roleQuery, setRoleQuery] = useState("");
@@ -338,7 +354,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   // Real skills that jobs list, most common first (from the precomputed table; empty until it exists). Fetched when the Interests group is opened.
   const [skillSuggestions, setSkillSuggestions] = useState<string[]>([]);
   useEffect(() => {
-    if (!isOpen || expanded !== "interests" || skillSuggestions.length > 0 || typeof fetch !== "function") return;
+    if (!isOpen || !expanded.has("interests") || skillSuggestions.length > 0 || typeof fetch !== "function") return;
     let cancelled = false;
     fetch("/api/jobs/skill-suggestions")
       .then((r) => (r.ok ? r.json() : null))
@@ -452,7 +468,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     }
     setOpenedFor(ownerId);
     setDraft(draftFromPreferences(committed));
-    setExpanded(null);
+    setExpanded(new Set());
     setRolePickerOpen(false);
     setRoleQuery("");
     setOpenCategory(null);
@@ -590,7 +606,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   ];
 
   const group = (id: PreferenceGroup, title: string, summary: React.ReactNode, body: React.ReactNode) => {
-    const open = expanded === id;
+    const open = expanded.has(id);
     const count = counts[id];
     return (
       <section className="mx-4 my-2.5 overflow-hidden rounded-[14px] bg-white">
@@ -599,7 +615,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
             type="button"
             aria-expanded={open}
             aria-controls={`pref-group-${id}`}
-            onClick={() => setExpanded(open ? null : id)}
+            onClick={() => setExpanded((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; })}
             className="flex min-h-[56px] w-full items-center justify-between gap-3 px-5 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1C41BA]"
           >
             <span className="min-w-0 flex-1">
@@ -735,12 +751,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
         <div className="mx-auto mb-1 mt-3 h-1.5 w-12 shrink-0 rounded-full bg-slate-300 sm:hidden" aria-hidden="true" />
         <div className={`shrink-0 items-center justify-between gap-2 px-5 py-2.5 max-[359px]:px-3 ${rolePickerOpen ? "hidden" : "flex"}`}>
           <div className="flex min-w-0 items-center gap-2">
-            <h2 id={titleId} className="min-w-0 truncate text-[17px] font-bold text-[#0B1437] max-[359px]:text-[16px]">Preferences</h2>
-            {draftCount > 0 && (
-              <span className="shrink-0 rounded-full bg-[#0B1437] px-2 py-0.5 text-[12.5px] font-bold text-white" aria-label={`${draftCount} active preference${draftCount === 1 ? "" : "s"}`}>
-                {draftCount}
-              </span>
-            )}
+            <h2 id={titleId} className="min-w-0 truncate text-[20px] font-bold tracking-[-0.01em] text-[#0B1437] max-[359px]:text-[17px]">Preference</h2>
+            <span className="inline-grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-full bg-[#0B1437] px-1.5 text-[12.5px] font-bold text-white" aria-label={`${draftCount} active preference${draftCount === 1 ? "" : "s"}`}>
+              {draftCount}
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <button
@@ -748,7 +762,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               onClick={handleUpdate}
               disabled={pending}
               aria-busy={pending}
-              className="flex h-11 min-w-[88px] shrink-0 items-center justify-center rounded-full bg-[#D8FF49] px-5 text-[13px] max-[359px]:min-w-[72px] max-[359px]:px-4 font-extrabold text-[#0B1437] transition hover:bg-[#C6F02E] active:bg-[#C6F02E] disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C41BA]"
+              className="relative flex h-[30px] shrink-0 items-center justify-center rounded-full bg-[#D8FF49] px-4 text-[13px] before:absolute before:-inset-x-1 before:-inset-y-[7px] before:content-[''] font-extrabold text-[#0B1437] transition hover:bg-[#C6F02E] active:bg-[#C6F02E] disabled:cursor-wait disabled:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C41BA]"
             >
               <span className="uppercase tracking-wide">{pending ? "Saving…" : "Update"}</span>
             </button>
@@ -758,9 +772,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               onClick={close}
               disabled={pending}
               aria-label="Close preferences without saving"
-              className="flex h-11 w-11 items-center justify-center rounded-full text-[#3A4566] max-[359px]:h-10 max-[359px]:w-10 hover:bg-slate-100 hover:text-[#0B1437] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
+              className="relative flex h-[30px] w-[30px] items-center justify-center rounded-full bg-white text-[#0B1437] before:absolute before:-inset-[7px] before:content-[''] hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
             >
-              <X className="h-5 w-5" aria-hidden="true" />
+              <X className="h-[13px] w-[13px]" strokeWidth={2.4} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -778,15 +792,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
           roleList
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7]" data-testid="preferences-scroll-body" ref={scrollBodyRef} style={{ overflowAnchor: "none" }}>
-            <div className="flex items-center justify-end px-5 pt-1 text-[12px] text-[#8A94AE]">
-              <span className="sr-only">
-                Update saves these to your account and refreshes Recommended.
-                {isDirty && " Unsaved changes."}
-              </span>
-              <button type="button" onClick={resetAll} className="ml-3 min-h-[32px] shrink-0 px-1 font-semibold text-[#3A4566] underline-offset-2 hover:underline">
-                Clear all
-              </button>
-            </div>
+            <span className="sr-only">
+              Update saves these to your account and refreshes Recommended.
+              {isDirty && " Unsaved changes."}
+            </span>
             {activeChips.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 px-5 pt-1 pb-1" data-testid="preferences-chips" aria-label="Selected preferences" role="list">
                 {(chipsExpanded ? activeChips : activeChips.slice(0, CHIP_STRIP_LIMIT)).map((c, i) => (
@@ -806,7 +815,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               <span className="block text-[12px] text-[#8A94AE]">Function / Type / Work model / Location / Level / Posted</span>,
               <>
                 <div>
-                  <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title.">Job function</FieldLabel>
+                  <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title."><Req />Job function</FieldLabel>
                   {draft.roles.length > 0 && (
                     <div data-testid="job-function-chips" className="mb-2 flex flex-wrap gap-1.5">
                       {draft.roles.map((r) => (
@@ -820,15 +829,16 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     onClick={() => setRolePickerOpen(true)}
                     aria-label={draft.roles.length ? "Add job function" : "Choose job functions"}
                     aria-haspopup="dialog"
-                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#C5CCDA] bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
+                    className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA] ${draft.roles.length ? "border-[#E1E7F3]" : "border-[#F2A7B5]"}`}
                   >
                     <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {draft.roles.length ? "Add" : "Choose job functions"}
+                    Add
                   </button>
+                  <ReqHint show={draft.roles.length === 0}>Please select at least one job function.</ReqHint>
                 </div>
 
                 <TagInput
-                  label="Exclude job titles"
+                  label="Excluded Title"
                   help="Hides any job whose title contains one of these words (not case-sensitive), even if it matches your job function."
                   values={draft.excludedTitles}
                   onChange={(v) => set("excludedTitles", v)}
@@ -839,7 +849,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 {constraintsAvailable && !constraintsApplied && <NotAppliedNote />}
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Job type</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Job type</legend>
                     <FieldClear show={draft.employmentTypes.length > 0} label="job type" onClear={() => set("employmentTypes", [])} />
                   <div className="grid grid-cols-2 gap-2">
                     {JOB_TYPE_OPTIONS.map((o) => (
@@ -848,12 +858,13 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
+                <ReqHint show={draft.employmentTypes.length === 0}>Please select at least one job type.</ReqHint>
                 </fieldset>
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Work model</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Work model</legend>
                     <FieldClear show={draft.workModels.length > 0} label="work model" onClear={() => set("workModels", [])} />
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2 [&>label:last-child:nth-child(odd)]:col-span-full">
                     {WORK_MODELS.map((m) => (
                       <CheckOption
                         key={m}
@@ -865,10 +876,11 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                           )
                         }
                       >
-                        {WORK_MODEL_LABELS[m]}
+                        {m === "remote" ? "Remote anywhere" : WORK_MODEL_LABELS[m]}
                       </CheckOption>
                     ))}
                   </div>
+                  <ReqHint show={draft.workModels.length === 0}>Please select at least one work model.</ReqHint>
                   <p className="mt-1.5 text-[12px] text-[#8A94AE]">
                     {!constraintsAvailable
                       ? "One choice for now: saving several needs a storage update on our side."
@@ -885,13 +897,13 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       id="pref-country"
                       value={draft.countryCode}
                       onChange={(e) => set("countryCode", e.target.value)}
-                      className="h-11 max-w-[60%] rounded-xl border border-[#C5CCDA] bg-white px-3 text-[16px] sm:text-[14px] text-[#0B1437] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
+                      className="h-11 max-w-[60%] rounded-lg border-0 bg-transparent pl-2 pr-1 text-right text-[16px] sm:text-[14px] font-semibold text-[#0B1437] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1C41BA]"
                     >
                       {!SUPPORTED_COUNTRIES.some((c) => c.code === committedCountry) && committedCountry && (
                         <option value={committedCountry}>{getCountryName(committedCountry) || committedCountry} (saved)</option>
                       )}
                       {SUPPORTED_COUNTRIES.map((c) => (
-                        <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Not set (worldwide)"}</option>
+                        <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Worldwide"}</option>
                       ))}
                     </select>
                   </div>
@@ -921,7 +933,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     <button
                       type="button"
                       onClick={() => setLocationAddOpen(true)}
-                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#BFCBF3] px-3 text-[13px] font-semibold text-[#1C41BA] hover:bg-[#EEF2FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
+                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-[#E1E7F3] bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                     >
                       <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Add
@@ -930,7 +942,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]">Experience level</legend>
+                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Experience level</legend>
                   <div className="grid grid-cols-2 gap-2">
                     {CANONICAL_EXPERIENCE_LEVELS.map((lvl) => (
                       <div
@@ -960,11 +972,12 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                           onClick={() => setLevelHelp(levelHelp === lvl ? null : lvl)}
                           className="flex h-11 w-8 shrink-0 items-center justify-center rounded-full text-[#8A94AE] hover:text-[#1C41BA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                         >
-                          <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                          <span className="grid h-[18px] w-[18px] place-items-center rounded-full border-[1.5px] border-[#3A4566] text-[11px] font-bold leading-none text-[#3A4566]" aria-hidden="true">?</span>
                         </button>
                       </div>
                     ))}
                   </div>
+                  <ReqHint show={selectedLevels.length === 0}>Please select at least one experience level.</ReqHint>
                   {levelHelp && <p className="mt-1.5 text-[12px] text-[#8A94AE]">{SHEET_LEVEL_HELP[levelHelp]}</p>}
                   {!constraintsApplied && <NotAppliedNote />}
                 </fieldset>
@@ -1024,25 +1037,27 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 <div>
                   <FieldLabel
                     id="pref-salary-label"
-                    action={<LabelClear show={draft.minSalary != null} label="minimum salary" onClear={() => set("minSalary", null)} />}
+                    action={<LabelClear show={draft.minSalary != null} label="minimum salary" onClear={() => set("minSalary", null)} text="Clear All" />}
                     help="Annual amount. Jobs listing a lower pay in the same currency rank lower; hourly and monthly pay is converted to a year, other currencies are never converted, and jobs without pay info stay in."
                   >
-                    Minimum annual salary
+                    Minimum annual salary <span className="ml-1">{draft.minSalary && currency ? formatMoney(draft.minSalary, currency) : draft.minSalary ? draft.minSalary.toLocaleString() : "Any"}</span>
                   </FieldLabel>
-                  <div className="mb-2 flex items-center justify-between text-[13px] text-[#0B1437]">
-                    Open to all
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={draft.minSalary == null}
-                      aria-label="Open to all salaries"
-                      onClick={() => set("minSalary", draft.minSalary == null ? (SALARY_STEP[currency] ?? 5000) * 10 : null)}
-                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${draft.minSalary == null ? "bg-[#1C41BA]" : "bg-[#CBD5E1]"}`}
-                    >
-                      <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${draft.minSalary == null ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
-                    </button>
+                  <input
+                    type="range"
+                    aria-labelledby="pref-salary-label"
+                    min={0}
+                    max={sliderMax}
+                    step={sliderStep}
+                    value={Math.min(draft.minSalary ?? 0, sliderMax)}
+                    onChange={(e) => set("minSalary", Number(e.target.value) || null)}
+                    aria-valuetext={draft.minSalary ? `${currency ? formatMoney(draft.minSalary, currency) : draft.minSalary} per year` : "No minimum"}
+                    className="h-11 w-full appearance-none rounded-full bg-transparent [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[#E3E7EF] [&::-webkit-slider-thumb]:-mt-[9px] [&::-webkit-slider-thumb]:h-[26px] [&::-webkit-slider-thumb]:w-[26px] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[2.5px] [&::-webkit-slider-thumb]:border-[#0B1437] [&::-webkit-slider-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)] [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-track]:h-2 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[#E3E7EF] [&::-moz-range-thumb]:h-[21px] [&::-moz-range-thumb]:w-[21px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[2.5px] [&::-moz-range-thumb]:border-[#0B1437] [&::-moz-range-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)]"
+                  />
+                  <div className="flex justify-between text-[11px] text-[#8A94AE]" aria-hidden="true">
+                    <span>No minimum</span>
+                    <span>{currency ? formatMoney(sliderMax, currency) : sliderMax.toLocaleString()}+</span>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="mt-1 flex gap-2">
                     <label htmlFor="pref-currency" className="sr-only">Currency</label>
                     <select
                       id="pref-currency"
@@ -1070,21 +1085,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       aria-describedby="pref-salary-error"
                       className="h-11 min-w-0 flex-1 rounded-xl border border-[#C5CCDA] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[16px] sm:text-[14px] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
                     />
-                  </div>
-                  <input
-                    type="range"
-                    aria-labelledby="pref-salary-label"
-                    min={0}
-                    max={sliderMax}
-                    step={sliderStep}
-                    value={Math.min(draft.minSalary ?? 0, sliderMax)}
-                    onChange={(e) => set("minSalary", Number(e.target.value) || null)}
-                    aria-valuetext={draft.minSalary ? `${currency ? formatMoney(draft.minSalary, currency) : draft.minSalary} per year` : "No minimum"}
-                    className="mt-3 h-11 w-full accent-[#1C41BA]"
-                  />
-                  <div className="flex justify-between text-[11px] text-[#8A94AE]" aria-hidden="true">
-                    <span>No minimum</span>
-                    <span>{currency ? formatMoney(sliderMax, currency) : sliderMax.toLocaleString()}+</span>
                   </div>
                   <p id="pref-salary-error" className="mt-1 text-[12px] font-medium text-rose-700">
                     {showErrors ? validation.errors.minSalary || validation.errors.salaryCurrency || "" : ""}
@@ -1123,15 +1123,15 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               <>
                 {advancedAvailable ? (
                   <fieldset className="space-y-2">
-                    <legend className="text-[13px] font-medium text-[#0B1437]">Industry</legend>
+                    <legend className="text-[13px] font-bold text-[#0B1437]">Industry</legend>
                     <p className="text-[12px] text-[#8A94AE]">Covers jobs whose company has a known category. Jobs without one are never matched by Include and are never hidden by Exclude.{industryApplied ? "" : " Saved, not applied to your feed yet."}</p>
-                    <p className="text-[12px] font-medium text-[#3A4566]">Include only</p>
+                    <p className="text-[13px] font-bold text-[#0B1437]">Industry: include only</p>
                     {COMPANY_CATEGORY_IDS.map((id) => (
                       <CheckOption key={`inc-${id}`} checked={draft.preferredIndustries.includes(id)} onChange={() => set("preferredIndustries", toggleIn(draft.preferredIndustries, id))}>
                         {COMPANY_CATEGORY_LABELS[id]}
                       </CheckOption>
                     ))}
-                    <p className="text-[12px] font-medium text-[#3A4566]">Exclude</p>
+                    <p className="text-[13px] font-bold text-[#0B1437]">Excluded Industry</p>
                     {COMPANY_CATEGORY_IDS.map((id) => (
                       <CheckOption key={`exc-${id}`} checked={draft.excludedIndustries.includes(id)} onChange={() => set("excludedIndustries", toggleIn(draft.excludedIndustries, id))}>
                         {COMPANY_CATEGORY_LABELS[id]}
@@ -1193,7 +1193,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               </>,
               <>
                 <TagInput
-                  label="Only show these companies"
+                  label="Company"
                   help="Exact company name, not case-sensitive. Leave empty for all companies."
                   values={draft.includedCompanies}
                   onChange={(v) => set("includedCompanies", v)}
@@ -1204,7 +1204,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                   clearLabel="only-show companies"
                 />
                 <TagInput
-                  label="Never show these companies"
+                  label="Exclude Company"
                   help="Exact company name, not case-sensitive."
                   values={draft.excludedCompanies}
                   onChange={(v) => set("excludedCompanies", v)}
@@ -1224,6 +1224,16 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 <PendingControl label="Exclude staffing agencies" reason="We don't have a verified staffing-agency classification; consultancies aren't assumed to be agencies." />
               </>
             )}
+            <div className="pointer-events-none sticky bottom-0 flex justify-end px-4 pb-3 pt-2">
+              <button
+                type="button"
+                onClick={resetAll}
+                className="pointer-events-auto relative flex h-8 items-center gap-1.5 rounded-full border-[1.5px] border-[#1C41BA] bg-white px-3 text-[12.5px] font-bold text-[#1C41BA] before:absolute before:-inset-x-1 before:-inset-y-1.5 before:content-[''] active:bg-[#EEF2FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C41BA]"
+              >
+                <RotateCcw className="h-[13px] w-[13px]" aria-hidden="true" />
+                Clear all
+              </button>
+            </div>
           </div>
         )}
       </div>

@@ -34,8 +34,8 @@ export function describeRange(range: RequiredYearsRange | null | undefined): str
 // independently on touch and mouse. The inputs keep their own ids/labels for assistive tech and tests.
 const TRACK_INPUT =
   "pointer-events-none absolute inset-x-0 top-1/2 h-11 w-full -translate-y-1/2 appearance-none bg-transparent " +
-  "[&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-[#2563EB] [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md " +
-  "[&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-[#2563EB] [&::-moz-range-thumb]:bg-white " +
+  "[&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-[26px] [&::-webkit-slider-thumb]:w-[26px] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[2.5px] [&::-webkit-slider-thumb]:border-[#0B1437] [&::-webkit-slider-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)] [&::-webkit-slider-thumb]:shadow-md " +
+  "[&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:h-[21px] [&::-moz-range-thumb]:w-[21px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[2.5px] [&::-moz-range-thumb]:border-[#0B1437] [&::-moz-range-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)] " +
   "[&::-moz-range-track]:bg-transparent";
 
 /**
@@ -70,9 +70,9 @@ export default function YearsRangeControl({
       </div>
       <div className="text-[12px] font-semibold text-[#334155]" data-testid="years-summary">{describeRange(r)}</div>
       <div className="relative mt-1 h-11">
-        <div className="absolute inset-x-2 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-[#E2E8F0]" aria-hidden="true" />
+        <div className="absolute inset-x-2 top-1/2 h-2 -translate-y-1/2 rounded-full bg-[#E3E7EF]" aria-hidden="true" />
         <div
-          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-[#2563EB]"
+          className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full bg-[#1C41BA]"
           style={{ left: `calc(0.5rem + (100% - 1rem) * ${lo / TOP})`, right: `calc(0.5rem + (100% - 1rem) * ${(TOP - hi) / TOP})` }}
           aria-hidden="true"
         />

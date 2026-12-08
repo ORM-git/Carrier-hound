@@ -250,7 +250,7 @@ describe("PreferencesSheet", () => {
   });
   it("is a labelled dialog with a top count, compact summaries and +N overflow", () => {
     setup();
-    const dialog = screen.getByRole("dialog", { name: "Preferences" });
+    const dialog = screen.getByRole("dialog", { name: "Preference" });
     // 3 roles + 1 work model + country: every selected value, same as the chips
     expect(within(dialog).getByLabelText("5 active preferences")).toBeTruthy();
     expect(chipTexts("function")).toEqual(["Frontend Developer", "Backend Engineer", "My Custom Role"]);
@@ -294,7 +294,7 @@ describe("PreferencesSheet", () => {
     openGroup("Basic");
     fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
     expect(screen.getByRole("heading", { name: "Job Function" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Preferences", hidden: true }).parentElement?.parentElement?.className).toContain("hidden");
+    expect(screen.getByRole("heading", { name: "Preference", hidden: true }).parentElement?.parentElement?.className).toContain("hidden");
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "data eng" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Data Engineer" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -305,7 +305,7 @@ describe("PreferencesSheet", () => {
 
   it("header stays on one row at 320: title truncates, badge and Update never shrink", () => {
     setup({ roles: ["A", "B"] });
-    const h2 = screen.getByRole("heading", { name: "Preferences" });
+    const h2 = screen.getByRole("heading", { name: "Preference" });
     expect(h2.className).toContain("truncate");
     expect(screen.getByLabelText(/active preference/).className).toContain("shrink-0");
     expect(screen.getByRole("button", { name: "Update" }).className).toContain("shrink-0");
@@ -337,7 +337,7 @@ describe("PreferencesSheet", () => {
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "Prompt Whisperer" } });
     fireEvent.click(screen.getByRole("button", { name: /Add “Prompt Whisperer” as a custom role/ }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    const titles = screen.getByLabelText("Exclude job titles");
+    const titles = screen.getByLabelText("Excluded Title");
     for (const v of ["Sales", " sales ", "Intern"]) {
       fireEvent.change(titles, { target: { value: v } });
       fireEvent.keyDown(titles, { key: "Enter" });
@@ -416,7 +416,7 @@ describe("PreferencesSheet", () => {
   it("saved title/company/date constraints are labelled not applied and never counted (owner decision pending)", () => {
     setup();
     openGroup("Company");
-    const never = screen.getByLabelText("Never show these companies");
+    const never = screen.getByLabelText("Exclude Company");
     fireEvent.change(never, { target: { value: "Globex" } });
     fireEvent.keyDown(never, { key: "Enter" });
     expect(screen.getByLabelText("5 active preferences")).toBeTruthy();
@@ -426,10 +426,10 @@ describe("PreferencesSheet", () => {
   it("an include/exclude conflict blocks Update with a clear message", () => {
     const { onSave } = setup();
     openGroup("Company");
-    const only = screen.getByLabelText("Only show these companies");
+    const only = screen.getByLabelText("Company");
     fireEvent.change(only, { target: { value: "Acme" } });
     fireEvent.keyDown(only, { key: "Enter" });
-    const never = screen.getByLabelText("Never show these companies");
+    const never = screen.getByLabelText("Exclude Company");
     fireEvent.change(never, { target: { value: "acme" } });
     fireEvent.keyDown(never, { key: "Enter" });
     expect(screen.getByRole("status").textContent).toMatch(/Acme is in both lists/);
@@ -465,14 +465,14 @@ describe("PreferencesSheet", () => {
     expect(screen.getByText("Industries to include / exclude")).toBeTruthy();
     expect(screen.getByText("Skills")).toBeTruthy();
     openGroup("Company");
-    expect(screen.queryByLabelText("Only show these companies")).toBeNull(); // shown as pending, not an input
+    expect(screen.queryByLabelText("Company")).toBeNull(); // shown as pending, not an input
     expect(screen.getByText("Company stage (Early, Growth, Late, Public)")).toBeTruthy();
     openGroup("Basic");
     // No search-radius control: it has no backend, so it is not shown at all (owner, 5 Dec).
     expect(screen.queryByText("Search radius")).toBeNull();
     // without storage, work model is single-select
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
-    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Remote anywhere" }) as HTMLInputElement).checked).toBe(false);
     await act(async () => update());
     const saved = lastSaved(onSave);
     expect(saved.workModels).toEqual(["hybrid"]);
@@ -486,13 +486,13 @@ describe("PreferencesSheet", () => {
     openGroup("Basic");
     expect(screen.getAllByText(/Waiting for a storage update on our side/).length).toBeGreaterThan(0);
     await act(async () => {});
-    await screen.findByPlaceholderText("e.g. Sales, Intern");
+    await screen.findByLabelText("Excluded Title");
     // multi-select work models after recovery (committed already has Remote checked)
     fireEvent.click(screen.getByRole("checkbox", { name: "Onsite" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
     expect((screen.getByRole("checkbox", { name: "Onsite" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("checkbox", { name: "Hybrid" }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Remote anywhere" }) as HTMLInputElement).checked).toBe(true);
     await act(async () => update());
     const saved = lastSaved(onSave);
     expect(saved.feedConstraintsAvailable).toBe(true); // constraint columns get written
@@ -506,7 +506,7 @@ describe("PreferencesSheet", () => {
     await act(async () => {});
     expect(screen.getAllByText(/Waiting for a storage update on our side/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
-    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Remote anywhere" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("Escape cancels the draft without saving; reopening hydrates the committed values", () => {
@@ -589,7 +589,7 @@ describe("Preferences focus lifecycle", () => {
 
 // The collapsed Basic summary's "Location:" line (country first, then saved locations), display only.
 const chipTexts = (kind: string) =>
-  Array.from(screen.getByRole("dialog", { name: "Preferences" }).querySelectorAll(`[data-testid="preferences-chips"] [data-chip="${kind}"]`)).map((c) => c.textContent || "");
+  Array.from(screen.getByRole("dialog", { name: "Preference" }).querySelectorAll(`[data-testid="preferences-chips"] [data-chip="${kind}"]`)).map((c) => c.textContent || "");
 const locationLine = () => "Location: " + chipTexts("location").join(", ");
 
 describe("PreferencesSheet Clear on salary and company lists", () => {
@@ -710,7 +710,7 @@ describe("Job function selected chips", () => {
     expect(screen.getByRole("button",{name:/^Basic/}).textContent).toMatch(/2/);
     first.unmount();
     setup({roles:[],employmentTypes:[],workModels:[],remotePreference:"any",countryCode:"",country:"",experienceLevel:"intern,entry,mid,senior,lead,director"});
-    expect(screen.queryByLabelText(/active preferences/)).toBeNull();
+    expect(screen.getByLabelText("0 active preferences").textContent).toBe("0"); // reference: the count badge always shows, including 0
   });
 
 });
