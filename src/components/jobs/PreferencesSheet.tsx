@@ -876,7 +876,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                           )
                         }
                       >
-                        {WORK_MODEL_LABELS[m]}
+                        {m === "remote" ? "Remote anywhere" : WORK_MODEL_LABELS[m]}
                       </CheckOption>
                     ))}
                   </div>
@@ -897,13 +897,13 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       id="pref-country"
                       value={draft.countryCode}
                       onChange={(e) => set("countryCode", e.target.value)}
-                      className="h-11 max-w-[60%] rounded-xl border border-[#C5CCDA] bg-white px-3 text-[16px] sm:text-[14px] text-[#0B1437] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
+                      className="h-11 max-w-[60%] rounded-lg border-0 bg-transparent pl-2 pr-1 text-right text-[16px] sm:text-[14px] font-semibold text-[#0B1437] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1C41BA]"
                     >
                       {!SUPPORTED_COUNTRIES.some((c) => c.code === committedCountry) && committedCountry && (
                         <option value={committedCountry}>{getCountryName(committedCountry) || committedCountry} (saved)</option>
                       )}
                       {SUPPORTED_COUNTRIES.map((c) => (
-                        <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Not set (worldwide)"}</option>
+                        <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Worldwide"}</option>
                       ))}
                     </select>
                   </div>
@@ -933,7 +933,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     <button
                       type="button"
                       onClick={() => setLocationAddOpen(true)}
-                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#BFCBF3] px-3 text-[13px] font-semibold text-[#1C41BA] hover:bg-[#EEF2FF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
+                      className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-[#E1E7F3] bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA]"
                     >
                       <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                       Add
@@ -1037,25 +1037,27 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 <div>
                   <FieldLabel
                     id="pref-salary-label"
-                    action={<LabelClear show={draft.minSalary != null} label="minimum salary" onClear={() => set("minSalary", null)} />}
+                    action={<LabelClear show={draft.minSalary != null} label="minimum salary" onClear={() => set("minSalary", null)} text="Clear All" />}
                     help="Annual amount. Jobs listing a lower pay in the same currency rank lower; hourly and monthly pay is converted to a year, other currencies are never converted, and jobs without pay info stay in."
                   >
-                    Minimum annual salary
+                    Minimum annual salary <span className="ml-1">{draft.minSalary && currency ? formatMoney(draft.minSalary, currency) : draft.minSalary ? draft.minSalary.toLocaleString() : "Any"}</span>
                   </FieldLabel>
-                  <div className="mb-2 flex items-center justify-between text-[13px] text-[#0B1437]">
-                    Open to all
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={draft.minSalary == null}
-                      aria-label="Open to all salaries"
-                      onClick={() => set("minSalary", draft.minSalary == null ? (SALARY_STEP[currency] ?? 5000) * 10 : null)}
-                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${draft.minSalary == null ? "bg-[#1C41BA]" : "bg-[#CBD5E1]"}`}
-                    >
-                      <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${draft.minSalary == null ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
-                    </button>
+                  <input
+                    type="range"
+                    aria-labelledby="pref-salary-label"
+                    min={0}
+                    max={sliderMax}
+                    step={sliderStep}
+                    value={Math.min(draft.minSalary ?? 0, sliderMax)}
+                    onChange={(e) => set("minSalary", Number(e.target.value) || null)}
+                    aria-valuetext={draft.minSalary ? `${currency ? formatMoney(draft.minSalary, currency) : draft.minSalary} per year` : "No minimum"}
+                    className="h-11 w-full appearance-none rounded-full bg-transparent [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[#E3E7EF] [&::-webkit-slider-thumb]:-mt-[9px] [&::-webkit-slider-thumb]:h-[26px] [&::-webkit-slider-thumb]:w-[26px] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[2.5px] [&::-webkit-slider-thumb]:border-[#0B1437] [&::-webkit-slider-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)] [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-track]:h-2 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[#E3E7EF] [&::-moz-range-thumb]:h-[21px] [&::-moz-range-thumb]:w-[21px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[2.5px] [&::-moz-range-thumb]:border-[#0B1437] [&::-moz-range-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)]"
+                  />
+                  <div className="flex justify-between text-[11px] text-[#8A94AE]" aria-hidden="true">
+                    <span>No minimum</span>
+                    <span>{currency ? formatMoney(sliderMax, currency) : sliderMax.toLocaleString()}+</span>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="mt-1 flex gap-2">
                     <label htmlFor="pref-currency" className="sr-only">Currency</label>
                     <select
                       id="pref-currency"
@@ -1083,21 +1085,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       aria-describedby="pref-salary-error"
                       className="h-11 min-w-0 flex-1 rounded-xl border border-[#C5CCDA] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[16px] sm:text-[14px] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
                     />
-                  </div>
-                  <input
-                    type="range"
-                    aria-labelledby="pref-salary-label"
-                    min={0}
-                    max={sliderMax}
-                    step={sliderStep}
-                    value={Math.min(draft.minSalary ?? 0, sliderMax)}
-                    onChange={(e) => set("minSalary", Number(e.target.value) || null)}
-                    aria-valuetext={draft.minSalary ? `${currency ? formatMoney(draft.minSalary, currency) : draft.minSalary} per year` : "No minimum"}
-                    className="mt-3 h-11 w-full accent-[#1C41BA]"
-                  />
-                  <div className="flex justify-between text-[11px] text-[#8A94AE]" aria-hidden="true">
-                    <span>No minimum</span>
-                    <span>{currency ? formatMoney(sliderMax, currency) : sliderMax.toLocaleString()}+</span>
                   </div>
                   <p id="pref-salary-error" className="mt-1 text-[12px] font-medium text-rose-700">
                     {showErrors ? validation.errors.minSalary || validation.errors.salaryCurrency || "" : ""}
@@ -1136,15 +1123,15 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               <>
                 {advancedAvailable ? (
                   <fieldset className="space-y-2">
-                    <legend className="text-[13px] font-medium text-[#0B1437]">Industry</legend>
+                    <legend className="text-[13px] font-bold text-[#0B1437]">Industry</legend>
                     <p className="text-[12px] text-[#8A94AE]">Covers jobs whose company has a known category. Jobs without one are never matched by Include and are never hidden by Exclude.{industryApplied ? "" : " Saved, not applied to your feed yet."}</p>
-                    <p className="text-[12px] font-medium text-[#3A4566]">Include only</p>
+                    <p className="text-[13px] font-bold text-[#0B1437]">Industry: include only</p>
                     {COMPANY_CATEGORY_IDS.map((id) => (
                       <CheckOption key={`inc-${id}`} checked={draft.preferredIndustries.includes(id)} onChange={() => set("preferredIndustries", toggleIn(draft.preferredIndustries, id))}>
                         {COMPANY_CATEGORY_LABELS[id]}
                       </CheckOption>
                     ))}
-                    <p className="text-[12px] font-medium text-[#3A4566]">Exclude</p>
+                    <p className="text-[13px] font-bold text-[#0B1437]">Excluded Industry</p>
                     {COMPANY_CATEGORY_IDS.map((id) => (
                       <CheckOption key={`exc-${id}`} checked={draft.excludedIndustries.includes(id)} onChange={() => set("excludedIndustries", toggleIn(draft.excludedIndustries, id))}>
                         {COMPANY_CATEGORY_LABELS[id]}

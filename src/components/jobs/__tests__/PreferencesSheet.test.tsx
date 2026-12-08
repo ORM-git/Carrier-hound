@@ -472,7 +472,7 @@ describe("PreferencesSheet", () => {
     expect(screen.queryByText("Search radius")).toBeNull();
     // without storage, work model is single-select
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
-    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Remote anywhere" }) as HTMLInputElement).checked).toBe(false);
     await act(async () => update());
     const saved = lastSaved(onSave);
     expect(saved.workModels).toEqual(["hybrid"]);
@@ -492,7 +492,7 @@ describe("PreferencesSheet", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
     expect((screen.getByRole("checkbox", { name: "Onsite" }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("checkbox", { name: "Hybrid" }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "Remote anywhere" }) as HTMLInputElement).checked).toBe(true);
     await act(async () => update());
     const saved = lastSaved(onSave);
     expect(saved.feedConstraintsAvailable).toBe(true); // constraint columns get written
@@ -506,7 +506,7 @@ describe("PreferencesSheet", () => {
     await act(async () => {});
     expect(screen.getAllByText(/Waiting for a storage update on our side/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));
-    expect((screen.getByRole("checkbox", { name: "Remote" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Remote anywhere" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("Escape cancels the draft without saving; reopening hydrates the committed values", () => {
