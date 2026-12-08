@@ -283,7 +283,7 @@ describe("PreferencesSheet", () => {
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "data eng" } });
     const cb = screen.getByRole("checkbox", { name: "Data Engineer" });
     expect(cb.className).toContain("sr-only");
-    expect(cb.closest("label")?.className).toContain("bg-[#DBEAFE]");
+    expect(cb.closest("label")?.className).toContain("bg-[#DCE5FF]");
     const sel = screen.getByLabelText("Selected job functions");
     const search = screen.getByLabelText("Search job functions");
     expect(sel.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
