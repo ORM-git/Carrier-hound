@@ -15,11 +15,19 @@ describe("recommended path: degraded 200", () => {
     expect(r.isDegraded).toBe(true);
     expect(r.error).toBe("degraded");
   });
-  it("degraded + a real list still renders (isDegraded false, list kept)", async () => {
-    const r = await run({ jobs: [{ id: "j1", title: "Marketing Manager", company: "Acme" }], totalCount: 1, degraded: "pool-timeout" });
+  it("degraded + a short partial list (cannot fill a page) is the retry state, never an end-of-list", async () => {
+    for (const n of [1, 13]) {
+      const r = await run({ jobs: Array.from({ length: n }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: n, degraded: "pool-timeout" });
+      expect(r.isDegraded).toBe(true);
+      expect(r.error).toBe("degraded");
+    }
+  });
+  it("degraded + a full page still renders (isDegraded false, list kept)", async () => {
+    const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
+    const r = await run({ jobs, totalCount: 1000, degraded: "pool-timeout" });
     expect(r.isDegraded).toBe(false);
     expect(r.error).toBeUndefined();
-    expect(r.jobs).toHaveLength(1);
+    expect(r.jobs).toHaveLength(25);
   });
   it("healthy response is unchanged", async () => {
     const r = await run({ jobs: [{ id: "j1", title: "Marketing Manager", company: "Acme" }], totalCount: 1 });
