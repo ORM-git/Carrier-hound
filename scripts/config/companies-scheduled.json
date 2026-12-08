@@ -123023,5 +123023,1776 @@
     "type": "careerplug",
     "target": "visiting-angels-myrtle-beach",
     "enabled": true
+  },
+  {
+    "id": "softgarden-abatec",
+    "name": "abatec GmbH",
+    "type": "softgarden",
+    "target": "abatec",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-4wheels",
+    "name": "4WHEELS Services",
+    "type": "softgarden",
+    "target": "4wheels",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-8pjobs",
+    "name": "8P Partnerschaft mbB",
+    "type": "softgarden",
+    "target": "8pjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-365grad",
+    "name": "365° Häusliche Kranken- und Fachpflege Marianne Weiß",
+    "type": "softgarden",
+    "target": "365grad",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-abel-gruppe",
+    "name": "ABEL Mobilfunk GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "abel-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-abl-technic1",
+    "name": "ABL-TECHNIC Group",
+    "type": "softgarden",
+    "target": "abl-technic1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aco-beton",
+    "name": "ACO Beton",
+    "type": "softgarden",
+    "target": "aco-beton",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aco-guss",
+    "name": "ACO Guss",
+    "type": "softgarden",
+    "target": "aco-guss",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aco-passavant",
+    "name": "ACO Passavant",
+    "type": "softgarden",
+    "target": "aco-passavant",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-acogmbh",
+    "name": "ACO",
+    "type": "softgarden",
+    "target": "acogmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-acojobs",
+    "name": "ACO Ahlmann SE & Co. KG",
+    "type": "softgarden",
+    "target": "acojobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-actemium-schweiz",
+    "name": "Actemium Schweiz",
+    "type": "softgarden",
+    "target": "actemium-schweiz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-actemium",
+    "name": "Actemium",
+    "type": "softgarden",
+    "target": "actemium",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aero-pflegedienst",
+    "name": "Aero Pflegedienst",
+    "type": "softgarden",
+    "target": "aero-pflegedienst",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aga",
+    "name": "AGAPLESION gAG",
+    "type": "softgarden",
+    "target": "aga",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aft-automotive",
+    "name": "aft automotive",
+    "type": "softgarden",
+    "target": "aft-automotive",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agacareit",
+    "name": "AGAcareIT gGmbH",
+    "type": "softgarden",
+    "target": "agacareit",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-bathildis",
+    "name": "AGAPLESION EV. BATHILDISKRANKENHAUS gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-bathildis",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-bergedorf",
+    "name": "AGAPLESION BETHESDA KRANKENHAUS BERGEDORF gemeinnützige",
+    "type": "softgarden",
+    "target": "agaplesion-bergedorf",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-catering",
+    "name": "AGAPLESION CATERING",
+    "type": "softgarden",
+    "target": "agaplesion-catering",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-elisabethenstift",
+    "name": "Agaplesion Elisabethenstift",
+    "type": "softgarden",
+    "target": "agaplesion-elisabethenstift",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-hagen",
+    "name": "AGAPLESION KLINIKUM HAGEN gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-hagen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-hamburg",
+    "name": "AGAPLESION DIAKONIEKLINIKUM HAMBURG gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-hamburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-heidelberg",
+    "name": "AGAPLESION BETHANIEN KRANKENHAUS HEIDELBERG gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-heidelberg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-karriere",
+    "name": "AGAPLESION MITTELDEUTSCHLAND gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-karriere",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-kassel",
+    "name": "AGAPLESION DIAKONIE KLINIKEN KASSEL gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-kassel",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-mittelhessen",
+    "name": "AGAPLESION EVANGELISCHES KRANKENHAUS MITTELHESSEN gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-mittelhessen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-logistik",
+    "name": "AGAPLESION LOGISTIKZENTRUM gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-logistik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-reinigung",
+    "name": "AGAPLESION REINIGUNG",
+    "type": "softgarden",
+    "target": "agaplesion-reinigung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-salem",
+    "name": "AGAPLESION HAUS SALEM gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-salem",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-wuppertal",
+    "name": "AGAPLESION BETHESDA KRANKENHAUS WUPPERTAL gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-wuppertal",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-schaumburg",
+    "name": "AGAPLESION Ev. KLINIKUM SCHAUMBURG gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-schaumburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesion-ulm",
+    "name": "AGAPLESION BETHESDA KLINIK ULM gGmbH",
+    "type": "softgarden",
+    "target": "agaplesion-ulm",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agaplesionbethaniendiakonieggmbh",
+    "name": "Agaplesion Bethanien Diakonie gGmbH",
+    "type": "softgarden",
+    "target": "agaplesionbethaniendiakonieggmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-agir",
+    "name": "Agir",
+    "type": "softgarden",
+    "target": "agir",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ahoisteffenhenssler",
+    "name": "Ahoi Franchise",
+    "type": "softgarden",
+    "target": "ahoisteffenhenssler",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ahg-autohandelsgesellschaft-mbh",
+    "name": "ahg Autohandelsgesellschaft mbH",
+    "type": "softgarden",
+    "target": "ahg-autohandelsgesellschaft-mbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ahorn-hotels",
+    "name": "AHORN Hotels & Resorts",
+    "type": "softgarden",
+    "target": "ahorn-hotels",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aidura",
+    "name": "TriThera",
+    "type": "softgarden",
+    "target": "aidura",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-akkufischer",
+    "name": "Fischer Akkumulatorentechnik",
+    "type": "softgarden",
+    "target": "akkufischer",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aktiv-emden",
+    "name": "Gebäudereinigung aktiv Martin Meyer",
+    "type": "softgarden",
+    "target": "aktiv-emden",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-aktiv-optik",
+    "name": "aktivoptik",
+    "type": "softgarden",
+    "target": "aktiv-optik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-akvjobs",
+    "name": "AKV EUROPA - Alpenländischer Kreditorenverband",
+    "type": "softgarden",
+    "target": "akvjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-allee-center-berlin-pluspunkt-apotheke",
+    "name": "Pluspunkt Apotheke im Allee-Center",
+    "type": "softgarden",
+    "target": "allee-center-berlin-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-alldent-zahnzentrum",
+    "name": "AllDent Zahnzentrum",
+    "type": "softgarden",
+    "target": "alldent-zahnzentrum",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-alexander-stift",
+    "name": "Alexander-Stift",
+    "type": "softgarden",
+    "target": "alexander-stift",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-alsco",
+    "name": "Alsco Berufskleidungs-Service",
+    "type": "softgarden",
+    "target": "alsco",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-altenpflegeheim-maria-hilf",
+    "name": "Altenpflegeheim Maria Hilf",
+    "type": "softgarden",
+    "target": "altenpflegeheim-maria-hilf",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-alterric",
+    "name": "Alterric Deutschland",
+    "type": "softgarden",
+    "target": "alterric",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-altro",
+    "name": "Altro Deutschland GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "altro",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-amexus",
+    "name": "amexus Informationstechnik GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "amexus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-andrena",
+    "name": "andrena objects",
+    "type": "softgarden",
+    "target": "andrena",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-anna-katharinenstiftkarthaus",
+    "name": "Anna-Katharinenstift Karthaus",
+    "type": "softgarden",
+    "target": "anna-katharinenstiftkarthaus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ansbach-pluspunkt-apotheke",
+    "name": "Pluspunkt Apotheke im Brücken-Center",
+    "type": "softgarden",
+    "target": "ansbach-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-app-ch",
+    "name": "APP Unternehmensberatung",
+    "type": "softgarden",
+    "target": "app-ch",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-apm-deutschland",
+    "name": "Akademie für Pflegeberufe und Management",
+    "type": "softgarden",
+    "target": "apm-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-appel-feinkost",
+    "name": "Maris Food",
+    "type": "softgarden",
+    "target": "appel-feinkost",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-apt-alu-products",
+    "name": "apt Group",
+    "type": "softgarden",
+    "target": "apt-alu-products",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ard-media",
+    "name": "ARD MEDIA",
+    "type": "softgarden",
+    "target": "ard-media",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ari-armaturen",
+    "name": "ARI-Armaturen Albert Richter GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "ari-armaturen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-art-invest",
+    "name": "Art-Invest Real Estate Management GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "art-invest",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-asb-koeln",
+    "name": "ASB Alten- und Pflegeheime Köln",
+    "type": "softgarden",
+    "target": "asb-koeln",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-asb-saar",
+    "name": "ASB Saar Service",
+    "type": "softgarden",
+    "target": "asb-saar",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-askanierhaus",
+    "name": "Askanierhaus Gruppe",
+    "type": "softgarden",
+    "target": "askanierhaus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-auto-fiegl",
+    "name": "Auto Fiegl",
+    "type": "softgarden",
+    "target": "auto-fiegl",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-austria-raben-group",
+    "name": "Raben Logistics Austria",
+    "type": "softgarden",
+    "target": "austria-raben-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-auto-timmer",
+    "name": "Autohaus Timmer",
+    "type": "softgarden",
+    "target": "auto-timmer",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-autogrill",
+    "name": "Autogrill Deutschland",
+    "type": "softgarden",
+    "target": "autogrill",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-autohaus-hessengarage",
+    "name": "Autohaus Hessengarage",
+    "type": "softgarden",
+    "target": "autohaus-hessengarage",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-autohaus-am-handweiser",
+    "name": "Emil Frey NRW-Garage",
+    "type": "softgarden",
+    "target": "autohaus-am-handweiser",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-avalon-premium-cars",
+    "name": "Avalon Premium Cars",
+    "type": "softgarden",
+    "target": "avalon-premium-cars",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-awo-augsburg",
+    "name": "AWO Augsburg",
+    "type": "softgarden",
+    "target": "awo-augsburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-awo-nordhessen",
+    "name": "AWO gemeinnützige Gesellschaft für soziale Einrichtungen und Dienste in Nordhessen mbH",
+    "type": "softgarden",
+    "target": "awo-nordhessen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-back-werk",
+    "name": "BackWerk",
+    "type": "softgarden",
+    "target": "back-werk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bacon-gebaeudetechnik",
+    "name": "Bacon Gebäudetechnik",
+    "type": "softgarden",
+    "target": "bacon-gebaeudetechnik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-badische-zeitung",
+    "name": "Badischer Verlag GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "badische-zeitung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-baecker-schueren",
+    "name": "Bäcker Schüren GmbH & Co.KG",
+    "type": "softgarden",
+    "target": "baecker-schueren",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bad-hersfeld",
+    "name": "Der Magistrat der Kreisstadt Bad Hersfeld",
+    "type": "softgarden",
+    "target": "bad-hersfeld",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bacon",
+    "name": "IGO Industries",
+    "type": "softgarden",
+    "target": "bacon",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-baeckerei-voigt",
+    "name": "Ferdinand Voigt",
+    "type": "softgarden",
+    "target": "baeckerei-voigt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-baederland",
+    "name": "Bäderland Hamburg",
+    "type": "softgarden",
+    "target": "baederland",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bahsig",
+    "name": "BahSIG Bahn-Signalbau",
+    "type": "softgarden",
+    "target": "bahsig",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-banijay-media",
+    "name": "Banijay Media Germany",
+    "type": "softgarden",
+    "target": "banijay-media",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bayer04",
+    "name": "Bayer 04 Leverkusen Fußball",
+    "type": "softgarden",
+    "target": "bayer04",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-beck",
+    "name": "Verlag C.H.Beck",
+    "type": "softgarden",
+    "target": "beck",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-beech-resort-boltenhagen",
+    "name": "Beech Resort Boltenhagen - Weiße Wiek Feriendorf",
+    "type": "softgarden",
+    "target": "beech-resort-boltenhagen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-berentzen-gruppe",
+    "name": "Berentzen-Gruppe",
+    "type": "softgarden",
+    "target": "berentzen-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bewerbung-pg",
+    "name": "Procter & Gamble Manufacturing",
+    "type": "softgarden",
+    "target": "bewerbung-pg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bhv-kassel",
+    "name": "BHV-Betriebsgastronomie und Heimversorgung",
+    "type": "softgarden",
+    "target": "bhv-kassel",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-biovis-diagnostik",
+    "name": "biovis Diagnostik MVZ",
+    "type": "softgarden",
+    "target": "biovis-diagnostik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bioscientia",
+    "name": "Bioscientia",
+    "type": "softgarden",
+    "target": "bioscientia",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bitkomev",
+    "name": "Bitkom e.V.",
+    "type": "softgarden",
+    "target": "bitkomev",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bmw-scheller",
+    "name": "Klaus Scheller",
+    "type": "softgarden",
+    "target": "bmw-scheller",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bonner-werkstaetten",
+    "name": "Bonner Werkstätten Lebenshilfe Bonn gemeinnützige",
+    "type": "softgarden",
+    "target": "bonner-werkstaetten",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-borgmann-autohaus",
+    "name": "Borgmann",
+    "type": "softgarden",
+    "target": "borgmann-autohaus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bosch-bkk",
+    "name": "Bosch BKK",
+    "type": "softgarden",
+    "target": "bosch-bkk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-broich",
+    "name": "BHG.BROICHCATERING GMBH",
+    "type": "softgarden",
+    "target": "broich",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-buecherhallen",
+    "name": "Bücherhallen Hamburg",
+    "type": "softgarden",
+    "target": "buecherhallen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-buehrmann-gruppe",
+    "name": "Bührmann Gruppe",
+    "type": "softgarden",
+    "target": "buehrmann-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bug-vermietungsgesellschaft",
+    "name": "BUG Vermietungsgesellschaft mbH",
+    "type": "softgarden",
+    "target": "bug-vermietungsgesellschaft",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-buo-handwerker",
+    "name": "B&O Die Handwerker",
+    "type": "softgarden",
+    "target": "buo-handwerker",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-buo-hamburg",
+    "name": "B&O Service Hamburg",
+    "type": "softgarden",
+    "target": "buo-hamburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-buo-nrw",
+    "name": "B&O Service NRW",
+    "type": "softgarden",
+    "target": "buo-nrw",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-burger-group",
+    "name": "BURGER GROUP",
+    "type": "softgarden",
+    "target": "burger-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-buss",
+    "name": "Buss Fertiggerichte",
+    "type": "softgarden",
+    "target": "buss",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-butting",
+    "name": "BUTTING Gruppe",
+    "type": "softgarden",
+    "target": "butting",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-butz-neumair",
+    "name": "Butz & Neumair",
+    "type": "softgarden",
+    "target": "butz-neumair",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-bystronicrofin",
+    "name": "Bystronic Rofin",
+    "type": "softgarden",
+    "target": "bystronicrofin",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-caritaswohnen",
+    "name": "Caritas Wohnen im Erzbistum Paderborn gGmbH",
+    "type": "softgarden",
+    "target": "caritaswohnen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-cemo",
+    "name": "CEMO",
+    "type": "softgarden",
+    "target": "cemo",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-columbus-clean",
+    "name": "G. Staehle GmbH u. Co. KG columbus Reinigungsmaschinen",
+    "type": "softgarden",
+    "target": "columbus-clean",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-comcura",
+    "name": "Comcura",
+    "type": "softgarden",
+    "target": "comcura",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-contigo-energie",
+    "name": "Contigo Energie",
+    "type": "softgarden",
+    "target": "contigo-energie",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-controlexpert",
+    "name": "ControlExpert",
+    "type": "softgarden",
+    "target": "controlexpert",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-contipark-jobs",
+    "name": "Contipark Parkgaragengesellschaft mbH",
+    "type": "softgarden",
+    "target": "contipark-jobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-covivio",
+    "name": "Covivio Immobilien",
+    "type": "softgarden",
+    "target": "covivio",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ctdi",
+    "name": "CTDI",
+    "type": "softgarden",
+    "target": "ctdi",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-daelken",
+    "name": "Dälken",
+    "type": "softgarden",
+    "target": "daelken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dallmayr",
+    "name": "Alois Dallmayr KG",
+    "type": "softgarden",
+    "target": "dallmayr",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dallmayr-kaffee",
+    "name": "Alois Dallmayr Kaffee oHG",
+    "type": "softgarden",
+    "target": "dallmayr-kaffee",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-das-stadtwerk-regensburg",
+    "name": "das Stadtwerk Regensburg",
+    "type": "softgarden",
+    "target": "das-stadtwerk-regensburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dawonia",
+    "name": "Dawonia Management",
+    "type": "softgarden",
+    "target": "dawonia",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dbh",
+    "name": "dbh Logistics IT",
+    "type": "softgarden",
+    "target": "dbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-delme-klinikum",
+    "name": "Delme-Klinikum Delmenhorst",
+    "type": "softgarden",
+    "target": "delme-klinikum",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-deutsches-spionagemuseum",
+    "name": "Deutsches Spionage Museum DSM",
+    "type": "softgarden",
+    "target": "deutsches-spionagemuseum",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-deutschlandradio",
+    "name": "Deutschlandradio",
+    "type": "softgarden",
+    "target": "deutschlandradio",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-diakonie-erzgebirge",
+    "name": "Diakonie Erzgebirge",
+    "type": "softgarden",
+    "target": "diakonie-erzgebirge",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dmo-arbeitswelt",
+    "name": "Arbeitswelt",
+    "type": "softgarden",
+    "target": "dmo-arbeitswelt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dmr-teilhabeundwohnen",
+    "name": "Diakonie Mark-Ruhr Teilhabe und Wohnen gem.",
+    "type": "softgarden",
+    "target": "dmr-teilhabeundwohnen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-donner-reuschel",
+    "name": "Donner & Reuschel",
+    "type": "softgarden",
+    "target": "donner-reuschel",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dpg-gruppe",
+    "name": "DPG Deutsche Elektro Prüfgesellschaft",
+    "type": "softgarden",
+    "target": "dpg-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dr-hahn",
+    "name": "Dr. Hahn GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "dr-hahn",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-driventic",
+    "name": "Driventic",
+    "type": "softgarden",
+    "target": "driventic",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-drk-hanau",
+    "name": "DRK Kreisverband Hanau e. V.",
+    "type": "softgarden",
+    "target": "drk-hanau",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-dwpbank",
+    "name": "Deutsche WertpapierService Bank",
+    "type": "softgarden",
+    "target": "dwpbank",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-e-f-t",
+    "name": "PLATH EFT",
+    "type": "softgarden",
+    "target": "e-f-t",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-eb-ing",
+    "name": "Ebert Ingenieure",
+    "type": "softgarden",
+    "target": "eb-ing",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-eberhard",
+    "name": "Eberhard Bau",
+    "type": "softgarden",
+    "target": "eberhard",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ebg-gmbh",
+    "name": "EBG",
+    "type": "softgarden",
+    "target": "ebg-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ebk-gruppe",
+    "name": "EBK Gruppe",
+    "type": "softgarden",
+    "target": "ebk-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-educcare",
+    "name": "Educcare",
+    "type": "softgarden",
+    "target": "educcare",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-egfjobs",
+    "name": "egf - Eduard G. Fidel",
+    "type": "softgarden",
+    "target": "egfjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ef-s-automobile",
+    "name": "EF S Automobile",
+    "type": "softgarden",
+    "target": "ef-s-automobile",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-eins-karriere",
+    "name": "eins energie in sachsen GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "eins-karriere",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-elektro-popko",
+    "name": "Hermann Popko",
+    "type": "softgarden",
+    "target": "elektro-popko",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-elin-deutschland",
+    "name": "ELIN GmbH - Deutschland",
+    "type": "softgarden",
+    "target": "elin-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-elisabeth-vinzenz1",
+    "name": "Elisabeth Vinzenz Verbund",
+    "type": "softgarden",
+    "target": "elisabeth-vinzenz1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-emil-frey-hans-carstens",
+    "name": "Emil Frey Hans Carstens",
+    "type": "softgarden",
+    "target": "emil-frey-hans-carstens",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-emil-frey-kassel-goettingen",
+    "name": "Emil Frey Kassel/Göttingen",
+    "type": "softgarden",
+    "target": "emil-frey-kassel-goettingen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-emil-frey-kuestengarage",
+    "name": "Emil Frey Küstengarage",
+    "type": "softgarden",
+    "target": "emil-frey-kuestengarage",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-emil-frey-mainfranken",
+    "name": "Emil Frey Mainfranken",
+    "type": "softgarden",
+    "target": "emil-frey-mainfranken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-emil-frey-vogel-automobile",
+    "name": "Emil Frey Vogel Automobile",
+    "type": "softgarden",
+    "target": "emil-frey-vogel-automobile",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-emsflower",
+    "name": "Emsflower",
+    "type": "softgarden",
+    "target": "emsflower",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-energie-und-wasser-potsdam",
+    "name": "Energie und Wasser Potsdam",
+    "type": "softgarden",
+    "target": "energie-und-wasser-potsdam",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-envican",
+    "name": "Envican",
+    "type": "softgarden",
+    "target": "envican",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ernstmueller",
+    "name": "Ernst Müller GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "ernstmueller",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-epcan",
+    "name": "epcan GmbH",
+    "type": "softgarden",
+    "target": "epcan",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-essen-pluspunkt-apotheke",
+    "name": "Pluspunkt Apotheke im Center Limbecker Platz",
+    "type": "softgarden",
+    "target": "essen-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ete-jobs",
+    "name": "Emil Egger",
+    "type": "softgarden",
+    "target": "ete-jobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-evm-gruppe",
+    "name": "evm-Gruppe",
+    "type": "softgarden",
+    "target": "evm-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ewr-netz",
+    "name": "EWR Netz",
+    "type": "softgarden",
+    "target": "ewr-netz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fachklinik-waldeck",
+    "name": "Fachkliniken Waldeck",
+    "type": "softgarden",
+    "target": "fachklinik-waldeck",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fairparken",
+    "name": "fair parken",
+    "type": "softgarden",
+    "target": "fairparken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fbg-bremerhaven",
+    "name": "Fischereihafen-Betriebsgesellschaft mbH",
+    "type": "softgarden",
+    "target": "fbg-bremerhaven",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fbm-chains",
+    "name": "FBM",
+    "type": "softgarden",
+    "target": "fbm-chains",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fdk",
+    "name": "AGAPLESION FRANKFURTER DIAKONIE KLINIKEN gGmbH",
+    "type": "softgarden",
+    "target": "fdk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fischer-automobile",
+    "name": "Fischer Automobile",
+    "type": "softgarden",
+    "target": "fischer-automobile",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-fire-protection-solutions",
+    "name": "Fire Protection Solutions",
+    "type": "softgarden",
+    "target": "fire-protection-solutions",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-frigel",
+    "name": "FRIGEL AG / FRIGO",
+    "type": "softgarden",
+    "target": "frigel",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-frigotech",
+    "name": "Frigotech",
+    "type": "softgarden",
+    "target": "frigotech",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-frittenwerk",
+    "name": "Frittenwerk",
+    "type": "softgarden",
+    "target": "frittenwerk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ganjobs",
+    "name": "Forum des carrières | GAN Assurances Agences",
+    "type": "softgarden",
+    "target": "ganjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ganter-group",
+    "name": "Ganter Interior",
+    "type": "softgarden",
+    "target": "ganter-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-garant",
+    "name": "Garant Maschinenhandel",
+    "type": "softgarden",
+    "target": "garant",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gardeur",
+    "name": "Atelier Gardeur",
+    "type": "softgarden",
+    "target": "gardeur",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-geba",
+    "name": "Geba",
+    "type": "softgarden",
+    "target": "geba",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gebr-neumann",
+    "name": "Gebr. Neumann",
+    "type": "softgarden",
+    "target": "gebr-neumann",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gemeindepsychiatrie",
+    "name": "Gemeindepsychiatrie Bonn-Rhein-Sieg gGmbH",
+    "type": "softgarden",
+    "target": "gemeindepsychiatrie",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-georgkoch",
+    "name": "Georg Koch",
+    "type": "softgarden",
+    "target": "georgkoch",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-germanykyocera",
+    "name": "KYOCERA Document Solutions Deutschland",
+    "type": "softgarden",
+    "target": "germanykyocera",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gerolsteiner",
+    "name": "Gerolsteiner Brunnen GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "gerolsteiner",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gh-building-services",
+    "name": "G+H Building Services",
+    "type": "softgarden",
+    "target": "gh-building-services",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-godesheim",
+    "name": "Ev. Jugendhilfe Godesheim gGmbH",
+    "type": "softgarden",
+    "target": "godesheim",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-graf-recke-stiftung",
+    "name": "Graf Recke Diakonie",
+    "type": "softgarden",
+    "target": "graf-recke-stiftung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-grewe-gruppe",
+    "name": "Grewe Gruppe",
+    "type": "softgarden",
+    "target": "grewe-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-grnjobs",
+    "name": "GRN Gesundheitszentren Rhein-Neckar gGmbH",
+    "type": "softgarden",
+    "target": "grnjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-groupecoc",
+    "name": "Forum des carrières | COC",
+    "type": "softgarden",
+    "target": "groupecoc",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gse-essen",
+    "name": "GSE gGmbH",
+    "type": "softgarden",
+    "target": "gse-essen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-guh-group",
+    "name": "G+H Group",
+    "type": "softgarden",
+    "target": "guh-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gvs-blankenburg",
+    "name": "GVS Blankenburg (Harz) e. V.",
+    "type": "softgarden",
+    "target": "gvs-blankenburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-gw-energienetze",
+    "name": "GELSENWASSER Energienetze",
+    "type": "softgarden",
+    "target": "gw-energienetze",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-haase-wurst-und-schinken",
+    "name": "Eberhard Haase GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "haase-wurst-und-schinken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hamberger-cc",
+    "name": "Hamberger Großmarkt",
+    "type": "softgarden",
+    "target": "hamberger-cc",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hans-freitag",
+    "name": "Verdener Keks- und Waffelfabrik Hans Freitag GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "hans-freitag",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hansimglueck-burgergrill1234",
+    "name": "Hans im Glück - Benjamin Mödl",
+    "type": "softgarden",
+    "target": "hansimglueck-burgergrill1234",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hansimglueck-verwaltung",
+    "name": "Hans im Glück Verwaltung",
+    "type": "softgarden",
+    "target": "hansimglueck-verwaltung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hardyschmitzgmbh",
+    "name": "Hardy Schmitz",
+    "type": "softgarden",
+    "target": "hardyschmitzgmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hawle",
+    "name": "Hawle Beteiligungsgesellschaft m.b.H.",
+    "type": "softgarden",
+    "target": "hawle",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hegemann-gruppe",
+    "name": "Verwaltung | DETLEF HEGEMANN Verwaltungs- und Beteiligungs",
+    "type": "softgarden",
+    "target": "hegemann-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-heidekeks",
+    "name": "Heidekeks GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "heidekeks",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-heinrhuenicke",
+    "name": "Heinrich Hünicke",
+    "type": "softgarden",
+    "target": "heinrhuenicke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-heinrich-haus",
+    "name": "Heinrich-Haus gGmbH",
+    "type": "softgarden",
+    "target": "heinrich-haus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hemera",
+    "name": "HEMERA Klinik",
+    "type": "softgarden",
+    "target": "hemera",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hescuro",
+    "name": "HESCURO KLINIK Bad Bocklet",
+    "type": "softgarden",
+    "target": "hescuro",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hessing-massarbeit",
+    "name": "Hessing Technische Orthopädie",
+    "type": "softgarden",
+    "target": "hessing-massarbeit",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-heuberger-karriere",
+    "name": "Heuberger Kälte Klima",
+    "type": "softgarden",
+    "target": "heuberger-karriere",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hisolutions1",
+    "name": "HiSolutions",
+    "type": "softgarden",
+    "target": "hisolutions1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hoermann-automotive-gustavsburg",
+    "name": "HÖRMANN Automotive Gustavsburg",
+    "type": "softgarden",
+    "target": "hoermann-automotive-gustavsburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hoermann-gmbh",
+    "name": "HÖRMANN Warnsysteme",
+    "type": "softgarden",
+    "target": "hoermann-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hotel-stelisabeth",
+    "name": "Hotel St. Elisabeth",
+    "type": "softgarden",
+    "target": "hotel-stelisabeth",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hotel-vier-jahreszeiten-karriere",
+    "name": "Hotel Vier Jahreszeiten Starnberg GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "hotel-vier-jahreszeiten-karriere",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hs-geisenheim",
+    "name": "Hochschule Geisenheim University",
+    "type": "softgarden",
+    "target": "hs-geisenheim",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hsag",
+    "name": "hsag Heidelberger Services",
+    "type": "softgarden",
+    "target": "hsag",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-huettig-rompf",
+    "name": "Hüttig & Rompf",
+    "type": "softgarden",
+    "target": "huettig-rompf",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hundhausen",
+    "name": "W. Hundhausen Bauunternehmung",
+    "type": "softgarden",
+    "target": "hundhausen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-hwp-partner",
+    "name": "hwp Hinrichs & Partner mbB Wirtschaftsprüfungsgesellschaft/ Steuerberatungsgesellschaft",
+    "type": "softgarden",
+    "target": "hwp-partner",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-icomps",
+    "name": "iComps",
+    "type": "softgarden",
+    "target": "icomps",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ihre-steuerberater",
+    "name": "WUTHOLD & BRAUN Rechtsanwälte und Steuerberater Partnergesellschaft mbB",
+    "type": "softgarden",
+    "target": "ihre-steuerberater",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ikz-berlin",
+    "name": "Leibniz-Institut für Kristallzüchtung",
+    "type": "softgarden",
+    "target": "ikz-berlin",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-inetz",
+    "name": "inetz GmbH",
+    "type": "softgarden",
+    "target": "inetz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-infinity-munich",
+    "name": "Infinity Hotel Munich",
+    "type": "softgarden",
+    "target": "infinity-munich",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-infodas",
+    "name": "INFODAS",
+    "type": "softgarden",
+    "target": "infodas",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-intensivpflege-binder",
+    "name": "Binder Intensivpflege",
+    "type": "softgarden",
+    "target": "intensivpflege-binder",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-intersport",
+    "name": "INTERSPORT Deutschland eG",
+    "type": "softgarden",
+    "target": "intersport",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-irs-group",
+    "name": "IRS Group",
+    "type": "softgarden",
+    "target": "irs-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ischebeck",
+    "name": "FRIEDR. ISCHEBECK",
+    "type": "softgarden",
+    "target": "ischebeck",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-johanniter-senioren",
+    "name": "Johanniter Seniorenhäuser",
+    "type": "softgarden",
+    "target": "johanniter-senioren",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jokey",
+    "name": "Jokey SE",
+    "type": "softgarden",
+    "target": "jokey",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jomos",
+    "name": "JOMOS Brandschutz",
+    "type": "softgarden",
+    "target": "jomos",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jordans-untermuehle",
+    "name": "Jordan's Untermühle",
+    "type": "softgarden",
+    "target": "jordans-untermuehle",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-josefinum",
+    "name": "KJF Klinik Josefinum gGmbH",
+    "type": "softgarden",
+    "target": "josefinum",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-josefs-hospital",
+    "name": "St. Josefs Hospital Dortmund-Hörde",
+    "type": "softgarden",
+    "target": "josefs-hospital",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-josephstift-dresden",
+    "name": "Krankenhaus St. Joseph -Stift Dresden",
+    "type": "softgarden",
+    "target": "josephstift-dresden",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jufa-deutschland",
+    "name": "JUFA Hotels Deutschland",
+    "type": "softgarden",
+    "target": "jufa-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jufa-oesterreich",
+    "name": "JUFA Hotels Österreich",
+    "type": "softgarden",
+    "target": "jufa-oesterreich",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jugendherbergswerk-bayern",
+    "name": "Deutsches Jugendherbergswerk Landesverband Bayern e.V.",
+    "type": "softgarden",
+    "target": "jugendherbergswerk-bayern",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-jugendherbergen",
+    "name": "Die Jugendherbergen zwischen Nordsee und Sauerland",
+    "type": "softgarden",
+    "target": "jugendherbergen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-juris",
+    "name": "juris GmbH",
+    "type": "softgarden",
+    "target": "juris",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-justicegouv",
+    "name": "Forum des carrières | Ministère de la Justice",
+    "type": "softgarden",
+    "target": "justicegouv",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kaiserswerther-diakonie-altenhilfe",
+    "name": "Kaiserswerther Diakonie - Altenhilfe gGmbH",
+    "type": "softgarden",
+    "target": "kaiserswerther-diakonie-altenhilfe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kaiserswerther-diakonie-beruf-und-bildung",
+    "name": "Kaiserswerther Diakonie - Beruf und Bildung",
+    "type": "softgarden",
+    "target": "kaiserswerther-diakonie-beruf-und-bildung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kaiserswerther-diakonie",
+    "name": "Kaiserswerther Diakonie",
+    "type": "softgarden",
+    "target": "kaiserswerther-diakonie",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-karriere-evim-jugendhilfe",
+    "name": "EVIM gGmbH | Jugendhilfe",
+    "type": "softgarden",
+    "target": "karriere-evim-jugendhilfe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-karriere-scheffer",
+    "name": "Scheffer Krantechnik",
+    "type": "softgarden",
+    "target": "karriere-scheffer",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-karriere-strang",
+    "name": "Strang Kälte + Klimatechnik",
+    "type": "softgarden",
+    "target": "karriere-strang",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-karrieresanner-group",
+    "name": "Sanner",
+    "type": "softgarden",
+    "target": "karrieresanner-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-katharinenhofbetriebsgmbh",
+    "name": "KATHARINENHOF Senioren-Residenzen Erste SE & Co. KG",
+    "type": "softgarden",
+    "target": "katharinenhofbetriebsgmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-karrieresemcoglas",
+    "name": "Semcoglas Holding",
+    "type": "softgarden",
+    "target": "karrieresemcoglas",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kdrei",
+    "name": "K3 Kälte Klima Köln",
+    "type": "softgarden",
+    "target": "kdrei",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kind",
+    "name": "KIND GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "kind",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kinderhospital",
+    "name": "Stiftung Kinderhospital Osnabrück",
+    "type": "softgarden",
+    "target": "kinderhospital",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kinderzentrum-augsburg",
+    "name": "Frère-Roger-Kinderzentrum gemeinnützige",
+    "type": "softgarden",
+    "target": "kinderzentrum-augsburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kita-und-fruehfoerderung-muenchen",
+    "name": "Kita und Frühförderung",
+    "type": "softgarden",
+    "target": "kita-und-fruehfoerderung-muenchen",
+    "enabled": true
   }
 ]
