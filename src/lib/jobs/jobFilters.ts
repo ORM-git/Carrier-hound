@@ -19,7 +19,7 @@ const clean = (s: string) => s.replace(/[%_(),"'`;\\$*]/g, " ").replace(/\s+/g, 
 // [substring a selection contains, matched with ilike; exact stored aliases the old clauses also listed]
 const JOB_TYPES: Array<[string, string[]]> = [
   ["full", ["full-time", "full_time"]],
-  ["contract", ["contractor"]],
+  ["contract", ["contract", "contractor"]],
   ["part", ["part-time"]],
   ["intern", ["internship"]],
 ];
@@ -36,9 +36,9 @@ function jobTypeKeys(value?: string | null): Array<{ key: string; exact: string[
 }
 
 /** PostgREST `.or()` argument for the Job Type selection, or null when no filter applies. */
-// Types whose stored value is canonical (ingest normalizes via employmentTypeMap; live counts 7 Dec: only "part-time" exists).
+// Types whose stored value is canonical (ingest normalizes via employmentTypeMap; owner live counts 8 Dec, active: full-time 76,009; part-time 8,160; contract 5,913; internship 8,517; all clean lowercase).
 // They filter by equality, which a partial index can serve; ilike '%part%' forced a Seq Scan over every active row.
-const EQUALITY_ONLY_TYPES = new Set(["part"]);
+const EQUALITY_ONLY_TYPES = new Set(["part", "full", "contract", "intern"]);
 
 export function jobTypeOrClause(value?: string | null): string | null {
   const parts = jobTypeKeys(value).flatMap(({ key, exact }) =>

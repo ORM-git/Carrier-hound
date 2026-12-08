@@ -104,7 +104,7 @@ const JOBS = [
   job(3, { title: "Data Engineer", job_type: "part-time", remote: false, location: "Austin, TX", remote_scope: "onsite" }),
   job(4, { title: "Engineering Intern", job_type: "internship", remote: true, location: "Remote", remote_scope: null }),
   job(5, { title: "Platform Engineer", job_type: null, remote: false, location: "Berlin (Hybrid)", remote_scope: "hybrid" }),
-  job(6, { title: "Senior Product Designer", job_type: "Full_Time", remote: false, location: "Austin, TX", remote_scope: null, category: "design" }),
+  job(6, { title: "Senior Product Designer", job_type: "full_time", remote: false, location: "Austin, TX", remote_scope: null, category: "design" }),
   job(7, { title: "Site Reliability Engineer", job_type: "contractor", remote: true, location: "Remote - US", remote_scope: null }),
   job(8, { title: "Senior Hybrid Engineer", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: "hybrid" }),
   job(9, { title: "QA Engineer", job_type: "contract", remote: null, location: "Austin, TX", remote_scope: null }),
@@ -351,5 +351,60 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
     });
     const want = titlesWhere((j) => (j.category ?? "engineering") === "engineering", oracleType("full-time, contract"), oracleWork("remote, hybrid"));
     expect(res.jobs.map((j) => j.title).sort()).toEqual(want);
+  });
+});
+
+describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database", () => {
+  const FT_HYBRID = "jobType=full-time&workModel=hybrid";
+  const want = titlesWhere(oracleType("full-time"), oracleWork("hybrid"));
+  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  async function page(p: number, size: number, token?: string, extra = "") {
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${FT_HYBRID}${extra}&page=${p}&pageSize=${size}`, auth(token)));
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+  it("full-time + hybrid returns real rows with a real total on guest, Free and Pro", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    expect(want.length).toBeGreaterThan(0);
+    for (const token of [undefined, "tok-free", "tok-pro"]) {
+      const body = await page(1, 50, token);
+      expect(titles(body), String(token)).toEqual(want);
+      expect(body.totalCount, String(token)).toBeGreaterThanOrEqual(want.length);
+      expect(body.degraded).toBeUndefined();
+    }
+  });
+  it("pages are disjoint, newest first, hasNextPage only when more rows exist", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const FT = titlesWhere(oracleType("full-time")).length;
+    expect(FT).toBeGreaterThan(2);
+    const get = async (p: number) => {
+      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=${p}&pageSize=1`, auth("tok-pro")));
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const seen: string[] = [];
+    const dates: string[] = [];
+    for (let p = 1; p <= FT; p++) {
+      const body = await get(p);
+      expect(body.jobs).toHaveLength(1);
+      expect(body.hasNextPage, `page ${p}`).toBe(p < FT);
+      seen.push(body.jobs[0].id);
+      dates.push(body.jobs[0].postedAt);
+    }
+    expect(new Set(seen).size).toBe(FT);
+    expect([...dates].sort().reverse()).toEqual(dates);
+    expect((await get(FT + 1)).jobs).toHaveLength(0);
+  });
+  it("guest and Free rows are formatted exactly as on the ranked path (same lock rules)", async () => {
+    const off = [await page(1, 50), await page(1, 50, "tok-free")];
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const on = [await page(1, 50), await page(1, 50, "tok-free")];
+    for (let i = 0; i < 2; i++) {
+      expect(on[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 }))).toEqual(off[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 })));
+    }
+  });
+  it("flag off leaves the ranked-pool answer unchanged", async () => {
+    const off = await page(1, 50, "tok-pro");
+    expect(titles(off)).toEqual(want);
   });
 });
