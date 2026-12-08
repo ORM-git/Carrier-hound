@@ -36,6 +36,7 @@ import {
   detectRoleCategory,
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
+import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
@@ -392,6 +393,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         hasMore: false,
         nextCursor: null,
         appliedEligibility: null,
+      });
+    }
+
+    // Level and Experience that exclude each other (e.g. level=senior with experience 3-5) can never match a row:
+    // answer the empty page now instead of waiting for the database to find nothing.
+    if (isContradictoryLevelExperience(levelParam, experienceParam)) {
+      return NextResponse.json({
+        ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+        totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
       });
     }
 
