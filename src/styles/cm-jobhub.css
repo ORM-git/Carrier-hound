@@ -1,0 +1,31 @@
+/* Owner's "We have a job for you!" section (his HTML, 8 Dec 2026). Selectors are .cm-jobhub*-scoped; hero radius per his note. */
+.cmv2 .hero{border-radius:0 0 47px 0}
+@media (min-width:768px){.cmv2 .hero{border-radius:0 0 80px 0}}
+.cm-jobhub{position:relative;background:#FFFFFF;padding:0 16px 24px;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#121A3E}
+/* the tail hangs off the hero, so the hero's bottom reads as a speech bubble.
+   Fill = hero colour. Hero gets border-radius:0 0 47px 0. */
+.cm-jobhub__tail{display:block;width:95px;height:47px;margin:-1px 0 0 48px}
+.cm-jobhub__tail path{fill:var(--field,#1C41BA)}
+.cm-jobhub__in{max-width:760px;margin:18px auto 0;display:grid;grid-template-columns:56px minmax(0,1fr);column-gap:17px;align-items:start}
+.cm-jobhub__title{grid-column:2;margin:0;font-family:'Plus Jakarta Sans',Inter,system-ui,sans-serif;font-weight:300;font-size:22.5px;line-height:28.6px;letter-spacing:-.01em;text-transform:uppercase;color:#121A3E}
+.cm-jobhub__title b{font-weight:800}
+.cm-jobhub__man{grid-column:1;grid-row:2;width:56px;height:56px;margin-top:9px}
+.cm-jobhub__man .s{fill:none;stroke:#1B2A80;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.cm-jobhub__man .h{fill:none;stroke:#1B2A80;stroke-width:1.8;stroke-linecap:round}
+.cm-jobhub__man .b{fill:#2742B5;stroke:#1B2A80;stroke-width:1.8;stroke-linejoin:round}
+.cm-jobhub__man .g{fill:none;stroke:#1B2A80;stroke-width:3.6;stroke-linecap:round}
+.cm-jobhub__stats{grid-column:2;grid-row:2;margin:14px 0 0}
+.cm-jobhub__stats dt{font-size:14px;line-height:16px;font-weight:300;color:#121A3E}
+.cm-jobhub__stats dd{margin:2px 0 0;font-family:'Plus Jakarta Sans',Inter,system-ui,sans-serif;font-weight:800;font-size:22px;line-height:23px;letter-spacing:-.01em;color:#121A3E;font-variant-numeric:tabular-nums}
+.cm-jobhub__stat + .cm-jobhub__stat{border-top:1px solid #121A3E;margin-top:9px;padding-top:6.5px}
+@media (min-width:768px){
+  .cm-jobhub{padding:0 32px 56px}
+  .cm-jobhub__tail{width:150px;height:74px;margin-left:max(48px,calc((100% - 760px) / 2 + 20px))}
+  .cm-jobhub__in{grid-template-columns:100px minmax(0,1fr);column-gap:32px;margin-top:28px}
+  .cm-jobhub__title{font-size:42px;line-height:50px}
+  .cm-jobhub__man{width:100px;height:100px}
+  .cm-jobhub__stats{margin-top:32px}
+  .cm-jobhub__stats dt{font-size:19px;line-height:24px}
+  .cm-jobhub__stats dd{font-size:38px;line-height:42px}
+  .cm-jobhub__stat + .cm-jobhub__stat{margin-top:12px;padding-top:12px}
+}
