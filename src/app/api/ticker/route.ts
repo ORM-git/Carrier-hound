@@ -150,7 +150,10 @@ async function getHandler(req: Request) {
     const TARGET_ITEMS = 20;
     const MAX_PER_COMPANY = 2;
     const PAGE_SIZE = 100;
-    const MAX_CANDIDATE_ROWS = 500;
+    // Live data: only a small share of recent active rows belong to a company with a real logo (a 500-row scan returned 3),
+    // so the scan reaches 1200 rows. Bounded for the edge runtime: at most 12 pages, each page one jobs query plus up to
+    // two companies lookups (about 36 subrequests worst case, under a 50-subrequest limit).
+    const MAX_CANDIDATE_ROWS = 1200;
     const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000; // 5 minutes
     const nowMs = Date.now();
 
