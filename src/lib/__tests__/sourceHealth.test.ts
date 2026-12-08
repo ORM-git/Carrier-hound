@@ -13,13 +13,17 @@ describe("source health classification", () => {
     expect(result.status).toBe("degraded");
     expect(result.reason).toContain("older than 24h");
   });
-  it("reports latest failed/warning after success as degraded", () => {
+  it("reports latest failed after success as degraded", () => {
     const result = evaluateSourceHealth([
       { finished_at: "2026-11-06T09:00:00Z", status: "success" },
-      { finished_at: "2026-11-06T10:00:00Z", status: "warning" },
+      { finished_at: "2026-11-06T10:00:00Z", status: "failed" },
     ], policy, now);
     expect(result.status).toBe("degraded");
     expect(result.lastFailureAt).toBe("2026-11-06T10:00:00.000Z");
+  });
+  it("treats a warning run as a finished, healthy run (warning is not a failure)", () => {
+    const result = evaluateSourceHealth([{ finished_at: "2026-11-06T10:00:00Z", status: "warning" }], policy, now);
+    expect(result.status).toBe("healthy");
   });
   it("reports no_data, never silently healthy, on empty evidence", () => {
     expect(evaluateSourceHealth([], policy, now)).toEqual({ status: "no_data" });
@@ -35,6 +39,41 @@ describe("source health classification", () => {
   });
 
   describe("cycle-aware sharded health", () => {
+    const cycleRuns = (statuses: Array<string | null>, cycle_id = "cycle-w") =>
+      statuses.map((status, shard_id) => ({
+        started_at: "2026-11-06T10:45:00Z",
+        finished_at: "2026-11-06T11:00:00Z",
+        status,
+        coverage: { cycle_id, shard_id, expected_shards: statuses.length },
+      })) as IngestRunSnapshot[];
+    const cyclePolicy = { maxFailuresInWindow: 1, staleAfterHours: 4 };
+    const cycleNow = "2026-11-06T11:15:00.000Z";
+
+    it("a complete cycle of success and warning shards is healthy", () => {
+      const result = evaluateSourceHealth(cycleRuns(["warning", "success", "warning", "warning"]), cyclePolicy, cycleNow);
+      expect(result.status).toBe("healthy");
+    });
+    it("a complete cycle where every shard warned (the 2026-12-07 shape) is healthy", () => {
+      const result = evaluateSourceHealth(cycleRuns(Array(12).fill("warning")), cyclePolicy, cycleNow);
+      expect(result.status).toBe("healthy");
+    });
+    it("one failed shard among warnings is still degraded and names the failed shard", () => {
+      const result = evaluateSourceHealth(cycleRuns(["warning", "failed", "warning", "success"]), cyclePolicy, cycleNow);
+      expect(result.status).toBe("degraded");
+      expect(result.reason).toContain("failing shard(s): 1");
+    });
+    it("running, null and unknown statuses still fail the cycle", () => {
+      for (const bad of ["running", null, "weird"]) {
+        const result = evaluateSourceHealth(cycleRuns(["success", bad, "warning"]), cyclePolicy, cycleNow);
+        expect(result.status).toBe("degraded");
+      }
+    });
+    it("warning shards do not hide a missing shard once the cycle is overdue", () => {
+      const runs = cycleRuns(["warning", "warning", "warning"]).slice(0, 2).map((r) => ({ ...r, coverage: { ...r.coverage!, expected_shards: 3 } }));
+      const result = evaluateSourceHealth(runs, { ...cyclePolicy, cycleDeadlineMinutes: 10 }, "2026-11-06T13:00:00.000Z");
+      expect(result.status).toBe("degraded");
+    });
+
     it("reports healthy for complete cycle when all expected shards are present and successful", () => {
       const runs: IngestRunSnapshot[] = [0, 1, 2, 3, 4, 5].map((shard_id) => ({
         started_at: "2026-11-06T10:45:00Z",

@@ -59,6 +59,8 @@ export interface CycleEvaluation {
   isHealthy: boolean;
   missingShards: number[];
   failedShards: number[];
+  /** Shards that finished with status "warning" (ingest wrote it because some source warned). Not failures. */
+  warningShards?: number[];
   reason?: string;
   latestFinishedAt: number;
   earliestStartedAt: number;
@@ -76,9 +78,14 @@ export function evaluateCycleHealth(
     }
   }
 
+  // scripts/ingest.ts writes status "success", "warning" (some source warned, rows were still ingested) or "failed".
+  // "warning" is a finished shard, not a failing one. "failed", "running", null and any unknown value still fail.
   const failedShards: number[] = [];
+  const warningShards: number[] = [];
   c.shards.forEach((r, sId) => {
-    if (r.status !== "success") {
+    if (r.status === "warning") {
+      warningShards.push(sId);
+    } else if (r.status !== "success") {
       failedShards.push(sId);
     }
   });
@@ -114,6 +121,7 @@ export function evaluateCycleHealth(
       isHealthy: true,
       missingShards: [],
       failedShards: [],
+      warningShards,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
