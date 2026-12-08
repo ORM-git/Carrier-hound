@@ -96,11 +96,12 @@ async function getHandler(req: Request) {
 
     const authHeader = req?.headers?.get("authorization") || req?.headers?.get("Authorization");
 
+    const publicHitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Authorization" };
     // Anonymous callers only (no Authorization header at all): shared edge cache of the public payload.
     if (req && !authHeader) {
       const cachedPublic = await readPublicPayload<Record<string, unknown>>(req.url, "stats:public:v1");
       if (cachedPublic && typeof cachedPublic.jobsToday === "number") {
-        const hitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Authorization" };
+        const hitHeaders = publicHitHeaders;
         const hitEtag = await computeWeakEtag(cachedPublic);
         const hitNotModified = notModifiedResponse(req, hitEtag, hitHeaders);
         if (hitNotModified) return hitNotModified;
@@ -133,10 +134,7 @@ async function getHandler(req: Request) {
       const sharedHit = await readStatsCache(isAuthenticated ? "auth" : "anon");
       if (sharedHit) {
         if (!isAuthenticated) {
-          const sharedHeaders = {
-            "Cache-Control": authHeader ? "no-store" : "public, s-maxage=60, stale-while-revalidate=300",
-            Vary: "Authorization",
-          };
+          const sharedHeaders = authHeader ? { "Cache-Control": "no-store", Vary: "Authorization" } : publicHitHeaders;
           const sharedEtag = await computeWeakEtag(sharedHit);
           const sharedNotModified = notModifiedResponse(req, sharedEtag, sharedHeaders);
           if (sharedNotModified) return sharedNotModified;
