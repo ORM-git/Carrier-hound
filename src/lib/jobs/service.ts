@@ -41,6 +41,7 @@ import {
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard } from "./stallGuard";
+import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
 export interface LiveJob {
   id: string;
@@ -729,15 +730,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       } else if (c === "healthcare") {
         query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
       } else if (c === "education") {
-        query = query.or("category.eq.education,title.ilike.%education%,title.ilike.%teacher%,title.ilike.%teaching%");
+        query = applyCategoryFallback(query, "education");
       } else if (c === "logistics") {
-        query = query.or("category.eq.logistics,title.ilike.%logistics%,title.ilike.%warehouse%,title.ilike.%supply chain%");
+        query = applyCategoryFallback(query, "logistics");
       } else if (c === "construction-trades") {
-        query = query.or("category.eq.construction-trades,title.ilike.%construction%,title.ilike.%electrician%,title.ilike.%plumber%");
+        query = applyCategoryFallback(query, "construction-trades");
       } else if (c === "hospitality") {
-        query = query.or("category.eq.hospitality,title.ilike.%hospitality%,title.ilike.%hotel%,title.ilike.%restaurant%");
+        query = applyCategoryFallback(query, "hospitality");
       } else if (c === "retail") {
-        query = query.or("category.eq.retail,title.ilike.%retail%,title.ilike.%cashier%,title.ilike.%store manager%");
+        query = applyCategoryFallback(query, "retail");
       } else if (c === "other") {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
