@@ -32,12 +32,12 @@ const LIST_LABELS: Record<ListKey, string> = { excludedTitles: "Excluded Title",
 const LIST_CHIP: Record<ListKey, string> = { excludedTitles: "Not title: ", includedCompanies: "Company: ", excludedCompanies: "Not company: " };
 
 /** Shared look: white field cards on a pale panel, 13px labels, CM blue instead of Jobright green. */
-const CARD = "rounded-xl bg-white border border-[#E2E8F0] p-4 space-y-3";
-const LABEL = "text-[13px] font-semibold text-[#0F172A] block";
-const OPTION_BASE = "flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-normal text-[#0F172A] bg-[#F1F5F9] hover:bg-[#E8EEF6] transition cursor-pointer";
-const CHECK = "w-5 h-5 rounded-[3px] border-[#CBD5E1] accent-[#2563EB] cursor-pointer";
-const PILL = (on: boolean) => `px-3 py-2.5 rounded-lg text-[13px] text-center transition cursor-pointer ${on ? "bg-[#DBEAFE] text-[#1D4ED8] font-semibold" : "bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E8EEF6]"}`;
-const INPUT = "w-full pl-9 pr-3 py-2.5 rounded-lg bg-[#F1F5F9] text-[13px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]";
+const CARD = "rounded-xl bg-white border border-[#E2E6EE] p-4 space-y-3";
+const LABEL = "text-[13px] font-semibold text-[#0B1437] block";
+const OPTION_BASE = "flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-normal text-[#0B1437] bg-[#F3F5FA] hover:bg-[#E2E6EE] transition cursor-pointer";
+const CHECK = "w-5 h-5 rounded-[3px] border-[#C5CCDA] accent-[#1C41BA] cursor-pointer";
+const PILL = (on: boolean) => `px-3 py-2.5 rounded-lg text-[13px] text-center transition cursor-pointer ${on ? "bg-[#DCE5FF] text-[#1C41BA] font-semibold" : "bg-[#F3F5FA] text-[#0B1437] hover:bg-[#E2E6EE]"}`;
+const INPUT = "w-full pl-9 pr-3 py-2.5 rounded-lg bg-[#F3F5FA] text-[13px] text-[#0B1437] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#BFCBF3]";
 
 interface AllFiltersDrawerProps {
   isOpen: boolean;
@@ -347,11 +347,23 @@ export default function AllFiltersDrawer({
   };
 
   const unavailable = (text: string) => (
-    <p className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-xs leading-relaxed text-[#64748B]">{text}</p>
+    <p className="rounded-xl border border-dashed border-[#C5CCDA] bg-[#F1F3F7] px-3 py-2.5 text-xs leading-relaxed text-[#8A94AE]">{text}</p>
   );
-  const sectionHead = (title: string) => <h3 className="text-base font-semibold text-[#0F172A]">{title}</h3>;
+  // A requested control with no data source yet: visible, labelled, never saved or counted (same wording as the phone sheet).
+  const pending = (label: string, reason: string = "This control isn't enabled yet.") => (
+    <div key={label} className="flex items-start gap-2.5 rounded-xl border border-dashed border-[#C5CCDA] bg-[#F8FAFC] px-3 py-2.5" aria-disabled="true">
+      <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
+      <div className="min-w-0">
+        <p className="text-[13px] font-semibold text-[#3A4566]">
+          {label} <span className="ml-1 rounded-full bg-[#E2E6EE] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#3A4566]">Unavailable</span>
+        </p>
+        <p className="mt-0.5 text-[12px] leading-snug text-[#8A94AE]">{reason}</p>
+      </div>
+    </div>
+  );
+  const sectionHead = (title: string) => <h3 className="text-base font-semibold text-[#0B1437]">{title}</h3>;
   const clearBtn = (label: string, onClick: () => void) => (
-    <button type="button" onClick={onClick} aria-label={label} className="inline-flex items-center gap-1 text-[13px] text-[#0F172A] hover:text-[#2563EB] cursor-pointer">
+    <button type="button" onClick={onClick} aria-label={label} className="inline-flex items-center gap-1 text-[13px] text-[#0B1437] hover:text-[#1C41BA] cursor-pointer">
       <Eraser className="w-4 h-4" aria-hidden="true" />
       Clear All
     </button>
@@ -372,9 +384,9 @@ export default function AllFiltersDrawer({
       {!!draft[key]?.length && (
         <div className="flex flex-wrap gap-2">
           {draft[key]!.map((v) => (
-            <span key={v} className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#DBEAFE] text-[12px] text-[#0F172A]">
+            <span key={v} className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#DCE5FF] text-[12px] text-[#0B1437]">
               {v}
-              <button type="button" aria-label={`Remove ${LIST_LABELS[key]} ${v}`} onClick={() => setList(key, (draft[key] ?? []).filter((x) => x !== v))} className="text-[#475569] hover:text-[#0F172A] cursor-pointer">
+              <button type="button" aria-label={`Remove ${LIST_LABELS[key]} ${v}`} onClick={() => setList(key, (draft[key] ?? []).filter((x) => x !== v))} className="text-[#3A4566] hover:text-[#0B1437] cursor-pointer">
                 <X className="w-3 h-3" />
               </button>
             </span>
@@ -390,8 +402,8 @@ export default function AllFiltersDrawer({
           input.value = "";
         }}
       >
-        <input name="value" aria-label={`Add ${LIST_LABELS[key]}`} maxLength={100} placeholder={`Add ${LIST_LABELS[key].toLowerCase()}`} className="flex-1 px-3 py-2.5 rounded-lg bg-[#F1F5F9] text-[13px] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]" />
-        <button type="submit" className="inline-flex items-center gap-1 px-3 rounded-lg bg-[#F1F5F9] hover:bg-[#E8EEF6] text-[13px] text-[#0F172A] cursor-pointer">
+        <input name="value" aria-label={`Add ${LIST_LABELS[key]}`} maxLength={100} placeholder={`Add ${LIST_LABELS[key].toLowerCase()}`} className="flex-1 px-3 py-2.5 rounded-lg bg-[#F3F5FA] text-[13px] text-[#0B1437] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#BFCBF3]" />
+        <button type="submit" className="inline-flex items-center gap-1 px-3 rounded-lg bg-[#F3F5FA] hover:bg-[#E2E6EE] text-[13px] text-[#0B1437] cursor-pointer">
           <Plus className="w-3.5 h-3.5" />
           Add
         </button>
@@ -403,7 +415,7 @@ export default function AllFiltersDrawer({
   return (
     <>
       {/* Dimmed backdrop */}
-      <div className="fixed inset-0 bg-[#0F172A]/50 z-[70] backdrop-blur-xs transition-opacity" onClick={onClose} role="presentation" aria-hidden="true" />
+      <div className="fixed inset-0 bg-[#0B1437]/50 z-[70] backdrop-blur-xs transition-opacity" onClick={onClose} role="presentation" aria-hidden="true" />
 
       {/* Drawer container (872px on wide desktop) */}
       <div
@@ -420,25 +432,25 @@ export default function AllFiltersDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close all filters drawer"
-              className="w-9 h-9 min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-[#0F172A] hover:bg-[#F1F5F9] transition cursor-pointer"
+              className="w-9 h-9 min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-[#0B1437] hover:bg-[#F3F5FA] transition cursor-pointer"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 rounded-lg bg-[#F1F5F9] px-3 py-1">
-              <h2 className="text-lg font-bold text-[#0F172A]">All Filters</h2>
+            <div className="flex items-center gap-2 rounded-lg bg-[#F3F5FA] px-3 py-1">
+              <h2 className="text-lg font-bold text-[#0B1437]">All Filters</h2>
               {groupCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#2563EB] text-white text-xs font-bold">{groupCount}</span>
+                <span className="px-2 py-0.5 rounded-full bg-[#1C41BA] text-white text-xs font-bold">{groupCount}</span>
               )}
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <button type="button" onClick={handleResetDraft} className="text-[13px] font-semibold text-[#64748B] hover:text-[#0F172A] hover:underline px-2 py-1 cursor-pointer">
+            <button type="button" onClick={handleResetDraft} className="text-[13px] font-semibold text-[#8A94AE] hover:text-[#0B1437] hover:underline px-2 py-1 cursor-pointer">
               Reset All
             </button>
             <button
               type="button"
               onClick={handleConfirm}
-              className="h-10 px-6 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-sm font-bold shadow-sm transition min-h-[44px] cursor-pointer"
+              className="h-10 px-6 rounded-full bg-[#1C41BA] hover:bg-[#1C41BA] active:bg-[#1C41BA] text-white text-sm font-bold shadow-sm transition min-h-[44px] cursor-pointer"
             >
               Confirm
             </button>
@@ -447,21 +459,21 @@ export default function AllFiltersDrawer({
 
         {/* SELECTED CHIPS */}
         {chips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 px-5 pb-3 border-b border-[#E2E8F0] shrink-0 bg-white">
+          <div className="flex flex-wrap items-center gap-2 px-5 pb-3 border-b border-[#E2E6EE] shrink-0 bg-white">
             {chips.slice(0, chipLimit).map((c) => (
-              <span key={c.key} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#F1F5F9] text-[13px] text-[#0F172A]">
+              <span key={c.key} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#F3F5FA] text-[13px] text-[#0B1437]">
                 {c.label}
-                <button type="button" onClick={c.remove} aria-label={`Remove ${c.label}`} className="text-[#64748B] hover:text-[#0F172A] cursor-pointer">
+                <button type="button" onClick={c.remove} aria-label={`Remove ${c.label}`} className="text-[#8A94AE] hover:text-[#0B1437] cursor-pointer">
                   <X className="w-3 h-3" />
                 </button>
               </span>
             ))}
             {chips.length > chipLimit && (
-              <span className="inline-flex items-center h-7 px-2 rounded-md bg-[#DBEAFE] text-[13px] font-semibold text-[#1D4ED8]">+{chips.length - chipLimit} Filters</span>
+              <span className="inline-flex items-center h-7 px-2 rounded-md bg-[#DCE5FF] text-[13px] font-semibold text-[#1C41BA]">+{chips.length - chipLimit} Filters</span>
             )}
           </div>
         )}
-        {chips.length === 0 && <div className="border-b border-[#E2E8F0] shrink-0" />}
+        {chips.length === 0 && <div className="border-b border-[#E2E6EE] shrink-0" />}
 
         {/* BODY: left rail + one continuous scrolling form */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -472,13 +484,13 @@ export default function AllFiltersDrawer({
                 type="button"
                 onClick={() => goTo(sec.id)}
                 aria-current={activeSection === sec.id ? "true" : undefined}
-                className={`w-full text-left px-3 py-2.5 rounded-lg transition cursor-pointer ${activeSection === sec.id ? "bg-[#F1F5F9]" : "hover:bg-[#F8FAFC]"}`}
+                className={`w-full text-left px-3 py-2.5 rounded-lg transition cursor-pointer ${activeSection === sec.id ? "bg-[#F3F5FA]" : "hover:bg-[#F1F3F7]"}`}
               >
-                <p className={`text-[15px] font-semibold ${activeSection === sec.id ? "text-[#2563EB]" : "text-[#0F172A]"}`}>{sec.title}</p>
-                <p className="text-[11px] text-[#64748B] font-normal truncate">{sec.sub}</p>
+                <p className={`text-[15px] font-semibold ${activeSection === sec.id ? "text-[#1C41BA]" : "text-[#0B1437]"}`}>{sec.title}</p>
+                <p className="text-[11px] text-[#8A94AE] font-normal truncate">{sec.sub}</p>
               </button>
             ))}
-            <div className="mt-4 rounded-xl bg-[#EFF6FF] px-3 py-3 text-[13px] leading-snug text-[#0F172A]">
+            <div className="mt-4 rounded-xl bg-[#EEF2FF] px-3 py-3 text-[13px] leading-snug text-[#0B1437]">
               <p className="font-bold">Applying for Intern/New Grad?</p>
               <p className="mt-0.5">
                 Pick <span className="underline">Intern / New Grad</span> under Experience Level.
@@ -486,7 +498,7 @@ export default function AllFiltersDrawer({
             </div>
           </nav>
 
-          <div ref={panelRef} onScroll={onPanelScroll} className="flex-1 p-5 overflow-y-auto space-y-6 bg-[#F8FAFC]">
+          <div ref={panelRef} onScroll={onPanelScroll} className="flex-1 p-5 overflow-y-auto space-y-6 bg-[#F1F3F7]">
             {savedPriorities && <SavedPrioritiesNote where="drawer" summary={savedPriorities.summary} onEdit={savedPriorities.onEdit} />}
 
             {/* 1. BASIC JOB CRITERIA */}
@@ -503,12 +515,12 @@ export default function AllFiltersDrawer({
               </div>
 
               {listsEnabled && (
-                <div className="rounded-xl bg-white border border-[#E2E8F0]">
+                <div className="rounded-xl bg-white border border-[#E2E6EE]">
                   <button
                     type="button"
                     onClick={() => setOpenExcl((v) => !v)}
                     aria-expanded={openExcl}
-                    className="w-full flex items-center justify-between px-4 py-3 text-[13px] font-semibold text-[#0F172A] cursor-pointer"
+                    className="w-full flex items-center justify-between px-4 py-3 text-[13px] font-semibold text-[#0B1437] cursor-pointer"
                   >
                     Excluded Title
                     <ChevronDown className={`w-4 h-4 transition-transform ${openExcl ? "rotate-180" : ""}`} />
@@ -538,7 +550,7 @@ export default function AllFiltersDrawer({
                   ],
                   "remote"
                 )}
-                <p className="text-[11px] text-[#64748B] italic">Heuristic match on remote flag & location</p>
+                <p className="text-[11px] text-[#8A94AE] italic">Heuristic match on remote flag & location</p>
               </div>
 
               <div className={CARD}>
@@ -553,7 +565,7 @@ export default function AllFiltersDrawer({
                         type="button"
                         aria-pressed={on}
                         onClick={() => setDraft((p) => ({ ...p, experience: v }))}
-                        className={`px-3 py-1.5 rounded-lg text-[13px] transition cursor-pointer ${on ? "bg-[#DBEAFE] text-[#1D4ED8] font-semibold ring-1 ring-[#93C5FD]" : "bg-[#F1F5F9] text-[#0F172A] hover:bg-[#E8EEF6]"}`}
+                        className={`px-3 py-1.5 rounded-lg text-[13px] transition cursor-pointer ${on ? "bg-[#DCE5FF] text-[#1C41BA] font-semibold ring-1 ring-[#BFCBF3]" : "bg-[#F3F5FA] text-[#0B1437] hover:bg-[#E2E6EE]"}`}
                       >
                         {e}
                       </button>
@@ -604,7 +616,7 @@ export default function AllFiltersDrawer({
                   "level",
                   CANONICAL_EXPERIENCE_LEVELS.map((l) => ({ id: l, label: EXPERIENCE_LEVEL_LABELS[l] }))
                 )}
-                <p className="text-[11px] text-[#64748B] italic">Heuristic match on title keywords</p>
+                <p className="text-[11px] text-[#8A94AE] italic">Heuristic match on title keywords</p>
               </div>
 
               <div className={CARD}>
@@ -629,7 +641,7 @@ export default function AllFiltersDrawer({
                       ).map(([mode, title, sub]) => {
                         const cur = (draft.requiredYears ?? { mode: "inherit" }).mode;
                         return (
-                          <label key={mode} className={`${OPTION_BASE} items-start ${cur === mode ? "bg-[#DBEAFE]" : ""}`}>
+                          <label key={mode} className={`${OPTION_BASE} items-start ${cur === mode ? "bg-[#DCE5FF]" : ""}`}>
                             <input
                               type="radio"
                               name="required-years-mode"
@@ -643,7 +655,7 @@ export default function AllFiltersDrawer({
                             />
                             <span className="flex flex-col">
                               <span>{title}</span>
-                              <span className="text-[11px] text-[#64748B]">{sub}</span>
+                              <span className="text-[11px] text-[#8A94AE]">{sub}</span>
                             </span>
                           </label>
                         );
@@ -654,7 +666,7 @@ export default function AllFiltersDrawer({
                         {(["min", "max"] as const).map((k) => {
                           const r = draft.requiredYears as Extract<ExplicitYears, { mode: "range" }>;
                           return (
-                            <label key={k} className="flex flex-col gap-1 text-[12px] font-semibold text-[#0F172A]">
+                            <label key={k} className="flex flex-col gap-1 text-[12px] font-semibold text-[#0B1437]">
                               {k === "min" ? "Min years" : "Max years"}
                               <input
                                 type="number"
@@ -678,14 +690,14 @@ export default function AllFiltersDrawer({
                                     return { ...p, requiredYears: next };
                                   });
                                 }}
-                                className="h-10 rounded-lg bg-[#F1F5F9] border border-transparent px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                                className="h-10 rounded-lg bg-[#F3F5FA] border border-transparent px-3 text-sm text-[#0B1437] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#1C41BA]"
                               />
                             </label>
                           );
                         })}
                       </div>
                     )}
-                    <p className="text-[11px] text-[#64748B] italic">Uses the years a posting states. Jobs that state no years are still included. Separate from Experience Level. An empty range is treated as Saved range, and a range that covers everything as Any.</p>
+                    <p className="text-[11px] text-[#8A94AE] italic">Uses the years a posting states. Jobs that state no years are still included. Separate from Experience Level. An empty range is treated as Saved range, and a range that covers everything as Any.</p>
                   </>
                 )}
               </div>
@@ -708,7 +720,7 @@ export default function AllFiltersDrawer({
                         name="af-date-posted"
                         checked={draft.datePosted === item.id}
                         onChange={() => setDraft((p) => ({ ...p, datePosted: item.id }))}
-                        className="w-[18px] h-[18px] accent-[#2563EB] cursor-pointer"
+                        className="w-[18px] h-[18px] accent-[#1C41BA] cursor-pointer"
                       />
                       <span>{item.label}</span>
                     </label>
@@ -723,9 +735,9 @@ export default function AllFiltersDrawer({
               <div className={CARD}>
                 <div className="flex items-center justify-between">
                   <span className={LABEL}>
-                    Minimum Annual Salary <span className="font-normal text-[#475569]">{salaryLabel(String(draft.salaryMin ?? ""))}</span>
+                    Minimum Annual Salary <span className="font-normal text-[#3A4566]">{salaryLabel(String(draft.salaryMin ?? ""))}</span>
                   </span>
-                  <div className="inline-flex items-center gap-2 text-sm text-[#0F172A] cursor-pointer">
+                  <div className="inline-flex items-center gap-2 text-sm text-[#0B1437] cursor-pointer">
                     Open to all
                     <button
                       type="button"
@@ -733,7 +745,7 @@ export default function AllFiltersDrawer({
                       aria-checked={!draft.salaryMin}
                       aria-label="Open to all salaries"
                       onClick={() => setDraft((p) => ({ ...p, salaryMin: p.salaryMin ? "" : "50000" }))}
-                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${!draft.salaryMin ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
+                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${!draft.salaryMin ? "bg-[#1C41BA]" : "bg-[#C5CCDA]"}`}
                     >
                       <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${!draft.salaryMin ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
                     </button>
@@ -748,21 +760,25 @@ export default function AllFiltersDrawer({
                   aria-label="Minimum annual salary"
                   aria-valuetext={salaryLabel(SALARY_STEPS[salaryIdx])}
                   onChange={(e) => setDraft((p) => ({ ...p, salaryMin: SALARY_STEPS[Number(e.target.value)] }))}
-                  className="w-full accent-[#2563EB] cursor-pointer"
+                  className="w-full accent-[#1C41BA] cursor-pointer"
                 />
-                <div className="flex justify-between text-[11px] text-[#64748B]">
+                <div className="flex justify-between text-[11px] text-[#8A94AE]">
                   {SALARY_STEPS.map((v) => (
                     <span key={v || "any"}>{v ? `$${Number(v) / 1000}k` : "Any"}</span>
                   ))}
                 </div>
               </div>
-              {unavailable("Visa sponsorship and \"exclude security clearance / citizen-only\" filters are not available in this drawer yet.")}
+              {pending("H1B sponsorship")}
+              {pending("Exclude jobs requiring security clearance", "We don't have verified clearance requirements for jobs yet. Unknown isn't the same as \u201cnot required\u201d.")}
+              {pending("Exclude US-citizen-only jobs", "We don't have verified citizenship requirements for jobs yet.")}
             </section>
 
             {/* 3. AREAS OF INTERESTS */}
             <section data-section="interests" aria-label="Areas of Interests" className="space-y-4">
               {sectionHead("Areas of Interests")}
-              {unavailable("Industry, skill and role-type filters are not available in this drawer yet. Use Job Function and Experience Level in Basic Job Criteria for now.")}
+              {pending("Industries to include / exclude", "Jobs and companies don't have a verified industry classification yet.")}
+              {pending("Skills")}
+              {pending("Individual contributor or manager", "Jobs aren't classified as people-manager roles yet; seniority alone can't tell.")}
             </section>
 
             {/* 4. COMPANY INSIGHTS */}
@@ -814,7 +830,8 @@ export default function AllFiltersDrawer({
                   {textList("excludedCompanies")}
                 </div>
               )}
-              {unavailable(`Company stage and staffing-agency exclusion are not available yet${listsEnabled ? "" : "; company include / exclude lists turn on when the owner enables them"}.`)}
+              {pending("Company stage (Early, Growth, Late, Public)", "We don't have verified funding-stage data for employers.")}
+              {pending("Exclude staffing agencies", "We don't have a verified staffing-agency classification; consultancies aren't assumed to be agencies.")}
             </section>
 
             {/* 5. PREFERENCES & HIDDEN */}
@@ -822,8 +839,8 @@ export default function AllFiltersDrawer({
               {sectionHead("Preferences & Hidden")}
               <div className={`${CARD} flex items-center justify-between`}>
                 <div className="space-y-0.5">
-                  <p className="text-[13px] font-semibold text-[#0F172A]">View Hidden Positions</p>
-                  <p className="text-xs text-[#64748B]">Reveal positions you previously hid from search</p>
+                  <p className="text-[13px] font-semibold text-[#0B1437]">View Hidden Positions</p>
+                  <p className="text-xs text-[#8A94AE]">Reveal positions you previously hid from search</p>
                 </div>
                 <button
                   type="button"
@@ -831,7 +848,7 @@ export default function AllFiltersDrawer({
                   role="switch"
                   aria-checked={draft.hidden}
                   aria-label="View Hidden Positions toggle"
-                  className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer ${draft.hidden ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
+                  className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer ${draft.hidden ? "bg-[#1C41BA]" : "bg-[#C5CCDA]"}`}
                 >
                   <span className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform transform ${draft.hidden ? "translate-x-6" : "translate-x-1"}`} />
                 </button>
