@@ -511,3 +511,28 @@ describe("Filter combination matrix: job type x work model / country / category 
     });
   }
 });
+
+describe("For You free-text search: Pro matches title+company first, description only to fill a page", () => {
+  const get = async (q: string, token?: string) => {
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?search=${encodeURIComponent(q)}&pageSize=50`, auth(token)));
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+  it("a title word matches title rows for guest, Free and Pro", async () => {
+    for (const token of [undefined, "tok-free", "tok-pro"]) {
+      const body = await get("Intern", token);
+      expect(titles(body), String(token)).toEqual(["Engineering Intern"]);
+    }
+  });
+  it("a description-only word: Pro still finds it through the second query, non-Pro does not (unchanged rule)", async () => {
+    expect((await get("Listed requirements", "tok-pro")).jobs.length).toBe(JOBS.length);
+    expect((await get("Listed requirements")).jobs).toHaveLength(0);
+    expect((await get("Listed requirements", "tok-free")).jobs).toHaveLength(0);
+  });
+  it("a word that matches nothing returns an empty list, not a degraded/retry answer", async () => {
+    const res = await nextRecommended(new Request("http://localhost/api/jobs/recommended?search=zzzznomatch&pageSize=20", auth("tok-pro")));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded")).toBeNull();
+    expect((await res.json()).jobs).toHaveLength(0);
+  });
+});

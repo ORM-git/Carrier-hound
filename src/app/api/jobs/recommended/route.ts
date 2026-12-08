@@ -295,7 +295,7 @@ async function getHandler(req: Request) {
 
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies, which only change the saved-country superset (step 3) and the relevance pre-filter (step 14).
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
@@ -480,8 +480,12 @@ async function getHandler(req: Request) {
           // locked employer). QA, 6 Dec: description is also masked for non-Pro, so matching
           // on it is the same oracle class (privacyIdentityMatrix F2) - non-Pro matches title
           // only, consistent with /api/jobs/search.
+          // Pro: title + company first (fast). Description is a bounded second query (withDescription) that only
+          // runs when the first one cannot fill a page: an unindexed description ilike timed out on rare terms.
           query = query.or(isPro
-            ? `title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`
+            ? (withDescription
+              ? `title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%,description.ilike.%${cleanSearch}%`
+              : `title.ilike.%${cleanSearch}%,company.ilike.%${cleanSearch}%`)
             : `title.ilike.%${cleanSearch}%`);
         } else {
           query = query.ilike("title", `%${cleanSearch}%`);
@@ -606,6 +610,7 @@ async function getHandler(req: Request) {
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
+    const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
     const STRICT_SLOW_MS = Math.min(4000, Math.floor(TOTAL_QUERY_BUDGET_MS / 2));
     const queryDeadline = Date.now() + TOTAL_QUERY_BUDGET_MS;
     const serverTiming: string[] = [];
@@ -636,6 +641,14 @@ async function getHandler(req: Request) {
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
       poolDegraded = true;
       poolOutcome = await withQueryBudget(buildPoolQuery({} as OnboardingAnswers, true));
+    }
+    // Pro free-text search: the description-inclusive query runs only when title+company left the page short, inside
+    // the remaining budget. If it times out, the title+company rows already fetched are served (never an error).
+    if (poolOutcome.kind === "ok" && !cachedIds && !poolDegraded && isPro && hasServiceKey && sanitizeSearchQuery(searchParam).trim()
+      && (poolOutcome.result?.data?.length ?? 0) < pageSize) {
+      const descOutcome = await withQueryBudget(buildPoolQuery(answers, false, true), DESCRIPTION_SEARCH_BUDGET_MS);
+      if (descOutcome.kind === "ok" && !descOutcome.result?.error) poolOutcome = descOutcome;
+      else log.warn("Description search second query skipped", { reason: descOutcome.kind === "ok" ? "error" : "timeout" });
     }
     const strictMs = Date.now() - strictStart;
     serverTiming.push(`strict;dur=${strictMs}`);
@@ -781,7 +794,7 @@ async function getHandler(req: Request) {
       if (to + 1 >= matched) {
         const tailFrom = Math.max(0, from - matched);
         const take = Math.max(0, to + 1 - Math.max(from, matched));
-        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, { cursor: { postedAt: lastPoolRow.posted_at, id: lastPoolRow.id }, from: tailFrom, to: tailFrom + take }));
+        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: lastPoolRow.posted_at, id: lastPoolRow.id }, from: tailFrom, to: tailFrom + take }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
           const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
           const data: any[] = (tailOutcome.result?.data || []).filter((j: any) => !seenIds.has(j.id));
