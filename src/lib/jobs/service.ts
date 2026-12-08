@@ -589,15 +589,17 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const json = await recRes.json();
         const count = json.totalCount ?? (json.jobs?.length || 0);
-        const degradedEmpty = Boolean(json.degraded) && !(json.jobs && json.jobs.length);
+        // A degraded answer that cannot fill a page (pool-timeout partials: 0, 1, 13 rows of a 460k feed) is a retryable
+        // state, never a short list that ends with "You've reached the end". A degraded full page still renders.
+        const degradedEmpty = Boolean(json.degraded) && (json.jobs?.length || 0) < pageSize;
         trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
         return {
           jobs: (json.jobs || []).map(normalizeLeanWireRow),
           totalCount: count,
           nextCursor: null,
           hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
-          // A degraded 200 with NO jobs is a retryable state, not an empty list. A degraded 200 with a real list
-          // (plain-pool fallback) still renders.
+          // A degraded 200 that cannot fill a page (0 or a short partial) is a retryable state, not a list that ends.
+          // A degraded 200 with a full page (plain-pool fallback) still renders.
           isDegraded: degradedEmpty,
           ...(degradedEmpty ? { error: "degraded" } : {}),
         };
