@@ -7,6 +7,7 @@ import { minIntervalForHost } from "./utils/polite-fetch";
 
 assert.strictEqual(minIntervalForHost("recruiting.paylocity.com"), 2000);
 assert.strictEqual(minIntervalForHost("WWW.COMEET.COM"), 2000);
+assert.strictEqual(minIntervalForHost("api.manatal.com"), 2000);
 assert.strictEqual(minIntervalForHost("recruiting.paylocity.com", 500), 2000, "a faster per-board request never lowers the floor");
 assert.strictEqual(minIntervalForHost("recruiting.paylocity.com", 5000), 5000, "a slower per-board request is kept");
 assert.strictEqual(minIntervalForHost("boards-api.greenhouse.io"), 1000, "other hosts keep the default");

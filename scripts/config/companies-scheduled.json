@@ -113111,5 +113111,2812 @@
     "type": "comeet",
     "target": "zeronetworks/39.00F",
     "enabled": true
+  },
+  {
+    "id": "manatal-24-mag",
+    "name": "24-MAG",
+    "type": "manatal",
+    "target": "24-mag",
+    "enabled": true
+  },
+  {
+    "id": "manatal-3axislabs-2",
+    "name": "3axislabs",
+    "type": "manatal",
+    "target": "3axislabs-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-adalat",
+    "name": "Adalat AI",
+    "type": "manatal",
+    "target": "adalat",
+    "enabled": true
+  },
+  {
+    "id": "manatal-adams",
+    "name": "Nirvana Healthcare",
+    "type": "manatal",
+    "target": "adams",
+    "enabled": true
+  },
+  {
+    "id": "manatal-agiloya-afrique",
+    "name": "AGILOYA AFRIQUE",
+    "type": "manatal",
+    "target": "agiloya-afrique",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aman-thailand",
+    "name": "AMAN THAILAND",
+    "type": "manatal",
+    "target": "aman-thailand",
+    "enabled": true
+  },
+  {
+    "id": "manatal-amorservllc",
+    "name": "AmorServ",
+    "type": "manatal",
+    "target": "amorservllc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aprende-institute",
+    "name": "Aprende Institute",
+    "type": "manatal",
+    "target": "aprende-institute",
+    "enabled": true
+  },
+  {
+    "id": "manatal-arise",
+    "name": "Arise",
+    "type": "manatal",
+    "target": "arise",
+    "enabled": true
+  },
+  {
+    "id": "manatal-arroyo-seco-saints-baseball",
+    "name": "Arroyo Seco Saints Baseball",
+    "type": "manatal",
+    "target": "arroyo-seco-saints-baseball",
+    "enabled": true
+  },
+  {
+    "id": "manatal-atolye",
+    "name": "Atolye",
+    "type": "manatal",
+    "target": "atolye",
+    "enabled": true
+  },
+  {
+    "id": "manatal-avilabeachhotel",
+    "name": "Avila Beach Hotel",
+    "type": "manatal",
+    "target": "avilabeachhotel",
+    "enabled": true
+  },
+  {
+    "id": "manatal-avyanna-technologies",
+    "name": "Avyanna Technologies",
+    "type": "manatal",
+    "target": "avyanna-technologies",
+    "enabled": true
+  },
+  {
+    "id": "manatal-axonect",
+    "name": "Axonect",
+    "type": "manatal",
+    "target": "axonect",
+    "enabled": true
+  },
+  {
+    "id": "manatal-austal-philippines",
+    "name": "Austal Philippines",
+    "type": "manatal",
+    "target": "austal-philippines",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ba-gladiators-limited",
+    "name": "BA Gladiators limited",
+    "type": "manatal",
+    "target": "ba-gladiators-limited",
+    "enabled": true
+  },
+  {
+    "id": "manatal-banrural-honduras",
+    "name": "BANRURAL Honduras",
+    "type": "manatal",
+    "target": "banrural-honduras",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bb-init",
+    "name": "BB-inIT",
+    "type": "manatal",
+    "target": "bb-init",
+    "enabled": true
+  },
+  {
+    "id": "manatal-be-shaping-the-future",
+    "name": "BE Shaping The Future",
+    "type": "manatal",
+    "target": "be-shaping-the-future",
+    "enabled": true
+  },
+  {
+    "id": "manatal-beacon-communication",
+    "name": "Beacon Communications",
+    "type": "manatal",
+    "target": "beacon-communication",
+    "enabled": true
+  },
+  {
+    "id": "manatal-berrycovefarms",
+    "name": "Berrycove Limited",
+    "type": "manatal",
+    "target": "berrycovefarms",
+    "enabled": true
+  },
+  {
+    "id": "manatal-binus-university-6",
+    "name": "BINUS UNIVERSITY",
+    "type": "manatal",
+    "target": "binus-university-6",
+    "enabled": true
+  },
+  {
+    "id": "manatal-biovac",
+    "name": "Biovac",
+    "type": "manatal",
+    "target": "biovac",
+    "enabled": true
+  },
+  {
+    "id": "manatal-blackfluoai",
+    "name": "Blackfluo.ai",
+    "type": "manatal",
+    "target": "blackfluoai",
+    "enabled": true
+  },
+  {
+    "id": "manatal-blue-jay-dental-llc",
+    "name": "Blue Jay Dental",
+    "type": "manatal",
+    "target": "blue-jay-dental-llc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-blue-wave-travel",
+    "name": "Blue Wave Travel",
+    "type": "manatal",
+    "target": "blue-wave-travel",
+    "enabled": true
+  },
+  {
+    "id": "manatal-blyss-journeys-2",
+    "name": "Blyss Journeys",
+    "type": "manatal",
+    "target": "blyss-journeys-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-brixio",
+    "name": "Brixio",
+    "type": "manatal",
+    "target": "brixio",
+    "enabled": true
+  },
+  {
+    "id": "manatal-buildbear-labs",
+    "name": "BuildBear Labs",
+    "type": "manatal",
+    "target": "buildbear-labs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-caliberly",
+    "name": "Caliberly",
+    "type": "manatal",
+    "target": "caliberly",
+    "enabled": true
+  },
+  {
+    "id": "manatal-carverbeth",
+    "name": "Carverbeth",
+    "type": "manatal",
+    "target": "carverbeth",
+    "enabled": true
+  },
+  {
+    "id": "manatal-carrier-johnson-culture",
+    "name": "Carrier Johnson + Culture",
+    "type": "manatal",
+    "target": "carrier-johnson-culture",
+    "enabled": true
+  },
+  {
+    "id": "manatal-castelion-corporation",
+    "name": "Castelion Corporation",
+    "type": "manatal",
+    "target": "castelion-corporation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cck",
+    "name": "Central Coldstorage Kuching Sdn. Bhd.",
+    "type": "manatal",
+    "target": "cck",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cegis",
+    "name": "CEGIS Foundation",
+    "type": "manatal",
+    "target": "cegis",
+    "enabled": true
+  },
+  {
+    "id": "manatal-celestec",
+    "name": "Celestec e.K.",
+    "type": "manatal",
+    "target": "celestec",
+    "enabled": true
+  },
+  {
+    "id": "manatal-central-square-foundation",
+    "name": "Central Square Foundation",
+    "type": "manatal",
+    "target": "central-square-foundation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-chelsea-peers",
+    "name": "Chelsea Peers",
+    "type": "manatal",
+    "target": "chelsea-peers",
+    "enabled": true
+  },
+  {
+    "id": "manatal-chaingpt",
+    "name": "ChainGPT",
+    "type": "manatal",
+    "target": "chaingpt",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cibr-force",
+    "name": "CIBR Force",
+    "type": "manatal",
+    "target": "cibr-force",
+    "enabled": true
+  },
+  {
+    "id": "manatal-citrus-system",
+    "name": "Citrus Systems",
+    "type": "manatal",
+    "target": "citrus-system",
+    "enabled": true
+  },
+  {
+    "id": "manatal-class-a-truckin-2",
+    "name": "Class A Truckin",
+    "type": "manatal",
+    "target": "class-a-truckin-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-clearpath-medical",
+    "name": "ClearPath Medical",
+    "type": "manatal",
+    "target": "clearpath-medical",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cmw-geosciences",
+    "name": "CMW Geosciences",
+    "type": "manatal",
+    "target": "cmw-geosciences",
+    "enabled": true
+  },
+  {
+    "id": "manatal-code2day",
+    "name": "code2day",
+    "type": "manatal",
+    "target": "code2day",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cohep",
+    "name": "COHEP",
+    "type": "manatal",
+    "target": "cohep",
+    "enabled": true
+  },
+  {
+    "id": "manatal-comtech-llc",
+    "name": "Comtech",
+    "type": "manatal",
+    "target": "comtech-llc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-consor-ab",
+    "name": "Consor AB",
+    "type": "manatal",
+    "target": "consor-ab",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cooee-inc",
+    "name": "Cooee",
+    "type": "manatal",
+    "target": "cooee-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cua",
+    "name": "City University Ajman",
+    "type": "manatal",
+    "target": "cua",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ctl-ar",
+    "name": "CTL Information Technology",
+    "type": "manatal",
+    "target": "ctl-ar",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dafater",
+    "name": "Dafater",
+    "type": "manatal",
+    "target": "dafater",
+    "enabled": true
+  },
+  {
+    "id": "manatal-denerys",
+    "name": "Denerys",
+    "type": "manatal",
+    "target": "denerys",
+    "enabled": true
+  },
+  {
+    "id": "manatal-deploy",
+    "name": "Deploy",
+    "type": "manatal",
+    "target": "deploy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-diamond-peo-inc",
+    "name": "Diamond PEO",
+    "type": "manatal",
+    "target": "diamond-peo-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-digitall-nature",
+    "name": "DIGITALL Nature",
+    "type": "manatal",
+    "target": "digitall-nature",
+    "enabled": true
+  },
+  {
+    "id": "manatal-diversity-caree-hub",
+    "name": "Diversity Caree Hub",
+    "type": "manatal",
+    "target": "diversity-caree-hub",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dotyeti-design",
+    "name": "DotYeti Design",
+    "type": "manatal",
+    "target": "dotyeti-design",
+    "enabled": true
+  },
+  {
+    "id": "manatal-eastwest-bank",
+    "name": "EastWest Bank",
+    "type": "manatal",
+    "target": "eastwest-bank",
+    "enabled": true
+  },
+  {
+    "id": "manatal-eks",
+    "name": "Manufacturing",
+    "type": "manatal",
+    "target": "eks",
+    "enabled": true
+  },
+  {
+    "id": "manatal-emcd",
+    "name": "EMCD",
+    "type": "manatal",
+    "target": "emcd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ep-engineering-sdn-bhd",
+    "name": "EP Engineering Sdn bhd",
+    "type": "manatal",
+    "target": "ep-engineering-sdn-bhd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-eracore",
+    "name": "Eracore",
+    "type": "manatal",
+    "target": "eracore",
+    "enabled": true
+  },
+  {
+    "id": "manatal-faceki",
+    "name": "FACEKI",
+    "type": "manatal",
+    "target": "faceki",
+    "enabled": true
+  },
+  {
+    "id": "manatal-feron",
+    "name": "Feron",
+    "type": "manatal",
+    "target": "feron",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fintrustconnect",
+    "name": "FinTrust Connect",
+    "type": "manatal",
+    "target": "fintrustconnect",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fortiphi",
+    "name": "FortiPhi",
+    "type": "manatal",
+    "target": "fortiphi",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fpt-asia-pacific-pte-ltd",
+    "name": "FPT Asia Pacific Pte",
+    "type": "manatal",
+    "target": "fpt-asia-pacific-pte-ltd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-frontall-usa-4",
+    "name": "Frontall USA",
+    "type": "manatal",
+    "target": "frontall-usa-4",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fstfostercare",
+    "name": "Fast Foster Care",
+    "type": "manatal",
+    "target": "fstfostercare",
+    "enabled": true
+  },
+  {
+    "id": "manatal-gainpower",
+    "name": "GAIN POWER",
+    "type": "manatal",
+    "target": "gainpower",
+    "enabled": true
+  },
+  {
+    "id": "manatal-gear-inc-2",
+    "name": "Gear",
+    "type": "manatal",
+    "target": "gear-inc-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ghostwerks-llc",
+    "name": "Ghostwerks",
+    "type": "manatal",
+    "target": "ghostwerks-llc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-get-peoople",
+    "name": "Get Peoople",
+    "type": "manatal",
+    "target": "get-peoople",
+    "enabled": true
+  },
+  {
+    "id": "manatal-go-lean-health",
+    "name": "Go Lean Health",
+    "type": "manatal",
+    "target": "go-lean-health",
+    "enabled": true
+  },
+  {
+    "id": "manatal-goed",
+    "name": "GOED.",
+    "type": "manatal",
+    "target": "goed",
+    "enabled": true
+  },
+  {
+    "id": "manatal-grupo-cb",
+    "name": "Grupo CB",
+    "type": "manatal",
+    "target": "grupo-cb",
+    "enabled": true
+  },
+  {
+    "id": "manatal-groundzero",
+    "name": "Ground Zero",
+    "type": "manatal",
+    "target": "groundzero",
+    "enabled": true
+  },
+  {
+    "id": "manatal-gus-education-ph",
+    "name": "GUS Education Philippines",
+    "type": "manatal",
+    "target": "gus-education-ph",
+    "enabled": true
+  },
+  {
+    "id": "manatal-grupo-healy",
+    "name": "GRUPO HEALY",
+    "type": "manatal",
+    "target": "grupo-healy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hbtravels",
+    "name": "HB Travels",
+    "type": "manatal",
+    "target": "hbtravels",
+    "enabled": true
+  },
+  {
+    "id": "manatal-heed-health",
+    "name": "Heed Health",
+    "type": "manatal",
+    "target": "heed-health",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hellosunshinetravels",
+    "name": "Hellosunshinetravels",
+    "type": "manatal",
+    "target": "hellosunshinetravels",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hjbtravels",
+    "name": "Hjbtravels",
+    "type": "manatal",
+    "target": "hjbtravels",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hksi-org",
+    "name": "HKSI",
+    "type": "manatal",
+    "target": "hksi-org",
+    "enabled": true
+  },
+  {
+    "id": "manatal-homebakery",
+    "name": "Home bakery",
+    "type": "manatal",
+    "target": "homebakery",
+    "enabled": true
+  },
+  {
+    "id": "manatal-horizon-tech",
+    "name": "Horizon Tech",
+    "type": "manatal",
+    "target": "horizon-tech",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ibrokerpower-capital-inc",
+    "name": "IbrokerPower Capital",
+    "type": "manatal",
+    "target": "ibrokerpower-capital-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ict-strypes",
+    "name": "ICT Strypes",
+    "type": "manatal",
+    "target": "ict-strypes",
+    "enabled": true
+  },
+  {
+    "id": "manatal-illinois-policy",
+    "name": "Illinois Policy",
+    "type": "manatal",
+    "target": "illinois-policy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-inclusioncloud",
+    "name": "Inclusion Cloud",
+    "type": "manatal",
+    "target": "inclusioncloud",
+    "enabled": true
+  },
+  {
+    "id": "manatal-indiana-association-of-plumbing-heating-cooling-contractors-inc",
+    "name": "Indiana Association of Plumbing-Heating-Cooling Contractors",
+    "type": "manatal",
+    "target": "indiana-association-of-plumbing-heating-cooling-contractors-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ingeniosi",
+    "name": "Ingeniosi",
+    "type": "manatal",
+    "target": "ingeniosi",
+    "enabled": true
+  },
+  {
+    "id": "manatal-initiumsoft",
+    "name": "Initiumsoft",
+    "type": "manatal",
+    "target": "initiumsoft",
+    "enabled": true
+  },
+  {
+    "id": "manatal-inseevietnam",
+    "name": "Viet Nam",
+    "type": "manatal",
+    "target": "inseevietnam",
+    "enabled": true
+  },
+  {
+    "id": "manatal-interlingva",
+    "name": "Interlingva",
+    "type": "manatal",
+    "target": "interlingva",
+    "enabled": true
+  },
+  {
+    "id": "manatal-insside",
+    "name": "Insside Ciberseguridad",
+    "type": "manatal",
+    "target": "insside",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ironbrij-2",
+    "name": "Ironbrij",
+    "type": "manatal",
+    "target": "ironbrij-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-isec",
+    "name": "ISEC",
+    "type": "manatal",
+    "target": "isec",
+    "enabled": true
+  },
+  {
+    "id": "manatal-itreserves",
+    "name": "IT RESERVES",
+    "type": "manatal",
+    "target": "itreserves",
+    "enabled": true
+  },
+  {
+    "id": "manatal-jennnfriends",
+    "name": "Jenn Nguyen and Friends",
+    "type": "manatal",
+    "target": "jennnfriends",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kai-tak-sports-park",
+    "name": "Kai Tak Sports Park",
+    "type": "manatal",
+    "target": "kai-tak-sports-park",
+    "enabled": true
+  },
+  {
+    "id": "manatal-key",
+    "name": "Key",
+    "type": "manatal",
+    "target": "key",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kiion-technologies",
+    "name": "Kiion",
+    "type": "manatal",
+    "target": "kiion-technologies",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kinettix-inc-2",
+    "name": "Kinettix",
+    "type": "manatal",
+    "target": "kinettix-inc-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kim-luxe-travel",
+    "name": "Kim Luxe Travel",
+    "type": "manatal",
+    "target": "kim-luxe-travel",
+    "enabled": true
+  },
+  {
+    "id": "manatal-labhya-foundation-2",
+    "name": "Labhya",
+    "type": "manatal",
+    "target": "labhya-foundation-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-laboering",
+    "name": "Laboering",
+    "type": "manatal",
+    "target": "laboering",
+    "enabled": true
+  },
+  {
+    "id": "manatal-landen-cph",
+    "name": "Landen Copenhagen",
+    "type": "manatal",
+    "target": "landen-cph",
+    "enabled": true
+  },
+  {
+    "id": "manatal-languagebear",
+    "name": "Languagebear",
+    "type": "manatal",
+    "target": "languagebear",
+    "enabled": true
+  },
+  {
+    "id": "manatal-laoffisa",
+    "name": "La OFFI SA",
+    "type": "manatal",
+    "target": "laoffisa",
+    "enabled": true
+  },
+  {
+    "id": "manatal-leo-2",
+    "name": "Leo",
+    "type": "manatal",
+    "target": "leo-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-lifelancer",
+    "name": "Lifelancer",
+    "type": "manatal",
+    "target": "lifelancer",
+    "enabled": true
+  },
+  {
+    "id": "manatal-linktivity",
+    "name": "LINKTIVITY",
+    "type": "manatal",
+    "target": "linktivity",
+    "enabled": true
+  },
+  {
+    "id": "manatal-loop-subscriptions",
+    "name": "Loop Subscriptions",
+    "type": "manatal",
+    "target": "loop-subscriptions",
+    "enabled": true
+  },
+  {
+    "id": "manatal-madisonunderwood-bv",
+    "name": "MadisonUnderwood bv",
+    "type": "manatal",
+    "target": "madisonunderwood-bv",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mati-carbon",
+    "name": "Mati Carbon",
+    "type": "manatal",
+    "target": "mati-carbon",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mefitpro",
+    "name": "MEFITPRO",
+    "type": "manatal",
+    "target": "mefitpro",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mimak-care-corporation",
+    "name": "Mimak Care Corporation",
+    "type": "manatal",
+    "target": "mimak-care-corporation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mitesp",
+    "name": "Millennium IT ESP",
+    "type": "manatal",
+    "target": "mitesp",
+    "enabled": true
+  },
+  {
+    "id": "manatal-movilges",
+    "name": "Movilges",
+    "type": "manatal",
+    "target": "movilges",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mubadalaenergy",
+    "name": "Mubadala Energy",
+    "type": "manatal",
+    "target": "mubadalaenergy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mypath",
+    "name": "MyPath",
+    "type": "manatal",
+    "target": "mypath",
+    "enabled": true
+  },
+  {
+    "id": "manatal-myrobinid",
+    "name": "MyRobin.ID",
+    "type": "manatal",
+    "target": "myrobinid",
+    "enabled": true
+  },
+  {
+    "id": "manatal-naturaviva",
+    "name": "Parco Natura Viva",
+    "type": "manatal",
+    "target": "naturaviva",
+    "enabled": true
+  },
+  {
+    "id": "manatal-olioli",
+    "name": "OliOli® Children's Museum",
+    "type": "manatal",
+    "target": "olioli",
+    "enabled": true
+  },
+  {
+    "id": "manatal-only-data-entry-clecrk",
+    "name": "Only Data Entry",
+    "type": "manatal",
+    "target": "only-data-entry-clecrk",
+    "enabled": true
+  },
+  {
+    "id": "manatal-opacbarata",
+    "name": "OPAC Barata",
+    "type": "manatal",
+    "target": "opacbarata",
+    "enabled": true
+  },
+  {
+    "id": "manatal-opsarmy",
+    "name": "OpsArmy",
+    "type": "manatal",
+    "target": "opsarmy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-orcom-us",
+    "name": "ORCOM US",
+    "type": "manatal",
+    "target": "orcom-us",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ota",
+    "name": "OneTeamAnywhere",
+    "type": "manatal",
+    "target": "ota",
+    "enabled": true
+  },
+  {
+    "id": "manatal-packiot",
+    "name": "PackIoT",
+    "type": "manatal",
+    "target": "packiot",
+    "enabled": true
+  },
+  {
+    "id": "manatal-parents-together-foundation",
+    "name": "Parents Together Foundation",
+    "type": "manatal",
+    "target": "parents-together-foundation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-path-of-hope-rescue",
+    "name": "Path of Hope Rescue",
+    "type": "manatal",
+    "target": "path-of-hope-rescue",
+    "enabled": true
+  },
+  {
+    "id": "manatal-pathlion",
+    "name": "Pathlion",
+    "type": "manatal",
+    "target": "pathlion",
+    "enabled": true
+  },
+  {
+    "id": "manatal-paytech-nexus-ltd",
+    "name": "PayTech Nexus",
+    "type": "manatal",
+    "target": "paytech-nexus-ltd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-pinhome-3",
+    "name": "Pinhome",
+    "type": "manatal",
+    "target": "pinhome-3",
+    "enabled": true
+  },
+  {
+    "id": "manatal-pmb-uk-philippine-branch",
+    "name": "Pepper Money UK - Philippines Branch",
+    "type": "manatal",
+    "target": "pmb-uk-philippine-branch",
+    "enabled": true
+  },
+  {
+    "id": "manatal-port-of-tanjung-pelepas-sdn-bhd",
+    "name": "Port of Tanjung Pelepas Sdn Bhd",
+    "type": "manatal",
+    "target": "port-of-tanjung-pelepas-sdn-bhd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-premiernx",
+    "name": "Premier NX",
+    "type": "manatal",
+    "target": "premiernx",
+    "enabled": true
+  },
+  {
+    "id": "manatal-presley-healthcare",
+    "name": "Presley Healthcare",
+    "type": "manatal",
+    "target": "presley-healthcare",
+    "enabled": true
+  },
+  {
+    "id": "manatal-presto-phoenix-inc",
+    "name": "Presto",
+    "type": "manatal",
+    "target": "presto-phoenix-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-proyectos-ingenieria",
+    "name": "Proyectos Engineering",
+    "type": "manatal",
+    "target": "proyectos-ingenieria",
+    "enabled": true
+  },
+  {
+    "id": "manatal-qashier",
+    "name": "Qashier",
+    "type": "manatal",
+    "target": "qashier",
+    "enabled": true
+  },
+  {
+    "id": "manatal-redalpha",
+    "name": "Red Alpha",
+    "type": "manatal",
+    "target": "redalpha",
+    "enabled": true
+  },
+  {
+    "id": "manatal-roggenart",
+    "name": "Roggenart",
+    "type": "manatal",
+    "target": "roggenart",
+    "enabled": true
+  },
+  {
+    "id": "manatal-saeq",
+    "name": "SAEQ",
+    "type": "manatal",
+    "target": "saeq",
+    "enabled": true
+  },
+  {
+    "id": "manatal-rxcloud",
+    "name": "RxCloud",
+    "type": "manatal",
+    "target": "rxcloud",
+    "enabled": true
+  },
+  {
+    "id": "manatal-savanresorts",
+    "name": "Savan Resorts",
+    "type": "manatal",
+    "target": "savanresorts",
+    "enabled": true
+  },
+  {
+    "id": "manatal-saha",
+    "name": "Saha",
+    "type": "manatal",
+    "target": "saha",
+    "enabled": true
+  },
+  {
+    "id": "manatal-savillsvn",
+    "name": "Savills Vietnam",
+    "type": "manatal",
+    "target": "savillsvn",
+    "enabled": true
+  },
+  {
+    "id": "manatal-selectapersonas",
+    "name": "SelectaPersonas",
+    "type": "manatal",
+    "target": "selectapersonas",
+    "enabled": true
+  },
+  {
+    "id": "manatal-sherpa-tribe",
+    "name": "Sherpa Tribe",
+    "type": "manatal",
+    "target": "sherpa-tribe",
+    "enabled": true
+  },
+  {
+    "id": "manatal-shipyard-famagusta",
+    "name": "Shipyard Famagusta",
+    "type": "manatal",
+    "target": "shipyard-famagusta",
+    "enabled": true
+  },
+  {
+    "id": "manatal-slec-org",
+    "name": "St Luke's ElderCare",
+    "type": "manatal",
+    "target": "slec-org",
+    "enabled": true
+  },
+  {
+    "id": "manatal-spanish-engineers",
+    "name": "Spanish Engineers",
+    "type": "manatal",
+    "target": "spanish-engineers",
+    "enabled": true
+  },
+  {
+    "id": "manatal-sporticulture-2",
+    "name": "Sporticulture",
+    "type": "manatal",
+    "target": "sporticulture-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-starside-drugs",
+    "name": "Starside Drugs",
+    "type": "manatal",
+    "target": "starside-drugs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-takenos",
+    "name": "Takenos",
+    "type": "manatal",
+    "target": "takenos",
+    "enabled": true
+  },
+  {
+    "id": "manatal-synsphere-italia",
+    "name": "SynSphere Italia",
+    "type": "manatal",
+    "target": "synsphere-italia",
+    "enabled": true
+  },
+  {
+    "id": "manatal-taqa-arabia",
+    "name": "TAQA Arabia",
+    "type": "manatal",
+    "target": "taqa-arabia",
+    "enabled": true
+  },
+  {
+    "id": "manatal-teamgdcme",
+    "name": "Team GDC ME",
+    "type": "manatal",
+    "target": "teamgdcme",
+    "enabled": true
+  },
+  {
+    "id": "manatal-tech-combine",
+    "name": "TECH COMBINE",
+    "type": "manatal",
+    "target": "tech-combine",
+    "enabled": true
+  },
+  {
+    "id": "manatal-teeth-techs",
+    "name": "Teeth Techs",
+    "type": "manatal",
+    "target": "teeth-techs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-tech-harvest-capital-plt",
+    "name": "TECH HARVEST CAPITAL PLT",
+    "type": "manatal",
+    "target": "tech-harvest-capital-plt",
+    "enabled": true
+  },
+  {
+    "id": "manatal-tenaz-management",
+    "name": "Tenaz Management",
+    "type": "manatal",
+    "target": "tenaz-management",
+    "enabled": true
+  },
+  {
+    "id": "manatal-thakral-one-4",
+    "name": "Thakral One",
+    "type": "manatal",
+    "target": "thakral-one-4",
+    "enabled": true
+  },
+  {
+    "id": "manatal-the-clean-network",
+    "name": "The Clean Network",
+    "type": "manatal",
+    "target": "the-clean-network",
+    "enabled": true
+  },
+  {
+    "id": "manatal-the-convergence-foundation",
+    "name": "The Convergence Foundation",
+    "type": "manatal",
+    "target": "the-convergence-foundation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-the-hello-team",
+    "name": "The Hello Team",
+    "type": "manatal",
+    "target": "the-hello-team",
+    "enabled": true
+  },
+  {
+    "id": "manatal-the-vet-office",
+    "name": "The Vet Office",
+    "type": "manatal",
+    "target": "the-vet-office",
+    "enabled": true
+  },
+  {
+    "id": "manatal-tinybuild",
+    "name": "tinyBuild",
+    "type": "manatal",
+    "target": "tinybuild",
+    "enabled": true
+  },
+  {
+    "id": "manatal-tk-travel-and-events",
+    "name": "TK Travel and Events",
+    "type": "manatal",
+    "target": "tk-travel-and-events",
+    "enabled": true
+  },
+  {
+    "id": "manatal-traveling-with-mchaila",
+    "name": "Traveling with Mchaila",
+    "type": "manatal",
+    "target": "traveling-with-mchaila",
+    "enabled": true
+  },
+  {
+    "id": "manatal-trip-ignite",
+    "name": "Trip Ignite",
+    "type": "manatal",
+    "target": "trip-ignite",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ultimum-limited",
+    "name": "Ultimum Limited",
+    "type": "manatal",
+    "target": "ultimum-limited",
+    "enabled": true
+  },
+  {
+    "id": "manatal-upscale",
+    "name": "Upscale Sdn Bhd",
+    "type": "manatal",
+    "target": "upscale",
+    "enabled": true
+  },
+  {
+    "id": "manatal-upturn-co",
+    "name": "Upturn",
+    "type": "manatal",
+    "target": "upturn-co",
+    "enabled": true
+  },
+  {
+    "id": "manatal-valiant-finance",
+    "name": "Valiant Finance",
+    "type": "manatal",
+    "target": "valiant-finance",
+    "enabled": true
+  },
+  {
+    "id": "manatal-valiosos",
+    "name": "Valiosos.org",
+    "type": "manatal",
+    "target": "valiosos",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ventimiguis",
+    "name": "VENTIMIGUIS",
+    "type": "manatal",
+    "target": "ventimiguis",
+    "enabled": true
+  },
+  {
+    "id": "manatal-versatilecreation",
+    "name": "Versatile Creation Sdn Bhd",
+    "type": "manatal",
+    "target": "versatilecreation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-vetoptimize",
+    "name": "VetOptimize",
+    "type": "manatal",
+    "target": "vetoptimize",
+    "enabled": true
+  },
+  {
+    "id": "manatal-vrijclbdehavens",
+    "name": "Vrij CLB De Havens",
+    "type": "manatal",
+    "target": "vrijclbdehavens",
+    "enabled": true
+  },
+  {
+    "id": "manatal-vospers",
+    "name": "Vospers",
+    "type": "manatal",
+    "target": "vospers",
+    "enabled": true
+  },
+  {
+    "id": "manatal-wawasan-infiniti-plt",
+    "name": "Wawasan Infiniti PLT",
+    "type": "manatal",
+    "target": "wawasan-infiniti-plt",
+    "enabled": true
+  },
+  {
+    "id": "manatal-wavesreach",
+    "name": "WavesReach",
+    "type": "manatal",
+    "target": "wavesreach",
+    "enabled": true
+  },
+  {
+    "id": "manatal-webcreek",
+    "name": "Webcreek",
+    "type": "manatal",
+    "target": "webcreek",
+    "enabled": true
+  },
+  {
+    "id": "manatal-wesrom",
+    "name": "Wesrom",
+    "type": "manatal",
+    "target": "wesrom",
+    "enabled": true
+  },
+  {
+    "id": "manatal-wfh",
+    "name": "World Web Works",
+    "type": "manatal",
+    "target": "wfh",
+    "enabled": true
+  },
+  {
+    "id": "manatal-witei",
+    "name": "Witei",
+    "type": "manatal",
+    "target": "witei",
+    "enabled": true
+  },
+  {
+    "id": "manatal-yamu-media",
+    "name": "Yamu",
+    "type": "manatal",
+    "target": "yamu-media",
+    "enabled": true
+  },
+  {
+    "id": "manatal-youhavethechoice",
+    "name": "YouHaveTheChoice",
+    "type": "manatal",
+    "target": "youhavethechoice",
+    "enabled": true
+  },
+  {
+    "id": "manatal-zarego",
+    "name": "Zarego",
+    "type": "manatal",
+    "target": "zarego",
+    "enabled": true
+  },
+  {
+    "id": "manatal-4creeks",
+    "name": "4Creeks",
+    "type": "manatal",
+    "target": "4creeks",
+    "enabled": true
+  },
+  {
+    "id": "manatal-5voorhalf",
+    "name": "5voorhalf",
+    "type": "manatal",
+    "target": "5voorhalf",
+    "enabled": true
+  },
+  {
+    "id": "manatal-a-perfect-bloom-memphis",
+    "name": "A Perfect Bloom Memphis",
+    "type": "manatal",
+    "target": "a-perfect-bloom-memphis",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aa-inclusion",
+    "name": "AA Inclusion",
+    "type": "manatal",
+    "target": "aa-inclusion",
+    "enabled": true
+  },
+  {
+    "id": "manatal-abex-excellence-pvt-ltd",
+    "name": "ABEX Excellence Pvt",
+    "type": "manatal",
+    "target": "abex-excellence-pvt-ltd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-abilityadvocates",
+    "name": "Ability Advocates Pty",
+    "type": "manatal",
+    "target": "abilityadvocates",
+    "enabled": true
+  },
+  {
+    "id": "manatal-access-to-future-inc",
+    "name": "Access To Future",
+    "type": "manatal",
+    "target": "access-to-future-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-adearest",
+    "name": "ADEAREST",
+    "type": "manatal",
+    "target": "adearest",
+    "enabled": true
+  },
+  {
+    "id": "manatal-adrem-technologies",
+    "name": "Adrem Technologies",
+    "type": "manatal",
+    "target": "adrem-technologies",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aeventyr",
+    "name": "Æventyr1 AS",
+    "type": "manatal",
+    "target": "aeventyr",
+    "enabled": true
+  },
+  {
+    "id": "manatal-affinity-travels",
+    "name": "Affinity Travels",
+    "type": "manatal",
+    "target": "affinity-travels",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aht-syngas-technology-nv",
+    "name": "AHT CleanTec",
+    "type": "manatal",
+    "target": "aht-syngas-technology-nv",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aiotac",
+    "name": "AIOTAC",
+    "type": "manatal",
+    "target": "aiotac",
+    "enabled": true
+  },
+  {
+    "id": "manatal-alfa-therm",
+    "name": "Alfa Therm",
+    "type": "manatal",
+    "target": "alfa-therm",
+    "enabled": true
+  },
+  {
+    "id": "manatal-alivia-technology-and-investments-llc",
+    "name": "Alivia Technology and Investments",
+    "type": "manatal",
+    "target": "alivia-technology-and-investments-llc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-alma-resort",
+    "name": "Alma Resort Cam Ranh",
+    "type": "manatal",
+    "target": "alma-resort",
+    "enabled": true
+  },
+  {
+    "id": "manatal-american-driver",
+    "name": "American Driver",
+    "type": "manatal",
+    "target": "american-driver",
+    "enabled": true
+  },
+  {
+    "id": "manatal-amz-allstars-ph",
+    "name": "AMZ Allstars",
+    "type": "manatal",
+    "target": "amz-allstars-ph",
+    "enabled": true
+  },
+  {
+    "id": "manatal-anatolia-college",
+    "name": "Anatolia College",
+    "type": "manatal",
+    "target": "anatolia-college",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ao-globe-life-worldwide",
+    "name": "AO Globe Life",
+    "type": "manatal",
+    "target": "ao-globe-life-worldwide",
+    "enabled": true
+  },
+  {
+    "id": "manatal-apex-homes-llc",
+    "name": "APEX Homes",
+    "type": "manatal",
+    "target": "apex-homes-llc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aptitude-inc-2",
+    "name": "Aptitude",
+    "type": "manatal",
+    "target": "aptitude-inc-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-arad-tech-sourcing",
+    "name": "Arad Tech",
+    "type": "manatal",
+    "target": "arad-tech-sourcing",
+    "enabled": true
+  },
+  {
+    "id": "manatal-arbor-law",
+    "name": "Arbor Law",
+    "type": "manatal",
+    "target": "arbor-law",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aristotle-teachers-2",
+    "name": "Aristotle Teachers",
+    "type": "manatal",
+    "target": "aristotle-teachers-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-arky-construction-and-supply",
+    "name": "Arky construction and supply",
+    "type": "manatal",
+    "target": "arky-construction-and-supply",
+    "enabled": true
+  },
+  {
+    "id": "manatal-arsenault",
+    "name": "Arsenault",
+    "type": "manatal",
+    "target": "arsenault",
+    "enabled": true
+  },
+  {
+    "id": "manatal-asialocalize",
+    "name": "Asialocalize",
+    "type": "manatal",
+    "target": "asialocalize",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aspiria",
+    "name": "Aspiria",
+    "type": "manatal",
+    "target": "aspiria",
+    "enabled": true
+  },
+  {
+    "id": "manatal-assistance-conseil-cameroun",
+    "name": "Assistance Conseil Cameroun",
+    "type": "manatal",
+    "target": "assistance-conseil-cameroun",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aston-carter-2",
+    "name": "Cybba",
+    "type": "manatal",
+    "target": "aston-carter-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-astra-motor-otoparts",
+    "name": "PT Astra Motor Otoparts",
+    "type": "manatal",
+    "target": "astra-motor-otoparts",
+    "enabled": true
+  },
+  {
+    "id": "manatal-auroraap",
+    "name": "Aurora",
+    "type": "manatal",
+    "target": "auroraap",
+    "enabled": true
+  },
+  {
+    "id": "manatal-aztex-enterprises-ltd",
+    "name": "Aztex Enterprises",
+    "type": "manatal",
+    "target": "aztex-enterprises-ltd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bangkok-silicon",
+    "name": "Bangkok Silicon",
+    "type": "manatal",
+    "target": "bangkok-silicon",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bayantech-2",
+    "name": "BayanTech",
+    "type": "manatal",
+    "target": "bayantech-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-beecruit",
+    "name": "Beecruit Pte",
+    "type": "manatal",
+    "target": "beecruit",
+    "enabled": true
+  },
+  {
+    "id": "manatal-beovexis",
+    "name": "beovexis",
+    "type": "manatal",
+    "target": "beovexis",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bibha",
+    "name": "Bibha.ai",
+    "type": "manatal",
+    "target": "bibha",
+    "enabled": true
+  },
+  {
+    "id": "manatal-big-duck-applied-sciences",
+    "name": "Big Duck Applied Sciences",
+    "type": "manatal",
+    "target": "big-duck-applied-sciences",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bishop-montgomery-high-school",
+    "name": "Bishop Montgomery High School",
+    "type": "manatal",
+    "target": "bishop-montgomery-high-school",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bloomeducation",
+    "name": "Bloom Education",
+    "type": "manatal",
+    "target": "bloomeducation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-blr-world",
+    "name": "BLR WORLD",
+    "type": "manatal",
+    "target": "blr-world",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bazaar-technologies",
+    "name": "Bazaar Technologies",
+    "type": "manatal",
+    "target": "bazaar-technologies",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bluehilldevs",
+    "name": "Bluehill Devs",
+    "type": "manatal",
+    "target": "bluehilldevs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-boardroom-appointments",
+    "name": "Boardroom Appointments",
+    "type": "manatal",
+    "target": "boardroom-appointments",
+    "enabled": true
+  },
+  {
+    "id": "manatal-boatnoodle",
+    "name": "BOAT NOODLE SDN BHD",
+    "type": "manatal",
+    "target": "boatnoodle",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bridgeit",
+    "name": "Bridge-it",
+    "type": "manatal",
+    "target": "bridgeit",
+    "enabled": true
+  },
+  {
+    "id": "manatal-brush-country-claims",
+    "name": "Brush Claims",
+    "type": "manatal",
+    "target": "brush-country-claims",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bukalapak",
+    "name": "Bukalapak",
+    "type": "manatal",
+    "target": "bukalapak",
+    "enabled": true
+  },
+  {
+    "id": "manatal-buchhalterwerk",
+    "name": "Buchhalterwerk",
+    "type": "manatal",
+    "target": "buchhalterwerk",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cal",
+    "name": "CAL",
+    "type": "manatal",
+    "target": "cal",
+    "enabled": true
+  },
+  {
+    "id": "manatal-call-center-haven",
+    "name": "Call Center Haven",
+    "type": "manatal",
+    "target": "call-center-haven",
+    "enabled": true
+  },
+  {
+    "id": "manatal-canad-inns",
+    "name": "Canad Inns",
+    "type": "manatal",
+    "target": "canad-inns",
+    "enabled": true
+  },
+  {
+    "id": "manatal-capcon-asia",
+    "name": "Capcon Asia",
+    "type": "manatal",
+    "target": "capcon-asia",
+    "enabled": true
+  },
+  {
+    "id": "manatal-care-vma-health",
+    "name": "Care VMA Health",
+    "type": "manatal",
+    "target": "care-vma-health",
+    "enabled": true
+  },
+  {
+    "id": "manatal-career-buddy",
+    "name": "CareerBuddy",
+    "type": "manatal",
+    "target": "career-buddy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-catalyst-bpx-inc",
+    "name": "Catalyst BPX",
+    "type": "manatal",
+    "target": "catalyst-bpx-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cbt-13",
+    "name": "CBT",
+    "type": "manatal",
+    "target": "cbt-13",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cdxp",
+    "name": "CDXP me",
+    "type": "manatal",
+    "target": "cdxp",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cdl-a-sense",
+    "name": "CDL A SENSE",
+    "type": "manatal",
+    "target": "cdl-a-sense",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cd",
+    "name": "Clove Dental",
+    "type": "manatal",
+    "target": "cd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-centrum-ai",
+    "name": "Centrum-AI",
+    "type": "manatal",
+    "target": "centrum-ai",
+    "enabled": true
+  },
+  {
+    "id": "manatal-chg-inc",
+    "name": "CHG",
+    "type": "manatal",
+    "target": "chg-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cloud-counselage-pvt-ltd",
+    "name": "Cloud Counselage Pvt",
+    "type": "manatal",
+    "target": "cloud-counselage-pvt-ltd",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cloudcure",
+    "name": "Cloudcure",
+    "type": "manatal",
+    "target": "cloudcure",
+    "enabled": true
+  },
+  {
+    "id": "manatal-classadrivers",
+    "name": "Class A Drivers.net",
+    "type": "manatal",
+    "target": "classadrivers",
+    "enabled": true
+  },
+  {
+    "id": "manatal-cmsistemiinformatici",
+    "name": "CM Sistemi Informatici",
+    "type": "manatal",
+    "target": "cmsistemiinformatici",
+    "enabled": true
+  },
+  {
+    "id": "manatal-coder-trove",
+    "name": "Coder Trove",
+    "type": "manatal",
+    "target": "coder-trove",
+    "enabled": true
+  },
+  {
+    "id": "manatal-commutiny",
+    "name": "ComMutiny - The Youth Collective",
+    "type": "manatal",
+    "target": "commutiny",
+    "enabled": true
+  },
+  {
+    "id": "manatal-connexzia",
+    "name": "Connexzia",
+    "type": "manatal",
+    "target": "connexzia",
+    "enabled": true
+  },
+  {
+    "id": "manatal-connect-energy-2",
+    "name": "Connect Energy",
+    "type": "manatal",
+    "target": "connect-energy-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-consiss",
+    "name": "CONSISS",
+    "type": "manatal",
+    "target": "consiss",
+    "enabled": true
+  },
+  {
+    "id": "manatal-conicle-2",
+    "name": "Conicle",
+    "type": "manatal",
+    "target": "conicle-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-convixion",
+    "name": "Convixion",
+    "type": "manatal",
+    "target": "convixion",
+    "enabled": true
+  },
+  {
+    "id": "manatal-copperhead-grille",
+    "name": "Copperhead Grille",
+    "type": "manatal",
+    "target": "copperhead-grille",
+    "enabled": true
+  },
+  {
+    "id": "manatal-daily-innovaties",
+    "name": "Daily Innovaties",
+    "type": "manatal",
+    "target": "daily-innovaties",
+    "enabled": true
+  },
+  {
+    "id": "manatal-datapatrol",
+    "name": "DataPatrol",
+    "type": "manatal",
+    "target": "datapatrol",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dautom",
+    "name": "Dautom",
+    "type": "manatal",
+    "target": "dautom",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dbos",
+    "name": "DBOS",
+    "type": "manatal",
+    "target": "dbos",
+    "enabled": true
+  },
+  {
+    "id": "manatal-deftdevtech",
+    "name": "DeftDev Tech",
+    "type": "manatal",
+    "target": "deftdevtech",
+    "enabled": true
+  },
+  {
+    "id": "manatal-destinytravel",
+    "name": "Destinytravel",
+    "type": "manatal",
+    "target": "destinytravel",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dhasiamwalla",
+    "name": "DHA Siamwalla",
+    "type": "manatal",
+    "target": "dhasiamwalla",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dekra-arbeit-greece",
+    "name": "Dekra Arbeit Greece",
+    "type": "manatal",
+    "target": "dekra-arbeit-greece",
+    "enabled": true
+  },
+  {
+    "id": "manatal-digitaldatafoundation",
+    "name": "Digital Data Foundation",
+    "type": "manatal",
+    "target": "digitaldatafoundation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dmg-3",
+    "name": "DMG",
+    "type": "manatal",
+    "target": "dmg-3",
+    "enabled": true
+  },
+  {
+    "id": "manatal-dreamstravelcr",
+    "name": "Dreamstravelcr",
+    "type": "manatal",
+    "target": "dreamstravelcr",
+    "enabled": true
+  },
+  {
+    "id": "manatal-digway-2",
+    "name": "DIGWAY",
+    "type": "manatal",
+    "target": "digway-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-eddymens",
+    "name": "Eddymens",
+    "type": "manatal",
+    "target": "eddymens",
+    "enabled": true
+  },
+  {
+    "id": "manatal-edge-stackers",
+    "name": "Edge Stackers",
+    "type": "manatal",
+    "target": "edge-stackers",
+    "enabled": true
+  },
+  {
+    "id": "manatal-eliden-2",
+    "name": "Eliden",
+    "type": "manatal",
+    "target": "eliden-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-elwood-roberts",
+    "name": "Elwood Roberts",
+    "type": "manatal",
+    "target": "elwood-roberts",
+    "enabled": true
+  },
+  {
+    "id": "manatal-engiflex",
+    "name": "EngiFlex",
+    "type": "manatal",
+    "target": "engiflex",
+    "enabled": true
+  },
+  {
+    "id": "manatal-epik",
+    "name": "Epik",
+    "type": "manatal",
+    "target": "epik",
+    "enabled": true
+  },
+  {
+    "id": "manatal-engineeredair-usa",
+    "name": "Engineered Air - US",
+    "type": "manatal",
+    "target": "engineeredair-usa",
+    "enabled": true
+  },
+  {
+    "id": "manatal-epson",
+    "name": "epson",
+    "type": "manatal",
+    "target": "epson",
+    "enabled": true
+  },
+  {
+    "id": "manatal-esquire",
+    "name": "Esquire Financing",
+    "type": "manatal",
+    "target": "esquire",
+    "enabled": true
+  },
+  {
+    "id": "manatal-eskwelabs",
+    "name": "Eskwelabs",
+    "type": "manatal",
+    "target": "eskwelabs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-erh",
+    "name": "ERH",
+    "type": "manatal",
+    "target": "erh",
+    "enabled": true
+  },
+  {
+    "id": "manatal-evermoretravelllc",
+    "name": "Evermoretravelllc",
+    "type": "manatal",
+    "target": "evermoretravelllc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-essence-journey",
+    "name": "Essence Journey",
+    "type": "manatal",
+    "target": "essence-journey",
+    "enabled": true
+  },
+  {
+    "id": "manatal-excitingtravelnow",
+    "name": "Excitingtravelnow",
+    "type": "manatal",
+    "target": "excitingtravelnow",
+    "enabled": true
+  },
+  {
+    "id": "manatal-exclusivelyremote",
+    "name": "Exclusively Remote",
+    "type": "manatal",
+    "target": "exclusivelyremote",
+    "enabled": true
+  },
+  {
+    "id": "manatal-exequt",
+    "name": "Exequt",
+    "type": "manatal",
+    "target": "exequt",
+    "enabled": true
+  },
+  {
+    "id": "manatal-expand",
+    "name": "Expand",
+    "type": "manatal",
+    "target": "expand",
+    "enabled": true
+  },
+  {
+    "id": "manatal-factorh",
+    "name": "Factor H",
+    "type": "manatal",
+    "target": "factorh",
+    "enabled": true
+  },
+  {
+    "id": "manatal-falling-water-dreams",
+    "name": "Falling Water Dreams",
+    "type": "manatal",
+    "target": "falling-water-dreams",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fanic",
+    "name": "FANIC",
+    "type": "manatal",
+    "target": "fanic",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fastn",
+    "name": "Fastn",
+    "type": "manatal",
+    "target": "fastn",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fh-collective",
+    "name": "FH Collective Academy",
+    "type": "manatal",
+    "target": "fh-collective",
+    "enabled": true
+  },
+  {
+    "id": "manatal-find-medic",
+    "name": "Find Medic",
+    "type": "manatal",
+    "target": "find-medic",
+    "enabled": true
+  },
+  {
+    "id": "manatal-flexstaf-it",
+    "name": "Flexstaf IT",
+    "type": "manatal",
+    "target": "flexstaf-it",
+    "enabled": true
+  },
+  {
+    "id": "manatal-flok",
+    "name": "Flok",
+    "type": "manatal",
+    "target": "flok",
+    "enabled": true
+  },
+  {
+    "id": "manatal-flowdesk-cx",
+    "name": "FlowDesk CX",
+    "type": "manatal",
+    "target": "flowdesk-cx",
+    "enabled": true
+  },
+  {
+    "id": "manatal-fondo-latinoamericano-de-reservas-flar",
+    "name": "Fondo Latinoamericano de Reservas - FLAR",
+    "type": "manatal",
+    "target": "fondo-latinoamericano-de-reservas-flar",
+    "enabled": true
+  },
+  {
+    "id": "manatal-folio3software",
+    "name": "Folio3 Software",
+    "type": "manatal",
+    "target": "folio3software",
+    "enabled": true
+  },
+  {
+    "id": "manatal-forkpoint",
+    "name": "ForkPoint",
+    "type": "manatal",
+    "target": "forkpoint",
+    "enabled": true
+  },
+  {
+    "id": "manatal-freelancerprox",
+    "name": "Freelancerprox",
+    "type": "manatal",
+    "target": "freelancerprox",
+    "enabled": true
+  },
+  {
+    "id": "manatal-genconnect",
+    "name": "GenConnect",
+    "type": "manatal",
+    "target": "genconnect",
+    "enabled": true
+  },
+  {
+    "id": "manatal-genzeon-corporation",
+    "name": "Genzeon Corporation",
+    "type": "manatal",
+    "target": "genzeon-corporation",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ghostsherpa",
+    "name": "Ghost Sherpa",
+    "type": "manatal",
+    "target": "ghostsherpa",
+    "enabled": true
+  },
+  {
+    "id": "manatal-glg-vets",
+    "name": "GLG Vets",
+    "type": "manatal",
+    "target": "glg-vets",
+    "enabled": true
+  },
+  {
+    "id": "manatal-globibo",
+    "name": "Globibo",
+    "type": "manatal",
+    "target": "globibo",
+    "enabled": true
+  },
+  {
+    "id": "manatal-go-exec",
+    "name": "GO Exec",
+    "type": "manatal",
+    "target": "go-exec",
+    "enabled": true
+  },
+  {
+    "id": "manatal-gobocreative-inc",
+    "name": "Gobocreative",
+    "type": "manatal",
+    "target": "gobocreative-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-gojom",
+    "name": "GoJom",
+    "type": "manatal",
+    "target": "gojom",
+    "enabled": true
+  },
+  {
+    "id": "manatal-good-maven",
+    "name": "Good Maven",
+    "type": "manatal",
+    "target": "good-maven",
+    "enabled": true
+  },
+  {
+    "id": "manatal-grifols-egypt-for-plasma-derivatives",
+    "name": "Grifols Egypt for Plasma Derivatives",
+    "type": "manatal",
+    "target": "grifols-egypt-for-plasma-derivatives",
+    "enabled": true
+  },
+  {
+    "id": "manatal-grupo-data",
+    "name": "Grupo Data",
+    "type": "manatal",
+    "target": "grupo-data",
+    "enabled": true
+  },
+  {
+    "id": "manatal-gwm-brasil",
+    "name": "GWM Brasil",
+    "type": "manatal",
+    "target": "gwm-brasil",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hacogroep",
+    "name": "Haco Groep",
+    "type": "manatal",
+    "target": "hacogroep",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hannontransport",
+    "name": "HANNON Transport",
+    "type": "manatal",
+    "target": "hannontransport",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hbfiduciaire",
+    "name": "HB Fiduciaire",
+    "type": "manatal",
+    "target": "hbfiduciaire",
+    "enabled": true
+  },
+  {
+    "id": "manatal-helmi-talib-llp",
+    "name": "Kreston Helmi Talib",
+    "type": "manatal",
+    "target": "helmi-talib-llp",
+    "enabled": true
+  },
+  {
+    "id": "manatal-heritagesg",
+    "name": "HeritageSG",
+    "type": "manatal",
+    "target": "heritagesg",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hkaircargo-2",
+    "name": "Hong Kong Air Cargo",
+    "type": "manatal",
+    "target": "hkaircargo-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hprojekt",
+    "name": "HProjekt",
+    "type": "manatal",
+    "target": "hprojekt",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hrtx",
+    "name": "HRTX",
+    "type": "manatal",
+    "target": "hrtx",
+    "enabled": true
+  },
+  {
+    "id": "manatal-huxley-bertram-engineering-limited",
+    "name": "Huxley Bertram Engineering Limited",
+    "type": "manatal",
+    "target": "huxley-bertram-engineering-limited",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ibc",
+    "name": "IBC",
+    "type": "manatal",
+    "target": "ibc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-idenfo-2",
+    "name": "Idenfo",
+    "type": "manatal",
+    "target": "idenfo-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-identiscents",
+    "name": "Identiscents",
+    "type": "manatal",
+    "target": "identiscents",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ilabs",
+    "name": "iLabs",
+    "type": "manatal",
+    "target": "ilabs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-infinion-technologies-limited",
+    "name": "INFINION TECHNOLOGIES LIMITED",
+    "type": "manatal",
+    "target": "infinion-technologies-limited",
+    "enabled": true
+  },
+  {
+    "id": "manatal-infracon-construction-inc",
+    "name": "Infracon Construction",
+    "type": "manatal",
+    "target": "infracon-construction-inc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-inhousify",
+    "name": "Inhousify",
+    "type": "manatal",
+    "target": "inhousify",
+    "enabled": true
+  },
+  {
+    "id": "manatal-instituto-altamira-2",
+    "name": "Instituto Altamira",
+    "type": "manatal",
+    "target": "instituto-altamira-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-iqbackoffice",
+    "name": "IQBackOffice",
+    "type": "manatal",
+    "target": "iqbackoffice",
+    "enabled": true
+  },
+  {
+    "id": "manatal-iris-executive-development-centre",
+    "name": "IRIS EXECUTIVE DEVELOPMENT CENTRE",
+    "type": "manatal",
+    "target": "iris-executive-development-centre",
+    "enabled": true
+  },
+  {
+    "id": "manatal-itc-2",
+    "name": "ITC",
+    "type": "manatal",
+    "target": "itc-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-itc-worldwide-info",
+    "name": "ITC WORLDWIDE",
+    "type": "manatal",
+    "target": "itc-worldwide-info",
+    "enabled": true
+  },
+  {
+    "id": "manatal-jaspal-company-limited",
+    "name": "Jaspal Public Company Limited",
+    "type": "manatal",
+    "target": "jaspal-company-limited",
+    "enabled": true
+  },
+  {
+    "id": "manatal-johnsons",
+    "name": "JOHNSONS THE CLEANERS",
+    "type": "manatal",
+    "target": "johnsons",
+    "enabled": true
+  },
+  {
+    "id": "manatal-joint-academy",
+    "name": "Joint Academy",
+    "type": "manatal",
+    "target": "joint-academy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-jointheforce-cornerstonex",
+    "name": "Cornerstone Xstate",
+    "type": "manatal",
+    "target": "jointheforce-cornerstonex",
+    "enabled": true
+  },
+  {
+    "id": "manatal-jordan-open-source-association",
+    "name": "Jordan Open Source Association",
+    "type": "manatal",
+    "target": "jordan-open-source-association",
+    "enabled": true
+  },
+  {
+    "id": "manatal-jsc-credo-bank",
+    "name": "JSC Credo Bank",
+    "type": "manatal",
+    "target": "jsc-credo-bank",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kamayi",
+    "name": "Kamayi",
+    "type": "manatal",
+    "target": "kamayi",
+    "enabled": true
+  },
+  {
+    "id": "manatal-katoennatiesingapore",
+    "name": "Katoen Natie Singapore",
+    "type": "manatal",
+    "target": "katoennatiesingapore",
+    "enabled": true
+  },
+  {
+    "id": "manatal-keyvoto-ike",
+    "name": "Keyvoto Ike",
+    "type": "manatal",
+    "target": "keyvoto-ike",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kivon-2",
+    "name": "Kivon",
+    "type": "manatal",
+    "target": "kivon-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kopp-travels",
+    "name": "Kopp Travels",
+    "type": "manatal",
+    "target": "kopp-travels",
+    "enabled": true
+  },
+  {
+    "id": "manatal-kosmos-corp",
+    "name": "Kosmos",
+    "type": "manatal",
+    "target": "kosmos-corp",
+    "enabled": true
+  },
+  {
+    "id": "manatal-konstrukt-groep",
+    "name": "Konstrukt Groep",
+    "type": "manatal",
+    "target": "konstrukt-groep",
+    "enabled": true
+  },
+  {
+    "id": "manatal-lancerhive",
+    "name": "Lancerhive",
+    "type": "manatal",
+    "target": "lancerhive",
+    "enabled": true
+  },
+  {
+    "id": "manatal-laborlab",
+    "name": "LaborLAB",
+    "type": "manatal",
+    "target": "laborlab",
+    "enabled": true
+  },
+  {
+    "id": "manatal-lebon-academy",
+    "name": "Lebon Academy",
+    "type": "manatal",
+    "target": "lebon-academy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-letterboxes",
+    "name": "Letterboxes",
+    "type": "manatal",
+    "target": "letterboxes",
+    "enabled": true
+  },
+  {
+    "id": "manatal-leverage4",
+    "name": "Leverage4",
+    "type": "manatal",
+    "target": "leverage4",
+    "enabled": true
+  },
+  {
+    "id": "manatal-lifebank",
+    "name": "LifeBank Microfinance Foundation",
+    "type": "manatal",
+    "target": "lifebank",
+    "enabled": true
+  },
+  {
+    "id": "manatal-link-up-overseas",
+    "name": "Link-Up Overseas",
+    "type": "manatal",
+    "target": "link-up-overseas",
+    "enabled": true
+  },
+  {
+    "id": "manatal-live-the-dash-travel",
+    "name": "Live the Dash Travel",
+    "type": "manatal",
+    "target": "live-the-dash-travel",
+    "enabled": true
+  },
+  {
+    "id": "manatal-livindi",
+    "name": "Livindi",
+    "type": "manatal",
+    "target": "livindi",
+    "enabled": true
+  },
+  {
+    "id": "manatal-logfret",
+    "name": "Logfret",
+    "type": "manatal",
+    "target": "logfret",
+    "enabled": true
+  },
+  {
+    "id": "manatal-love-your-work",
+    "name": "Love Your Work",
+    "type": "manatal",
+    "target": "love-your-work",
+    "enabled": true
+  },
+  {
+    "id": "manatal-lumieresystems",
+    "name": "Lumiere Systems",
+    "type": "manatal",
+    "target": "lumieresystems",
+    "enabled": true
+  },
+  {
+    "id": "manatal-luxx",
+    "name": "LuXX Management",
+    "type": "manatal",
+    "target": "luxx",
+    "enabled": true
+  },
+  {
+    "id": "manatal-lynxmind",
+    "name": "Lynxmind",
+    "type": "manatal",
+    "target": "lynxmind",
+    "enabled": true
+  },
+  {
+    "id": "manatal-m-intelligence",
+    "name": "M Intelligence",
+    "type": "manatal",
+    "target": "m-intelligence",
+    "enabled": true
+  },
+  {
+    "id": "manatal-macrotec",
+    "name": "Macrotec",
+    "type": "manatal",
+    "target": "macrotec",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mandagai",
+    "name": "Mandag.AI",
+    "type": "manatal",
+    "target": "mandagai",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mekongcapital",
+    "name": "Mekong Capital",
+    "type": "manatal",
+    "target": "mekongcapital",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mercsec-2",
+    "name": "MercSec",
+    "type": "manatal",
+    "target": "mercsec-2",
+    "enabled": true
+  },
+  {
+    "id": "manatal-memories-by-christi",
+    "name": "Memories by Christi",
+    "type": "manatal",
+    "target": "memories-by-christi",
+    "enabled": true
+  },
+  {
+    "id": "manatal-merdekacoppergold",
+    "name": "PT Merdeka Copper Gold",
+    "type": "manatal",
+    "target": "merdekacoppergold",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mexo",
+    "name": "Mexo",
+    "type": "manatal",
+    "target": "mexo",
+    "enabled": true
+  },
+  {
+    "id": "manatal-microsourcing-3",
+    "name": "MicroSourcing",
+    "type": "manatal",
+    "target": "microsourcing-3",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mindrefined",
+    "name": "MindRefined",
+    "type": "manatal",
+    "target": "mindrefined",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mitra-andalan-suksesindo",
+    "name": "Mitra Andalan Suksesindo",
+    "type": "manatal",
+    "target": "mitra-andalan-suksesindo",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mobile-world-capital",
+    "name": "Mobile World Capital",
+    "type": "manatal",
+    "target": "mobile-world-capital",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mpower",
+    "name": "MPOWER",
+    "type": "manatal",
+    "target": "mpower",
+    "enabled": true
+  },
+  {
+    "id": "manatal-mulgowie-farming-company",
+    "name": "Mulgowie Farming Company",
+    "type": "manatal",
+    "target": "mulgowie-farming-company",
+    "enabled": true
+  },
+  {
+    "id": "manatal-multipessoal-angola",
+    "name": "Multipessoal Angola",
+    "type": "manatal",
+    "target": "multipessoal-angola",
+    "enabled": true
+  },
+  {
+    "id": "manatal-myfedbenefits",
+    "name": "MyFEDBenefits",
+    "type": "manatal",
+    "target": "myfedbenefits",
+    "enabled": true
+  },
+  {
+    "id": "manatal-nasekomo",
+    "name": "Nasekomo",
+    "type": "manatal",
+    "target": "nasekomo",
+    "enabled": true
+  },
+  {
+    "id": "manatal-ncts-limited",
+    "name": "New Chapter",
+    "type": "manatal",
+    "target": "ncts-limited",
+    "enabled": true
+  },
+  {
+    "id": "manatal-nearsource",
+    "name": "NearSource",
+    "type": "manatal",
+    "target": "nearsource",
+    "enabled": true
+  },
+  {
+    "id": "manatal-neoshore",
+    "name": "Neoshore",
+    "type": "manatal",
+    "target": "neoshore",
+    "enabled": true
+  },
+  {
+    "id": "manatal-never-ending-travels",
+    "name": "Never Ending Travels",
+    "type": "manatal",
+    "target": "never-ending-travels",
+    "enabled": true
+  },
+  {
+    "id": "manatal-nexonit-llc",
+    "name": "NexonIT",
+    "type": "manatal",
+    "target": "nexonit-llc",
+    "enabled": true
+  },
+  {
+    "id": "manatal-neurocenter",
+    "name": "Neurocenter",
+    "type": "manatal",
+    "target": "neurocenter",
+    "enabled": true
+  },
+  {
+    "id": "manatal-nextgen-invent-corp",
+    "name": "Nextgen Invent Corporation",
+    "type": "manatal",
+    "target": "nextgen-invent-corp",
+    "enabled": true
+  },
+  {
+    "id": "manatal-niko-engineering",
+    "name": "Niko Engineering",
+    "type": "manatal",
+    "target": "niko-engineering",
+    "enabled": true
+  },
+  {
+    "id": "manatal-nimber",
+    "name": "Nimber",
+    "type": "manatal",
+    "target": "nimber",
+    "enabled": true
+  },
+  {
+    "id": "manatal-nomadify",
+    "name": "Nomadify",
+    "type": "manatal",
+    "target": "nomadify",
+    "enabled": true
+  },
+  {
+    "id": "manatal-northeading-technologies",
+    "name": "Northeading Technologies",
+    "type": "manatal",
+    "target": "northeading-technologies",
+    "enabled": true
+  },
+  {
+    "id": "manatal-noves",
+    "name": "Noves",
+    "type": "manatal",
+    "target": "noves",
+    "enabled": true
   }
 ]
