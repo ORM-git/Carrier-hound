@@ -972,17 +972,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         const have = new Set(rows.map((r: any) => String(r.id)));
         const topUp = async (clause: string | null, budgetMs: number) => {
           if (!clause) return;
+          // The timer aborts the request itself (not just the wait), so a slow related query stops costing the DB.
+          const controller = new AbortController();
+          let timer: ReturnType<typeof setTimeout> | undefined;
           try {
+            let q: any = buildSearchQuery(null, undefined, 0, pageSize, undefined, clause);
+            if (typeof q?.abortSignal === "function") q = q.abortSignal(controller.signal);
             const res: any = await Promise.race([
-              buildSearchQuery(null, undefined, 0, pageSize - rows.length + have.size, undefined, clause),
-              new Promise((resolve) => setTimeout(() => resolve({ data: null, error: { message: "related budget" } }), budgetMs)),
+              q,
+              new Promise((resolve) => { timer = setTimeout(() => { controller.abort(); resolve({ data: null, error: { message: "related budget" } }); }, budgetMs); }),
             ]);
             if (res?.error || !Array.isArray(res?.data)) return;
             for (const r of res.data) {
               if (rows.length >= pageSize) break;
               if (!have.has(String(r.id))) { have.add(String(r.id)); rows.push(r); }
             }
-          } catch { /* keep the exact rows */ }
+          } catch { /* keep the exact rows */ } finally { if (timer) clearTimeout(timer); }
         };
         const before = rows.length;
         await topUp(titleOrClause(relatedTitlePatterns(cleanQuery)), 2500);

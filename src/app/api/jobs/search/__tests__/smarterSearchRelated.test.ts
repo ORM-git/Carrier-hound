@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   selects: [] as Array<{ table: string; cols: string }>,
   queries: [] as Array<{ table: string; orders: string[]; limit: number | null; hasCursor: boolean }>,
   ors: [] as string[][],
+  signals: [] as AbortSignal[],
   responder: null as null | ((ors: string[], table: string) => any[] | "error"),
   failVerifiedOrder: false,
   failAlways: false,
@@ -42,6 +43,7 @@ vi.mock("@supabase/supabase-js", () => {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "select") return (cols: string) => (state.selects.push({ table, cols: String(cols) }), b);
+        if (prop === "abortSignal") return (sig: AbortSignal) => (state.signals.push(sig), b);
         if (prop === "order") return (c: string) => (q.orders.push(c), b);
         if (prop === "limit") return (n: number) => ((q.limit = n), b);
         if (prop === "or") return (f: string) => (myOrs.push(f), /posted_at\.lt/.test(f) && (q.hasCursor = true), b);
@@ -96,6 +98,7 @@ beforeEach(() => {
   };
   state.queries = [];
   state.ors = [];
+  state.signals = [];
   state.responder = null;
   state.failVerifiedOrder = false;
   state.failAlways = false;
@@ -125,6 +128,12 @@ describe("smarter search: short first page topped up with related titles", () =>
     // stage B query is title-only: never company, description, location or category
     const bOr = state.ors.find((o) => isTitleOnly(o))!.join(" ");
     expect(bOr).not.toMatch(/company|description|location|category/);
+  });
+  it("the related query is sent with an AbortSignal that is not aborted when it finishes in budget", async () => {
+    state.responder = (ors) => (isExact(ors) ? [row(1, "Photographer")] : [row(2, "Videographer")]);
+    await get("pageSize=5&q=photographer");
+    expect(state.signals).toHaveLength(1);
+    expect(state.signals[0].aborted).toBe(false);
   });
   it("related stage fails: exact rows only, still 200", async () => {
     state.responder = (ors) => (isExact(ors) ? [row(1, "Photographer")] : "error");
