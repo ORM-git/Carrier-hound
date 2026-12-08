@@ -26,6 +26,7 @@ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCache";
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
@@ -1019,7 +1020,15 @@ async function getHandler(req: Request) {
 // Rows 45/74: the same route-level timing wrapper the search route has
 // (span + time-budget warning). The handler body is unchanged.
 export async function GET(req: Request) {
-  return withRouteSpan("/api/jobs/recommended", req, () =>
-    measureRouteBudget("/api/jobs/recommended", () => getHandler(req))
-  );
+  return withRouteSpan("/api/jobs/recommended", req, () => {
+    let cfEnv: Record<string, any> | undefined;
+    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+    try {
+      const ctx: any = getRequestContext();
+      if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
+      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
+    } catch {}
+    return withRecommendedGuestCache(req, (n) => getRuntimeEnv(n, cfEnv), () =>
+      measureRouteBudget("/api/jobs/recommended", () => getHandler(req)), { waitUntil });
+  });
 }
