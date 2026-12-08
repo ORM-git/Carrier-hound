@@ -355,6 +355,26 @@ async function runSuite() {
     }
   }
 
+  // Wait until location.href has not changed for `quietMs`. The /jobs URL-sync effect writes the query string through the
+  // async router.replace, so a history step taken while a write is still in flight can be overwritten by it. Observed CI
+  // flake (main, 2026-12-07/08): Back/Forward/Reload assertions failing only on the first attempt. Cause not reproduced
+  // locally; this makes the test take history steps from a settled URL instead of racing the sync.
+  async function waitForUrlQuiet(page: any, quietMs = 800, timeoutMs = 10_000): Promise<void> {
+    const start = Date.now();
+    let last = page.url();
+    let since = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      await new Promise((r) => setTimeout(r, 100));
+      const now = page.url();
+      if (now !== last) {
+        last = now;
+        since = Date.now();
+      } else if (Date.now() - since >= quietMs) {
+        return;
+      }
+    }
+  }
+
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
@@ -383,8 +403,9 @@ async function runSuite() {
     console.log("  -> [PASS-LOCAL] Detail view opened; URL synchronized with id parameter.");
 
     // Step C: Real Browser Back Navigation
+    await waitForUrlQuiet(page);
     await page.goBack();
-    await settle(page, () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null);
+    await settle(page, () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null, 20_000);
     const urlAfterBack = page.url();
     assert.ok(!urlAfterBack.includes("id="), `Browser Back removed id param: ${urlAfterBack}`);
     const backBtnGone = (await page.$('[aria-label="Back to jobs list"]')) === null;
@@ -392,19 +413,21 @@ async function runSuite() {
     console.log("  -> [PASS-LOCAL] Browser Back restored feed and dismissed detail view.");
 
     // Step D: Real Browser Forward Navigation
+    await waitForUrlQuiet(page);
     await page.goForward();
-    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
+    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null, 20_000);
     const urlAfterForward = page.url();
     assert.ok(urlAfterForward.includes("id="), `Browser Forward restored id param: ${urlAfterForward}`);
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 15000 });
     console.log("  -> [PASS-LOCAL] Browser Forward restored detail view and URL id parameter.");
 
     // Step E: Real Browser Page Reload
+    await waitForUrlQuiet(page);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null);
+    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null, 20_000);
     const urlAfterReload = page.url();
     assert.ok(urlAfterReload.includes("id="), `Page reload preserved id param: ${urlAfterReload}`);
-    await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 20000 });
+    await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 30000 });
     console.log("  -> [PASS-LOCAL] Page reload preserved selected job detail view.");
 
     // Test 6: [SIMULATION] Browser Auth Token & Stale Async Lifecycle Simulation (simulated token update, does not mount modals)
