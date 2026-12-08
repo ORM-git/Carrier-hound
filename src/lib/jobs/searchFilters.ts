@@ -60,6 +60,19 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
         query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
       } else if (c === "healthcare") {
         query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
+      } else if (c === "education") {
+        query = query.or("category.eq.education,title.ilike.%education%,title.ilike.%teacher%,title.ilike.%teaching%");
+      } else if (c === "logistics") {
+        query = query.or("category.eq.logistics,title.ilike.%logistics%,title.ilike.%warehouse%,title.ilike.%supply chain%");
+      } else if (c === "construction-trades") {
+        query = query.or("category.eq.construction-trades,title.ilike.%construction%,title.ilike.%electrician%,title.ilike.%plumber%");
+      } else if (c === "hospitality") {
+        query = query.or("category.eq.hospitality,title.ilike.%hospitality%,title.ilike.%hotel%,title.ilike.%restaurant%");
+      } else if (c === "retail") {
+        query = query.or("category.eq.retail,title.ilike.%retail%,title.ilike.%cashier%,title.ilike.%store manager%");
+      } else if (c === "other") {
+        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
+        query = query.eq("category", "other");
       } else {
         query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }

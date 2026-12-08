@@ -100,6 +100,36 @@ export const CANONICAL_CATEGORIES: CanonicalCategory[] = [
     name: "Writing & Content Creation",
     aliases: ["writing-content", "copywriting", "technical-writing"],
   },
+  {
+    slug: "education",
+    name: "Education & Teaching",
+    aliases: ["teaching", "edtech"],
+  },
+  {
+    slug: "logistics",
+    name: "Logistics & Supply Chain",
+    aliases: ["supply-chain", "warehouse", "transportation", "driving"],
+  },
+  {
+    slug: "construction-trades",
+    name: "Construction & Skilled Trades",
+    aliases: ["construction", "trades", "skilled-trades"],
+  },
+  {
+    slug: "hospitality",
+    name: "Hospitality & Food Service",
+    aliases: ["food-service", "restaurant", "hotel"],
+  },
+  {
+    slug: "retail",
+    name: "Retail",
+    aliases: ["retail-sales", "stores"],
+  },
+  {
+    slug: "other",
+    name: "Other",
+    aliases: ["something-else", "misc"],
+  },
 ];
 
 /** Quick pill mappings resolving to canonical slugs */
@@ -122,6 +152,12 @@ export const PILL_TO_CANONICAL: Record<string, string[]> = {
   legal: ["legal"],
   healthcare: ["healthcare"],
   writing: ["writing"],
+  education: ["education"],
+  logistics: ["logistics"],
+  "construction-trades": ["construction-trades"],
+  hospitality: ["hospitality"],
+  retail: ["retail"],
+  other: ["other"],
 };
 
 /** Normalize any incoming slug/synonym to canonical slug */
