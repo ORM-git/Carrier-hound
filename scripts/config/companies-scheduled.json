@@ -124794,5 +124794,1797 @@
     "type": "softgarden",
     "target": "kita-und-fruehfoerderung-muenchen",
     "enabled": true
+  },
+  {
+    "id": "softgarden-kita-und-fruehfoerderung-oberland",
+    "name": "Kita und Frühförderung (Oberland)",
+    "type": "softgarden",
+    "target": "kita-und-fruehfoerderung-oberland",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kjf-allgaeu",
+    "name": "KJF Soziale Angebote Allgäu",
+    "type": "softgarden",
+    "target": "kjf-allgaeu",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kjw-service",
+    "name": "KJW Service",
+    "type": "softgarden",
+    "target": "kjw-service",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kinderarche-sachsen",
+    "name": "Kinderarche Sachsen e.V.",
+    "type": "softgarden",
+    "target": "kinderarche-sachsen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kleinsbackstube",
+    "name": "Stadtbäckerei Hürth Klein's Backstube",
+    "type": "softgarden",
+    "target": "kleinsbackstube",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kliniken-hochfranken",
+    "name": "Kliniken Hochfranken",
+    "type": "softgarden",
+    "target": "kliniken-hochfranken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klinikprinzregentluitpold",
+    "name": "KJF Fachklinik Prinzregent Luitpold",
+    "type": "softgarden",
+    "target": "klinikprinzregentluitpold",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klinikum-badsalzungen",
+    "name": "Klinikum Bad Salzungen",
+    "type": "softgarden",
+    "target": "klinikum-badsalzungen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klinikenbeelitz",
+    "name": "Kliniken Beelitz",
+    "type": "softgarden",
+    "target": "klinikenbeelitz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klinikum-hanau",
+    "name": "Klinikum Hanau",
+    "type": "softgarden",
+    "target": "klinikum-hanau",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klinikum-siegen",
+    "name": "Klinikum Siegen",
+    "type": "softgarden",
+    "target": "klinikum-siegen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klinikumwolfsburg",
+    "name": "Klinikum Wolfsburg",
+    "type": "softgarden",
+    "target": "klinikumwolfsburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-klipa",
+    "name": "Kliniken an der Paar Krankenhaus Aichach",
+    "type": "softgarden",
+    "target": "klipa",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-knauber",
+    "name": "Carl Knauber Holding GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "knauber",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-knipping",
+    "name": "Knipping Kälte & Klimatechnik",
+    "type": "softgarden",
+    "target": "knipping",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kontron-ag",
+    "name": "Kontron",
+    "type": "softgarden",
+    "target": "kontron-ag",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-konzeptwerkstatt",
+    "name": "KONZEPTWERKSTATT GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "konzeptwerkstatt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-krankenhaus-nordwest",
+    "name": "Krankenhaus Nordwest",
+    "type": "softgarden",
+    "target": "krankenhaus-nordwest",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kreativitaetsschulzentrumberlinggmbh",
+    "name": "Kreativitätsschulzentrum Berlin gGmbH",
+    "type": "softgarden",
+    "target": "kreativitaetsschulzentrumberlinggmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kuijpers",
+    "name": "Kuijpers Gruppe",
+    "type": "softgarden",
+    "target": "kuijpers",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kull-kg",
+    "name": "Kull & Weinzierl GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "kull-kg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kurfuersten-bremen-pluspunkt-apotheke",
+    "name": "Kurfürsten Apotheke Bremen",
+    "type": "softgarden",
+    "target": "kurfuersten-bremen-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-kvvkassel",
+    "name": "KVV Kassel",
+    "type": "softgarden",
+    "target": "kvvkassel",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lagerbox",
+    "name": "Lagerbox Holding",
+    "type": "softgarden",
+    "target": "lagerbox",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lbank",
+    "name": "L-Bank",
+    "type": "softgarden",
+    "target": "lbank",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lease-a-bike",
+    "name": "Lease a Bike Deutschland",
+    "type": "softgarden",
+    "target": "lease-a-bike",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lebenshilfe-bremervoerde",
+    "name": "Lebenshilfe Bremervörde/ Zeven gGmbH",
+    "type": "softgarden",
+    "target": "lebenshilfe-bremervoerde",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lebenshilfe-viersen",
+    "name": "Lebenshilfe Kreis Viersen e.V.",
+    "type": "softgarden",
+    "target": "lebenshilfe-viersen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-leffers",
+    "name": "Leffers GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "leffers",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lemeridienfrankfurt",
+    "name": "LE MERIDIEN FRANKFURT",
+    "type": "softgarden",
+    "target": "lemeridienfrankfurt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-leipa",
+    "name": "LEIPA Georg Leinfelder",
+    "type": "softgarden",
+    "target": "leipa",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lifefitness",
+    "name": "Life Fitness Europe",
+    "type": "softgarden",
+    "target": "lifefitness",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-linamar-casting-solutions",
+    "name": "Linamar Casting Solutions Leipzig",
+    "type": "softgarden",
+    "target": "linamar-casting-solutions",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-linamar",
+    "name": "Linamar",
+    "type": "softgarden",
+    "target": "linamar",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-linimed-bayern",
+    "name": "Linimed Bayern",
+    "type": "softgarden",
+    "target": "linimed-bayern",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-linimed-gmbh",
+    "name": "Linimed",
+    "type": "softgarden",
+    "target": "linimed-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-linimed-nrw",
+    "name": "Linimed NRW",
+    "type": "softgarden",
+    "target": "linimed-nrw",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-liveoresearch",
+    "name": "Liveo Research",
+    "type": "softgarden",
+    "target": "liveoresearch",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-litjobs",
+    "name": "L.I.T.",
+    "type": "softgarden",
+    "target": "litjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lloyd",
+    "name": "LLOYD Lifestyle",
+    "type": "softgarden",
+    "target": "lloyd",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-loeffelhardt",
+    "name": "Emil Löffelhardt GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "loeffelhardt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lokjobs",
+    "name": "Verein LOK  Leben ohne Krankenhaus",
+    "type": "softgarden",
+    "target": "lokjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lore-malsch-riemerling",
+    "name": "Evangelisches Pflegezentrum Lore Malsch Riemerling",
+    "type": "softgarden",
+    "target": "lore-malsch-riemerling",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-loqu",
+    "name": "LoQu Optical Group",
+    "type": "softgarden",
+    "target": "loqu",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lutz-pumpen",
+    "name": "Lutz Pumpen",
+    "type": "softgarden",
+    "target": "lutz-pumpen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-lutz-aufzuege",
+    "name": "LUTZ Aufzüge",
+    "type": "softgarden",
+    "target": "lutz-aufzuege",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-maehlmann-gemuesebau",
+    "name": "Mählmann Gemüsebau GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "maehlmann-gemuesebau",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-maikbauer",
+    "name": "Sanitätshaus Maik Bauer",
+    "type": "softgarden",
+    "target": "maikbauer",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-make-it",
+    "name": "make IT",
+    "type": "softgarden",
+    "target": "make-it",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-manjobs",
+    "name": "Forum des carrières | MAN Truck & Bus France",
+    "type": "softgarden",
+    "target": "manjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-malzers",
+    "name": "Detlef Malzers Backstube GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "malzers",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-marien-hospital",
+    "name": "Marien-Hospital Euskirchen",
+    "type": "softgarden",
+    "target": "marien-hospital",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-masteroil",
+    "name": "masteroil GmbH",
+    "type": "softgarden",
+    "target": "masteroil",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-max-schultz",
+    "name": "Max Schultz Automobile GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "max-schultz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mcpaper",
+    "name": "McPaper",
+    "type": "softgarden",
+    "target": "mcpaper",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-md-wl",
+    "name": "Medizinischer Dienst Westfalen-Lippe",
+    "type": "softgarden",
+    "target": "md-wl",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-med360grad1",
+    "name": "Med 360°",
+    "type": "softgarden",
+    "target": "med360grad1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-menicon",
+    "name": "Menicon",
+    "type": "softgarden",
+    "target": "menicon",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-merkur-spielbanken",
+    "name": "Merkur Spielbanken Sachsen-Anhalt",
+    "type": "softgarden",
+    "target": "merkur-spielbanken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-midsona",
+    "name": "Midsona Deutschland",
+    "type": "softgarden",
+    "target": "midsona",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mobene",
+    "name": "Mobene GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "mobene",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-modelcarworld",
+    "name": "Model Car World",
+    "type": "softgarden",
+    "target": "modelcarworld",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-moki-pflege",
+    "name": "MoKi Mobile Kinderkrankenpflege",
+    "type": "softgarden",
+    "target": "moki-pflege",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-moll",
+    "name": "Autohaus Adelbert Moll GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "moll",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mundus-leben",
+    "name": "MUNDUS LEBEN Gruppe",
+    "type": "softgarden",
+    "target": "mundus-leben",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mus-umweltprojekt",
+    "name": "M&S Umweltprojekt",
+    "type": "softgarden",
+    "target": "mus-umweltprojekt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mvz-bremen",
+    "name": "MVZ Medizinisches Labor Bremen",
+    "type": "softgarden",
+    "target": "mvz-bremen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mvz-mln",
+    "name": "MVZ Medizinisches Labor Nord MLN",
+    "type": "softgarden",
+    "target": "mvz-mln",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mvz-oldenburg",
+    "name": "MVZ Medizinisches Labor Oldenburg",
+    "type": "softgarden",
+    "target": "mvz-oldenburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mvz-trier",
+    "name": "Medizinisches Versorgungszentrum (MVZ) für Histologie, Zytologie und molekulare Diagnostik Trier",
+    "type": "softgarden",
+    "target": "mvz-trier",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-mwb-elektrotechnik",
+    "name": "MWB Elektrotechnik Service",
+    "type": "softgarden",
+    "target": "mwb-elektrotechnik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-neodigital",
+    "name": "Neodigital Versicherung",
+    "type": "softgarden",
+    "target": "neodigital",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-netzgesellschaft-potsdam",
+    "name": "Netzgesellschaft Potsdam",
+    "type": "softgarden",
+    "target": "netzgesellschaft-potsdam",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-neue-arbeit-essen",
+    "name": "NEUE ARBEIT der Diakonie Essen gGmbH",
+    "type": "softgarden",
+    "target": "neue-arbeit-essen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-neue-lebenswege",
+    "name": "Neue Lebenswege",
+    "type": "softgarden",
+    "target": "neue-lebenswege",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-neura-electronics",
+    "name": "Neura Electronics",
+    "type": "softgarden",
+    "target": "neura-electronics",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-niclen-jobs",
+    "name": "NicLen",
+    "type": "softgarden",
+    "target": "niclen-jobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-nordfrost",
+    "name": "NORDFROST GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "nordfrost",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-novita-seniorenzentrum",
+    "name": "NOVITA Gruppe",
+    "type": "softgarden",
+    "target": "novita-seniorenzentrum",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ntajobs",
+    "name": "NTA Systemhaus GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "ntajobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-nuernberg-pluspunkt-apotheke",
+    "name": "Pluspunkt Apotheke im Mercado",
+    "type": "softgarden",
+    "target": "nuernberg-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-oehk",
+    "name": "Ökumenisches Hainich Klinikum gGmbH",
+    "type": "softgarden",
+    "target": "oehk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-oper-in-berlin",
+    "name": "Stiftung Oper in Berlin",
+    "type": "softgarden",
+    "target": "oper-in-berlin",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ortner-innsbruck",
+    "name": "Ortner Ges.m.b.H -Innsbruck",
+    "type": "softgarden",
+    "target": "ortner-innsbruck",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-paracelsus-klinik-henstedt-ulzburg",
+    "name": "Paracelsus Klinik Henstedt-Ulzburg",
+    "type": "softgarden",
+    "target": "paracelsus-klinik-henstedt-ulzburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-paracelsus-klinik-langenhagen",
+    "name": "Paracelsus-Klinik am Silbersee Langenhagen",
+    "type": "softgarden",
+    "target": "paracelsus-klinik-langenhagen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-paracelsus-kliniken",
+    "name": "Paracelsus-Kliniken Deutschland GmbH & Co. KGaA",
+    "type": "softgarden",
+    "target": "paracelsus-kliniken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-paulgerhardtwerk",
+    "name": "Paul Gerhardt Werk -Diakonische Dienste- gGmbH",
+    "type": "softgarden",
+    "target": "paulgerhardtwerk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-penske-automotive-germany",
+    "name": "Penske Automotive Europe",
+    "type": "softgarden",
+    "target": "penske-automotive-germany",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-perthes-service",
+    "name": "Perthes-Service",
+    "type": "softgarden",
+    "target": "perthes-service",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-peterpane",
+    "name": "Paniceus Gastro Systemzentrale",
+    "type": "softgarden",
+    "target": "peterpane",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pflanzen-koelle",
+    "name": "Pflanzen-Kölle Gartencenter GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "pflanzen-koelle",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pflege-lia",
+    "name": "Lia Pflege Gruppe",
+    "type": "softgarden",
+    "target": "pflege-lia",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-phm-deutschland",
+    "name": "PHM Deutschland",
+    "type": "softgarden",
+    "target": "phm-deutschland",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pichlmayr",
+    "name": "Pichlmayr Gruppe",
+    "type": "softgarden",
+    "target": "pichlmayr",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pius-hospital",
+    "name": "Pius-Hospital",
+    "type": "softgarden",
+    "target": "pius-hospital",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pluspunkt-apotheke",
+    "name": "Pluspunkt Apotheke",
+    "type": "softgarden",
+    "target": "pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-polster-fischer",
+    "name": "Polstermöbel Fischer Max Fischer",
+    "type": "softgarden",
+    "target": "polster-fischer",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-potsdamer-platz-berlin-pluspunkt-apotheke",
+    "name": "Pluspunkt Apotheke Potsdamer Platz",
+    "type": "softgarden",
+    "target": "potsdamer-platz-berlin-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-potti",
+    "name": "W. POTTHOFF",
+    "type": "softgarden",
+    "target": "potti",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-primusvalor",
+    "name": "Primus Valor",
+    "type": "softgarden",
+    "target": "primusvalor",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pro-juve",
+    "name": "pro juventa gemeinnützige Jugendhilfegesellschaft mbH",
+    "type": "softgarden",
+    "target": "pro-juve",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-procitec",
+    "name": "PROCITEC",
+    "type": "softgarden",
+    "target": "procitec",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-profine-group",
+    "name": "profine",
+    "type": "softgarden",
+    "target": "profine-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-prosermo",
+    "name": "prosermo GmbH",
+    "type": "softgarden",
+    "target": "prosermo",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-prourban",
+    "name": "Pro Urban",
+    "type": "softgarden",
+    "target": "prourban",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-pth-group",
+    "name": "private textiles holding g.m.b.h.",
+    "type": "softgarden",
+    "target": "pth-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-qards",
+    "name": "qards GmbH",
+    "type": "softgarden",
+    "target": "qards",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-qfmjobs",
+    "name": "QFM Fernmelde- und Elektromontagen",
+    "type": "softgarden",
+    "target": "qfmjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rask-bb",
+    "name": "RASK Brandenburg",
+    "type": "softgarden",
+    "target": "rask-bb",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-raiffeisen-stmk",
+    "name": "Raiffeisen-Landesbank Steiermark",
+    "type": "softgarden",
+    "target": "raiffeisen-stmk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rathaus-center-dessau-pluspunkt-apotheke",
+    "name": "Pelikan Apotheke im Rathaus-Center",
+    "type": "softgarden",
+    "target": "rathaus-center-dessau-pluspunkt-apotheke",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-recuraakademiesachsen",
+    "name": "RECURA Schule für Gesundheitsberufe Sachsen gGmbH",
+    "type": "softgarden",
+    "target": "recuraakademiesachsen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-recuraakademie",
+    "name": "Akademie für Sozial und Gesundheitsberufe gGmbH",
+    "type": "softgarden",
+    "target": "recuraakademie",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-recurapraxis",
+    "name": "Gesundheitszentrum RECURA",
+    "type": "softgarden",
+    "target": "recurapraxis",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-recura",
+    "name": "RECURA Kliniken SE",
+    "type": "softgarden",
+    "target": "recura",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-regiocast",
+    "name": "REGIOCAST GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "regiocast",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-regioplusgmbh",
+    "name": "Regio Plus Kunststofftechnik",
+    "type": "softgarden",
+    "target": "regioplusgmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-recuraservice",
+    "name": "Recura Service",
+    "type": "softgarden",
+    "target": "recuraservice",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rehart",
+    "name": "REHART",
+    "type": "softgarden",
+    "target": "rehart",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rehmsdruck",
+    "name": "Rehms Druck",
+    "type": "softgarden",
+    "target": "rehmsdruck",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-renafan",
+    "name": "RENAFAN",
+    "type": "softgarden",
+    "target": "renafan",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-renke-gebaeudetechnik",
+    "name": "Renke Gebäudetechnik",
+    "type": "softgarden",
+    "target": "renke-gebaeudetechnik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-resetproduction",
+    "name": "Reset Production e.K.",
+    "type": "softgarden",
+    "target": "resetproduction",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-renneberg",
+    "name": "Renneberg",
+    "type": "softgarden",
+    "target": "renneberg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rewag-karriere",
+    "name": "REWAG Regensburger Energie- und Wasserversorgung AG & Co KG",
+    "type": "softgarden",
+    "target": "rewag-karriere",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-revmat-tvi",
+    "name": "Forum des carrières | 3CL",
+    "type": "softgarden",
+    "target": "revmat-tvi",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rheinpfalz-mediengruppe",
+    "name": "RHEINPFALZ Mediengruppe",
+    "type": "softgarden",
+    "target": "rheinpfalz-mediengruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rfh",
+    "name": "Rostocker Fracht- und Fischereihafen",
+    "type": "softgarden",
+    "target": "rfh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rhiem",
+    "name": "RHIEM Unternehmensgruppe",
+    "type": "softgarden",
+    "target": "rhiem",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rktjobs",
+    "name": "RKT Rodinger Kunststoff-Technik",
+    "type": "softgarden",
+    "target": "rktjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rinn",
+    "name": "Rinn Beton- und Naturstein GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "rinn",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rkwjobs",
+    "name": "RKW Architektur +",
+    "type": "softgarden",
+    "target": "rkwjobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rodi",
+    "name": "Tablón profesional | RODI MOTOR SERVICES",
+    "type": "softgarden",
+    "target": "rodi",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rom-energietechnik",
+    "name": "ROM Energietechnik",
+    "type": "softgarden",
+    "target": "rom-energietechnik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rom-fs",
+    "name": "ROM Facility Solutions",
+    "type": "softgarden",
+    "target": "rom-fs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rosebikes",
+    "name": "ROSE Bikes",
+    "type": "softgarden",
+    "target": "rosebikes",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rom-technik",
+    "name": "Rud. Otto Meyer Technik GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "rom-technik",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rosier",
+    "name": "ROSIER Holding SE",
+    "type": "softgarden",
+    "target": "rosier",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rosenfeld",
+    "name": "Rosenfeld Gruppe",
+    "type": "softgarden",
+    "target": "rosenfeld",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-roth-energie",
+    "name": "Adolf ROTH GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "roth-energie",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rowi-karriere",
+    "name": "Oelkers Hotel Betriebs",
+    "type": "softgarden",
+    "target": "rowi-karriere",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rsag-online",
+    "name": "Rostocker Straßenbahn",
+    "type": "softgarden",
+    "target": "rsag-online",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rst-beratung",
+    "name": "RST Beratung",
+    "type": "softgarden",
+    "target": "rst-beratung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rtojobs",
+    "name": "RTO",
+    "type": "softgarden",
+    "target": "rtojobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ruhrtaler-assistenzdienst",
+    "name": "Ruhrtaler Assistenzdienst",
+    "type": "softgarden",
+    "target": "ruhrtaler-assistenzdienst",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-rut-kiel1",
+    "name": "rt Revision + Treuhand GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "rut-kiel1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ruwe",
+    "name": "RUWE Gruppe",
+    "type": "softgarden",
+    "target": "ruwe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-saarlb",
+    "name": "SaarLB",
+    "type": "softgarden",
+    "target": "saarlb",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sachsengarage",
+    "name": "Sachsengarage",
+    "type": "softgarden",
+    "target": "sachsengarage",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sanders-backstube",
+    "name": "sander’s backstube GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "sanders-backstube",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sanimed",
+    "name": "Sanimed",
+    "type": "softgarden",
+    "target": "sanimed",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sanit",
+    "name": "Sanitärtechnik Eisenberg",
+    "type": "softgarden",
+    "target": "sanit",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sankt-katharinen-ffm",
+    "name": "Sankt Katharinen Krankenhaus",
+    "type": "softgarden",
+    "target": "sankt-katharinen-ffm",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sankt-nikolaus",
+    "name": "KJF Soziale Angebote Nordschwaben",
+    "type": "softgarden",
+    "target": "sankt-nikolaus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-santa-maria",
+    "name": "KJF Alpenklinik Santa Maria",
+    "type": "softgarden",
+    "target": "santa-maria",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sarevi",
+    "name": "Forum des carrières | Sarevi",
+    "type": "softgarden",
+    "target": "sarevi",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sasgrm",
+    "name": "Forum des carrières | Groupe Régis Malclès SAS",
+    "type": "softgarden",
+    "target": "sasgrm",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-saturn-petcare",
+    "name": "saturn petcare gmbh",
+    "type": "softgarden",
+    "target": "saturn-petcare",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schattdecor",
+    "name": "Schattdecor SE",
+    "type": "softgarden",
+    "target": "schattdecor",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-scheer-group",
+    "name": "Scheer Business Services",
+    "type": "softgarden",
+    "target": "scheer-group",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-scheffels-backen",
+    "name": "Scheffel Backwaren",
+    "type": "softgarden",
+    "target": "scheffels-backen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-scheidt",
+    "name": "Scheidt GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "scheidt",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schlehdorf",
+    "name": "Evangelisches Pflegezentrum Schlehdorf",
+    "type": "softgarden",
+    "target": "schlehdorf",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schleswiger-werk-und-wohnstaetten",
+    "name": "Schleswiger Werk- und Wohnstätten",
+    "type": "softgarden",
+    "target": "schleswiger-werk-und-wohnstaetten",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schluchseewerk",
+    "name": "Schluchseewerk",
+    "type": "softgarden",
+    "target": "schluchseewerk",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schmidtgruppe",
+    "name": "SCHMIDT.GRUPPE connect",
+    "type": "softgarden",
+    "target": "schmidtgruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schnekenburger-stb",
+    "name": "Schnekenburger StBG mbH",
+    "type": "softgarden",
+    "target": "schnekenburger-stb",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schroeder-teams",
+    "name": "Schröder Team Holding",
+    "type": "softgarden",
+    "target": "schroeder-teams",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schuback-parfuemerien",
+    "name": "Schuback",
+    "type": "softgarden",
+    "target": "schuback-parfuemerien",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schuh-frank",
+    "name": "Fritz Frank Schuhe + Sport KG",
+    "type": "softgarden",
+    "target": "schuh-frank",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schuetz",
+    "name": "Schütz GmbH & Co. KGaA",
+    "type": "softgarden",
+    "target": "schuetz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schultz-gruppe",
+    "name": "SCHULTZ Gruppe",
+    "type": "softgarden",
+    "target": "schultz-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schuelerhilfe",
+    "name": "Schülerhilfe GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "schuelerhilfe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-schwabengarage",
+    "name": "Schwabengarage",
+    "type": "softgarden",
+    "target": "schwabengarage",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-scomas",
+    "name": "Forum des carrières | SV-PRO",
+    "type": "softgarden",
+    "target": "scomas",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sdb-gmbh",
+    "name": "SDB Sicherungsdienst & Bahnservice",
+    "type": "softgarden",
+    "target": "sdb-gmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-seco",
+    "name": "SECO Northern Europe",
+    "type": "softgarden",
+    "target": "seco",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-secura-protect1",
+    "name": "secura protect Holding",
+    "type": "softgarden",
+    "target": "secura-protect1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-senioreneinrichtungen",
+    "name": "Senioreneinrichtungen des Landkreises Würzburg gGmbH",
+    "type": "softgarden",
+    "target": "senioreneinrichtungen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sharedservice",
+    "name": "Hülpert Unternehmensgruppe",
+    "type": "softgarden",
+    "target": "sharedservice",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sinc",
+    "name": "SINC",
+    "type": "softgarden",
+    "target": "sinc",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sita-bauelemente",
+    "name": "Sita Bauelemente",
+    "type": "softgarden",
+    "target": "sita-bauelemente",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ske-international",
+    "name": "SKE International",
+    "type": "softgarden",
+    "target": "ske-international",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-skf-augsburg",
+    "name": "Sozialdienst katholischer Frauen e.V. Augsburg",
+    "type": "softgarden",
+    "target": "skf-augsburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-slashwhy",
+    "name": "slashwhy GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "slashwhy",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-site-log",
+    "name": "SiteLog",
+    "type": "softgarden",
+    "target": "site-log",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-socovi-man",
+    "name": "Forum des carrières | SOCOVI MAINTENANCE",
+    "type": "softgarden",
+    "target": "socovi-man",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-somnomedics",
+    "name": "SOMNOmedics",
+    "type": "softgarden",
+    "target": "somnomedics",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sozialteam",
+    "name": "Sozialteam Care",
+    "type": "softgarden",
+    "target": "sozialteam",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-spelle",
+    "name": "Samtgemeinde Spelle",
+    "type": "softgarden",
+    "target": "spelle",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-spiel-in",
+    "name": "SPIEL-IN Casino GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "spiel-in",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-spielstation",
+    "name": "Spielstation",
+    "type": "softgarden",
+    "target": "spielstation",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sport-thieme",
+    "name": "Sport-Thieme",
+    "type": "softgarden",
+    "target": "sport-thieme",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-staber-muenchen",
+    "name": "Dr. Staber & Kollegen GmbH (München)",
+    "type": "softgarden",
+    "target": "staber-muenchen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stadtmission-chemnitz",
+    "name": "Stadtmission Chemnitz e.V.",
+    "type": "softgarden",
+    "target": "stadtmission-chemnitz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stadtwerke-bielefeld",
+    "name": "Stadtwerke Bielefeld",
+    "type": "softgarden",
+    "target": "stadtwerke-bielefeld",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stadtwerke-gronau",
+    "name": "Stadtwerke Gronau",
+    "type": "softgarden",
+    "target": "stadtwerke-gronau",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stadtwerke-marburg",
+    "name": "Stadtwerke Marburg",
+    "type": "softgarden",
+    "target": "stadtwerke-marburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stadtwerke-stade",
+    "name": "Stadtwerke Stade",
+    "type": "softgarden",
+    "target": "stadtwerke-stade",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stiftung-hospital-zum-heiligen-geist",
+    "name": "Stiftung Hospital zum Heiligen Geist",
+    "type": "softgarden",
+    "target": "stiftung-hospital-zum-heiligen-geist",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stiftungsverbund",
+    "name": "Herbert Feuchte Stiftungsverbund gGmbH",
+    "type": "softgarden",
+    "target": "stiftungsverbund",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stjosephkrankenhausberlin-tempelhofgmbh",
+    "name": "St. Joseph Krankenhaus Berlin-Tempelhof",
+    "type": "softgarden",
+    "target": "stjosephkrankenhausberlin-tempelhofgmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-stwhw",
+    "name": "Stadtwerke Hameln Weserbergland",
+    "type": "softgarden",
+    "target": "stwhw",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-sw-augsburg",
+    "name": "Stadtwerke Augsburg Holding",
+    "type": "softgarden",
+    "target": "sw-augsburg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-swisslifeselect",
+    "name": "Swiss Life Select Deutschland",
+    "type": "softgarden",
+    "target": "swisslifeselect",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-swsg",
+    "name": "Stuttgarter Wohnungs- und Städtebaugesellschaft mbH",
+    "type": "softgarden",
+    "target": "swsg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-synyx",
+    "name": "synyx GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "synyx",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-taifun-software",
+    "name": "TAIFUN Software",
+    "type": "softgarden",
+    "target": "taifun-software",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ta",
+    "name": "TA Triumph-Adler",
+    "type": "softgarden",
+    "target": "ta",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-telegraphenamt-hotel",
+    "name": "Telegraphenamt",
+    "type": "softgarden",
+    "target": "telegraphenamt-hotel",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-thgeyer",
+    "name": "Th. Geyer Gruppe",
+    "type": "softgarden",
+    "target": "thgeyer",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-thuega-energienetze",
+    "name": "ThügaNETZE",
+    "type": "softgarden",
+    "target": "thuega-energienetze",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-thuegaaktiengesellschaft",
+    "name": "Thüga Aktiengesellschaft",
+    "type": "softgarden",
+    "target": "thuegaaktiengesellschaft",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-toll-betreuung",
+    "name": "Toll Betreuung und Pflege",
+    "type": "softgarden",
+    "target": "toll-betreuung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-toolport",
+    "name": "TOOLPORT",
+    "type": "softgarden",
+    "target": "toolport",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-toyota-ahz",
+    "name": "AHZ Automobil Handels Zentrum",
+    "type": "softgarden",
+    "target": "toyota-ahz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-tristar-hotelgruppe",
+    "name": "tristar Hotels Deutschland",
+    "type": "softgarden",
+    "target": "tristar-hotelgruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-tsg-solutions",
+    "name": "TSG Deutschland GmbH & Co. KG",
+    "type": "softgarden",
+    "target": "tsg-solutions",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-twobirds",
+    "name": "Bird & Bird LLP",
+    "type": "softgarden",
+    "target": "twobirds",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-tww-berlin",
+    "name": "Theodor-Wenzel-Werk e. V.",
+    "type": "softgarden",
+    "target": "tww-berlin",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-ukshitsg",
+    "name": "UKSH Gesellschaft für IT Services mbH",
+    "type": "softgarden",
+    "target": "ukshitsg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-universa",
+    "name": "uniVersa Versicherungen",
+    "type": "softgarden",
+    "target": "universa",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vb-ooe",
+    "name": "Volksbank Oberösterreich",
+    "type": "softgarden",
+    "target": "vb-ooe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vbwien",
+    "name": "Volksbank Wien",
+    "type": "softgarden",
+    "target": "vbwien",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vdijobs",
+    "name": "VDI",
+    "type": "softgarden",
+    "target": "vdijobs",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-veloplus",
+    "name": "Veloplus",
+    "type": "softgarden",
+    "target": "veloplus",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-verka",
+    "name": "Verka VK Kirchliche Vorsorge VVaG",
+    "type": "softgarden",
+    "target": "verka",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vhv-gruppe",
+    "name": "VHV Gruppe",
+    "type": "softgarden",
+    "target": "vhv-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-viafon",
+    "name": "VIAFON",
+    "type": "softgarden",
+    "target": "viafon",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vitrea-klinik-bad-essen",
+    "name": "VITREA Kliniken Bad Essen",
+    "type": "softgarden",
+    "target": "vitrea-klinik-bad-essen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vitrea-klinik-bad-suderode",
+    "name": "VITREA Harzklinik Bad Suderode",
+    "type": "softgarden",
+    "target": "vitrea-klinik-bad-suderode",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vkvorarlberg",
+    "name": "Volksbank Vorarlberg",
+    "type": "softgarden",
+    "target": "vkvorarlberg",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-volksbank-niederosterreich",
+    "name": "Volksbank Niederösterreich",
+    "type": "softgarden",
+    "target": "volksbank-niederosterreich",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vonrotz",
+    "name": "Auto Welt  von Rotz",
+    "type": "softgarden",
+    "target": "vonrotz",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-vwew-energie",
+    "name": "Vereinigte Wertach-Elektrizitätswerke",
+    "type": "softgarden",
+    "target": "vwew-energie",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wbs-schulen",
+    "name": "WBS SCHULEN",
+    "type": "softgarden",
+    "target": "wbs-schulen",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wehrle",
+    "name": "E. Wehrle",
+    "type": "softgarden",
+    "target": "wehrle",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-werma",
+    "name": "WERMA Signaltechnik GmbH + Co. KG",
+    "type": "softgarden",
+    "target": "werma",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-westermann-gruppe",
+    "name": "Westermann Gruppe",
+    "type": "softgarden",
+    "target": "westermann-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wh-ausbildung",
+    "name": "Windmöller & Hölscher Academy GmbH (Ausbildung)",
+    "type": "softgarden",
+    "target": "wh-ausbildung",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wocken",
+    "name": "WOCKEN Industriepartner GmbH& Co. KG",
+    "type": "softgarden",
+    "target": "wocken",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-world-direct",
+    "name": "World-Direct",
+    "type": "softgarden",
+    "target": "world-direct",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wsd-security",
+    "name": "WSD Security",
+    "type": "softgarden",
+    "target": "wsd-security",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wsh-wurzinger",
+    "name": "WSH Wurzinger",
+    "type": "softgarden",
+    "target": "wsh-wurzinger",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wsw-online",
+    "name": "WSW Wuppertaler Stadtwerke",
+    "type": "softgarden",
+    "target": "wsw-online",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wve-kl",
+    "name": "WVE GmbH Kaiserslautern",
+    "type": "softgarden",
+    "target": "wve-kl",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-wver",
+    "name": "Wasserverband Eifel-Rur",
+    "type": "softgarden",
+    "target": "wver",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-xn--brotmanufaktur-stadtlnder-5ec",
+    "name": "BROTMANUFAKTUR STADTLÄNDER",
+    "type": "softgarden",
+    "target": "xn--brotmanufaktur-stadtlnder-5ec",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zech-managementgmbh",
+    "name": "Zech Management",
+    "type": "softgarden",
+    "target": "zech-managementgmbh",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zech-management",
+    "name": "MASTER ZECH Gruppe",
+    "type": "softgarden",
+    "target": "zech-management",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zedex1",
+    "name": "Wolf Kunststoff-Gleitlager",
+    "type": "softgarden",
+    "target": "zedex1",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zechbau",
+    "name": "ZECH Bau SE",
+    "type": "softgarden",
+    "target": "zechbau",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zeller-gruppe",
+    "name": "Zeller Gruppe",
+    "type": "softgarden",
+    "target": "zeller-gruppe",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zimmermann-vital",
+    "name": "Zimmermann Sanitäts- und Orthopädiehaus",
+    "type": "softgarden",
+    "target": "zimmermann-vital",
+    "enabled": true
+  },
+  {
+    "id": "softgarden-zmvz-nord",
+    "name": "ZMVZ Region Nord",
+    "type": "softgarden",
+    "target": "zmvz-nord",
+    "enabled": true
   }
 ]
