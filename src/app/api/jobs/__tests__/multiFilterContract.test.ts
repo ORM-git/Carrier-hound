@@ -443,3 +443,70 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(last.hasNextPage).toBe(false);
   });
 });
+
+// Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
+describe("Filter combination matrix: job type x work model / country / category on search, recommended (flag off) and recommended (DB-paging)", () => {
+  const TYPES: Array<string | null> = ["full-time", "part-time", "contract", "internship", "other", "job", null];
+  const MODELS = [
+    { loc: "Austin, TX (Hybrid)", scope: "hybrid", remote: false },
+    { loc: "Remote", scope: null, remote: true },
+    { loc: "Austin, TX", scope: "onsite", remote: false },
+  ];
+  const COUNTRIES = ["US", "GB"];
+  const CATS = ["engineering", "design"];
+  type M = { title: string; type: string | null; model: number; cc: string; cat: string };
+  const meta: M[] = [];
+  const seed = () => {
+    meta.length = 0;
+    const rows: any[] = [];
+    let i = 0;
+    for (const t of TYPES) for (let m = 0; m < MODELS.length; m++) for (const cc of COUNTRIES) for (const cat of CATS) {
+      const title = `Role ${i}`;
+      meta.push({ title, type: t, model: m, cc, cat });
+      rows.push(job(300 + i, { title, job_type: t, remote: MODELS[m].remote, location: MODELS[m].loc, remote_scope: MODELS[m].scope, category: cat, country_code: cc } as any));
+      i++;
+    }
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+  };
+  const typeOk = (m: M, sel: string) => {
+    const t = (m.type || "").toLowerCase();
+    if (!t) return false;
+    const k = sel.toLowerCase();
+    const key = k.includes("full") ? "full" : k.includes("contract") ? "contract" : k.includes("part") ? "part" : k.includes("intern") ? "intern" : k;
+    return t.includes(key);
+  };
+  const modelOk = (m: M, sel: string) => (sel === "hybrid" ? m.model === 0 : sel === "remote" ? m.model === 1 : m.model === 2);
+  const others: Array<{ name: string; qs: string; ok: (m: M) => boolean }> = [
+    { name: "none", qs: "", ok: () => true },
+    ...["hybrid", "remote", "onsite"].map((w) => ({ name: `wm:${w}`, qs: `workModel=${w}`, ok: (m: M) => modelOk(m, w) })),
+    ...COUNTRIES.map((c) => ({ name: `cty:${c}`, qs: `country_code=${c}`, ok: (m: M) => m.cc === c })),
+    ...CATS.map((c) => ({ name: `cat:${c}`, qs: `category=${c}`, ok: (m: M) => m.cat === c })),
+    { name: "wm:hybrid+cty:US", qs: "workModel=hybrid&country_code=US", ok: (m: M) => modelOk(m, "hybrid") && m.cc === "US" },
+  ];
+  const run = async (path: "search" | "rec", qs: string, token?: string) => {
+    const route = path === "search" ? nextSearch : nextRecommended;
+    const res = await route(new Request(`http://localhost/api/jobs/${path === "search" ? "search" : "recommended"}?${qs}&pageSize=50`, auth(token)));
+    expect(res.status, qs).toBe(200);
+    return res.json();
+  };
+  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  for (const sel of ["full-time", "part-time", "contract", "internship", "other", "job"]) {
+    it(`job type "${sel}" x every other filter matches the oracle everywhere`, async () => {
+      seed();
+      const failures: string[] = [];
+      for (const o of others) {
+        const qs = `jobType=${sel}${o.qs ? "&" + o.qs : ""}`;
+        const want = meta.filter((m) => typeOk(m, sel) && o.ok(m)).map((m) => m.title).sort();
+        for (const token of [undefined, "tok-free", "tok-pro"]) {
+          for (const [label, flag, path] of [["search", "", "search"], ["rec-off", "", "rec"], ["rec-dbpaging", "1", "rec"]] as const) {
+            if (flag) process.env.RECOMMENDED_FILTERED_DB_PAGING = flag; else delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
+            const got = titles(await run(path, qs, token));
+            if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${label} ${token ?? "guest"} ${qs}: got ${got.length} want ${want.length}`);
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    });
+  }
+});
