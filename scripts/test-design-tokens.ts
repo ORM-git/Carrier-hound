@@ -23,6 +23,7 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 // product restore (#665): Dashboard is retired (/dashboard redirects to /jobs) and the Resume nav link
 // was removed, so neither href may come back in the header or footer.
 const BASELINE_HEADER_HREFS: Record<string, number> = {
+  "/": 2, // brand logo (desktop header + mobile drawer): always lands on / (owner call Dec 8)
   "/jobs": 4,
   "/applications": 2,
   "/remote": 4,
@@ -192,8 +193,9 @@ function run(neg: boolean) {
   const headerDiff = diffCounts(hrefCounts(header), BASELINE_HEADER_HREFS);
   if (headerDiff.length) failures.push(`NAV FAIL: GuideHeader hrefs changed -> ${headerDiff.join("; ")}`);
   else console.log("  [PASS] GuideHeader href multiset identical to baseline");
-  // Signed-in brand logo lands on Jobs (the signed-in home after the Dashboard was retired).
-  if (!header.includes('href={user ? "/jobs" : "/"}')) failures.push("NAV FAIL: brand logo conditional href missing");
+  // Brand logo always lands on the marketing home "/" (owner call Dec 8, supersedes the retired signed-in-to-Jobs rule).
+  if (header.includes('href={user ? "/jobs" : "/"}')) failures.push("NAV FAIL: brand logo conditional href restored (must always be /)");
+  if ((header.match(/href="\/"/g) || []).length !== 2) failures.push("NAV FAIL: brand logo must link to / exactly twice (desktop + drawer)");
   const footerDiff = diffCounts(hrefCounts(footer), BASELINE_FOOTER_HREFS);
   if (footerDiff.length) failures.push(`NAV FAIL: Footer hrefs changed -> ${footerDiff.join("; ")}`);
   else console.log("  [PASS] Footer href multiset identical to baseline");
