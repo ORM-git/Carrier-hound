@@ -26,6 +26,7 @@ export type SourceType =
   | 'comeet'
   | 'paylocity'
   | 'manatal'
+  | 'careerplug'
   | 'embeddedjson'
   | 'jsonapi'
   | 'wpjobs'

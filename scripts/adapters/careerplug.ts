@@ -1,0 +1,144 @@
+import { SourceAdapter, FetchContext } from './types';
+import { NormalizedJob, SourceConfig } from '../types';
+import { politeFetch, politeFetchText } from '../utils/polite-fetch';
+import { cleanText, stripHtml, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+
+// CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
+// target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
+// .name span (title) and a .job-location block. Pages are 30 rows, linked as /jobs?page=N.
+// robots.txt (careerplug.com and tenant hosts) disallows /j/, /apply-style paths, /jobs.js and /manage/; only /jobs and /jobs?page=N are read.
+// One GET per page, at most CAREERPLUG_MAX_PAGES pages per board; the page links are built here, never followed from the HTML.
+export const CAREERPLUG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
+export const CAREERPLUG_MAX_PAGES = 8;
+// All tenants share careerplug.com's pacing lock; 2s per GET (tenant hostnames differ, so the per-host floor map cannot carry this).
+export const CAREERPLUG_INTERVAL_MS = 2000;
+
+// Per-tenant robots: one GET of the tenant's own robots.txt per board per process, cached per slug, through the same 2s lock.
+// Rules for * and CareerMonkeBot are read; Allow lines are ignored (conservative). The board is skipped when /jobs or /jobs?page= is disallowed.
+const tenantRobotsCache = new Map<string, string[]>();
+export function clearCareerPlugRobotsCache(): void { tenantRobotsCache.clear(); }
+export function parseRobotsDisallows(body: string): string[] {
+  const out: string[] = [];
+  let applies = false;
+  let sawRule = false;
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, '').trim();
+    if (!line) continue;
+    const ua = /^user-agent:\s*(.+)$/i.exec(line);
+    if (ua) {
+      if (sawRule) { applies = false; sawRule = false; }
+      if (/^(\*|careermonkebot)/i.test(ua[1].trim())) applies = true;
+      continue;
+    }
+    sawRule = true;
+    const d = /^disallow:\s*(.*)$/i.exec(line);
+    if (applies && d && d[1].trim()) out.push(d[1].trim());
+  }
+  return out;
+}
+function robotsBlocks(disallows: string[], path: string): boolean {
+  return disallows.some((d) => {
+    if (d === '/') return true;
+    if (/[*$]/.test(d)) {
+      const re = new RegExp('^' + d.replace(/[.+?^{}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\$$/, '$'));
+      return re.test(path);
+    }
+    return path.startsWith(d);
+  });
+}
+async function tenantAllowsJobs(slug: string): Promise<boolean> {
+  let rules = tenantRobotsCache.get(slug);
+  if (!rules) {
+    const res = await politeFetch(`https://${slug}.careerplug.com/robots.txt`, { rateLimitMs: CAREERPLUG_INTERVAL_MS, skipRobotsCheck: true, retries: 0 }).catch((e) => {
+      if (/\b404\b/.test(String(e && e.message))) return null;
+      throw e;
+    });
+    rules = res && res.ok ? parseRobotsDisallows(await res.text()) : [];
+    tenantRobotsCache.set(slug, rules);
+  }
+  return !robotsBlocks(rules, '/jobs') && !robotsBlocks(rules, '/jobs?page=2');
+}
+
+export interface CareerPlugRow { id: string; title: string; location: string }
+
+export function parseCareerPlugRows(html: string): CareerPlugRow[] {
+  const rows: CareerPlugRow[] = [];
+  const re = /<a\b[^>]*\bhref="\/jobs\/(\d+)"[^>]*>([\s\S]*?)<\/a>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const body = m[2];
+    const t = /<span class="name">([\s\S]*?)<\/span>/.exec(body);
+    if (!t) continue;
+    const title = cleanText(stripHtml(t[1]));
+    if (!title) continue;
+    const loc = /<div class="job-location[^"]*">([\s\S]*?)<\/div>\s*<\/div>/.exec(body) || /<div class="job-location[^"]*">([\s\S]*)/.exec(body);
+    let location = loc ? cleanText(stripHtml(loc[1].replace(/<span[^>]*class='job-row-title[^>]*>[\s\S]*?<\/span>/g, ' '))) : '';
+    // Rows read "ST-City-ZIP" (e.g. OR-Gresham-97030): turn into "City, ST".
+    const p = /^([A-Z]{2})-(.+?)(?:-\d{4,6}(?:-\d{4})?)?$/.exec(location);
+    if (p) location = `${p[2]}, ${p[1]}`;
+    rows.push({ id: m[1], title, location });
+  }
+  return rows;
+}
+
+export class CareerPlugAdapter implements SourceAdapter {
+  readonly type = 'careerplug';
+
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const slug = source.target.trim().toLowerCase();
+    if (!CAREERPLUG_SLUG_RE.test(slug)) throw new Error('careerplug: target must be the tenant subdomain');
+    if (!(await tenantAllowsJobs(slug))) throw new Error('careerplug: tenant robots.txt disallows /jobs, board skipped');
+    const base = `https://${slug}.careerplug.com/jobs`;
+    const seen = new Map<string, CareerPlugRow>();
+    const pages: { index: number; status: 'ok'; httpStatus: number | null; jobsReturned: number }[] = [];
+    for (let page = 1; page <= CAREERPLUG_MAX_PAGES; page++) {
+      const html = await politeFetchText(page === 1 ? base : `${base}?page=${page}`, { rateLimitMs: CAREERPLUG_INTERVAL_MS });
+      const rows = parseCareerPlugRows(html);
+      const before = seen.size;
+      for (const r of rows) if (!seen.has(r.id)) seen.set(r.id, r);
+      pages.push({ index: page - 1, status: 'ok', httpStatus: null, jobsReturned: rows.length });
+      // A short page or a page with nothing new is the last one.
+      if (rows.length < 30 || seen.size === before) break;
+    }
+    if (ctx) ctx.report = { pages, reportedTotal: null };
+    if (seen.size === 0) return [];
+
+    const companyName = source.name.trim();
+    const nowIso = new Date().toISOString();
+    return [...seen.values()].map((j) => {
+      const location = j.location || 'Unspecified';
+      const remote = detectRemote(j.title, location);
+      const url = `https://${slug}.careerplug.com/jobs/${j.id}`;
+      return {
+        source: 'careerplug',
+        source_type: 'ats',
+        source_job_id: `${slug}-${j.id}`,
+        title: j.title,
+        company: companyName,
+        company_slug: slug,
+        location,
+        country_code: detectCountryCode(location),
+        remote,
+        remote_scope: remote ? 'remote' : 'onsite',
+        remote_eligibility: detectRemoteEligibility(location, remote),
+        job_type: detectJobType(j.title, ''),
+        seniority: detectSeniority(j.title),
+        description: '',
+        apply_url: url,
+        source_url: url,
+        salary_text: null,
+        salary_min: null,
+        salary_max: null,
+        currency: 'USD',
+        salary_period: 'yearly',
+        category: source.category || detectCategory(j.title, []),
+        posted_at: null as any,
+        discovered_at: nowIso,
+        last_seen_at: nowIso,
+        verified: true,
+        verified_at: nowIso,
+        is_active: true,
+      } as NormalizedJob;
+    });
+  }
+}

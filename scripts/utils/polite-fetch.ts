@@ -39,6 +39,7 @@ export const KNOWN_REGISTRABLE_DOMAINS = [
   'bamboohr.com',
   'workable.com',
   'smartrecruiters.com',
+  'careerplug.com',
   'join.com',
   'commoncrawl.org',
   'githubusercontent.com',
