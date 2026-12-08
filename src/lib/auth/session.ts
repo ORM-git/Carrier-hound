@@ -340,11 +340,15 @@ async function readIndustryColumns(supabase: any, userId: string): Promise<Parti
 async function writeIndustryColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
   if (p.advancedPreferencesAvailable === false) return;
   if (p.preferredIndustries === undefined && p.excludedIndustries === undefined) return;
-  const patch: Record<string, unknown> = {};
-  if (p.preferredIndustries !== undefined) patch.preferred_industries = normalizeIndustryList(p.preferredIndustries);
-  if (p.excludedIndustries !== undefined) patch.excluded_industries = normalizeIndustryList(p.excludedIndustries);
+  // Inline literal keys so the mass-assignment guard sees a reviewed shape; undefined keys are dropped on send.
   try {
-    const { error } = await supabase.from("user_preferences").update(patch).eq("user_id", userId);
+    const { error } = await supabase
+      .from("user_preferences")
+      .update({
+        preferred_industries: p.preferredIndustries !== undefined ? normalizeIndustryList(p.preferredIndustries) : undefined,
+        excluded_industries: p.excludedIndustries !== undefined ? normalizeIndustryList(p.excludedIndustries) : undefined,
+      })
+      .eq("user_id", userId);
     if (error) log.warn("user_preferences industry columns not saved", { migration: INDUSTRY_PREFERENCES_MIGRATION, code: error.code });
   } catch {
     log.warn("user_preferences industry columns not saved", { migration: INDUSTRY_PREFERENCES_MIGRATION });
