@@ -337,7 +337,7 @@ describe("PreferencesSheet", () => {
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "Prompt Whisperer" } });
     fireEvent.click(screen.getByRole("button", { name: /Add “Prompt Whisperer” as a custom role/ }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    const titles = screen.getByLabelText("Exclude job titles");
+    const titles = screen.getByLabelText("Excluded Title");
     for (const v of ["Sales", " sales ", "Intern"]) {
       fireEvent.change(titles, { target: { value: v } });
       fireEvent.keyDown(titles, { key: "Enter" });
@@ -416,7 +416,7 @@ describe("PreferencesSheet", () => {
   it("saved title/company/date constraints are labelled not applied and never counted (owner decision pending)", () => {
     setup();
     openGroup("Company");
-    const never = screen.getByLabelText("Never show these companies");
+    const never = screen.getByLabelText("Exclude Company");
     fireEvent.change(never, { target: { value: "Globex" } });
     fireEvent.keyDown(never, { key: "Enter" });
     expect(screen.getByLabelText("5 active preferences")).toBeTruthy();
@@ -426,10 +426,10 @@ describe("PreferencesSheet", () => {
   it("an include/exclude conflict blocks Update with a clear message", () => {
     const { onSave } = setup();
     openGroup("Company");
-    const only = screen.getByLabelText("Only show these companies");
+    const only = screen.getByLabelText("Company");
     fireEvent.change(only, { target: { value: "Acme" } });
     fireEvent.keyDown(only, { key: "Enter" });
-    const never = screen.getByLabelText("Never show these companies");
+    const never = screen.getByLabelText("Exclude Company");
     fireEvent.change(never, { target: { value: "acme" } });
     fireEvent.keyDown(never, { key: "Enter" });
     expect(screen.getByRole("status").textContent).toMatch(/Acme is in both lists/);
@@ -465,7 +465,7 @@ describe("PreferencesSheet", () => {
     expect(screen.getByText("Industries to include / exclude")).toBeTruthy();
     expect(screen.getByText("Skills")).toBeTruthy();
     openGroup("Company");
-    expect(screen.queryByLabelText("Only show these companies")).toBeNull(); // shown as pending, not an input
+    expect(screen.queryByLabelText("Company")).toBeNull(); // shown as pending, not an input
     expect(screen.getByText("Company stage (Early, Growth, Late, Public)")).toBeTruthy();
     openGroup("Basic");
     // No search-radius control: it has no backend, so it is not shown at all (owner, 5 Dec).
@@ -486,7 +486,7 @@ describe("PreferencesSheet", () => {
     openGroup("Basic");
     expect(screen.getAllByText(/Waiting for a storage update on our side/).length).toBeGreaterThan(0);
     await act(async () => {});
-    await screen.findByPlaceholderText("e.g. Sales, Intern");
+    await screen.findByLabelText("Excluded Title");
     // multi-select work models after recovery (committed already has Remote checked)
     fireEvent.click(screen.getByRole("checkbox", { name: "Onsite" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Hybrid" }));

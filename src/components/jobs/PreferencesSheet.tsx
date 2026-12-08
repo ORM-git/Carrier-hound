@@ -272,7 +272,6 @@ function TagInput({
       ) : (
         <>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" aria-hidden="true" />
             <input
               id={inputId}
               type="text"
@@ -285,9 +284,10 @@ function TagInput({
                   if (text.trim()) add(matches[0] && keyOf(matches[0]) === keyOf(text) ? matches[0] : text);
                 }
               }}
-              placeholder={full ? `Limit of ${maxItems} reached` : placeholder}
+              placeholder={full ? `Limit of ${maxItems} reached` : "+ Add"}
+              title={placeholder}
               aria-describedby={listId}
-              className="h-11 w-full rounded-xl border border-[#C5CCDA] bg-white pl-9 pr-3 text-[16px] sm:text-[14px] text-[#0B1437] placeholder:text-[#94A3B8] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
+              className="h-11 w-full rounded-[10px] border border-[#E1E7F3] bg-white px-3 text-center text-[16px] sm:text-[14px] font-medium text-[#0B1437] placeholder:font-medium placeholder:text-[#0B1437] focus:border-[#1C41BA] focus:text-left focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
             />
           </div>
           <div id={listId} aria-live="polite">
@@ -838,7 +838,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <TagInput
-                  label="Exclude job titles"
+                  label="Excluded Title"
                   help="Hides any job whose title contains one of these words (not case-sensitive), even if it matches your job function."
                   values={draft.excludedTitles}
                   onChange={(v) => set("excludedTitles", v)}
@@ -1206,7 +1206,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               </>,
               <>
                 <TagInput
-                  label="Only show these companies"
+                  label="Company"
                   help="Exact company name, not case-sensitive. Leave empty for all companies."
                   values={draft.includedCompanies}
                   onChange={(v) => set("includedCompanies", v)}
@@ -1217,7 +1217,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                   clearLabel="only-show companies"
                 />
                 <TagInput
-                  label="Never show these companies"
+                  label="Exclude Company"
                   help="Exact company name, not case-sensitive."
                   values={draft.excludedCompanies}
                   onChange={(v) => set("excludedCompanies", v)}
