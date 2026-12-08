@@ -3,6 +3,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { X, ChevronDown, Plus, Search, Lock } from "lucide-react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
+import {
+  DATE_POSTED_FILTER_LABELS,
+  JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
+  WORK_MODEL_FILTER_LABELS,
+  filterValueLabel,
+} from "@/lib/jobs/filterValueLabels";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import type { JobFilterValues } from "./JobFilterBar";
 import { useSheetPresence } from "./hooks/useSheetPresence";
@@ -268,9 +275,17 @@ export default function PhoneVideoFilters({
             ? picked("category") || value
             : key === "level"
               ? EXPERIENCE_LEVEL_LABELS[value as keyof typeof EXPERIENCE_LEVEL_LABELS] || value
-              : key === "salaryMin"
-                ? `USD ${Number(value).toLocaleString()}+`
-                : value;
+              : key === "jobType"
+                ? filterValueLabel(JOB_TYPE_FILTER_LABELS, value)
+                : key === "workModel"
+                  ? filterValueLabel(WORK_MODEL_FILTER_LABELS, value)
+                  : key === "datePosted"
+                    ? filterValueLabel(DATE_POSTED_FILTER_LABELS, value)
+                    : key === "sourceType"
+                      ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, value)
+                      : key === "salaryMin"
+                        ? `USD ${Number(value).toLocaleString()}+`
+                        : value;
       chips.push({ key, value, label });
     }
   }

@@ -8,6 +8,13 @@ import { JobFilterValues } from "./JobFilterBar";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import {
+  DATE_POSTED_FILTER_LABELS,
+  JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
+  WORK_MODEL_FILTER_LABELS,
+  filterValueLabel,
+} from "@/lib/jobs/filterValueLabels";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 
 type SectionId = "basic" | "comp" | "interests" | "company" | "hidden";
@@ -277,9 +284,9 @@ export default function AllFiltersDrawer({
   if (draft.location) chips.push({ key: "loc", label: draft.location, remove: () => setDraft((p) => ({ ...p, location: "" })) });
   if (draft.category) chips.push({ key: "cat", label: jobFunctionLabel(draft.category), remove: () => setDraft((p) => ({ ...p, category: "" })) });
   for (const l of split(draft.level || "")) chips.push({ key: `lvl-${l}`, label: EXPERIENCE_LEVEL_LABELS[l as keyof typeof EXPERIENCE_LEVEL_LABELS] || l, remove: () => toggleMulti("level", l) });
-  for (const t of split(draft.jobType || "")) chips.push({ key: `jt-${t}`, label: t, remove: () => toggleMulti("jobType", t) });
-  for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: w, remove: () => toggleMulti("workModel", w) });
-  if (draft.datePosted && draft.datePosted !== "all") chips.push({ key: "dp", label: draft.datePosted, remove: () => setDraft((p) => ({ ...p, datePosted: "" })) });
+  for (const t of split(draft.jobType || "")) chips.push({ key: `jt-${t}`, label: filterValueLabel(JOB_TYPE_FILTER_LABELS, t), remove: () => toggleMulti("jobType", t) });
+  for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: filterValueLabel(WORK_MODEL_FILTER_LABELS, w), remove: () => toggleMulti("workModel", w) });
+  if (draft.datePosted && draft.datePosted !== "all") chips.push({ key: "dp", label: filterValueLabel(DATE_POSTED_FILTER_LABELS, draft.datePosted), remove: () => setDraft((p) => ({ ...p, datePosted: "" })) });
   if (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience") chips.push({ key: "exp", label: draft.experience, remove: () => setDraft((p) => ({ ...p, experience: "" })) });
   if (draft.salaryMin) chips.push({ key: "sal", label: salaryLabel(String(draft.salaryMin)), remove: () => setDraft((p) => ({ ...p, salaryMin: "" })) });
   if (yearsOn && draft.requiredYears?.mode === "any") chips.push({ key: "yrs", label: "Any years required", remove: () => setDraft((p) => ({ ...p, requiredYears: { mode: "inherit" } })) });
@@ -288,7 +295,7 @@ export default function AllFiltersDrawer({
     chips.push({ key: "yrs", label: min != null && max != null ? `${min}-${max} yrs required` : min != null ? `${min}+ yrs required` : `Up to ${max} yrs required`, remove: () => setDraft((p) => ({ ...p, requiredYears: { mode: "inherit" } })) });
   }
   if (draft.company) chips.push({ key: "co", label: draft.company, remove: () => setDraft((p) => ({ ...p, company: "" })) });
-  if (draft.sourceType) chips.push({ key: "src", label: `Source: ${draft.sourceType}`, remove: () => setDraft((p) => ({ ...p, sourceType: "" })) });
+  if (draft.sourceType) chips.push({ key: "src", label: `Source: ${filterValueLabel(SOURCE_TYPE_FILTER_LABELS, draft.sourceType)}`, remove: () => setDraft((p) => ({ ...p, sourceType: "" })) });
   if (draft.hidden) chips.push({ key: "hid", label: "Hidden Jobs", remove: () => setDraft((p) => ({ ...p, hidden: false })) });
 
   // Badge rule (one number everywhere): count filter GROUPS away from default, mirroring the page's

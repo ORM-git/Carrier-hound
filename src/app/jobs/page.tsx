@@ -66,6 +66,14 @@ import {
   parseExperienceLevels,
   type CanonicalExperienceLevel,
 } from "@/lib/jobs/experienceLevels";
+import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import {
+  DATE_POSTED_FILTER_LABELS,
+  JOB_TYPE_FILTER_LABELS,
+  WORK_MODEL_FILTER_LABELS,
+  filterValueLabel,
+  filterValuesLabel,
+} from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
@@ -2189,11 +2197,11 @@ function JobsPageInner() {
     ["Search", search.trim()],
     ["Country", selectedCountryCode],
     ["Location", selectedLocation],
-    ["Category", selectedCategory],
+    ["Category", selectedCategory ? jobFunctionLabel(selectedCategory) : ""],
     ["Level", parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ")],
-    ["Job type", selectedJobType],
-    ["Work model", selectedWorkModel || (remoteOnly ? "remote" : "")],
-    ["Posted", selectedDatePosted],
+    ["Job type", filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType)],
+    ["Work model", filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : ""))],
+    ["Posted", selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : ""],
     ["Company", selectedCompany],
   ].filter((row): row is [string, string] => Boolean(row[1]));
 
@@ -2274,8 +2282,8 @@ function JobsPageInner() {
   const savedFilterRows: Array<[string, string]> = (
     [
       ["Country", savedDisplay?.countryCode, selectedCountryCode],
-      ["Job type", savedDisplay?.jobType, selectedJobType],
-      ["Work model", savedDisplay?.workModel, selectedWorkModel || (remoteOnly ? "remote" : "")],
+      ["Job type", savedDisplay?.jobType ? filterValuesLabel(JOB_TYPE_FILTER_LABELS, savedDisplay.jobType) : undefined, selectedJobType],
+      ["Work model", savedDisplay?.workModel ? filterValueLabel(WORK_MODEL_FILTER_LABELS, savedDisplay.workModel) : undefined, selectedWorkModel || (remoteOnly ? "remote" : "")],
     ] as Array<[string, string | undefined, string]>
   )
     .filter(([, saved, explicit]) => Boolean(saved) && !explicit)
