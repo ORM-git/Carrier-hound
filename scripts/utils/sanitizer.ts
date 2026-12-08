@@ -1194,24 +1194,28 @@ export function normalizeDate(input: string | number | Date | null | undefined):
  */
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
+  const titleOnly = (title || '').toLowerCase();
+  // Short guard per QA2: technician/technical/scientist are NOT technical words here, so
+  // HVAC/Maintenance/Lab/Pharmacy/Veterinary Technician classify by domain.
+  const hasTechnicalWord = /engineer|developer|programmer|software|architect|devops|reliability/i.test(titleOnly);
   if (
     /\bai\b/i.test(combined) ||
     combined.includes('machine learning') ||
     /\bml\b/i.test(combined) ||
     combined.includes('deep learning') ||
-    combined.includes('nlp') ||
-    combined.includes('llm') ||
+    /\b(nlp|llm)\b/i.test(combined) ||
     combined.includes('data sci')
   ) {
     return 'ai';
   }
   if (
     combined.includes('devops') ||
-    combined.includes('sre') ||
+    /\bsre\b/i.test(combined) ||
     combined.includes('infrastructure') ||
     combined.includes('cloud') ||
     combined.includes('platform') ||
-    combined.includes('security')
+    // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
+    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
   ) {
     return 'devops';
   }
@@ -1219,7 +1223,12 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('design') ||
     /\b(ui|ux)\b/i.test(combined) ||
     combined.includes('product design') ||
-    combined.includes('graphic design')
+    combined.includes('graphic design') ||
+    // Visual-storytelling roles are design (owner example: Hearst news
+    // photographers were falling into the old engineering fallback).
+    // Title-tech guard: 'Photographer Software Engineer' is engineering.
+    (!hasTechnicalWord &&
+      /\b(photographers?|videographers?|photo editors?|video editors?|cinematographers?|photojournalists?)\b/i.test(combined))
   ) {
     return 'design';
   }
@@ -1227,10 +1236,10 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('product manager') ||
     combined.includes('product management') ||
     combined.includes('head of product') ||
-    combined.includes('program manager') ||
-    combined.includes('program management') ||
-    combined.includes('project manager') ||
-    combined.includes('project management') ||
+    (combined.includes('program manager') && !/construction/i.test((title || '').toLowerCase())) ||
+    (combined.includes('program management') && !/construction/i.test((title || '').toLowerCase())) ||
+    (combined.includes('project manager') && !/construction/i.test((title || '').toLowerCase())) ||
+    (combined.includes('project management') && !/construction/i.test((title || '').toLowerCase())) ||
     /\btpm\b/i.test(combined) ||
     combined.includes('scrum master')
   ) {
@@ -1242,7 +1251,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('content') ||
     combined.includes('seo') ||
     /\binfluencer\b/i.test(combined) ||
-    /\bsocial\b/i.test(combined) ||
+    (/\bsocial\b/i.test(combined) && !/social work/i.test((title || '').toLowerCase())) ||
     /\bculture\b/i.test(combined) ||
     /\bcommunity\b/i.test(combined) ||
     /\bbrand\b/i.test(combined) ||
@@ -1267,15 +1276,30 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'qa-testing';
   }
+  // Title must not carry a technical word (Motor Controller Firmware Engineer,
+  // Banking/Financial/Accounting Software Engineer are engineering), and Air
+  // Traffic Controller is logistics, not finance.
   if (
-    combined.includes('finance') ||
-    combined.includes('accountant') ||
-    combined.includes('payroll')
+    !hasTechnicalWord &&
+    !/air traffic/i.test(titleOnly) &&
+    (combined.includes('finance') ||
+      combined.includes('financial') ||
+      combined.includes('accountant') ||
+      combined.includes('accounting') ||
+      combined.includes('payroll') ||
+      combined.includes('auditor') ||
+      combined.includes('bookkeep') ||
+      combined.includes('controller') ||
+      combined.includes('loan officer') ||
+      combined.includes('bank teller') ||
+      combined.includes('banking') ||
+      combined.includes('underwriter'))
   ) {
     return 'finance';
   }
   if (
     combined.includes('recruiter') ||
+    combined.includes('recruiting') ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
     combined.includes('hr ')
@@ -1286,12 +1310,125 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('sales') ||
     combined.includes('account executive') ||
     combined.includes('business development') ||
-    combined.includes('bdr')
+    (combined.includes('real estate') && !hasTechnicalWord) ||
+    combined.includes('insurance agent') ||
+    /\bbdr\b/i.test(combined)
   ) {
     return 'sales';
   }
+  // Operations/admin titles must not fall through to the engineering fallback
+  // (prod bug: 'Meetings and Events Coordinator' was categorized engineering).
+  // Title-only matching: tags/department must not pull a job into operations.
+  // The branch is skipped when the title carries a technical word, and
+  // 'coordinator' alone only counts without one. Kept after hr so 'Recruiting
+  // Coordinator' stays hr, and after the other specific branches so
+  // 'Social Media Coordinator' stays marketing etc.
 
-  return 'engineering';
+  // Classifier v2 (owner-approved, 8 Dec): title-first domain classes mapping ONLY to
+  // canonical taxonomy slugs, then an explicit engineering branch (previously the
+  // catch-all), then a neutral 'other' fallback. Engineering used to be the fallback,
+  // which made every unmatched title 'engineering' (317k of 470k active jobs).
+  // All v2 branches are title-only: tags/department never pull a job into a class.
+
+  // Explicit engineering branch (software/tech titles the earlier branches miss).
+  if (
+    /engineer|developer|programmer|software|\bsde\b|\bsdet\b|full.?stack|front.?end|back.?end|coder|reliability/i.test(titleOnly)
+  ) {
+    return 'engineering';
+  }
+
+  // Domain classes (skipped when the title carries a technical word, so
+  // 'Server Engineer' never lands in hospitality etc.).
+  if (!hasTechnicalWord) {
+    if (
+      /\b(nurses?|nursing|\brn\b|\blvn\b|\bcna\b|physicians?|doctors?|surgeons?|clinical|pharmac(?:ist|y)|patient care|dent(?:ist|al)|therapists?|radiolog\w*|medical (assistant|technician|technologist)|surgical technolog\w*|caregivers?|veterinar\w+|physiotherap\w+|optometr\w+|midwive?s?|paramedics?|\bemt\b|phlebotom\w+|home health aide|lab(oratory)? technician|(mental health|behavioral|behavioural|clinical|health) counselor)\b/i.test(titleOnly)
+    ) {
+      return 'healthcare';
+    }
+    if (
+      /\b(attorneys?|lawyers?|paralegals?|counsel|legal|compliance (officer|analyst|specialist)|litigation|contract (manager|administrator)|contracts administrator)\b/i.test(titleOnly)
+    ) {
+      return 'legal';
+    }
+    if (
+      /\b(customer (support|service|success|care|experience)|call center|help ?desk|support (specialist|representative|agent)|client (support|success|service)|\bcx\b)\b/i.test(titleOnly)
+    ) {
+      return 'customer-support';
+    }
+    if (
+      /\b(teachers?|teaching|professors?|lecturers?|instructors?|tutors?|curriculum|academic|adjunct|educators?|(school|academic|admissions?) (principal|counselor)|career counselor)\b/i.test(titleOnly)
+    ) {
+      return 'education';
+    }
+    if (
+      // Pilot Plant Operator is industrial, not logistics.
+      !/pilot plant/i.test(titleOnly) &&
+      /\b(warehouse|forklift|truck driver|\bcdl\b|supply chain|logistics|dispatchers?|shipping|receiving|couriers?|delivery (driver|associate)|freight|material handler|drivers?|route (driver|sales)|pilots?|flight attendants?|air traffic|loss prevention)\b/i.test(titleOnly)
+    ) {
+      return 'logistics';
+    }
+    if (
+      /\b(electricians?|plumbers?|carpenters?|hvac|welders?|mechanics?|construction|roofers?|masons?|painters?|forem(?:a|e)n|laborers?|installers?|maintenance (technician|mechanic|worker)|landscap\w+|groundskeep\w+)\b/i.test(titleOnly)
+    ) {
+      return 'construction-trades';
+    }
+    if (
+      ((/\b(chefs?|cooks?|sous chef|waiters?|waitress\w*|bartenders?|baristas?|housekeep\w+|front desk|host(?:ess)?\b|dishwashers?|hotel|hospitality|restaurant (manager|supervisor)|banquets?)\b/i.test(titleOnly) && !/technical host/i.test(titleOnly)) ||
+        // 'server' only as a restaurant role: explicit phrases, or bare 'server' without
+        // admin-ish words (Server Administrator / Network Server Admin are not hospitality).
+        /\b(food|cocktail|banquet|restaurant) server\b/i.test(titleOnly) ||
+        // Event roles (owner-reported): managers/coordinators/planners/producers and
+        // 'congresses and events' etc. Game producers are excluded; Event Marketing
+        // already matched marketing earlier.
+        (/\bevents?\b/i.test(titleOnly) && /\b(managers?|coordinators?|planners?|producers?|specialists?|directors?|congresses|venue|projects)\b/i.test(titleOnly) && !/game producer/i.test(titleOnly)) ||
+        (/\bservers?\b/i.test(titleOnly) && !/admin(istrator)?|network|sql|linux|cloud|windows|system/i.test(titleOnly)))
+    ) {
+      return 'hospitality';
+    }
+    if (
+      /\b(cashiers?|store (manager|associate|supervisor)|retail (associate|manager|sales)|merchandisers?|sales associates?|stockers?|grocery)\b/i.test(titleOnly)
+    ) {
+      return 'retail';
+    }
+  }
+
+  // Writing/content-creation titles -> canonical 'writing' (marketing's 'content'
+  // branch above still wins for marketing-flavored titles, which is fine).
+  if (
+    !hasTechnicalWord &&
+    /\b(journalists?|reporters?|copywriters?|writers?|editors?|authors?|technical writer)\b/i.test(titleOnly) &&
+    !/(video|photo|film) editor/i.test(titleOnly)
+  ) {
+    return 'writing';
+  }
+
+  // Operations/admin titles must not fall through to the fallback (prod bug:
+  // 'Meetings and Events Coordinator' was categorized engineering). 'coordinator'
+  // alone only counts without a technical word. Kept after hr so 'Recruiting
+  // Coordinator' stays hr, and after the domain classes so 'Nursing Coordinator'
+  // lands in healthcare.
+  // Operations keeps the wider guard (technical/technician/scientist included), so
+  // 'Technical Coordinator' and 'Lab Coordinator' do not land here even though the
+  // domain classes above use the short guard.
+  const hasOpsBlockingWord = /engineer|developer|programmer|software|architect|devops|reliability|technical|technician|scientist/i.test(titleOnly);
+  if (
+    !hasOpsBlockingWord &&
+    (/\boperations?\b/i.test(titleOnly) ||
+      /\bevents?\s+(coordinator|manager|specialist)\b/i.test(titleOnly) ||
+      /\bevent\s+planner\b/i.test(titleOnly) ||
+      titleOnly.includes('coordinator') ||
+      titleOnly.includes('office manager') ||
+      titleOnly.includes('executive assistant') ||
+      titleOnly.includes('administrative') ||
+      titleOnly.includes('facilities') ||
+      titleOnly.includes('receptionist') ||
+      titleOnly.includes('business analyst'))
+  ) {
+    return 'operations';
+  }
+
+  // Neutral fallback: unmatched titles are 'other', never 'engineering'.
+  return 'other';
 }
 
 /**
