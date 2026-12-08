@@ -24,6 +24,15 @@ import {
 } from "lucide-react";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
+import {
+  DATE_POSTED_FILTER_LABELS,
+  JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
+  WORK_MODEL_FILTER_LABELS,
+  filterValueLabel,
+  filterValuesLabel,
+} from "@/lib/jobs/filterValueLabels";
 
 export interface JobFilterValues {
   countryCode?: string; // ISO 2-letter country code (US, GB, CA, DE, IN)
@@ -72,11 +81,11 @@ interface JobFilterBarProps {
 }
 
 // Format multi-select label with (+N) extra count
-function formatMultiLabel(val: string, defaultLabel: string): { label: string; extra: number } {
+function formatMultiLabel(val: string, defaultLabel: string, labels?: Record<string, string>): { label: string; extra: number } {
   if (!val || val === "all") return { label: defaultLabel, extra: 0 };
   const items = val.split(",").map((s) => s.trim()).filter(Boolean);
   if (items.length === 0) return { label: defaultLabel, extra: 0 };
-  const first = items[0];
+  const first = labels ? filterValueLabel(labels, items[0]) : items[0];
   const extra = items.length - 1;
   return { label: first, extra };
 }
@@ -195,9 +204,9 @@ export default function JobFilterBar({
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
 
   // Formatted labels for chips
-  const levelInfo = formatMultiLabel(filters.level, "Level");
-  const jobTypeInfo = formatMultiLabel(shown.jobType, "Job type");
-  const workModelInfo = formatMultiLabel(shown.workModel, "Work model");
+  const levelInfo = formatMultiLabel(filters.level, "Level", EXPERIENCE_LEVEL_LABELS);
+  const jobTypeInfo = formatMultiLabel(shown.jobType, "Job type", JOB_TYPE_FILTER_LABELS);
+  const workModelInfo = formatMultiLabel(shown.workModel, "Work model", WORK_MODEL_FILTER_LABELS);
 
   return (
     <div className="sticky top-[56px] z-tk-sticky py-1.5 sm:py-0 bg-[#F8FAFC]/95 lg:bg-slate-100/95 backdrop-blur-xs space-y-2">
@@ -772,14 +781,14 @@ export default function JobFilterBar({
               type="button"
               onClick={() => handleOpenPopover("date")}
               aria-expanded={activePopover === "date"}
-              aria-label={`Date posted filter: ${filters.datePosted || "Any time"}`}
+              aria-label={`Date posted filter: ${filters.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted) : "Any time"}`}
               className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.datePosted && filters.datePosted !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.datePosted && filters.datePosted !== "all" ? filters.datePosted : "Date Posted"}</span>
+              <span className="whitespace-nowrap">{filters.datePosted && filters.datePosted !== "all" ? filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted) : "Date Posted"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -1024,14 +1033,14 @@ export default function JobFilterBar({
               type="button"
               onClick={() => handleOpenPopover("sourceType")}
               aria-expanded={activePopover === "sourceType"}
-              aria-label={`Source filter: ${filters.sourceType || "All"}`}
+              aria-label={`Source filter: ${filters.sourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, filters.sourceType) : "All"}`}
               className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.sourceType && filters.sourceType !== "all"
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.sourceType && filters.sourceType !== "all" ? filters.sourceType.toUpperCase() : "Source"}</span>
+              <span className="whitespace-nowrap">{filters.sourceType && filters.sourceType !== "all" ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, filters.sourceType) : "Source"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -1270,7 +1279,7 @@ export default function JobFilterBar({
 
           {filters.level && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.level}</span>
+              <span>{filterValuesLabel(EXPERIENCE_LEVEL_LABELS, filters.level)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ level: "" })}
@@ -1284,7 +1293,7 @@ export default function JobFilterBar({
 
           {filters.jobType && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.jobType}</span>
+              <span>{filterValuesLabel(JOB_TYPE_FILTER_LABELS, filters.jobType)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ jobType: "" })}
@@ -1298,7 +1307,7 @@ export default function JobFilterBar({
 
           {filters.workModel && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.workModel}</span>
+              <span>{filterValuesLabel(WORK_MODEL_FILTER_LABELS, filters.workModel)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ workModel: "" })}
@@ -1312,7 +1321,7 @@ export default function JobFilterBar({
 
           {filters.datePosted && filters.datePosted !== "all" && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.datePosted}</span>
+              <span>{filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ datePosted: "" })}
@@ -1368,7 +1377,7 @@ export default function JobFilterBar({
 
           {filters.sourceType && filters.sourceType !== "all" && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Source: {filters.sourceType.toUpperCase()}</span>
+              <span>Source: {filterValueLabel(SOURCE_TYPE_FILTER_LABELS, filters.sourceType)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ sourceType: "" })}

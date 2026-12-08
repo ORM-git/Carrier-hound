@@ -56,9 +56,9 @@ describe("Current filters panel lists saved preferences", () => {
     expect(p.getByText("Country (saved)")).toBeTruthy();
     expect(p.getByText("IN")).toBeTruthy();
     expect(p.getByText("Job type (saved)")).toBeTruthy();
-    expect(p.getByText("full-time")).toBeTruthy();
+    expect(p.getByText("Full-time")).toBeTruthy();
     expect(p.getByText("Work model (saved)")).toBeTruthy();
-    expect(p.getByText("remote")).toBeTruthy();
+    expect(p.getByText("Remote anywhere")).toBeTruthy();
   });
 
   it("keeps 'No filters applied' when there is nothing saved and nothing explicit", async () => {
