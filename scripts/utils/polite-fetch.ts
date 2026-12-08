@@ -40,6 +40,7 @@ export const KNOWN_REGISTRABLE_DOMAINS = [
   'workable.com',
   'smartrecruiters.com',
   'careerplug.com',
+  'softgarden.io',
   'join.com',
   'commoncrawl.org',
   'githubusercontent.com',

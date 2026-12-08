@@ -27,6 +27,7 @@ export type SourceType =
   | 'paylocity'
   | 'manatal'
   | 'careerplug'
+  | 'softgarden'
   | 'embeddedjson'
   | 'jsonapi'
   | 'wpjobs'
