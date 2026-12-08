@@ -47,6 +47,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -501,12 +502,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const binding = sessionKey ? searchBinding(searchParams, userId, isPro ? "pro" : userId ? "free" : "guest", pageSize) : null;
 
     let ftsDisabled = false;
+    let relatedAppended = false;
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
       activeFrom?: number,
       activeLimit?: number,
-      selectOverride?: string
+      selectOverride?: string,
+      titleOnlyOr?: string
     ) => {
       let query = (excludedSkillKeys.length
         ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, countMode ? { count: countMode } : undefined)
@@ -675,7 +678,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (sponsorshipFilterOn) query = query.or(SPONSORSHIP_NOT_NO_FILTER);
 
     // Search query matching: company and description guarded when jobs_public is used
-    if (cleanQuery) {
+    if (titleOnlyOr) {
+      // Smarter-search stages B/C: title-only (never company/description/location, so no new oracle for any tier).
+      query = query.or(titleOnlyOr);
+    } else if (cleanQuery) {
       const parts = cleanQuery.split(" ").filter((p) => p.length >= 2);
       if (hasServiceKey) {
         // Owner, 6 Dec: company matching in free-text search unmasks a locked employer, so it is
@@ -958,6 +964,39 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       rows = data || [];
 
+      // Smarter search (flag-free, additive): a SHORT first page for a text query is topped up with related titles (stage B,
+      // title-only, 2.5s budget), then with the latest title-token matches (stage C) if still empty. Exact rows stay first,
+      // rows are deduped by id, and any failure or timeout just leaves the exact result as is (never an error screen).
+      // No payload field is added. Page 1 only, no cursor, no excluded-skills RPC.
+      if (cleanQuery && page === 1 && !cursorParam && !excludedSkillKeys.length && rows.length < pageSize) {
+        const have = new Set(rows.map((r: any) => String(r.id)));
+        const topUp = async (clause: string | null, budgetMs: number) => {
+          if (!clause) return;
+          // The timer aborts the request itself (not just the wait), so a slow related query stops costing the DB.
+          const controller = new AbortController();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            let q: any = buildSearchQuery(null, undefined, 0, pageSize, undefined, clause);
+            if (typeof q?.abortSignal === "function") q = q.abortSignal(controller.signal);
+            const res: any = await Promise.race([
+              q,
+              new Promise((resolve) => { timer = setTimeout(() => { controller.abort(); resolve({ data: null, error: { message: "related budget" } }); }, budgetMs); }),
+            ]);
+            if (res?.error || !Array.isArray(res?.data)) return;
+            for (const r of res.data) {
+              if (rows.length >= pageSize) break;
+              if (!have.has(String(r.id))) { have.add(String(r.id)); rows.push(r); }
+            }
+          } catch { /* keep the exact rows */ } finally { if (timer) clearTimeout(timer); }
+        };
+        const before = rows.length;
+        await topUp(titleOrClause(relatedTitlePatterns(cleanQuery)), 2500);
+        if (rows.length === 0) await topUp(titleOrClause(titleTokenPatterns(cleanQuery)), 2500);
+        if (rows.length > before) {
+          relatedAppended = true;
+        }
+      }
+
       if (isMultiWord && cleanQuery) {
         const lowerQuery = cleanQuery.toLowerCase();
         const parts = lowerQuery.split(" ").filter(Boolean);
@@ -1030,6 +1069,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
 
       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      // A topped-up short page: the total is what we show, never the exact-match estimate.
+      if (relatedAppended) approximateTotalCount = rows.length;
     }
 
     if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });
