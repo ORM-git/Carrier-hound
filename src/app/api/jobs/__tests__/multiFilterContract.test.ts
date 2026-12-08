@@ -408,3 +408,38 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect(titles(off)).toEqual(want);
   });
 });
+
+describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 1000-row ranked pool", () => {
+  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  const TOTAL = 1130;
+  const seed = () => {
+    const rows = Array.from({ length: TOTAL }, (_, k) => job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null }));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+  };
+  const getPage = async (p: number) => {
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?page=${p}&pageSize=50`));
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+  it("flag off: the list ends at the 1000-row pool (unchanged)", async () => {
+    seed();
+    expect((await getPage(20)).jobs).toHaveLength(50);
+    expect((await getPage(21)).jobs).toHaveLength(0);
+  });
+  it("flag on: pages continue to the end of inventory with no duplicates", async () => {
+    seed();
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const ids: string[] = [];
+    let last: any = null;
+    for (let p = 1; p <= 24; p++) {
+      const body = await getPage(p);
+      ids.push(...body.jobs.map((j: any) => j.id));
+      last = body;
+      if (!body.hasNextPage && body.jobs.length < 50) break;
+    }
+    expect(ids).toHaveLength(TOTAL);
+    expect(new Set(ids).size).toBe(TOTAL);
+    expect(last.hasNextPage).toBe(false);
+  });
+});
