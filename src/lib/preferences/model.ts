@@ -11,6 +11,7 @@ import type { UserPreferences } from "@/lib/auth/types";
 import { getCountryName } from "@/lib/countries";
 import { isExperienceLevelFilterActive, parseExperienceLevels } from "@/lib/jobs/experienceLevels";
 import { normalizeSkillList, skillKey } from "@/lib/jobs/skillKey";
+import { normalizeIndustryList } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange } from "@/lib/jobs/requiredYears";
 import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import {
@@ -42,6 +43,8 @@ export interface PreferencesDraft {
   requiredYearsMax: number | null;
   preferredSkills: string[];
   excludedSkills: string[];
+  preferredIndustries: string[];
+  excludedIndustries: string[];
 }
 
 export type PreferenceGroup = "basic" | "compensation" | "interests" | "company";
@@ -65,6 +68,8 @@ export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
     requiredYearsMax: normalizeRequiredYearsRange({ min: p.requiredYearsMin, max: p.requiredYearsMax }).max,
     preferredSkills: [...(p.preferredSkills || [])],
     excludedSkills: [...(p.excludedSkills || [])],
+    preferredIndustries: normalizeIndustryList(p.preferredIndustries),
+    excludedIndustries: normalizeIndustryList(p.excludedIndustries),
   };
 }
 
@@ -108,6 +113,8 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
           requiredYearsMax: years.max,
           preferredSkills: normalizeSkillList(d.preferredSkills),
           excludedSkills: normalizeSkillList(d.excludedSkills),
+          preferredIndustries: normalizeIndustryList(d.preferredIndustries),
+          excludedIndustries: normalizeIndustryList(d.excludedIndustries),
         }
       : {}),
   };
@@ -115,7 +122,7 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
 
 export interface ValidationResult {
   ok: boolean;
-  errors: Partial<Record<"minSalary" | "salaryCurrency" | "companies" | "requiredYears" | "skills", string>>;
+  errors: Partial<Record<"minSalary" | "salaryCurrency" | "companies" | "requiredYears" | "skills" | "industries", string>>;
 }
 
 export function validateDraft(d: PreferencesDraft): ValidationResult {
@@ -132,6 +139,10 @@ export function validateDraft(d: PreferencesDraft): ValidationResult {
   const skillConflicts = skillConflictsOf(d);
   if (skillConflicts.length) {
     errors.skills = `Remove ${skillConflicts.join(", ")} from one of the skill lists: a skill can't be both preferred and excluded.`;
+  }
+  const industryConflicts = d.preferredIndustries.filter((i) => d.excludedIndustries.includes(i));
+  if (industryConflicts.length) {
+    errors.industries = "An industry can't be both included and excluded. Remove it from one list.";
   }
   const conflicts = companyConflicts(d);
   if (conflicts.length) {
@@ -169,7 +180,7 @@ export function groupCounts(d: PreferencesDraft, constraintsApplied: boolean, ad
       place + (isExperienceLevelFilterActive(d.experienceLevel) ? parseExperienceLevels(d.experienceLevel).length : 0) + (c ? one(d.datePosted) : 0) +
       (c && advancedAvailable && isRequiredYearsRangeActive({ min: d.requiredYearsMin, max: d.requiredYearsMax }) ? 1 : 0),
     compensation: one(d.minSalary && d.salaryCurrency),
-    interests: advancedAvailable ? d.preferredSkills.length + (c ? d.excludedSkills.length : 0) : 0, // other Interests controls are pending a job-side data source
+    interests: advancedAvailable ? d.preferredSkills.length + (c ? d.excludedSkills.length : 0) + d.preferredIndustries.length + (c ? d.excludedIndustries.length : 0) : 0, // other Interests controls are pending a job-side data source
     company: c ? d.includedCompanies.length + d.excludedCompanies.length : 0,
   };
 }

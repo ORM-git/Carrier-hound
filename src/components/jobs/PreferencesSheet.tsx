@@ -1,5 +1,6 @@
 "use client";
 
+import { COMPANY_CATEGORY_IDS, COMPANY_CATEGORY_LABELS } from "@/lib/preferences/advancedFilters";
 import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./sheet-motion.css";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -46,7 +47,7 @@ interface PreferencesSheetProps {
   onSave: (next: UserPreferences) => Promise<void>;
   triggerRef?: React.RefObject<HTMLElement | null>;
   /** What the server can apply now (GET /api/jobs/capabilities). Fetched when omitted; a failure means false. */
-  capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean };
+  capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean; industryFilter?: boolean };
   /** This account's plan, from the page's Pro check. "unknown" until that check is definitive. Preferred-skill ordering needs Pro. */
   accountPlan?: "pro" | "free" | "unknown";
 }
@@ -194,6 +195,10 @@ function CheckOption({ checked, onChange, children, disabled }: { checked: boole
       <span className="min-w-0">{children}</span>
     </label>
   );
+}
+
+function toggleIn(list: string[], id: string): string[] {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 }
 
 /** Free-text list with add/remove, case-insensitive de-duplication and optional suggestions. */
@@ -345,10 +350,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       cancelled = true;
     };
   }, [isOpen, expanded, skillSuggestions.length]);
-  const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false });
+  const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean; industryFilter: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false });
   useEffect(() => {
     // Readiness is never carried over: closed, a new open, a prop override, a failed or stale answer all mean false.
-    const none = { excludedSkillsFilter: false, preferredSkillsRanking: false };
+    const none = { excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false };
     setFetchedCaps(none);
     if (!isOpen || capabilities || typeof fetch !== "function") return;
     let cancelled = false;
@@ -356,7 +361,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (cancelled) return;
-        setFetchedCaps(j ? { excludedSkillsFilter: j.excludedSkillsFilter === true, preferredSkillsRanking: j.preferredSkillsRanking === true } : none);
+        setFetchedCaps(j ? { excludedSkillsFilter: j.excludedSkillsFilter === true, preferredSkillsRanking: j.preferredSkillsRanking === true, industryFilter: j.industryFilter === true } : none);
       })
       .catch(() => {
         if (!cancelled) setFetchedCaps(none);
@@ -385,6 +390,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     };
   }, [isOpen, ownerId, committed.feedConstraintsAvailable]);
   const excludedSkillsApplied = (capabilities ? capabilities.excludedSkillsFilter === true : fetchedCaps.excludedSkillsFilter);
+  const industryApplied = (capabilities ? capabilities.industryFilter === true : fetchedCaps.industryFilter);
   const preferredRankingReady = capabilities ? capabilities.preferredSkillsRanking === true : fetchedCaps.preferredSkillsRanking;
   // Global readiness is not an account entitlement: ordering applies only when the server is ready AND the account is Pro.
   const preferredSkillsApplied = preferredRankingReady && accountPlan === "pro";
@@ -549,6 +555,8 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       requiredYearsMax: null,
       preferredSkills: [],
       excludedSkills: [],
+      preferredIndustries: [],
+      excludedIndustries: [],
       // Country and work authorization are profile facts: kept on reset.
     }));
 
@@ -1113,7 +1121,29 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 <p className="text-[12px] text-[#8A94AE]">{advancedAvailable ? "No skills set" : "Not available yet"}</p>
               ),
               <>
-                <PendingControl label="Industries to include / exclude" reason="Jobs and companies don't have a verified industry classification yet." />
+                {advancedAvailable ? (
+                  <fieldset className="space-y-2">
+                    <legend className="text-[13px] font-medium text-[#0B1437]">Industry</legend>
+                    <p className="text-[12px] text-[#8A94AE]">Covers jobs whose company has a known category. Jobs without one are never matched by Include and are never hidden by Exclude.{industryApplied ? "" : " Saved, not applied to your feed yet."}</p>
+                    <p className="text-[12px] font-medium text-[#3A4566]">Include only</p>
+                    {COMPANY_CATEGORY_IDS.map((id) => (
+                      <CheckOption key={`inc-${id}`} checked={draft.preferredIndustries.includes(id)} onChange={() => set("preferredIndustries", toggleIn(draft.preferredIndustries, id))}>
+                        {COMPANY_CATEGORY_LABELS[id]}
+                      </CheckOption>
+                    ))}
+                    <p className="text-[12px] font-medium text-[#3A4566]">Exclude</p>
+                    {COMPANY_CATEGORY_IDS.map((id) => (
+                      <CheckOption key={`exc-${id}`} checked={draft.excludedIndustries.includes(id)} onChange={() => set("excludedIndustries", toggleIn(draft.excludedIndustries, id))}>
+                        {COMPANY_CATEGORY_LABELS[id]}
+                      </CheckOption>
+                    ))}
+                    {showErrors && validation.errors.industries && (
+                      <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">{validation.errors.industries}</p>
+                    )}
+                  </fieldset>
+                ) : (
+                  <PendingControl label="Industries to include / exclude" reason="This control isn't enabled yet." />
+                )}
                 {advancedAvailable ? (
                   <>
                     <TagInput

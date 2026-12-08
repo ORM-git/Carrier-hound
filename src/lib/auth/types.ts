@@ -30,6 +30,8 @@ export interface UserPreferences {
   requiredYearsMax?: number | null; // null = no upper bound
   preferredSkills?: string[];
   excludedSkills?: string[];
+  preferredIndustries?: string[];
+  excludedIndustries?: string[];
   /** false when the advanced columns are not migrated yet: those controls are shown unavailable. */
   advancedPreferencesAvailable?: boolean;
   updatedAt: string;
