@@ -413,7 +413,8 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
   afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
   const TOTAL = 1130;
   const seed = () => {
-    const rows = Array.from({ length: TOTAL }, (_, k) => job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null }));
+    // The last 5 rows have no posted_at: they sort after every dated row and must still be reachable in the tail.
+    const rows = Array.from({ length: TOTAL }, (_, k) => job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= TOTAL - 5 ? { posted_at: null, created_at: day(k) } : {}) } as any));
     state.tables.jobs = rows.map((r) => ({ ...r }));
     state.tables.jobs_public = rows.map((r) => ({ ...r }));
   };

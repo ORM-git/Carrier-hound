@@ -503,7 +503,8 @@ async function getHandler(req: Request) {
     // dbPaging: one page plus one probe row (hasNextPage without a count), same deterministic order.
     // dbTail: keyset continuation after the ranked pool (rows strictly older than the pool's last row, same order).
     if (tail) {
-      query = query.or(`posted_at.lt.${tail.cursor.postedAt},and(posted_at.eq.${tail.cursor.postedAt},id.lt.${tail.cursor.id})`);
+      // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
+      query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
     }
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
@@ -523,7 +524,7 @@ async function getHandler(req: Request) {
     let cacheKeyInput: RankedListKeyInput | null = null;
     let cachedIds: string[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
-    if (!dbPaging && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
+    if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
       && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
@@ -563,7 +564,7 @@ async function getHandler(req: Request) {
     const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
-    if (guestCacheOn && !dbPaging && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
+    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
       && (!tierContinuationOn || !(isPersonalized || hasResume))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const paramsSignature = Array.from(searchParams.entries())
@@ -775,20 +776,21 @@ async function getHandler(req: Request) {
     if (dbTail && !dbPaging && !cachedIds && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
       tailActive = true;
       const matched = cappedJobs.length;
-      if (to + 1 > matched) {
+      // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
+      // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
+      if (to + 1 >= matched) {
         const tailFrom = Math.max(0, from - matched);
-        const take = to + 1 - Math.max(from, matched);
+        const take = Math.max(0, to + 1 - Math.max(from, matched));
         const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, { cursor: { postedAt: lastPoolRow.posted_at, id: lastPoolRow.id }, from: tailFrom, to: tailFrom + take }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
-          const data: any[] = tailOutcome.result?.data || [];
+          const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
+          const data: any[] = (tailOutcome.result?.data || []).filter((j: any) => !seenIds.has(j.id));
           tailRows = data.slice(0, take);
           tailHasNext = data.length > take;
         } else {
           log.warn("Unfiltered tail query failed; serving the ranked pool only");
           tailActive = false;
         }
-      } else {
-        tailHasNext = true; // pool is full and this page ends inside it: the next page starts the tail
       }
     }
     if (!dbPaging && !tailActive && continuationPoolActive({
