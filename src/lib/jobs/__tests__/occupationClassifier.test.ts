@@ -160,8 +160,14 @@ describe("row 15 decided (owner, 4 Dec: title wins): applied once in ingestion, 
     expect(titleWinsCategory("Product Designer", "fintech", "fintech", "true")).toBe("design");
   });
   it("ON: a title that states nothing keeps the source category (no invented default)", () => {
-    expect(titleWinsCategory("Barista", "finance", "finance", "true")).toBe("finance");
+    // v2g: "Barista" now states a domain (hospitality), so it moves to the "title wins" test below.
     expect(titleWinsCategory("Chief of Staff", "finance", "finance", "true")).toBe("finance");
+  });
+  it("ON (v2g): a title that names a domain class wins over the source category", () => {
+    expect(titleWinsCategory("Barista", "finance", "finance", "true")).toBe("hospitality");
+  });
+  it("ON (v2g): an unmatched title falls to detectCategory's 'other' fallback, which keeps the source category", () => {
+    expect(titleWinsCategory("Chief Happiness Officer", "finance", "finance", "true")).toBe("finance");
   });
   it("ON: no source category, or an adapter value that is not the source category, is never touched", () => {
     expect(titleWinsCategory("Backend Engineer", "marketing", undefined, "true")).toBe("marketing");

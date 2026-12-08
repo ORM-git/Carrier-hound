@@ -32,6 +32,12 @@ export const MORE_CATEGORIES: CategoryPillItem[] = [
   { id: "customer-support", label: "Customer Support", emoji: "🎧", slug: "customer-support" },
   { id: "legal", label: "Legal & Compliance", emoji: "⚖️", slug: "legal" },
   { id: "healthcare", label: "Healthcare", emoji: "🏥", slug: "healthcare" },
+  { id: "education", label: "Education & Teaching", emoji: "📚", slug: "education" },
+  { id: "logistics", label: "Logistics & Supply Chain", emoji: "🚚", slug: "logistics" },
+  { id: "construction-trades", label: "Construction & Skilled Trades", emoji: "🛠️", slug: "construction-trades" },
+  { id: "hospitality", label: "Hospitality & Food Service", emoji: "🍽️", slug: "hospitality" },
+  { id: "retail", label: "Retail", emoji: "🛒", slug: "retail" },
+  { id: "other", label: "Other", emoji: "➕", slug: "other" },
 ];
 
 interface CategoryPillBarProps {

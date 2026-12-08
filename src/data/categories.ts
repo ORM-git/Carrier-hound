@@ -32,7 +32,7 @@ export const CATEGORIES: CategoryItem[] = [
   { id: "project-mgmt", name: "Project & Program Management", slug: "project-mgmt", count: 2890 },
   { id: "business-dev", name: "Business Development & Partnerships", slug: "business-dev", count: 1760 },
   { id: "healthcare", name: "Healthcare & Biotech", slug: "healthcare", count: 2110 },
-  { id: "education", name: "Education & EdTech", slug: "education", count: 1340 },
+  { id: "education", name: "Education & Teaching", slug: "education", count: 1340 },
   { id: "consulting", name: "Strategy & Consulting", slug: "consulting", count: 1450 },
   { id: "supply-chain", name: "Supply Chain & Logistics", slug: "supply-chain", count: 980 },
   { id: "translation", name: "Translation & Localization", slug: "translation", count: 620 },
@@ -41,5 +41,9 @@ export const CATEGORIES: CategoryItem[] = [
   { id: "architecture", name: "Systems Architecture", slug: "architecture", count: 1120 },
   { id: "data-science", name: "Data Science & Statistics", slug: "data-science", count: 3100 },
   { id: "hardware", name: "Hardware & Firmware", slug: "hardware", count: 740 },
+  { id: "logistics", name: "Logistics & Supply Chain", slug: "logistics", count: 0 },
+  { id: "construction-trades", name: "Construction & Skilled Trades", slug: "construction-trades", count: 0 },
+  { id: "hospitality", name: "Hospitality & Food Service", slug: "hospitality", count: 0 },
+  { id: "retail", name: "Retail", slug: "retail", count: 0 },
   { id: "something-else", name: "Something else...", slug: "other", count: 2800 },
 ];

@@ -406,8 +406,8 @@ async function runHermeticTests() {
 
   const catHorti = detectCategory("Horticulture Specialist");
   assert(
-    catHorti !== "marketing" && catHorti === "engineering",
-    `'Horticulture Specialist' maps to 'engineering', NOT 'marketing' (got: '${catHorti}')`
+    catHorti !== "marketing" && catHorti === "other",
+    `'Horticulture Specialist' maps to neutral 'other' (v2 fallback), NOT 'marketing' (got: '${catHorti}')`
   );
 
   const catAgriDir = detectCategory("Director of Agriculture Operations");
@@ -442,6 +442,164 @@ async function runHermeticTests() {
 
   const catUI = detectCategory("UI Designer");
   assert(catUI === "design", "'UI Designer' maps to 'design'");
+
+  // Operations branch (prod bug: 'Meetings and Events Coordinator' fell through to 'engineering'):
+  const catEventsCoord = detectCategory("Meetings and Events Coordinator");
+  assert(catEventsCoord === "hospitality", `'Meetings and Events Coordinator' maps to 'hospitality' (got: '${catEventsCoord}')`);
+
+  const catOfficeMgr = detectCategory("Office Manager");
+  assert(catOfficeMgr === "operations", `'Office Manager' maps to 'operations' (got: '${catOfficeMgr}')`);
+
+  const catOpsMgr = detectCategory("Operations Manager");
+  assert(catOpsMgr === "operations", `'Operations Manager' maps to 'operations' (got: '${catOpsMgr}')`);
+
+  const catExecAsst = detectCategory("Executive Assistant");
+  assert(catExecAsst === "operations", `'Executive Assistant' maps to 'operations' (got: '${catExecAsst}')`);
+
+  // Branch order: more specific branches still win over operations.
+  const catRecruitingCoord = detectCategory("Recruiting Coordinator");
+  assert(catRecruitingCoord === "hr", `'Recruiting Coordinator' stays 'hr' (got: '${catRecruitingCoord}')`);
+
+  const catSocialCoord2 = detectCategory("Social Media Coordinator");
+  assert(catSocialCoord2 === "marketing", `'Social Media Coordinator' stays 'marketing' (got: '${catSocialCoord2}')`);
+
+  const catDataCoord = detectCategory("Data Coordinator");
+  assert(catDataCoord === "data", `'Data Coordinator' stays 'data' (got: '${catDataCoord}')`);
+
+  const catAgriOps = detectCategory("Director of Agriculture Operations");
+  assert(catAgriOps === "operations", `'Director of Agriculture Operations' maps to 'operations' (got: '${catAgriOps}')`);
+
+  // QA2 pins, both directions:
+  const catOpsResearch = detectCategory("Operations Research Engineer");
+  assert(catOpsResearch === "engineering", `'Operations Research Engineer' must NOT be operations (got: '${catOpsResearch}')`);
+
+  const catSweDeptOps = detectCategory("Software Engineer", ["Operations"]);
+  assert(catSweDeptOps === "engineering", `'Software Engineer' with dept Operations must NOT be operations (got: '${catSweDeptOps}')`);
+
+  const catTechCoord = detectCategory("Technical Coordinator");
+  assert(catTechCoord !== "operations", `'Technical Coordinator' must NOT be operations (got: '${catTechCoord}')`);
+
+  const catEventsEng = detectCategory("Events Engineer");
+  assert(catEventsEng !== "operations", `'Events Engineer' must NOT be operations (got: '${catEventsEng}')`);
+
+  const catEventStream = detectCategory("Senior Software Engineer, Event Streaming");
+  assert(catEventStream === "engineering", `'Senior Software Engineer, Event Streaming' must stay engineering (got: '${catEventStream}')`);
+
+  const catSiteRelOps = detectCategory("Site Reliability Operations");
+  assert(catSiteRelOps === "engineering", `'Site Reliability Operations' must stay engineering (got: '${catSiteRelOps}')`);
+
+  // Classifier v2: domain classes (title-first, canonical slugs), explicit engineering branch, 'other' fallback.
+  const v2cases: Array<[string, string]> = [
+    ["Registered Nurse (RN) - ICU", "healthcare"],
+    ["Clinical Pharmacist", "healthcare"],
+    ["Certified Nursing Assistant (CNA)", "healthcare"],
+    ["Associate Attorney", "legal"],
+    ["Paralegal", "legal"],
+    ["Customer Support Specialist", "customer-support"],
+    ["Customer Success Manager", "customer-support"],
+    ["Elementary School Teacher", "education"],
+    ["Adjunct Professor of Biology", "education"],
+    ["Warehouse Associate", "logistics"],
+    ["CDL Truck Driver", "logistics"],
+    ["Supply Chain Analyst", "logistics"],
+    ["Electrician", "construction-trades"],
+    ["HVAC Installer", "construction-trades"],
+    ["Construction Foreman", "construction-trades"],
+    ["Line Cook", "hospitality"],
+    ["Bartender", "hospitality"],
+    ["Hotel Front Desk Agent", "hospitality"],
+    ["Retail Sales Associate", "sales"],
+    ["Cashier", "retail"],
+    ["Store Manager", "retail"],
+    ["Nursing Coordinator", "healthcare"],
+    ["Server Engineer", "engineering"],
+    ["Full-Stack Developer", "engineering"],
+    ["Barista", "hospitality"],
+    // QA2 v3 pins:
+    ["HVAC Technician", "construction-trades"],
+    ["Maintenance Technician", "construction-trades"],
+    ["Laboratory Technician", "healthcare"],
+    ["Pharmacy Technician", "healthcare"],
+    ["Veterinary Technician", "healthcare"],
+    ["Server Administrator", "other"],
+    ["Network Server Administrator", "other"],
+    ["Banquet Server", "hospitality"],
+    ["Financial Analyst", "finance"],
+    ["Controller", "finance"],
+    ["Business Analyst", "operations"],
+    ["Loan Officer", "finance"],
+    ["Bank Teller", "finance"],
+    ["Pilot", "logistics"],
+    ["Flight Attendant", "logistics"],
+    ["Phlebotomist", "healthcare"],
+    ["Home Health Aide", "healthcare"],
+    ["Receptionist", "operations"],
+    ["Journalist", "writing"],
+    ["Real Estate Agent", "sales"],
+    ["Security Guard", "other"],
+    ["Security Officer", "other"],
+    ["Social Worker", "other"],
+    ["Project Manager Construction", "construction-trades"],
+    ["School Counselor", "education"],
+    ["Mental Health Counselor", "healthcare"],
+    ["Clinical Research Associate", "healthcare"],
+    ["Contract Manager", "legal"],
+    ["Compliance Officer", "legal"],
+    // QA2 v2c fixes: finance keywords must not steal technical titles.
+    ["Motor Controller Firmware Engineer", "engineering"],
+    ["Game Controller Developer", "engineering"],
+    ["Banking Software Engineer", "engineering"],
+    ["Financial Software Engineer", "engineering"],
+    ["Accounting Software Developer", "engineering"],
+    ["Air Traffic Controller", "logistics"],
+    ["Crew Member", "other"],
+    ["Video Editor", "design"],  // owner: Hearst visual roles -> design
+    ["Technical Host", "other"],
+    ["Pilot Plant Operator", "other"],
+    ["Medical Technician", "healthcare"],
+    ["Surgical Technologist", "healthcare"],
+    ["Insurance Agent", "sales"],
+    ["Compliance Analyst", "legal"],
+    ["Contracts Administrator", "legal"],
+    ["Career Counselor", "education"],
+    ["Real Estate Software Developer", "engineering"],
+    ["Financial Analyst", "finance"],
+    ["Controller", "finance"],
+    // Owner-reported (Hearst): visual-storytelling roles map to design.
+    ["Local News Photographer", "design"],
+    ["News Photographer", "design"],
+    ["Deputy Photo Editor", "design"],
+    ["Videographer", "design"],
+    ["Cinematographer", "design"],
+    ["Photojournalist", "design"],
+    ["Film Editor", "other"],
+    ["Photographer Software Engineer", "engineering"],
+    ["Senior Event Manager", "hospitality"],
+    ["Event and Venue General Manager", "hospitality"],
+    ["Associate Director Congresses and Events", "hospitality"],
+    ["Manager Projects and Events", "hospitality"],
+    ["Customer Success Manager (Recruitment Event)", "customer-support"],
+    ["Game Producer Cosmetics & Events", "other"],
+    ["Logistics Security & Loss Prevention Manager", "logistics"],
+    ["Field & Event Marketing Manager", "marketing"],
+    ["Event Producer", "hospitality"],
+    ["Events Coordinator", "hospitality"],
+    ["Event Planner", "hospitality"],
+  ];
+  for (const [t, want] of v2cases) {
+    const got = detectCategory(t);
+    assert(got === want, `v2: '${t}' -> '${want}' (got: '${got}')`);
+  }
+
+  const catEventPlanner = detectCategory("Event Planner");
+  assert(catEventPlanner === "hospitality", `'Event Planner' maps to 'hospitality' (got: '${catEventPlanner}')`);
+
+  const catEventsMgr = detectCategory("Events Manager");
+  assert(catEventsMgr === "hospitality", `'Events Manager' maps to 'hospitality' (got: '${catEventsMgr}')`);
+
+  // Fallback unchanged for engineering titles.
+  const catSwEng = detectCategory("Senior Software Engineer");
+  assert(catSwEng === "engineering", `'Senior Software Engineer' still maps to 'engineering' (got: '${catSwEng}')`);
 
   const catUX = detectCategory("Senior UX Researcher");
   assert(catUX === "design", "'Senior UX Researcher' maps to 'design'");

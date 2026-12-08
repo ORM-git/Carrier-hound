@@ -39,6 +39,15 @@ const CATEGORIES = [
   ["sales", "Sales & Business Development"],
   ["operations", "Operations & Support"],
   ["finance", "Finance & Accounting"],
+  ["healthcare", "Healthcare"],
+  ["legal", "Legal & Compliance"],
+  ["customer-support", "Customer Support"],
+  ["education", "Education & Teaching"],
+  ["logistics", "Logistics & Supply Chain"],
+  ["construction-trades", "Construction & Skilled Trades"],
+  ["hospitality", "Hospitality & Food Service"],
+  ["retail", "Retail"],
+  ["other", "Other"],
 ];
 const GROUPS: Array<[Group, string, string]> = [
   ["basic", "Basic Job Criteria", "Job type / Work model / Location / Level"],
