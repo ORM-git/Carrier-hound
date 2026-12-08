@@ -1,6 +1,7 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
+import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -747,6 +748,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     const winLimit = activeLimit ?? fetchLimit;
     const winCursor = activeCursor !== undefined ? activeCursor : cursor;
+    if (shouldSkipVerifiedFirst({
+      flagOn: searchSkipVerifiedFirstEnabled(getRuntimeEnv(SEARCH_SKIP_VERIFIED_FIRST_FLAG, cfEnv)),
+      sortBy: sortByParam, isMultiWord: Boolean(isMultiWord), hasUnindexedFilter, excludedSkills: excludedSkillKeys.length > 0,
+      industryActive, stableSessionActive: Boolean(sessionKey), cursor: winCursor as { verified?: boolean | null } | null | undefined, page, hasCursorParam: Boolean(cursorParam),
+    })) {
+      verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
+    }
     const winFrom = activeFrom !== undefined ? activeFrom : from;
 
     if (isMultiWord) {

@@ -24,6 +24,7 @@ Rule for every row in the table:
 | #1150 | 29 | `WORK_AUTH_REQUIREMENTS_ENABLED` (OFF) | `docs/proposed/executable/20261204e_job_work_authorization_requirements.sql` | yes | `node docs/verify/row29.check.mjs`; the verification SELECT in the SQL file | 1 column `jsonb`; Pro detail shows stated requirements only | unset the flag; `DROP COLUMN` (rollback in the file) |
 | #1152 | 73 | `SHARED_RESPONSE_CACHE_ENABLED` (OFF); also needs `RANKING_POOL_VERSION` and Upstash | none | yes | `node docs/verify/row73.check.mjs` | guest repeat hits the cache; signed-in always bypasses | unset the flag |
 | (this PR) | stats | `STATS_SHARED_CACHE_ENABLED` (OFF); needs Upstash | none | yes | `curl -sI https://careermonke.com/api/stats` twice: second reply carries `x-cm-shared-cache: hit` | same bodies; counts up to 45 s old | unset the flag |
+| (this PR) | load | `SEARCH_SKIP_VERIFIED_FIRST_ENABLED` (OFF) | none | yes | job type or work model filter, cold: first page answers in about the date-order time (2-3 s), not 15 s | same rows in the window, verified first inside it | unset the flag |
 | #1146 | 24, 15 | `OCCUPATION_CLASSIFIER_ENABLED` (OFF) | `docs/proposed/executable/20261204f_job_occupation_columns.sql` (the `CREATE INDEX CONCURRENTLY` runs **alone**) | yes | `node docs/verify/row24-15.check.mjs`; the verification SELECT in the SQL file | 4 columns; after one ingest with the flag on, classified > 0 | unset the flag; rollback in the file |
 
 ## 2. Shared files and dependencies
