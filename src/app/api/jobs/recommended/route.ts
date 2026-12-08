@@ -269,6 +269,15 @@ async function getHandler(req: Request) {
     if (excludedSkillKeys.length && (!hasServiceKey || !excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)))) {
       return respond({ error: "Skill preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
     }
+    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
+    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
+    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
+    const dbPaging = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && hasExplicitFilterParams(searchParams);
+    const pageFrom = (page - 1) * pageSize;
+    // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
+    // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
+    const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
+      && excludedSkillKeys.length === 0;
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
@@ -286,11 +295,11 @@ async function getHandler(req: Request) {
 
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies, which only change the saved-country superset (step 3) and the relevance pre-filter (step 14).
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
-      .select(selectCols).or(VISIBLE_SOURCE_FILTER)
+      .select(selectCols, dbPaging && !excludedSkillKeys.length ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
     if (hasServiceKey) {
@@ -491,10 +500,16 @@ async function getHandler(req: Request) {
     // Use a fixed candidate set per request (fixed pool size, not growing with page)
     // with deterministic tie-breaks (score desc, posted_at desc, id).
     // Bounded candidate pool ensures zero duplicates and zero skips between adjacent pages.
+    // dbPaging: one page plus one probe row (hasNextPage without a count), same deterministic order.
+    // dbTail: keyset continuation after the ranked pool (rows strictly older than the pool's last row, same order).
+    if (tail) {
+      // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
+      query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
+    }
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("id", { ascending: false })
-      .range(0, RECOMMENDED_POOL_SIZE - 1);
+      .range(tail ? tail.from : dbPaging ? pageFrom : 0, tail ? tail.to : dbPaging ? pageFrom + pageSize : RECOMMENDED_POOL_SIZE - 1);
     };
 
     const from = (page - 1) * pageSize;
@@ -509,7 +524,7 @@ async function getHandler(req: Request) {
     let cacheKeyInput: RankedListKeyInput | null = null;
     let cachedIds: string[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
-    if (getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
+    if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
       && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
@@ -549,7 +564,7 @@ async function getHandler(req: Request) {
     const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
-    if (guestCacheOn && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
+    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
       && (!tierContinuationOn || !(isPersonalized || hasResume))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const paramsSignature = Array.from(searchParams.entries())
@@ -614,8 +629,8 @@ async function getHandler(req: Request) {
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
-    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers), STRICT_SLOW_MS);
-    if (poolOutcome.kind === "timeout" && !cachedIds) {
+    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
+    if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
       // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
@@ -663,7 +678,11 @@ async function getHandler(req: Request) {
 
       return capJobsPerCompany(qualifyingJobs, 3, 30);
     };
-    let cappedJobs = cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
+    // dbPaging: the rows ARE the page (DB order, newest first); one extra probe row only tells hasNextPage.
+    const dbPageRows: any[] = dbPaging ? (rawJobs || []).slice(0, pageSize) : [];
+    const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
+    const dbCount = dbPaging && typeof poolOutcome.result?.count === "number" ? poolOutcome.result.count : null;
+    let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
     if (guestCacheKey && !cachedIds) {
@@ -678,7 +697,7 @@ async function getHandler(req: Request) {
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
     // Skip widening when the strict pool was slow, or already covers rows beyond this page (QA, owner
     // P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract, row 49).
-    const skipTierContinuation = poolDegraded || strictMs > STRICT_SLOW_MS || cappedJobs.length > to + 1;
+    const skipTierContinuation = dbPaging || poolDegraded || strictMs > STRICT_SLOW_MS || cappedJobs.length > to + 1;
     if (strictMs > STRICT_SLOW_MS) {
       log.warn("Strict pool slow; skipping tier continuation", { strictMs, thresholdMs: STRICT_SLOW_MS });
     }
@@ -741,14 +760,40 @@ async function getHandler(req: Request) {
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
     serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
-    totalCount = cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
+    totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
     let moreAfterMatches = false;
     let continuationRows: any[] = [];
     const continuationFlagOn = getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true";
     let underfillFilled = false;
-    if (continuationPoolActive({
+    // dbTail: append DB-paged rows after the ranked pool (cache hits and degraded pools never reach here).
+    let tailRows: any[] = [];
+    let tailHasNext = false;
+    let tailActive = false;
+    const poolRaw: any[] = rawJobs || [];
+    const lastPoolRow = poolRaw[poolRaw.length - 1];
+    if (dbTail && !dbPaging && !cachedIds && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
+      tailActive = true;
+      const matched = cappedJobs.length;
+      // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
+      // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
+      if (to + 1 >= matched) {
+        const tailFrom = Math.max(0, from - matched);
+        const take = Math.max(0, to + 1 - Math.max(from, matched));
+        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, { cursor: { postedAt: lastPoolRow.posted_at, id: lastPoolRow.id }, from: tailFrom, to: tailFrom + take }));
+        if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
+          const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
+          const data: any[] = (tailOutcome.result?.data || []).filter((j: any) => !seenIds.has(j.id));
+          tailRows = data.slice(0, take);
+          tailHasNext = data.length > take;
+        } else {
+          log.warn("Unfiltered tail query failed; serving the ranked pool only");
+          tailActive = false;
+        }
+      }
+    }
+    if (!dbPaging && !tailActive && continuationPoolActive({
       flagOn: continuationFlagOn,
       hasCachedIds: Boolean(cachedIds),
       explicitFilters: hasExplicitFilterParams(searchParams),
@@ -774,7 +819,9 @@ async function getHandler(req: Request) {
       moreAfterMatches = to + 1 < composed.length;
       paginatedJobs = composed.slice(from, to + 1);
     } else {
-      paginatedJobs = cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+      paginatedJobs = dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+      if (tailActive) paginatedJobs = [...paginatedJobs, ...rankContinuation(tailRows, answers, scoredAt)];
+      if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
@@ -920,7 +967,7 @@ async function getHandler(req: Request) {
       jobs: formattedJobs,
       totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
-      ...(!cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,

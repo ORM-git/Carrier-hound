@@ -104,7 +104,7 @@ const JOBS = [
   job(3, { title: "Data Engineer", job_type: "part-time", remote: false, location: "Austin, TX", remote_scope: "onsite" }),
   job(4, { title: "Engineering Intern", job_type: "internship", remote: true, location: "Remote", remote_scope: null }),
   job(5, { title: "Platform Engineer", job_type: null, remote: false, location: "Berlin (Hybrid)", remote_scope: "hybrid" }),
-  job(6, { title: "Senior Product Designer", job_type: "Full_Time", remote: false, location: "Austin, TX", remote_scope: null, category: "design" }),
+  job(6, { title: "Senior Product Designer", job_type: "full_time", remote: false, location: "Austin, TX", remote_scope: null, category: "design" }),
   job(7, { title: "Site Reliability Engineer", job_type: "contractor", remote: true, location: "Remote - US", remote_scope: null }),
   job(8, { title: "Senior Hybrid Engineer", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: "hybrid" }),
   job(9, { title: "QA Engineer", job_type: "contract", remote: null, location: "Austin, TX", remote_scope: null }),
@@ -352,4 +352,162 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
     const want = titlesWhere((j) => (j.category ?? "engineering") === "engineering", oracleType("full-time, contract"), oracleWork("remote, hybrid"));
     expect(res.jobs.map((j) => j.title).sort()).toEqual(want);
   });
+});
+
+describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database", () => {
+  const FT_HYBRID = "jobType=full-time&workModel=hybrid";
+  const want = titlesWhere(oracleType("full-time"), oracleWork("hybrid"));
+  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  async function page(p: number, size: number, token?: string, extra = "") {
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?${FT_HYBRID}${extra}&page=${p}&pageSize=${size}`, auth(token)));
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+  it("full-time + hybrid returns real rows with a real total on guest, Free and Pro", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    expect(want.length).toBeGreaterThan(0);
+    for (const token of [undefined, "tok-free", "tok-pro"]) {
+      const body = await page(1, 50, token);
+      expect(titles(body), String(token)).toEqual(want);
+      expect(body.totalCount, String(token)).toBeGreaterThanOrEqual(want.length);
+      expect(body.degraded).toBeUndefined();
+    }
+  });
+  it("pages are disjoint, newest first, hasNextPage only when more rows exist", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const FT = titlesWhere(oracleType("full-time")).length;
+    expect(FT).toBeGreaterThan(2);
+    const get = async (p: number) => {
+      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=${p}&pageSize=1`, auth("tok-pro")));
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const seen: string[] = [];
+    const dates: string[] = [];
+    for (let p = 1; p <= FT; p++) {
+      const body = await get(p);
+      expect(body.jobs).toHaveLength(1);
+      expect(body.hasNextPage, `page ${p}`).toBe(p < FT);
+      seen.push(body.jobs[0].id);
+      dates.push(body.jobs[0].postedAt);
+    }
+    expect(new Set(seen).size).toBe(FT);
+    expect([...dates].sort().reverse()).toEqual(dates);
+    expect((await get(FT + 1)).jobs).toHaveLength(0);
+  });
+  it("guest and Free rows are formatted exactly as on the ranked path (same lock rules)", async () => {
+    const off = [await page(1, 50), await page(1, 50, "tok-free")];
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const on = [await page(1, 50), await page(1, 50, "tok-free")];
+    for (let i = 0; i < 2; i++) {
+      expect(on[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 }))).toEqual(off[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 })));
+    }
+  });
+  it("flag off leaves the ranked-pool answer unchanged", async () => {
+    const off = await page(1, 50, "tok-pro");
+    expect(titles(off)).toEqual(want);
+  });
+});
+
+describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 1000-row ranked pool", () => {
+  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  const TOTAL = 1130;
+  const seed = () => {
+    // The last 5 rows have no posted_at: they sort after every dated row and must still be reachable in the tail.
+    const rows = Array.from({ length: TOTAL }, (_, k) => job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= TOTAL - 5 ? { posted_at: null, created_at: day(k) } : {}) } as any));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+  };
+  const getPage = async (p: number) => {
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?page=${p}&pageSize=50`));
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+  it("flag off: the list ends at the 1000-row pool (unchanged)", async () => {
+    seed();
+    expect((await getPage(20)).jobs).toHaveLength(50);
+    expect((await getPage(21)).jobs).toHaveLength(0);
+  });
+  it("flag on: pages continue to the end of inventory with no duplicates", async () => {
+    seed();
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const ids: string[] = [];
+    let last: any = null;
+    for (let p = 1; p <= 24; p++) {
+      const body = await getPage(p);
+      ids.push(...body.jobs.map((j: any) => j.id));
+      last = body;
+      if (!body.hasNextPage && body.jobs.length < 50) break;
+    }
+    expect(ids).toHaveLength(TOTAL);
+    expect(new Set(ids).size).toBe(TOTAL);
+    expect(last.hasNextPage).toBe(false);
+  });
+});
+
+// Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
+describe("Filter combination matrix: job type x work model / country / category on search, recommended (flag off) and recommended (DB-paging)", () => {
+  const TYPES: Array<string | null> = ["full-time", "part-time", "contract", "internship", "other", "job", null];
+  const MODELS = [
+    { loc: "Austin, TX (Hybrid)", scope: "hybrid", remote: false },
+    { loc: "Remote", scope: null, remote: true },
+    { loc: "Austin, TX", scope: "onsite", remote: false },
+  ];
+  const COUNTRIES = ["US", "GB"];
+  const CATS = ["engineering", "design"];
+  type M = { title: string; type: string | null; model: number; cc: string; cat: string };
+  const meta: M[] = [];
+  const seed = () => {
+    meta.length = 0;
+    const rows: any[] = [];
+    let i = 0;
+    for (const t of TYPES) for (let m = 0; m < MODELS.length; m++) for (const cc of COUNTRIES) for (const cat of CATS) {
+      const title = `Role ${i}`;
+      meta.push({ title, type: t, model: m, cc, cat });
+      rows.push(job(300 + i, { title, job_type: t, remote: MODELS[m].remote, location: MODELS[m].loc, remote_scope: MODELS[m].scope, category: cat, country_code: cc } as any));
+      i++;
+    }
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+  };
+  const typeOk = (m: M, sel: string) => {
+    const t = (m.type || "").toLowerCase();
+    if (!t) return false;
+    const k = sel.toLowerCase();
+    const key = k.includes("full") ? "full" : k.includes("contract") ? "contract" : k.includes("part") ? "part" : k.includes("intern") ? "intern" : k;
+    return t.includes(key);
+  };
+  const modelOk = (m: M, sel: string) => (sel === "hybrid" ? m.model === 0 : sel === "remote" ? m.model === 1 : m.model === 2);
+  const others: Array<{ name: string; qs: string; ok: (m: M) => boolean }> = [
+    { name: "none", qs: "", ok: () => true },
+    ...["hybrid", "remote", "onsite"].map((w) => ({ name: `wm:${w}`, qs: `workModel=${w}`, ok: (m: M) => modelOk(m, w) })),
+    ...COUNTRIES.map((c) => ({ name: `cty:${c}`, qs: `country_code=${c}`, ok: (m: M) => m.cc === c })),
+    ...CATS.map((c) => ({ name: `cat:${c}`, qs: `category=${c}`, ok: (m: M) => m.cat === c })),
+    { name: "wm:hybrid+cty:US", qs: "workModel=hybrid&country_code=US", ok: (m: M) => modelOk(m, "hybrid") && m.cc === "US" },
+  ];
+  const run = async (path: "search" | "rec", qs: string, token?: string) => {
+    const route = path === "search" ? nextSearch : nextRecommended;
+    const res = await route(new Request(`http://localhost/api/jobs/${path === "search" ? "search" : "recommended"}?${qs}&pageSize=50`, auth(token)));
+    expect(res.status, qs).toBe(200);
+    return res.json();
+  };
+  afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  for (const sel of ["full-time", "part-time", "contract", "internship", "other", "job"]) {
+    it(`job type "${sel}" x every other filter matches the oracle everywhere`, async () => {
+      seed();
+      const failures: string[] = [];
+      for (const o of others) {
+        const qs = `jobType=${sel}${o.qs ? "&" + o.qs : ""}`;
+        const want = meta.filter((m) => typeOk(m, sel) && o.ok(m)).map((m) => m.title).sort();
+        for (const token of [undefined, "tok-free", "tok-pro"]) {
+          for (const [label, flag, path] of [["search", "", "search"], ["rec-off", "", "rec"], ["rec-dbpaging", "1", "rec"]] as const) {
+            if (flag) process.env.RECOMMENDED_FILTERED_DB_PAGING = flag; else delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
+            const got = titles(await run(path, qs, token));
+            if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${label} ${token ?? "guest"} ${qs}: got ${got.length} want ${want.length}`);
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    });
+  }
 });
