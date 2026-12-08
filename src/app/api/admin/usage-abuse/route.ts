@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin, verifyAdminSession } from "@/lib/admin/auth";
-import { adminError, NO_STORE } from "@/lib/admin/routeGuard";
+import { adminError } from "@/lib/admin/routeGuard";
 import { clampHours, getUsageAbuse } from "@/lib/admin/usageAbuse";
 
 export const runtime = "edge";
+
+const NO_STORE = { "Cache-Control": "private, no-store" };
 
 // Read-only. No raw IPs or emails are returned.
 export async function GET(req: Request) {

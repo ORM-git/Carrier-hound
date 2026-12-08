@@ -251,6 +251,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/admin/usage-abuse/route.ts": {
+    filePath: "src/app/api/admin/usage-abuse/route.ts",
+    authRequirement: "Admin Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
   "src/app/api/admin/users/activity/route.ts": {
     filePath: "src/app/api/admin/users/activity/route.ts",
     authRequirement: "Admin Auth (Bearer)",
@@ -865,8 +874,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 75 total files (72 endpoints + 3 helpers)", entries.length === 75 && routableEndpoints.length === 72);
-check("catalog records exact header presence counts (40 with Cache-Control, 32 none set)", sendingCacheControl.length === 40 && sendingNoneSet.length === 32);
+check("catalog contains 76 total files (73 endpoints + 3 helpers)", entries.length === 76 && routableEndpoints.length === 73);
+check("catalog records exact header presence counts (41 with Cache-Control, 32 none set)", sendingCacheControl.length === 41 && sendingNoneSet.length === 32);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)

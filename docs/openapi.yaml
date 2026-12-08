@@ -309,6 +309,14 @@ paths:
       responses:
         "200": { description: Stats payload }
         "403": { description: Not an admin }
+  /api/admin/usage-abuse:
+    get:
+      tags: [admin]
+      summary: Usage and abuse overview (traffic, heavy visitors, rate-limit buckets, blocked users; no raw IPs or emails)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Usage and abuse payload }
+        "403": { description: Not an admin }
   /api/admin/users:
     get:
       tags: [admin]
