@@ -10,6 +10,7 @@ import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import React, { useEffect } from "react";
 import "@/styles/sora-local.css";
 import "@/styles/careermonke-landing-v2.css";
+import CmJobHub from "@/components/landing/CmJobHub";
 import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landing-v2-runtime";
 
 export default function HomePage() {
@@ -101,6 +102,7 @@ export default function HomePage() {
 </div>
 </div>
 </section>
+<CmJobHub />
 
 <div className="tapes" aria-hidden="true">
 <div className="tape t1"><div className="tape-track"><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span><span className="ti">Verified jobs, direct from employers</span><span className="ti">Job maxxing starts here</span></div></div>
