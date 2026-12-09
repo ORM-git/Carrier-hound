@@ -89,6 +89,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `company_profile_leadership` | Public professional names and roles from official company sources, with source and as-of dates. No contact details; migration `20261122a` is not applied; service-role storage and Pro-gated API reads. |
 | `company_profile_news` | Dated official company-news headlines and short supplied excerpts with source links. Migration `20261122a` is not applied; service-role storage and Pro-gated API reads. |
 | `company_profile_refresh_state` | Company-profile freshness, retry timestamps, and bounded error text. Migration `20261122a` is not applied; service-role storage and Pro-gated API reads. |
+| `source_controls` | Admin pause flags for job source types (type, paused, reason, who/when). No personal data. Service-role only; ingest treats any read problem as nothing paused. |
 | `plans` / `addon_packs` | Product catalog (names, prices, quotas). |
 | `company-logos` storage bucket | Public logo assets. |
 

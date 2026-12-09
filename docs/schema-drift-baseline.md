@@ -82,6 +82,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 | `search_alert_windows` | `20261107f_search_alert_send_windows.sql` |
 | `schema_migration_provenance` | `20261116b_ten_million_system_design_schema.sql` |
 | `search_outbox` | `20261116b_ten_million_system_design_schema.sql` |
+| `source_controls` | `20261209a_source_controls.sql` |
 | `subscriptions` | `20261008_phase3_subscriptions_and_billing.sql` |
 | `tailored_resumes` | `20261010_tailored_resumes.sql` |
 | `user_addon_credits` | `20261103_plans_addons_usage.sql` |
@@ -93,7 +94,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 72
+baseline-count: 73
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_runtime_controls | 20261206j_admin_runtime_controls.sql
@@ -159,6 +160,7 @@ table: skill_suggestions | 20261207d_skill_suggestions.sql
 table: search_alert_windows | 20261107f_search_alert_send_windows.sql
 table: schema_migration_provenance | 20261116b_ten_million_system_design_schema.sql
 table: search_outbox | 20261116b_ten_million_system_design_schema.sql
+table: source_controls | 20261209a_source_controls.sql
 table: subscriptions | 20261008_phase3_subscriptions_and_billing.sql
 table: tailored_resumes | 20261010_tailored_resumes.sql
 table: user_addon_credits | 20261103_plans_addons_usage.sql
