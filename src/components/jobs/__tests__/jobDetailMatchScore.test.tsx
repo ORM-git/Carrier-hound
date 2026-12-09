@@ -149,6 +149,14 @@ describe("honest states: never a percentage", () => {
     expect(screen.getByTestId("desktop-match-resume-prompt").textContent).toContain("Your score is built from your preferences");
   });
 
+  it("no resume: the prompt is exactly the preference claim and promises nothing about a resume", () => {
+    show({ candidate: null, resumeState: "none" });
+    noNumbers();
+    const prompt = screen.getByTestId("mobile-match-resume-prompt");
+    expect(prompt.textContent).toBe("Scored on your preferences.");
+    expect(prompt.textContent).not.toMatch(/sharpen|add a resume/i);
+  });
+
   it("unconfirmed resume: asks to confirm, does not score", () => {
     show({ candidate: null, resumeState: "unconfirmed" });
     noNumbers();

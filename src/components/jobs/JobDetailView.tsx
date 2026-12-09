@@ -255,7 +255,7 @@ function MatchScorePrompt({ state, testId, className = "" }: {
   return (
     <Link href="/resume" data-testid={testId} data-state={state} className={`flex items-center gap-2 min-h-[44px] text-xs font-bold text-[#1D4ED8] hover:underline ${className}`}>
       <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-      <span>{state === "unconfirmed" ? "Scored on your preferences. Confirm your resume to sharpen it." : "Scored on your preferences. Add a resume to sharpen it."}</span>
+      <span>{state === "unconfirmed" ? "Scored on your preferences. Confirm your resume to sharpen it." : "Scored on your preferences."}</span>
     </Link>
   );
 }
