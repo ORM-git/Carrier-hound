@@ -93,3 +93,18 @@ describe("classifyApplyDestination", () => {
     for (const d of AGGREGATOR_DOMAINS) expect(d).toMatch(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/);
   });
 });
+
+import { feedSourceAttribution } from "../applyDestination";
+describe("feedSourceAttribution", () => {
+  it("names the three attribution feeds from the URL host only", () => {
+    expect(feedSourceAttribution("https://remoteok.com/remote-jobs/123")?.name).toBe("Remote OK");
+    expect(feedSourceAttribution("https://weworkremotely.com/remote-jobs/x")?.name).toBe("We Work Remotely");
+    expect(feedSourceAttribution("https://www.arbeitnow.com/jobs/x")?.name).toBe("Arbeitnow");
+  });
+  it("returns null for ATS, unknown, lookalike and other aggregator hosts", () => {
+    expect(feedSourceAttribution("https://boards.greenhouse.io/stripe/jobs/1")).toBeNull();
+    expect(feedSourceAttribution("https://remoteok.com.evil.example/x")).toBeNull();
+    expect(feedSourceAttribution("https://www.indeed.com/viewjob?jk=x")).toBeNull();
+    expect(feedSourceAttribution("")).toBeNull();
+  });
+});
