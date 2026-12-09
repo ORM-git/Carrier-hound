@@ -595,6 +595,12 @@ paths:
       summary: Autocomplete prefix suggestions for job titles
       responses:
         "200": { description: Suggestion list }
+  /api/jobs/suggested-searches:
+    get:
+      tags: [jobs]
+      summary: Live Suggested Searches for the jobs sidebar (saved roles for signed-in users, otherwise biggest live categories); every suggestion is count-verified non-empty
+      responses:
+        "200": { description: Suggestion list }
   /api/jobs/top10:
     post:
       tags: [jobs]

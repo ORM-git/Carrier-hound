@@ -15,6 +15,7 @@ vi.mock("@supabase/supabase-js", () => ({
         const b: any = {
           select: () => b,
           or: () => b,
+          eq: () => b,
           in: (_col: string, vals: string[]) => {
             b._vals = vals;
             return b;
@@ -39,6 +40,7 @@ vi.mock("@supabase/supabase-js", () => ({
 
 const ENV_KEYS = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"];
 beforeEach(() => {
+  vi.resetModules(); // fresh module-scope counts cache per test
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-key-must-not-be-used";
@@ -136,6 +138,18 @@ describe("GET /api/jobs/suggested-searches", () => {
     expect(byFirst.get("marketing")).toEqual(["marketing"]);
     // every count query is equality on DB category values only - never a title ilike
     for (const vals of state.queries) for (const v of vals) expect(v).toMatch(/^[a-z0-9-]+$/);
+  });
+
+  it("counts are computed once independent of ?roles= and reused within the TTL", async () => {
+    state.counts = { engineering: 900, marketing: 700, design: 100, product: 80, sales: 60, ai: 40 };
+    const { GET } = await import("../suggested-searches/route");
+    const first = await (await GET(req())).json();
+    const queriesAfterFirst = state.queries.length;
+    expect(queriesAfterFirst).toBeGreaterThan(0);
+    const second = await (await GET(req("?roles=" + encodeURIComponent("Product Marketing Manager")))).json();
+    expect(state.queries.length).toBe(queriesAfterFirst); // no second fan-out
+    expect(second.suggestions[0]).toEqual({ name: "Product Marketing Manager", category: "marketing" });
+    expect(first.suggestions[0].category).toBe("engineering"); // guest shape unaffected by the roles request
   });
 
   it("503 with no-store when every count fails; page then hides the section (fail-open)", async () => {

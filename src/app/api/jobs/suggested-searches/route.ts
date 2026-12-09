@@ -66,15 +66,26 @@ interface Suggestion {
   category: string;
 }
 
+// Counts do not depend on ?roles=, so they are computed once per TTL per isolate and roles
+// are applied after. Single-flight: concurrent misses share one fan-out, so the per-IP rate
+// limit can never multiply the 16-count fan-out 60x. (A single grouped query would need an
+// owner-run SQL function; PostgREST cannot GROUP BY through the client.)
+const COUNTS_TTL_MS = 5 * 60 * 1000;
+let countsCache: { at: number; counts: Map<string, number> } | null = null;
+let countsInFlight: Promise<Map<string, number> | null> | null = null;
+
 async function countCategory(client: any, category: string): Promise<number | null> {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), COUNT_TIMEOUT_MS);
     try {
+      // Same base predicates as /api/jobs/search (jobs_public is is_active OR status active).
       const { count, error } = await client
         .from("jobs_public")
         .select("id", { count: "exact", head: true })
         .or(VISIBLE_SOURCE_FILTER)
+        .eq("is_active", true)
+        .eq("status", "active")
         .in("category", countValues(category))
         .abortSignal(ctrl.signal);
       if (error) return null;
@@ -84,6 +95,33 @@ async function countCategory(client: any, category: string): Promise<number | nu
     }
   } catch {
     return null;
+  }
+}
+
+async function getCategoryCounts(client: any): Promise<Map<string, number> | null> {
+  const now = Date.now();
+  if (countsCache && now - countsCache.at < COUNTS_TTL_MS) return countsCache.counts;
+  if (countsInFlight) return countsInFlight;
+  countsInFlight = (async () => {
+    const categories = JOB_FUNCTION_VALUES;
+    const results = await Promise.all(categories.map((c) => countCategory(client, c)));
+    const counts = new Map<string, number>();
+    let anyOk = false;
+    categories.forEach((c, i) => {
+      const n = results[i];
+      if (n !== null) {
+        anyOk = true;
+        counts.set(c, n);
+      }
+    });
+    if (!anyOk) return null;
+    countsCache = { at: Date.now(), counts };
+    return counts;
+  })();
+  try {
+    return await countsInFlight;
+  } finally {
+    countsInFlight = null;
   }
 }
 
@@ -131,18 +169,8 @@ async function getHandler(req: Request) {
     );
   }
 
-  const categories = JOB_FUNCTION_VALUES;
-  const results = await Promise.all(categories.map((c) => countCategory(client, c)));
-  const counts = new Map<string, number>();
-  let anyOk = false;
-  categories.forEach((c, i) => {
-    const n = results[i];
-    if (n !== null) {
-      anyOk = true;
-      counts.set(c, n);
-    }
-  });
-  if (!anyOk) {
+  const counts = await getCategoryCounts(client);
+  if (!counts) {
     log.warn("all category counts failed");
     return NextResponse.json(
       { error: "Suggestions unavailable." },
@@ -157,8 +185,7 @@ async function getHandler(req: Request) {
     }
   }
   const covered = new Set(suggestions.map((s) => s.category));
-  const top = categories
-    .filter((c) => !covered.has(c) && (counts.get(c) ?? 0) > 0)
+  const top = JOB_FUNCTION_VALUES.filter((c) => !covered.has(c) && (counts.get(c) ?? 0) > 0)
     .sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
   for (const c of top) {
     if (suggestions.length >= MAX_SUGGESTIONS) break;
