@@ -36,3 +36,55 @@ describe("recommended path: degraded 200", () => {
     expect(r.jobs).toHaveLength(1);
   });
 });
+
+describe("recommended path: one retry for a degraded answer that cannot fill a page (owner report 9 Dec)", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const queue = (bodies: unknown[]) => {
+    const fn = vi.fn(async () => new Response(JSON.stringify(bodies.shift()), { status: 200 }));
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  };
+
+  it("a pool-timeout 200 with no rows is retried once, and the second answer renders", async () => {
+    const fetchMock = queue([
+      { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+      { jobs: Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: 400 },
+    ]);
+    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.jobs).toHaveLength(25);
+    expect(r.isDegraded).toBe(false);
+    expect(r.error).toBeUndefined();
+  });
+
+  it("two degraded empty answers make exactly two requests and stay the retry state", async () => {
+    const fetchMock = queue([
+      { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+      { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+    ]);
+    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.isDegraded).toBe(true);
+    expect(r.error).toBe("degraded");
+    expect(r.jobs).toHaveLength(0);
+  });
+
+  it("a degraded answer that carries rows renders them and is not retried", async () => {
+    const fetchMock = queue([
+      { jobs: Array.from({ length: 13 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: 13, degraded: "pool-timeout" },
+    ]);
+    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(r.jobs).toHaveLength(13);
+    expect(r.isDegraded).toBe(true);
+  });
+
+  it("403 is final: no retry", async () => {
+    const fn = vi.fn(async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
+    vi.stubGlobal("fetch", fn);
+    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(r.error).toBe("forbidden");
+  });
+});
