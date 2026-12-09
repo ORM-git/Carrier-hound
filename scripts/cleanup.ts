@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { extractRunCoverage } from '../src/lib/observability/sourceHealth';
+import { isEmployerAtsSourceType } from '../src/lib/jobs/atsSourceTypes';
 
 export interface UnseenCleanupSafetyCheckParams {
   isScheduled: boolean;
@@ -109,43 +110,18 @@ export interface CleanupResult {
   preservedBoardJobs?: number;
 }
 
-const ATS_SOURCES = new Set([
-  'greenhouse',
-  'lever',
-  'ashby',
-  'workable',
-  'smartrecruiters',
-  'recruitee',
-  'breezy',
-  'teamtailor',
-  'personio',
-  'bamboohr',
-  'join',
-  'greenhouse-board',
-  'lever-board',
-  'ashby-board',
-  'workable-board',
-  'smartrecruiters-board',
-  'recruitee-board',
-  'breezy-board',
-  'teamtailor-board',
-  'personio-board',
-  'bamboohr-board',
-  'join-board',
-]);
-
 /**
  * Determines whether a job originates from an official employer ATS board.
+ *
+ * The type list lives in src/lib/jobs/atsSourceTypes.ts so cleanup, ingest and source priority
+ * agree on what an employer board is. Legacy rows carry a "-board" suffix ('greenhouse-board').
  */
 export function isAtsJob(job: { source?: string; source_type?: string }): boolean {
   if (job.source_type === 'ats') return true;
   if (!job.source) return false;
   const s = job.source.toLowerCase();
-  if (ATS_SOURCES.has(s)) return true;
-  if (s.endsWith('-board')) {
-    const base = s.slice(0, -6);
-    if (ATS_SOURCES.has(base)) return true;
-  }
+  if (isEmployerAtsSourceType(s)) return true;
+  if (s.endsWith('-board')) return isEmployerAtsSourceType(s.slice(0, -6));
   return false;
 }
 
