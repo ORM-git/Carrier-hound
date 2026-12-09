@@ -11,6 +11,7 @@ import { normalizeSkillList } from "./skillKey";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
+import type { MatchBreakdown } from "./displayScore";
 import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, remapMatchScore, displayScoreFromRankedRow } from "../matcher/scoring";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
@@ -94,6 +95,8 @@ export interface LiveJob {
    *  The blur placeholder renders from this flag and the plan, never from a field being present. */
   comp_masked?: boolean | null;
   matchScore?: number | null;
+  /** Preference-based parts of matchScore as % of each part's maximum (server, non-paid inputs for Free). Detail responses only. */
+  matchBreakdown?: MatchBreakdown | null;
   /** Server-stamped revision of this job's score inputs (scoreInputRevision); a feed score is reused only on a match. */
   scoreRevision?: string | null;
   /** Set only with NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the older card revision this row's score replaced. Not rendered. */
@@ -1315,6 +1318,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 company_id: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
+                matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
               };
             }

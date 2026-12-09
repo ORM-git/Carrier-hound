@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-// Jobs Overview Match Score: four tiles (overall + Experience Level, Skill, Role Match) only with a confirmed resume
-// and usable diagnostics; honest states otherwise; Free/guest masking; no invented "Industry" dimension.
+// Jobs Overview Match Score: four tiles (overall + Experience Level, Skill, Role Match) with a confirmed resume and
+// usable diagnostics; owner 9 Dec: a resume-less viewer with a server score sees the overall % plus the preference
+// breakdown (Role / Location / Level / Job type / Recency) with the upload prompt as a secondary nudge; honest states
+// when there is no server score; Free keeps the three resume sub-scores masked; no invented "Industry" dimension.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -99,18 +101,26 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     });
   });
 
-  it("desktop: Free keeps masked values and every bar stays at 0 (no leak through the width)", () => {
-    show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
-    const desktop = screen.getByTestId("desktop-match-score");
-    for (const label of ["Experience Level", "Skill", "Role Match"]) {
-      expect(desktop.textContent).toContain(label);
-    }
-    const bars = within(desktop).getAllByRole("progressbar");
-    expect(bars).toHaveLength(3);
-    bars.forEach((bar) => {
-      expect(bar.getAttribute("aria-valuenow")).toBe("0");
-      expect((bar.firstElementChild as HTMLElement).style.width).toBe("0%");
+  it("desktop: Free without a resume sees the overall % and the preference breakdown, values match the bar widths", () => {
+    show({
+      isPro: false, candidate: null,
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
     });
+    const desktop = screen.getByTestId("desktop-match-score");
+    expect(desktop.textContent).toContain("62%");
+    const pref = screen.getByTestId("desktop-pref-subscores");
+    const bars = within(pref).getAllByRole("progressbar");
+    expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Role sub-score", "Location sub-score", "Level sub-score", "Job type sub-score", "Recency sub-score",
+    ]);
+    const expected = [80, 67, 50, 100, 40];
+    bars.forEach((bar, i) => {
+      expect(Number(bar.getAttribute("aria-valuenow"))).toBe(expected[i]);
+      expect((bar.firstElementChild as HTMLElement).style.width).toBe(`${expected[i]}%`);
+    });
+    expect(pref.textContent).not.toContain("Experience Level");
+    expect(pref.textContent).not.toContain("Skill");
+    expect(screen.getByTestId("desktop-match-resume-nudge")).toBeTruthy();
   });
 
   it("desktop breakdown is labelled Role Match, never Industry", () => {
@@ -174,10 +184,34 @@ describe("masking", () => {
     if (section) expect(section.textContent).not.toMatch(/\d/);
   });
 
-  it("Free with a server Free-tier score (.f.): overall number and label show, breakdown stays masked", () => {
+  it("Free without a resume and a server Free-tier score (.f.): overall + preference parts show, no resume sub-scores", () => {
+    show({
+      isPro: false, candidate: null,
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+    });
+    const section = screen.getByTestId("mobile-pref-score");
+    expect(screen.queryByTestId("mobile-match-score")).toBeNull();
+    expect(tileTexts(section)).toEqual(["62% Good match", "80% Role", "67% Location", "50% Level", "100% Job type", "40% Recency"]);
+    expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
+  });
+
+  it("Free with a confirmed resume and a server Free-tier score: the three resume sub-scores stay masked even when a breakdown is sent", () => {
+    show({
+      isPro: false,
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+    });
+    const section = screen.getByTestId("mobile-match-score");
+    expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+    expect(screen.queryByTestId("mobile-match-resume-nudge")).toBeNull();
+  });
+
+  it("Free without a resume and no preference breakdown (no saved answers): the masked four-tile row and the nudge, nothing invented", () => {
     show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
     const section = screen.getByTestId("mobile-match-score");
     expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+    expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
 
   it("Free never shows a stale Pro-tier (.p.) score or a browser fit fallback", () => {
@@ -187,15 +221,19 @@ describe("masking", () => {
     if (section) expect(section.textContent).not.toMatch(/\d/);
   });
 
-  it("desktop: Free with a server Free-tier score (.f.) shows the overall number and label, sub-scores stay masked", () => {
-    show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
+  it("desktop: Free without a resume and a server Free-tier score (.f.) shows the overall number and label plus the preference breakdown", () => {
+    show({
+      isPro: false, candidate: null,
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+    });
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
     expect(desktop.textContent).toContain("Good match");
+    for (const label of ["Role", "Location", "Level", "Job type", "Recency"]) {
+      expect(desktop.textContent).toContain(label);
+    }
     for (const label of ["Experience Level", "Skill", "Role Match"]) {
-      const row = within(desktop).getByText(label).parentElement as HTMLElement;
-      expect(row.textContent).toContain("••%");
-      expect(row.textContent).not.toMatch(/\d/);
+      expect(desktop.textContent).not.toContain(label);
     }
   });
 

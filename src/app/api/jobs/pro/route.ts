@@ -2,7 +2,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
-import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
@@ -304,6 +304,7 @@ export async function GET(req: Request) {
       description: resolvedSingleDesc,
       scoreRevision: scoreInputRevision(row, true, scoredAt),
       matchScore: sharedDisplayScore(row, displayAnswers, true, scoredAt),
+      matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
       role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
       top_keywords: Array.isArray(job.top_keywords) && job.top_keywords.length > 0
         ? job.top_keywords.slice(0, 8)

@@ -188,6 +188,43 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
   );
 }
 
+// Resume-less preference breakdown (owner 9 Dec): the same server score's preference parts, each shown as a whole
+// percent of its own maximum (Role /40, Location /30, Level /20, Job type /10, Recency /5). A separate block from
+// MatchScoreTiles on purpose: the four-column resume tiles row is pinned by scripts/test-job-detail-redesign.ts.
+function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
+  overall: number | null; parts: { label: string; value: number }[]; matchLabel: string; testId: string; className?: string;
+}) {
+  const tiles: ScoreTile[] = [{ label: "Overall", value: overall, overall: true }, ...parts];
+  return (
+    <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
+      <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
+      <dl className="grid grid-cols-3 gap-1.5 sm:gap-2">
+        {tiles.map(({ label, value, overall: isOverall }) => (
+          <div
+            key={label}
+            data-testid={isOverall ? "match-tile-overall" : "match-tile"}
+            className={`flex flex-col overflow-hidden rounded-xl border min-w-0 ${isOverall ? "border-[#93C5FD] bg-white shadow-sm" : "border-[#E2E8F0] bg-white"}`}
+          >
+            <dd className="flex-1 flex items-baseline justify-center gap-px px-1 pt-3 pb-2.5 leading-none text-[#0F172A]">
+              {value !== null ? (
+                <>
+                  <span className={`${isOverall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
+                  <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
+                </>
+              ) : (
+                <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
+              )}
+            </dd>
+            <dt className={`px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate ${isOverall ? "text-[#1D4ED8]" : "text-[#475569]"}`}>
+              {isOverall ? matchLabel : label}
+            </dt>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 /** Honest non-score states. Never shows a percentage. */
 /** One desktop sub-score row: label, masked-or-real % and a bar of the same value. The bar never renders a
  *  width for a locked or unavailable score (empty track), so the mask cannot leak through styling. */
@@ -364,6 +401,8 @@ export default function JobDetailView({
   // Real percentages need a confirmed resume AND usable diagnostics; anything else gets an honest state, never a number.
   const scoreState: "loading" | "none" | "unconfirmed" | "unavailable" | "ready" =
     !isUnlocked && matchScore !== null ? "ready"
+    // Owner 9 Dec: a viewer with no confirmed resume still sees the real (server, preference-based) percentage; the upload prompt is a secondary nudge below it.
+    : matchScore !== null && !hasConfirmedResume ? "ready"
     : resumeState === "loading" ? "loading"
     : resumeState === "unconfirmed" ? "unconfirmed"
     : !hasConfirmedResume ? "none"
@@ -376,6 +415,19 @@ export default function JobDetailView({
   const skillSubScore = diagnostics ? subScore(diagnostics.breakdown.skillScore, 50) : null;
   // Role Match = the title-match dimension. There is no industry dimension in FitDiagnosticsResult.
   const roleSubScore = diagnostics ? subScore(diagnostics.breakdown.titleScore, 25) : null;
+
+  // Preference-based parts of the same server score (role, location, level, job type, recency), each as % of its own maximum.
+  // Shown to resume-less viewers (Free or Pro); a viewer with a confirmed resume keeps the three resume sub-scores (masked while Free).
+  const prefParts = (!hasConfirmedResume || !diagnostics) && job.matchBreakdown
+    ? [
+        { label: "Role", value: job.matchBreakdown.role },
+        { label: "Location", value: job.matchBreakdown.location },
+        { label: "Level", value: job.matchBreakdown.level },
+        { label: "Job type", value: job.matchBreakdown.jobType },
+        { label: "Recency", value: job.matchBreakdown.recency },
+      ]
+    : null;
+  const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
 
   const matchLabel =
     matchScore !== null
@@ -1021,11 +1073,20 @@ export default function JobDetailView({
                 {/* Sub-scores: label + % + bar (PC only). Bars read the same diagnostics.breakdown
                     sub-scores as the numbers; locked users keep the masked value and an empty track,
                     so no score leaks through a width. */}
-                <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
-                  <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
-                  <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
-                  <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
-                </div>
+                {prefParts ? (
+                  <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
+                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
+                  </div>
+                ) : (
+                  <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
+                    <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
+                    <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
+                    <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
+                  </div>
+                )}
+                {showResumeNudge && (
+                  <MatchScorePrompt state={resumeState === "unconfirmed" ? "unconfirmed" : "none"} testId="desktop-match-resume-nudge" className="px-3.5 pt-1" />
+                )}
               </div>
             ) : scoreState === "none" ? (
               <Link
@@ -1050,6 +1111,16 @@ export default function JobDetailView({
         {/* Match score below desktop (phones + tablets): heading, four tiles in one row (overall highlighted with its
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
         {scoreState === "ready" ? (
+          <>
+          {prefParts ? (
+            <PrefMatchScore
+              testId="mobile-pref-score"
+              className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
+              matchLabel={matchLabel}
+              overall={matchScore}
+              parts={prefParts}
+            />
+          ) : (
           <MatchScoreTiles
             testId="mobile-match-score"
             className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
@@ -1062,6 +1133,11 @@ export default function JobDetailView({
               { label: "Role Match", value: roleSubScore },
             ]}
           />
+          )}
+          {showResumeNudge && (
+            <MatchScorePrompt state={resumeState === "unconfirmed" ? "unconfirmed" : "none"} testId="mobile-match-resume-nudge" className="lg:hidden mt-1" />
+          )}
+          </>
         ) : (
           <MatchScorePrompt
             state={scoreState}
