@@ -56,3 +56,13 @@ it('detail: Pro with no salary gets the honest Not disclosed state', () => {
   detail(unsigned, true, sheet);
   expect(screen.getAllByText('Not disclosed').length).toBeGreaterThan(0);
 });
+// Owner report 9 Dec: an India job with no salary printed "$ Unlisted", a dollar sign in front of
+// "Unlisted". A currency symbol only belongs next to a real amount.
+it('card: an unlisted salary prints no currency symbol', () => {
+  const { container } = card(unsigned, true);
+  expect(screen.getAllByText('Unlisted').length).toBeGreaterThan(0);
+  expect(container.querySelector('.lucide-dollar-sign')).toBeNull();
+  cleanup();
+  const locked = card(unsigned, false);
+  expect(locked.container.querySelectorAll('.lucide-dollar-sign').length).toBeGreaterThan(0);
+});
