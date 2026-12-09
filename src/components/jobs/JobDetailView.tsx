@@ -274,7 +274,7 @@ function MatchScorePrompt({ state, testId, className = "" }: {
   return (
     <Link href="/resume" data-testid={testId} data-state={state} className={`flex items-center gap-2 min-h-[44px] text-xs font-bold text-[#1D4ED8] hover:underline ${className}`}>
       <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-      <span>{state === "unconfirmed" ? "Confirm your resume to see your real match" : "Upload your resume to see your real match"}</span>
+      <span>{state === "unconfirmed" ? "Scored on your preferences. Confirm your resume to sharpen it." : "Scored on your preferences. Add a resume to sharpen it."}</span>
     </Link>
   );
 }
@@ -1098,10 +1098,10 @@ export default function JobDetailView({
               >
                 <div className="flex items-center gap-2 text-xs font-bold text-[#1D4ED8]">
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  <span>Upload your resume to see your real match</span>
+                  <span>Your score is built from your preferences</span>
                 </div>
                 <p className="text-[11px] text-[#475569] leading-snug">
-                  Confirm your resume facts to unlock full match percentage and sub-score breakdown.
+                  Role, location, level, job type and recency. Add a resume to sharpen it with your skills.
                 </p>
               </Link>
             ) : (
