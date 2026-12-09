@@ -25,6 +25,7 @@ import { GET as promoGet, POST as promoPost, PATCH as promoPatch } from "../prom
 import { GET as usageGet } from "../usage-abuse/route";
 import { GET as companiesGet } from "../companies/route";
 import { GET as flagsGet } from "../flags/route";
+import { GET as srcGet, PUT as srcPut } from "../sources/route";
 
 describe("new admin APIs deny non-admins before touching any data", () => {
   it.each([
@@ -39,6 +40,8 @@ describe("new admin APIs deny non-admins before touching any data", () => {
     ["promo-codes PATCH", () => promoPatch(new Request("https://x.test/api/admin/promo-codes", { method: "PATCH", body: "{}" }))],
     ["usage-abuse", () => usageGet(get("/api/admin/usage-abuse"))],
     ["companies", () => companiesGet(get("/api/admin/companies"))],
+    ["sources GET", () => srcGet(get("/api/admin/sources"))],
+    ["sources PUT", () => srcPut(new Request("https://x.test/api/admin/sources", { method: "PUT", body: "{}" }))],
     ["runtime-controls GET", () => rcGet(get("/api/admin/runtime-controls"))],
     ["runtime-controls PUT", () => rcPut(new Request("https://x.test/api/admin/runtime-controls", { method: "PUT", body: "{}" }))],
     ["users/export", () => exportGet(get("/api/admin/users/export?userId=11111111-1111-4111-8111-111111111111"))],

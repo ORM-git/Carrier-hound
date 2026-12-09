@@ -249,6 +249,21 @@ paths:
       responses:
         "200": { description: Override saved }
         "403": { description: Not an admin }
+  /api/admin/sources:
+    get:
+      tags: [admin]
+      summary: Job sources (ATS types) with board counts, failures and pause state
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Source list }
+        "403": { description: Not an admin }
+    put:
+      tags: [admin]
+      summary: Pause or resume a source type (audit-first, reason required to pause)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Source control saved }
+        "403": { description: Not an admin }
   /api/admin/promo-codes:
     get:
       tags: [admin]

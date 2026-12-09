@@ -55,6 +55,7 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
+import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -767,6 +768,18 @@ async function main() {
 
   if (OFFSET > 0 || (MAX_SOURCES_LIMIT && MAX_SOURCES_LIMIT > 0)) {
     sources = sources.slice(OFFSET, MAX_SOURCES_LIMIT ? OFFSET + MAX_SOURCES_LIMIT : undefined);
+  }
+
+  // Admin-paused source types (source_controls). Fail open: any read problem means nothing is paused.
+  try {
+    const paused = await loadPausedSources(supabase);
+    const split = partitionPaused(sources, paused);
+    if (split.skipped.length > 0) {
+      console.log(`[Source Controls] Paused by admin: ${Array.from(paused).join(', ')}. Skipping ${split.skipped.length} source(s).`);
+      sources = split.run;
+    }
+  } catch {
+    // keep all sources
   }
 
   console.log(`Found ${sources.length} active sources to process.\n`);
