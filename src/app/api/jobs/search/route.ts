@@ -2,6 +2,7 @@ import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
+import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -956,11 +957,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       totalCountScope = "unfiltered_estimate";
     } else {
       let usedCountMode: "exact" | "estimated" = initialCountMode;
-      let queryResult = await buildSearchQuery(initialCountMode);
+      // SEARCH_ID_FIRST_PAGE_ENABLED: sparse filter shapes heap-fetch every candidate when 26 columns are selected.
+      // Pass 1 runs the identical filtered/ordered query selecting only id (index-only); pass 2 fetches those rows
+      // by id with the full column list and re-sorts into the id order. Rows, order, cursor and count are unchanged.
+      const idFirstPage =
+        searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
+        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
+      const fetchPageRows = async (mode: "exact" | "estimated") => {
+        if (!idFirstPage) return buildSearchQuery(mode);
+        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id");
+        if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
+        const ids = idResult.data.map((r: any) => r.id);
+        const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
+        if (rowResult.error) return rowResult;
+        return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
+      };
+      let queryResult = await fetchPageRows(initialCountMode);
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
-        queryResult = await buildSearchQuery(initialCountMode);
+        queryResult = await fetchPageRows(initialCountMode);
       }
 
       if (
@@ -977,7 +993,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ) {
         log.warn("exact count query timed out (57014); falling back to estimated count");
         usedCountMode = "estimated";
-        queryResult = await buildSearchQuery("estimated");
+        queryResult = await fetchPageRows("estimated");
       }
 
       // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
@@ -985,7 +1001,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
         log.warn("verified-first query timed out (57014); retrying once in posted_at order");
         verifiedOrderDropped = true;
-        queryResult = await buildSearchQuery("estimated");
+        queryResult = await fetchPageRows("estimated");
         usedCountMode = "estimated";
       }
 
