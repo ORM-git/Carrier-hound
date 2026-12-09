@@ -21,14 +21,15 @@ export async function GET() {
   let requiredYearsQueryable = false;
   let workAuthRequirementsQueryable = false;
   if (enforced && hasServiceKey) {
+    // Parallel: two sequential probes could take 2 x probe timeout on one request.
+    const admin = getSupabaseAdminClient(cfEnv, false) as any;
     try {
-      requiredYearsQueryable = await probeRequiredYearsColumns(getSupabaseAdminClient(cfEnv, false) as any);
+      [requiredYearsQueryable, workAuthRequirementsQueryable] = await Promise.all([
+        probeRequiredYearsColumns(admin).catch(() => false),
+        probeWorkAuthRequirementsColumn(admin).catch(() => false),
+      ]);
     } catch {
       requiredYearsQueryable = false;
-    }
-    try {
-      workAuthRequirementsQueryable = await probeWorkAuthRequirementsColumn(getSupabaseAdminClient(cfEnv, false) as any);
-    } catch {
       workAuthRequirementsQueryable = false;
     }
   }
