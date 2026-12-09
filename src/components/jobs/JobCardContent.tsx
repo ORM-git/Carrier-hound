@@ -107,7 +107,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     {/* Top row: small colored pill tags (posted time & early applicant) left aligned, options menu at right */}
                                     <div className="flex items-center justify-between gap-2 min-h-[22px]">
                                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                        {job.postedAt && postedRelative ? (
+                                        {postedRelative ? (
                                           <span
                                             data-testid="job-card-posted-tag"
                                             className="h-[22px] px-2 py-0.5 rounded text-[11px] font-medium bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] inline-flex items-center gap-1"
