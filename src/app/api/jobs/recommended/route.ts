@@ -30,7 +30,7 @@ import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCac
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryFilter, getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
@@ -380,11 +380,18 @@ async function getHandler(req: Request) {
       if (rawCountry) {
         // Accept both ISO codes ("IN") and full names ("India") - the UI has sent both (owner P0, 6 Dec).
         const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
-        const orClauses = resolvedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
-        if (orClauses.length > 0) {
-          query = query.or(orClauses.join(","));
+        const countryEqualityOnly = getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) === "true";
+        if (countryEqualityOnly && resolvedCodes.length > 0) {
+          // Equality only: the shape the partial composite country index serves. Rows whose country_code
+          // is missing or disagrees with the location text are not returned (see COUNTRY_EQUALITY_FLAG).
+          query = query.in("country_code", resolvedCodes);
         } else {
-          query = query.eq("country_code", rawCountry.toUpperCase());
+          const orClauses = resolvedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+          if (orClauses.length > 0) {
+            query = query.or(orClauses.join(","));
+          } else {
+            query = query.eq("country_code", rawCountry.toUpperCase());
+          }
         }
       }
     } else {
@@ -394,7 +401,10 @@ async function getHandler(req: Request) {
       const savedCodes = normalizeEligibleCountries(
         [...(tierAnswers.locations || []), tierAnswers.country || "", tierAnswers.countryCode || ""].filter(Boolean)
       ).codes;
-      const countryClauses = savedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean);
+      const countryEqualityOnlySaved = getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) === "true";
+      const countryClauses = countryEqualityOnlySaved
+        ? (savedCodes.length > 0 ? [`country_code.in.(${savedCodes.join(",")})`] : [])
+        : savedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean);
       if (countryClauses.length > 0) {
         query = query.or(
           [...countryClauses, "remote.eq.true", "remote_scope.eq.worldwide", "remote_eligibility.eq.worldwide", "location.ilike.%remote%", "location.ilike.%worldwide%"].join(",")

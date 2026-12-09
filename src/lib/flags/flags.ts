@@ -30,6 +30,8 @@ export interface FlagDefinition {
 }
 
 export const FLAGS: readonly FlagDefinition[] = [
+  { envVar: "CM_COUNTRY_EQUALITY_ONLY", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Country search filters on country_code equality alone instead of the code OR a location-text match. Turn on only after the country_code backfill post-verify: rows whose country_code is missing or disagrees with the location text stop matching. OFF = the historical OR clause, unchanged." },
   { envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/radar with no stored aggregate row: one isolate starts at most one full rebuild a minute, other requests get the 503 warming answer at once. OFF = every request starts its own rebuild (today)." },
   { envVar: "NEXT_PUBLIC_STATIC_LOGO_FALLBACK", rule: "strict_true", defaultEnabled: false, scope: "public-build",

@@ -1,7 +1,7 @@
 // Row 69 local prep: the search WHERE-clause block, moved verbatim out of the route so the SAME code builds the live query and the
 // capture filter AST (recorder). No behavior change in the route.
 import { applyExperienceLevelQuery } from "@/lib/jobs/experienceLevels";
-import { getCountryFilterClause } from "@/lib/countries";
+import { countryFilter } from "@/lib/countries";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedConstraints";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -86,11 +86,11 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
     if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
       const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
       if (code) {
-        const orClause = getCountryFilterClause(code);
-        if (orClause) {
-          query = query.or(orClause);
+        const countryClause = countryFilter(code, process.env.CM_COUNTRY_EQUALITY_ONLY === "true");
+        if (countryClause.kind === "or") {
+          query = query.or(countryClause.expr);
         } else {
-          query = query.eq("country_code", code);
+          query = query.eq("country_code", countryClause.code);
         }
       }
     }

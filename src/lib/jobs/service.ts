@@ -16,7 +16,7 @@ import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInpu
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
-import { getCountryFilterClause } from "@/lib/countries";
+import { countryFilter } from "@/lib/countries";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
@@ -767,11 +767,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
       const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
-        const orClause = getCountryFilterClause(code);
-        if (orClause) {
-          query = query.or(orClause);
+        const countryClause = countryFilter(code, process.env.CM_COUNTRY_EQUALITY_ONLY === "true");
+        if (countryClause.kind === "or") {
+          query = query.or(countryClause.expr);
         } else {
-          query = query.eq("country_code", code);
+          query = query.eq("country_code", countryClause.code);
         }
       }
     }
@@ -875,11 +875,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
           const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
-            const orClause = getCountryFilterClause(code);
-            if (orClause) {
-              catQuery = catQuery.or(orClause);
+            const countryClause = countryFilter(code, process.env.CM_COUNTRY_EQUALITY_ONLY === "true");
+            if (countryClause.kind === "or") {
+              catQuery = catQuery.or(countryClause.expr);
             } else {
-              catQuery = catQuery.eq("country_code", code);
+              catQuery = catQuery.eq("country_code", countryClause.code);
             }
           }
         }

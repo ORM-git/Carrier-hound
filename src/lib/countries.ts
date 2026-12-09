@@ -182,6 +182,27 @@ export function getCountryName(countryCode?: string | null): string | null {
  * - "IN": matches "India" but excludes "Indiana"
  * - "MX": matches "Mexico" but excludes "New Mexico"
  */
+/**
+ * Owner flag (strict "true"): a country search constrains jobs by country_code equality alone, instead of
+ * the historical OR of the code and a location-text match. Turn on only after the country_code backfill
+ * post-verify: the OR exists for rows whose country_code is missing or disagrees with the location text,
+ * and those are the rows the equality form stops returning. OFF = today's clause, byte for byte.
+ */
+export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
+
+export type CountryFilter = { kind: "or"; expr: string } | { kind: "eq"; code: string };
+
+/**
+ * How a single-country search should constrain jobs. The equality form is the shape the partial composite
+ * index on (country_code, job_type, posted_at, id) can serve; the OR form cannot be served by it, because
+ * its second branch is an unindexed location ILIKE.
+ */
+export function countryFilter(countryCode: string, equalityOnly: boolean): CountryFilter {
+  const normalized = countryCode.trim().toUpperCase();
+  const orExpr = equalityOnly ? null : getCountryFilterClause(normalized);
+  return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
+}
+
 export function getCountryFilterClause(countryCode: string): string | null {
   const code = countryCode.trim().toUpperCase();
   const countryName = COUNTRY_CODE_TO_NAME[code];
