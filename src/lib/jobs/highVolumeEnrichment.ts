@@ -5,6 +5,8 @@
  * and Python scripts.scraper.enrichment.compute_similarity_hash_v2().
  */
 
+import { isEmployerAtsSourceType } from './atsSourceTypes';
+
 // Browser/Edge-safe: no Node built-ins here (this module is bundled into client and Edge code).
 // Hashing uses the pure-JS sha256Hex below.
 const utf8Len = (s: string): number => new TextEncoder().encode(s).length;
@@ -819,28 +821,13 @@ export function extractTopKeywords(
 
 /**
  * Returns source priority:
- * 1 = Direct ATS board ('greenhouse', 'lever', 'ashby', 'smartrecruiters', 'recruitee', 'workable', etc.)
+ * 1 = One employer's own ATS board (see EMPLOYER_ATS_SOURCE_TYPES)
  * 2 = Aggregators / Feeds ('adzuna', 'remotive', 'arbeitnow', 'remoteok', 'weworkremotely', etc.)
  */
 export function getSourcePriority(sourceType?: string | null, source?: string | null): 1 | 2 {
   const st = (sourceType || '').toLowerCase().trim();
   if (st === 'ats' || st === 'direct') return 1;
-  const s = (source || '').toLowerCase().trim();
-  if (
-    s === 'greenhouse' ||
-    s === 'lever' ||
-    s === 'ashby' ||
-    s === 'smartrecruiters' ||
-    s === 'recruitee' ||
-    s === 'workable' ||
-    s === 'breezy' ||
-    s === 'teamtailor' ||
-    s === 'personio' ||
-    s === 'bamboohr' ||
-    s === 'join'
-  ) {
-    return 1;
-  }
+  if (isEmployerAtsSourceType(source) || isEmployerAtsSourceType(sourceType)) return 1;
   return 2;
 }
 

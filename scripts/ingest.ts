@@ -74,6 +74,11 @@ import {
 } from './utils/sanitizer';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
+import {
+  boardCompanySlug,
+  isEmployerAtsSourceType,
+  stripBoardTypeSuffix,
+} from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
@@ -120,9 +125,10 @@ const isScheduledRun = args.includes('--scheduled');
 const configArgIdx = args.findIndex((a) => a === '--config' || a === '-c');
 const configCustom = configArgIdx !== -1 && args[configArgIdx + 1] ? args[configArgIdx + 1] : null;
 
-const ATS_TYPES = new Set(['greenhouse', 'ashby', 'lever', 'smartrecruiters', 'recruitee', 'workable']);
+// One employer's own ATS board. The list lives in src/lib/jobs/atsSourceTypes.ts so ingest,
+// source priority and the board health path cannot drift apart.
 function isAtsSource(type: string): boolean {
-  return ATS_TYPES.has(type.toLowerCase());
+  return isEmployerAtsSourceType(type);
 }
 
 const capArgIdx = args.findIndex((a) => a === '--cap');
@@ -445,25 +451,43 @@ export async function getOrCreateCompany(
   companyName: string,
   slug: string,
   atsType: string,
-  _sampleApplyUrl?: string // kept for callers; logo resolution moved to the repair worker
+  _sampleApplyUrl?: string, // kept for callers; logo resolution moved to the repair worker
+  opts?: { boardTarget?: string }
 ): Promise<string | null> {
   if (!hasCompaniesTable || !slug) return null;
-  const cached = companyCache.get(slug);
+
+  // Resolution is deterministic, in this order:
+  //   1. the raw board target. Discovery creates a company with slug = target for every board it
+  //      finds, so this is the exact row even when the target is a host or a path and the insert
+  //      slug has to be derived from the name.
+  //   2. the slug this run would insert.
+  // Step 2 is a heuristic and can put a board on another employer's row when the board has no row
+  // of its own and that slug is taken (Comeet "island/09.00A" against a greenhouse board at
+  // "island", for example). It is kept because the alternative is a unique-slug insert failure
+  // that leaves company_id null. It decides identity only in that case, never when the board's own
+  // row exists.
+  const lookupSlugs = opts?.boardTarget && opts.boardTarget !== slug ? [opts.boardTarget, slug] : [slug];
+
+  // The cache is consulted under the first key the lookup will actually use, and a row is cached
+  // only under the exact slug it exists under. Caching a row under the derived slug as well would
+  // hand that slug to whichever board is processed next, which is another employer's row wherever
+  // one board's target is another board's name-derived slug.
+  const cached = companyCache.get(lookupSlugs[0]);
   if (cached) return cached;
 
   try {
-    const { data: existing } = await supabase
-      .from('companies')
-      .select('id, logo_url, domain')
-      .eq('slug', slug)
-      .maybeSingle();
+    for (const candidate of lookupSlugs) {
+      const { data: existing } = await supabase
+        .from('companies')
+        .select('id, logo_url, domain')
+        .eq('slug', candidate)
+        .maybeSingle();
 
-    if (existing?.id) {
-      companyCache.set(slug, existing.id);
-
-      logoRepairQueue.add(existing.id); // SQL enqueue keeps only companies without an eligible logo
-
-      return existing.id;
+      if (existing?.id) {
+        companyCache.set(candidate, existing.id);
+        logoRepairQueue.add(existing.id); // SQL enqueue keeps only companies without an eligible logo
+        return existing.id;
+      }
     }
 
     const { data: inserted } = await supabase
@@ -983,9 +1007,17 @@ async function main() {
           let companyId: string | null = null;
           const isAts = isAtsSource(source.type);
           if (isAts && hasCompaniesTable) {
-            const companyName = source.name.replace(/\s*\((?:Greenhouse|Lever|Ashby|SmartRecruiters|Recruitee|Workable)\)$/i, '').trim();
+            const companyName = stripBoardTypeSuffix(source.name);
             const sampleApplyUrl = validJobs[0]?.apply_url || validJobs[0]?.source_url;
-            companyId = await getOrCreateCompany(supabase, companyName, source.target, source.type, sampleApplyUrl);
+            // Name-derived only for boards whose target cannot be a slug. Two employers whose
+            // names are variants of each other ("Rivet" / "Rivet Industries") stay two rows, which
+            // is the status quo on main: deduping them is a data migration, not a code path.
+            const companySlug = boardCompanySlug(source.target, companyName);
+            companyId = await getOrCreateCompany(supabase, companyName, companySlug, source.type, sampleApplyUrl, {
+              // The raw target is the key discovery stored the company under, so resolve that first
+              // even when the insert slug has to come from the name.
+              boardTarget: source.target,
+            });
           }
 
           // Live Supabase Sync in batches of 50
@@ -1280,14 +1312,21 @@ async function main() {
                   console.log(`   🛡️ [Destructive Safety] Incomplete or capped fetch detected. Skipping disappearance detection.`);
                 }
               } else {
-                const cleanCompName = source.name.replace(/\s*\((?:Greenhouse|Lever|Ashby|SmartRecruiters|Recruitee|Workable)\)$/i, '').trim();
+                const cleanCompName = stripBoardTypeSuffix(source.name);
                 const activeQuery = supabase
                   .from('jobs')
                   .select('id, source_job_id')
                   .eq('source', source.type)
                   .eq('is_active', true);
 
-                if (companyId) {
+                // Scope expiry to this board, not the whole company: one employer can run several
+                // boards (two Oracle sites, for example), and a board must never expire another
+                // board's jobs. Jobs written before source_id existed carry null and are left to
+                // the global cleanup, which is the non-destructive direction.
+                const boardSourceId = hasSourceIdColumn ? buildSourceId(source.type, source.target) : null;
+                if (boardSourceId) {
+                  activeQuery.eq('source_id', boardSourceId);
+                } else if (companyId) {
                   activeQuery.eq('company_id', companyId);
                 } else {
                   activeQuery.ilike('company', cleanCompName);
