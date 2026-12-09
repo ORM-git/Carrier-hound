@@ -82,3 +82,17 @@ export function applyDestinationLabel(applyUrl: string | null | undefined): stri
   const { kind } = classifyApplyDestination(applyUrl);
   return kind === "employer_board" ? "Registered ATS link" : kind === "aggregator_platform" ? "Aggregator link" : UNVERIFIED_APPLY_LABEL;
 }
+
+const ATTRIBUTION_SOURCES: Array<{ domain: string; name: string }> = [
+  { domain: "remoteok.com", name: "Remote OK" },
+  { domain: "weworkremotely.com", name: "We Work Remotely" },
+  { domain: "arbeitnow.com", name: "Arbeitnow" },
+];
+
+/** Source credit for the feeds whose terms ask for a followed link back. Derived from the URL host only. */
+export function feedSourceAttribution(applyUrl: string | null | undefined): { name: string; href: string } | null {
+  const d = classifyApplyDestination(applyUrl);
+  if (d.kind !== "aggregator_platform" || !d.domain) return null;
+  const hit = ATTRIBUTION_SOURCES.find((s) => d.domain === s.domain || d.domain!.endsWith(`.${s.domain}`));
+  return hit ? { name: hit.name, href: String(applyUrl).trim() } : null;
+}

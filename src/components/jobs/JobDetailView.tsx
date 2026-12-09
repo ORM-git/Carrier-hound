@@ -1,5 +1,5 @@
 "use client";
-import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
+import { applyDestinationLabel, feedSourceAttribution, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 
 /** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
 function applyLinkTitle(applyUrl: string | null | undefined): string {
@@ -911,6 +911,8 @@ export default function JobDetailView({
             </h1>
 
             {isUnlocked && job.applyUrl && applyDestinationLabel(job.applyUrl) !== UNVERIFIED_APPLY_LABEL && <p data-testid="detail-apply-destination" className="text-xs text-[#64748B] break-words">{applyDestinationLabel(job.applyUrl)}. Initial URL only; employer ownership and redirects are not verified.</p>}
+
+            {isUnlocked && job.applyUrl && feedSourceAttribution(job.applyUrl) && <p data-testid="detail-feed-source" className="text-xs text-[#64748B]">Source: <a href={feedSourceAttribution(job.applyUrl)!.href} target="_blank" rel="noopener" className="underline">{feedSourceAttribution(job.applyUrl)!.name}</a></p>}
 
             {/* Mobile meta line: company / skill - skill - ... grey tags, single line, real data only */}
             {(job.company || (job.skills && job.skills.length > 0)) && (

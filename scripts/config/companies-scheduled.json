@@ -120944,5 +120944,26 @@
     "type": "jazzhr",
     "target": "zymochem",
     "enabled": true
+  },
+  {
+    "id": "api-arbeitnow",
+    "name": "Arbeitnow Job Board API",
+    "type": "arbeitnow",
+    "target": "https://www.arbeitnow.com/api/job-board-api",
+    "enabled": true
+  },
+  {
+    "id": "api-remoteok",
+    "name": "RemoteOK API",
+    "type": "remoteok",
+    "target": "https://remoteok.com/api",
+    "enabled": true
+  },
+  {
+    "id": "rss-weworkremotely",
+    "name": "We Work Remotely (Programming RSS)",
+    "type": "weworkremotely",
+    "target": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+    "enabled": true
   }
 ]
