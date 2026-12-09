@@ -33,10 +33,10 @@ it('card: only Pro sees the real salary; guest and Free get a blurred placeholde
 });
 it('card: Pro with no salary gets the honest unlisted state; non-Pro still gets the placeholder', () => {
   card(unsigned, true);
-  expect(screen.getAllByText('Salary unlisted').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Unlisted').length).toBeGreaterThan(0);
   cleanup();
   card(unsigned, false);
-  expect(screen.queryByText('Salary unlisted')).toBeNull();
+  expect(screen.queryByText('Unlisted')).toBeNull();
   expect(screen.getAllByLabelText('Salary locked').length).toBeGreaterThan(0);
 });
 it('detail: only Pro sees the real salary; non-Pro gets a blurred placeholder', () => {
