@@ -185,6 +185,38 @@ function run() {
     console.log('  [PASS] detail match breakdown: strictly requires confirmed resume; renders "Scored on your preferences. ..." linking to /resume when unconfirmed');
   }
 
+  // 2e-bis. No resume-plus-score claim anywhere in the detail page's user-visible text.
+  // Owner, 10 Dec: the false promise survived because it lived in a sentence nobody asserted,
+  // so this checks the words, not the sentence we already know about. QA2 proved the point by
+  // putting "Add a resume to sharpen it with your skills." back and watching every test stay green.
+  const visibleText: string[] = [];
+  for (const m of detailCode.matchAll(/"((?:[^"\\]|\\.)*)"/g)) visibleText.push(m[1]);
+  for (const m of detailCode.matchAll(/>([^<>{}]{10,})</g)) visibleText.push(m[1]);
+  // Judged per sentence, not per string: "Scored on your preferences. Confirm your resume." is
+  // two statements and neither one claims the resume changes the score.
+  const sentenceLike = visibleText
+    .filter((t) => /\s/.test(t.trim()) && /[a-z]{3}/i.test(t))
+    .flatMap((t) => t.split(/(?<=[.!?\u2026])\s+/));
+  // One approved sentence pairs the two words truthfully: a score is only rendered for a
+  // confirmed resume, so the loading state can say what it is waiting for.
+  const approvedSentences = new Set(["Checking your resume for a match\u2026"]);
+  const resumeScoreClaims = sentenceLike.filter(
+    (t) =>
+      /resume/i.test(t) &&
+      /\b(score|scores|scored|scoring|match|matches|sharpen|sharper|improve|improves|boost|raise|raises)\b/i.test(t) &&
+      !approvedSentences.has(t.replace(/\s+/g, " ").trim()),
+  );
+  const hasSharpenWord = /sharpen/i.test(detailCode);
+  if (hasSharpenWord || resumeScoreClaims.length > 0) {
+    const offenders = [
+      ...(hasSharpenWord ? ["sharpen"] : []),
+      ...resumeScoreClaims.slice(0, 3).map((t) => t.replace(/\s+/g, " ").trim()),
+    ];
+    failures.push(`DETAIL COPY FAIL: the detail page must not claim a resume changes the score. Offenders: ${JSON.stringify(offenders)}`);
+  } else {
+    console.log("  [PASS] detail copy: no resume-plus-score claim in the page's user-visible text");
+  }
+
   // 2f. Requirements and Benefits only if data exists
   const hasRequirementsGuard = detailCode.includes("requirementsList.length > 0");
   const hasBenefitsGuard = detailCode.includes("benefitsList.length > 0");
