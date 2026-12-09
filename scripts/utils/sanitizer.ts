@@ -1,4 +1,5 @@
 import { normalizeDateWithProvenance } from '@/lib/jobs/dateProvenance';
+import { COUNTRY_REMOTE_ANYWHERE_CODE } from '@/lib/countries';
 /**
  * Text and metadata sanitization & normalization utilities
  */
@@ -856,6 +857,40 @@ export function detectCountryCode(
 
   const lower = loc.toLowerCase();
 
+  // Owner rule (9 Dec): a bare remote or region-only location that names no country is REMOTE ANYWHERE.
+  // It gets the sentinel code so the country rule can find it by equality, and a NULL country_code keeps
+  // meaning "we could not resolve this". A location that does name a country still resolves to it first.
+  const REMOTE_ANYWHERE_LOCATIONS = new Set([
+    'remote', 'worldwide', 'global', 'anywhere', 'work from anywhere', 'anywhere in the world', 'any location',
+    'distributed', 'all regions', 'multiple locations', 'various locations', 'location tbd', 'tbd', 'unspecified',
+    'emea', 'apac', 'latam', 'americas', 'europe', 'eu', 'european union', 'north america', 'asia', 'africa',
+    'middle east',
+  ]);
+  // Country-qualified remote names a real country: "Remote US", "Remote (US)", "Remote - India". Only names and
+  // the unambiguous codes are accepted; IN / CA / DE and friends stay ambiguous (Indiana, California, Delaware).
+  const qualified = loc.match(/^remote\s*[-\u2013\u2014:(\[]?\s*([a-z][a-z .]{0,40}?)\s*[)\]]?$/i);
+  if (qualified) {
+    const target = qualified[1].trim().toLowerCase();
+    const trap = resolveTrapCases(target);
+    if (trap?.ambiguous) return null;
+    if (trap?.code) return trap.code;
+    if (COUNTRY_MAP[target]) return COUNTRY_MAP[target];
+    const targetUpper = target.toUpperCase();
+    if (targetUpper === 'US' || targetUpper === 'GB' || targetUpper === 'UK') {
+      return targetUpper === 'UK' ? 'GB' : targetUpper;
+    }
+  }
+  const regionKey = lower
+    .replace(/^remote\s*[-\u2013\u2014:,()\[\]]*\s*/, '')
+    .replace(/[)\]]$/, '')
+    .trim();
+  if (
+    !atsCountryCode &&
+    (REMOTE_ANYWHERE_LOCATIONS.has(lower) || REMOTE_ANYWHERE_LOCATIONS.has(regionKey) || /^\d+\s+locations?$/.test(regionKey))
+  ) {
+    return COUNTRY_REMOTE_ANYWHERE_CODE;
+  }
+
   // Pure broad region / remote indicators (return ATS country or null)
   const broadRegions = new Set([
     'remote',
@@ -1102,7 +1137,8 @@ export function detectRemoteEligibility(
     return 'worldwide';
   }
   const country = detectCountryCode(location);
-  if (country) {
+  // The remote-anywhere sentinel means "no country could be resolved", so it is not a restriction.
+  if (country && country !== COUNTRY_REMOTE_ANYWHERE_CODE) {
     return 'country_restricted';
   }
   // No geography stated is not worldwide (same as scripts/scraper/fetchers.py _greenhouse_remote_eligibility).

@@ -240,23 +240,45 @@ async function runTestSuite() {
   testCase('Kansas City, MO -> US', detectCountryCode('Kansas City, MO'), 'US');
 
   // ---------------------------------------------------------------------------
-  // 12. Ambiguous & Broad Multi-Region Cases (Must Stay null)
+  // 12. Bare remote and region-only locations -> the remote-anywhere sentinel (owner rule, 9 Dec)
   // ---------------------------------------------------------------------------
-  console.log('\n--- Test 12: Ambiguous & Broad Regions (Strictly Null) ---');
-  testCase('Remote -> null', detectCountryCode('Remote'), null);
-  testCase('Worldwide -> null', detectCountryCode('Worldwide'), null);
-  testCase('Global -> null', detectCountryCode('Global'), null);
-  testCase('Anywhere -> null', detectCountryCode('Anywhere'), null);
-  testCase('Work from anywhere -> null', detectCountryCode('Work from anywhere'), null);
-  testCase('Distributed -> null', detectCountryCode('Distributed'), null);
+  console.log('\n--- Test 12: Remote Anywhere (XX Sentinel) ---');
+  testCase('Remote -> XX', detectCountryCode('Remote'), 'XX');
+  testCase('remote -> XX', detectCountryCode('remote'), 'XX');
+  testCase('Worldwide -> XX', detectCountryCode('Worldwide'), 'XX');
+  testCase('Global -> XX', detectCountryCode('Global'), 'XX');
+  testCase('Anywhere -> XX', detectCountryCode('Anywhere'), 'XX');
+  testCase('Work from anywhere -> XX', detectCountryCode('Work from anywhere'), 'XX');
+  testCase('Distributed -> XX', detectCountryCode('Distributed'), 'XX');
+  testCase('EMEA -> XX', detectCountryCode('EMEA'), 'XX');
+  testCase('APAC -> XX', detectCountryCode('APAC'), 'XX');
+  testCase('LATAM -> XX', detectCountryCode('LATAM'), 'XX');
+  testCase('Americas -> XX', detectCountryCode('Americas'), 'XX');
+  testCase('Europe -> XX', detectCountryCode('Europe'), 'XX');
+  testCase('Remote - EMEA -> XX', detectCountryCode('Remote - EMEA'), 'XX');
+  testCase('Remote - Worldwide -> XX', detectCountryCode('Remote - Worldwide'), 'XX');
+  testCase('Unspecified -> XX', detectCountryCode('Unspecified'), 'XX');
+  testCase('Location TBD -> XX', detectCountryCode('Location TBD'), 'XX');
+  testCase('TBD -> XX', detectCountryCode('TBD'), 'XX');
+  testCase('2 Locations -> XX', detectCountryCode('2 Locations'), 'XX');
+  testCase('Multiple Locations -> XX', detectCountryCode('Multiple Locations'), 'XX');
+  testCase('Remote + ATS CA keeps the real country', detectCountryCode('Remote', 'CA'), 'CA');
+
+  // Country-qualified remote is a real country, not remote-anywhere.
+  console.log('\n--- Test 12b: Country-Qualified Remote Resolves ---');
+  testCase('Remote US -> US', detectCountryCode('Remote US'), 'US');
+  testCase('Remote (US) -> US', detectCountryCode('Remote (US)'), 'US');
+  testCase('Remote UK -> GB', detectCountryCode('Remote UK'), 'GB');
+  testCase('Remote India -> IN', detectCountryCode('Remote India'), 'IN');
+
+  // ---------------------------------------------------------------------------
+  // 13. Ambiguous Cases (Must Stay null) - a null still means "we could not resolve this"
+  // ---------------------------------------------------------------------------
+  console.log('\n--- Test 13: Ambiguous Cases (Strictly Null) ---');
   testCase('Hybrid -> null', detectCountryCode('Hybrid'), null);
   testCase('In-Office -> null', detectCountryCode('In-Office'), null);
-  testCase('EMEA -> null', detectCountryCode('EMEA'), null);
-  testCase('APAC -> null', detectCountryCode('APAC'), null);
-  testCase('LATAM -> null', detectCountryCode('LATAM'), null);
-  testCase('Americas -> null', detectCountryCode('Americas'), null);
-  testCase('Europe -> null', detectCountryCode('Europe'), null);
-  testCase('Remote - EMEA -> null', detectCountryCode('Remote - EMEA'), null);
+  testCase('Onsite -> null', detectCountryCode('Onsite'), null);
+  testCase('City only, no country -> null', detectCountryCode('Yerevan'), null);
   testCase('US or Canada -> null', detectCountryCode('US or Canada'), null);
   testCase('US / UK -> null', detectCountryCode('US / UK'), null);
   testCase('London or New York -> null', detectCountryCode('London or New York'), null);
