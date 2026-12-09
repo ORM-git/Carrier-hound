@@ -2,6 +2,7 @@
 // every site, and the flag must be read in exactly one place. No Postgres, no PostgREST, no host.
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 import { callLogBuilder } from "@/lib/pagination/readScan";
@@ -68,8 +69,10 @@ describe("search recorder with the flag on", () => {
 });
 
 describe("one reader for the flag", () => {
-  const ROOT = process.cwd();
+  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
   const read = (rel: string) => fs.readFileSync(path.resolve(ROOT, rel), "utf8");
+  /** Import lines are not usage: an unused import must not satisfy a "goes through the helper" check. */
+  const body = (rel: string) => read(rel).replace(/^import[\s\S]*?from\s+"[^"]+";\s*$/gm, "");
 
   const CALL_SITES = [
     "src/app/api/jobs/search/route.ts",
@@ -87,14 +90,13 @@ describe("one reader for the flag", () => {
     }
   });
 
-  it("every call site resolves the flag through countryEqualityOnly", () => {
-    for (const f of CALL_SITES) expect(read(f), f).toContain("countryEqualityOnly");
+  it("every call site actually calls countryEqualityOnly, not just imports it", () => {
+    for (const f of CALL_SITES) expect(body(f), f).toMatch(/countryEqualityOnly\(/);
   });
 
-  it("every call site builds the clause through a countries.ts helper, not inline", () => {
+  it("every call site actually calls a countries.ts helper, not just imports one", () => {
     for (const f of CALL_SITES) {
-      const src = read(f);
-      expect(src, f).toMatch(/countryFilter\(|explicitCountryConstraint\(|savedCountriesOrClause\(/);
+      expect(body(f), f).toMatch(/(countryFilter|explicitCountryConstraint|savedCountriesOrClause)\(/);
     }
   });
 
