@@ -132,7 +132,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise<{ tally: Tally; abortedReason: string | null }> {
   const t = emptyTally();
-  let cursor: string | null = null;
+  // Two phases, so the rows a user can actually see get classified first (owner decision 9 Dec):
+  //   recent: first_seen_at descending (newest arrivals first), keyset on (first_seen_at, id)
+  //   rest:   the original id-ascending walk, restricted to rows with a NULL first_seen_at, so a row
+  //           with no arrival time is still covered exactly once and nothing is skipped.
+  let phase: 'recent' | 'rest' = 'recent';
+  let cursorTs: string | null = null;
+  let cursorId: string | null = null;
   let slow = 0;
   let abortedReason: string | null = null;
   let hasDescTable = true;
@@ -141,13 +147,24 @@ export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise
 
   while (t.scanned < o.maxRows) {
     const started = Date.now();
-    let q = supabase.from('jobs').select(hasDescTable ? 'id' : 'id, description').is('work_authorization_requirements', null).eq('is_active', true).order('id', { ascending: true }).limit(Math.min(o.batch, o.maxRows - t.scanned));
-    if (cursor) q = q.gt('id', cursor);
+    let q = supabase.from('jobs').select(hasDescTable ? 'id, first_seen_at' : 'id, first_seen_at, description').is('work_authorization_requirements', null).eq('is_active', true).limit(Math.min(o.batch, o.maxRows - t.scanned));
+    if (phase === 'recent') {
+      q = q.order('first_seen_at', { ascending: false, nullsFirst: false }).order('id', { ascending: false });
+      if (cursorTs && cursorId) q = q.or(`first_seen_at.lt.${cursorTs},and(first_seen_at.eq.${cursorTs},id.lt.${cursorId})`);
+    } else {
+      q = q.is('first_seen_at', null).order('id', { ascending: true });
+      if (cursorId) q = q.gt('id', cursorId);
+    }
     const { data: jobs, error } = await q;
     if (error) throw new Error(`read failed: ${error.message}`);
-    if (!jobs || jobs.length === 0) break;
+    if (!jobs || jobs.length === 0) {
+      if (phase === 'recent') { phase = 'rest'; cursorTs = null; cursorId = null; continue; }
+      break;
+    }
     const ids = (jobs as any[]).map((j) => j.id as string);
-    cursor = ids[ids.length - 1];
+    const last = jobs[jobs.length - 1] as any;
+    cursorId = last.id;
+    if (phase === 'recent') cursorTs = typeof last.first_seen_at === 'string' ? last.first_seen_at : null;
 
     const text = new Map<string, string>();
     if (hasDescTable) {
@@ -187,7 +204,7 @@ export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise
     }
     const elapsed = Date.now() - started;
     if (elapsed > o.slowBatchMs) slow++;
-    console.log(`[batch] scanned=${t.scanned} updated=${t.updated} failed=${t.failed} noDesc=${t.noDescription} raced=${t.raced} lastId=${cursor} ms=${elapsed}`);
+    console.log(`[batch] scanned=${t.scanned} updated=${t.updated} failed=${t.failed} noDesc=${t.noDescription} raced=${t.raced} phase=${phase} lastId=${cursorId} lastSeen=${cursorTs ?? ""} ms=${elapsed}`);
     abortedReason = o.write ? shouldAbort(t, slow, o) : null;
     if (abortedReason) break;
     if (o.pauseMs) await sleep(o.pauseMs);
