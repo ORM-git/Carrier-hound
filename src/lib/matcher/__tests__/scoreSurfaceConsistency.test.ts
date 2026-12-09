@@ -141,6 +141,17 @@ describe("rows 12/43: revision check (stale is detected, never silent)", () => {
 });
 
 describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server score behind a flag, recommended fallback kept)", () => {
+  it("every label surface imports the shared table instead of carrying its own", () => {
+    for (const file of [
+      "src/components/jobs/JobCardContent.tsx",
+      "src/components/jobs/JobDetailView.tsx",
+      "src/components/jobs/JobAiToolsPanel.tsx",
+      "src/components/dashboard/WhyMatchPanel.tsx",
+    ]) {
+      expect(src(file)).toContain('from "@/lib/jobs/matchLabel"');
+    }
+  });
+
   it("labels: one descending ladder from the shared table, pinned at both boundaries", () => {
     // 80 and above is strong on every surface (owner report 9 Dec: 95 used to read "Great match" in
     // the detail and "STRONG MATCH" on the card).

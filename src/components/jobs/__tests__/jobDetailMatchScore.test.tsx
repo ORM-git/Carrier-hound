@@ -19,6 +19,7 @@ vi.mock("@/lib/matcher/scoring", async () => {
 
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import { computeFitDiagnostics, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
+import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 const job: LiveJob = {
   id: "job-ms-1", title: "Senior Data Analyst", company: "Fixture Analytics", location: "Remote UK", date: "", postedAt: "",
@@ -54,7 +55,9 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     show({});
     const section = screen.getByTestId("mobile-match-score");
     expect(within(section).getByRole("heading", { name: "Match Score" })).toBeTruthy();
-    const label = overall > 70 ? "Great match" : overall >= 50 ? "Good match" : "Fair match";
+    // Owner report 9 Dec: the expected label comes from the shared table, never a local copy of the ladder.
+    const tier = matchTier(overall)!;
+    const label = MATCH_TIER_SENTENCE_LABEL[tier];
     expect(tileTexts(section)).toEqual([
       `${overall}% ${label}`,
       `${pct(d.breakdown.experienceScore, 15)}% Experience Level`,
