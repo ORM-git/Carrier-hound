@@ -1,3 +1,5 @@
+import { isFlagEnabled } from "@/lib/flags/flags";
+
 /**
  * src/lib/countries.ts
  *
@@ -189,6 +191,51 @@ export function getCountryName(countryCode?: string | null): string | null {
  * and those are the rows the equality form stops returning. OFF = today's clause, byte for byte.
  */
 export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
+
+/**
+ * The one reader for that flag. Callers that have a runtime env object (route handlers reading cfEnv)
+ * resolve the value with getRuntimeEnv and pass it in; everything else gets process.env by default, which
+ * is what isFlagEnabled falls back to. One constant, one rule, no literal duplicated at a call site.
+ */
+export function countryEqualityOnly(env?: Record<string, string | undefined>): boolean {
+  return isFlagEnabled(COUNTRY_EQUALITY_FLAG, env);
+}
+
+/** The remote/worldwide half of the saved-countries clause; a country restriction never stands alone. */
+export const SAVED_COUNTRY_REMOTE_CLAUSES = [
+  "remote.eq.true",
+  "remote_scope.eq.worldwide",
+  "remote_eligibility.eq.worldwide",
+  "location.ilike.%remote%",
+  "location.ilike.%worldwide%",
+] as const;
+
+/**
+ * The saved-countries superset as ONE or() string, or null when there is nothing to restrict. With the
+ * equality flag on the country half is a single in-list; off, it is one clause per country. This string is
+ * hand-built, so it is built here once and pinned by a test rather than assembled inside the route.
+ */
+export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): string | null {
+  if (codes.length === 0) return null;
+  const countryClauses = equalityOnly
+    ? [`country_code.in.(${codes.join(",")})`]
+    : codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+  if (countryClauses.length === 0) return null;
+  return [...countryClauses, ...SAVED_COUNTRY_REMOTE_CLAUSES].join(",");
+}
+
+export type ExplicitCountryConstraint =
+  | { kind: "in"; codes: string[] }
+  | { kind: "or"; expr: string }
+  | { kind: "eq"; code: string };
+
+/** An explicit country pick: an in-list with the flag on, otherwise the historical clause or equality. */
+export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
+  if (equalityOnly && codes.length > 0) return { kind: "in", codes };
+  const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+  if (ors.length > 0) return { kind: "or", expr: ors.join(",") };
+  return { kind: "eq", code: raw.toUpperCase() };
+}
 
 export type CountryFilter = { kind: "or"; expr: string } | { kind: "eq"; code: string };
 

@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { countryFilter } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter } from "@/lib/countries";
 import { sanitizeSearchQuery } from "@/lib/api/jobs";
 import { detectCompanyCategory, detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 
@@ -230,7 +230,7 @@ export async function GET(req: Request) {
           .eq("status", "active")
           .eq("is_active", true);
 
-        const countryClause = countryFilter(code, process.env.CM_COUNTRY_EQUALITY_ONLY === "true");
+        const countryClause = countryFilter(code, countryEqualityOnly());
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
         } else {

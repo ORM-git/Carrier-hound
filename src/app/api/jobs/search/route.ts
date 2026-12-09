@@ -25,7 +25,7 @@ import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } from "@/lib/cache/guestEdgeCacheHeaders";
 import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
-import { COUNTRY_EQUALITY_FLAG, countryFilter } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
 import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, searchBinding, sessionSecret, type OpenedSearchSession } from "@/lib/pagination/searchSessionWire";
@@ -613,7 +613,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (code) {
         // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): equality only, so the partial composite
         // country index can serve the query. OFF keeps the historical OR clause unchanged.
-        const countryClause = countryFilter(code, getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) === "true");
+        const countryClause = countryFilter(code, countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }));
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
         } else {

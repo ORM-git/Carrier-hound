@@ -16,7 +16,7 @@ import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInpu
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
-import { countryFilter } from "@/lib/countries";
+import { countryEqualityOnly, countryFilter } from "@/lib/countries";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
@@ -767,7 +767,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
       const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
-        const countryClause = countryFilter(code, process.env.CM_COUNTRY_EQUALITY_ONLY === "true");
+        const countryClause = countryFilter(code, countryEqualityOnly());
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
         } else {
@@ -875,7 +875,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
           const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
-            const countryClause = countryFilter(code, process.env.CM_COUNTRY_EQUALITY_ONLY === "true");
+            const countryClause = countryFilter(code, countryEqualityOnly());
             if (countryClause.kind === "or") {
               catQuery = catQuery.or(countryClause.expr);
             } else {
