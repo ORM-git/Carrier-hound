@@ -557,24 +557,47 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
   }
 
   // 3. Skills Extraction via Taxonomy Match
+  //
+  // Owner report 9 Dec: "GitHub Actions" also produced a separate "GitHub" skill, and the same happened
+  // for "GitLab CI" and "AWS Lambda": a taxonomy entry that CONTAINS a shorter entry matched both. A skill
+  // is kept only if one of its occurrences is not entirely inside an occurrence of a longer entry, so
+  // "GitHub Actions" alone yields one skill while a resume that really does list GitHub still gets it.
   const detectedSkills = new Set<string>();
   const lowerText = " " + rawText.toLowerCase().replace(/[^a-z0-9#+.]/g, " ") + " ";
+  const skillSpans = new Map<string, Array<{ start: number; end: number }>>();
 
   for (const skill of SKILLS_TAXONOMY) {
     const lowerSkill = skill.toLowerCase();
     const escaped = lowerSkill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(?:^|[\\s,;/|])${escaped}(?:$|[\\s,;/|])`, "i");
-    if (regex.test(lowerText)) {
-      detectedSkills.add(skill);
-      facts.push({
-        id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]/g, "-")}`,
-        category: "skill",
-        label: "Detected Skill",
-        value: skill,
-        confidence: "high",
-        evidenceText: `Identified in resume text: "${skill}"`,
-      });
+    const regex = new RegExp(`(?:^|[\\s,;/|])(${escaped})(?=$|[\\s,;/|])`, "gi");
+    const spans: Array<{ start: number; end: number }> = [];
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(lowerText)) !== null) {
+      const start = match.index + match[0].indexOf(match[1]);
+      spans.push({ start, end: start + match[1].length });
+      if (match.index === regex.lastIndex) regex.lastIndex++;
     }
+    if (spans.length) skillSpans.set(skill, spans);
+  }
+
+  const skillSpanList = Array.from(skillSpans.entries());
+  const insideLongerSkill = (skill: string, span: { start: number; end: number }): boolean =>
+    skillSpanList.some(([other, otherSpans]) =>
+      other.length > skill.length &&
+      otherSpans.some((o: { start: number; end: number }) => o.start <= span.start && o.end >= span.end));
+
+  for (const skill of SKILLS_TAXONOMY) {
+    const spans = skillSpans.get(skill);
+    if (!spans || spans.every((span) => insideLongerSkill(skill, span))) continue;
+    detectedSkills.add(skill);
+    facts.push({
+      id: `skill-${skill.toLowerCase().replace(/[^a-z0-9]/g, "-")}`,
+      category: "skill",
+      label: "Detected Skill",
+      value: skill,
+      confidence: "high",
+      evidenceText: `Identified in resume text: "${skill}"`,
+    });
   }
 
   const confirmedSkills = Array.from(detectedSkills);
