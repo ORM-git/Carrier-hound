@@ -394,6 +394,10 @@ export default function ResumeUploadAndConfirm({
     }
   };
 
+  // Two different problems, so two different instructions (owner 9 Dec): a position flagged here is
+  // usually a line that also named a degree, kept as a position rather than dropped, while an education
+  // entry is flagged for its dates or institution. One sentence for both pointed the user at the wrong
+  // thing on a correct "MSc Physics Faculty" row.
   const countNeedsReview = () => {
     if (!profile) return 0;
     const expUnclear = profile.experience.filter((e) => e.needsReview).length;
@@ -401,6 +405,8 @@ export default function ResumeUploadAndConfirm({
     return expUnclear + eduUnclear;
   };
 
+  const needsReviewPositions = profile ? profile.experience.filter((e) => e.needsReview).length : 0;
+  const needsReviewEducation = profile ? profile.education.filter((e) => e.needsReview).length : 0;
   const needsReviewTotal = countNeedsReview();
   const isDirty = Boolean(
     profile &&
@@ -639,7 +645,18 @@ export default function ResumeUploadAndConfirm({
               <strong className="font-bold">
                 {needsReviewTotal} item{needsReviewTotal > 1 ? "s" : ""} need{needsReviewTotal === 1 ? "s" : ""} review:
               </strong>{" "}
-              Check flagged dates and company names.
+              {needsReviewPositions > 0 && (
+                <>
+                  Check the job title, dates and company name on{" "}
+                  {needsReviewPositions === 1 ? "the flagged position" : "the flagged positions"}. A line that also
+                  named a degree is kept as a position, so confirm it is a job.
+                </>
+              )}{" "}
+              {needsReviewEducation > 0 && (
+                <>
+                  Check the dates and institution on {needsReviewEducation === 1 ? "the flagged education entry" : "the flagged education entries"}.
+                </>
+              )}
             </div>
           </div>
         )}
