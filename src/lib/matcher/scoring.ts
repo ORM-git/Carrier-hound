@@ -718,7 +718,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
 }
 
 /** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
-export const MATCH_SCORE_VERSION = 2;
+export const MATCH_SCORE_VERSION = 3;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -759,12 +759,37 @@ export function scoreInputRevision(row: Record<string, unknown>, includePaidInpu
  */
 export function displayMatchScore(job: { matchScore?: number | null }, fallback: { score: number } | null): number | null {
   if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
-  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(fallback.score) : null;
+  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
 }
 
-/** Display clamp shared by every match-score surface (cards, detail, Match Insights). */
+/** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
+export const MATCH_SCORE_FLOOR = 50;
+export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
-  return Math.max(10, Math.min(99, Math.round(score)));
+  return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
+}
+
+/**
+ * Owner 9 Dec: the shown score is a monotone remap of the raw recommendation score: raw 0 -> 50, raw 78 -> 95, raw 100 -> 99
+ * (piecewise linear), floor 50 for every job (seniority hard-zero rows too), cap 99. Apply ONCE, where a raw score becomes a
+ * wire/display score (sharedDisplayScore, the free card score, the browser fit fallback). A score already remapped goes
+ * through clampMatchScore only. Two decimals are kept so ordering by this value matches ordering by raw; display rounds.
+ */
+export function remapMatchScore(raw: number): number {
+  if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
+  const r = Math.max(0, Math.min(100, raw));
+  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
+  return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
+}
+
+/**
+ * Display score of a row that carries a RAW ranker score (rankJobsByRecommendation sets matchScore/_matchScore = raw).
+ * The one remap for the service.ts card path (lives here, not in jobs/displayScore, so the client bundle does not pull the server-only resume loader), so a ranker-scored card and sharedDisplayScore for the same row agree.
+ * Never pass a row that already carries a wire (remapped) score.
+ */
+export function displayScoreFromRankedRow(r: { matchScore?: unknown; _matchScore?: unknown }): number | null {
+  const raw = r.matchScore ?? r._matchScore;
+  return typeof raw === "number" && Number.isFinite(raw) ? remapMatchScore(raw) : null;
 }
 
 /** The one job -> fit-input mapping for cards and detail, so a fallback fit score is identical on both. */

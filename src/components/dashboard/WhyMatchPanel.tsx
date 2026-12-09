@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { Sparkles, Ban, Heart, ArrowRight, Lock, RefreshCw, AlertCircle } from "lucide-react";
 import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
-import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { clampMatchScore, computeFitDiagnostics, displayMatchScore, remapMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import {
   generateJobFitExplanation,
@@ -111,7 +111,7 @@ const PANEL_SERVER_SCORE_ENABLED = process.env.NEXT_PUBLIC_PANEL_SERVER_SCORE_EN
  */
 export function panelOverallScore(job: { matchScore?: number | null }, diagnostics: { score: number } | null, serverScoreOn: boolean = PANEL_SERVER_SCORE_ENABLED): number | null {
   if (serverScoreOn) return displayMatchScore(job, diagnostics);
-  return diagnostics ? Math.max(10, Math.min(99, Math.round(diagnostics.score))) : null;
+  return diagnostics ? clampMatchScore(remapMatchScore(diagnostics.score)) : null;
 }
 
 /**
