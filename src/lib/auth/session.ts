@@ -206,6 +206,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         Object.assign(prefs, await readFeedConstraintColumns(supabase, userId, prefs.remotePreference));
         Object.assign(prefs, await readAdvancedColumns(supabase, userId));
         Object.assign(prefs, await readIndustryColumns(supabase, userId));
+        Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
         if (typeof window !== "undefined") {
           localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
         }
@@ -355,6 +356,42 @@ async function writeIndustryColumns(supabase: any, userId: string, p: UserPrefer
   }
 }
 
+/** Owner 9 Dec exclusions: one jsonb column with its own read/write, so an unmigrated schema never breaks skills, years or any other preference. */
+export const PREFERENCE_EXCLUSIONS_MIGRATION = "20261209a_preference_exclusions.sql";
+function normalizePreferenceExclusionsValue(v: any): UserPreferences["preferenceExclusions"] | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  return {
+    excludeClearance: v.excludeClearance === true,
+    excludeCitizenOnly: v.excludeCitizenOnly === true,
+    roleTrack: v.roleTrack === "ic" || v.roleTrack === "manager" ? v.roleTrack : null,
+    excludeStaffingAgencies: v.excludeStaffingAgencies === true,
+  };
+}
+async function readPreferenceExclusionColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
+  try {
+    const { data: row, error } = await supabase.from("user_preferences").select("preference_exclusions").eq("user_id", userId).maybeSingle();
+    if (error) return {}; // unmigrated schema: no keys, same as the industry columns; the sheet treats !== true as unavailable
+    return { preferenceExclusions: normalizePreferenceExclusionsValue(row?.preference_exclusions), preferenceExclusionsAvailable: true };
+  } catch {
+    return {};
+  }
+}
+async function writePreferenceExclusionColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
+  if (p.advancedPreferencesAvailable === false) return;
+  if (p.preferenceExclusionsAvailable === false) return;
+  if (p.preferenceExclusions === undefined) return;
+  // Inline literal keys so the mass-assignment guard sees a reviewed shape.
+  try {
+    const { error } = await supabase
+      .from("user_preferences")
+      .update({ preference_exclusions: normalizePreferenceExclusionsValue(p.preferenceExclusions) })
+      .eq("user_id", userId);
+    if (error) log.warn("user_preferences preference_exclusions not saved", { migration: PREFERENCE_EXCLUSIONS_MIGRATION, code: error.code });
+  } catch {
+    log.warn("user_preferences preference_exclusions not saved", { migration: PREFERENCE_EXCLUSIONS_MIGRATION });
+  }
+}
+
 /** Columns for the advanced fields the caller set (undefined leaves the saved value alone). */
 function advancedColumns(p: UserPreferences): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -482,6 +519,7 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
     }
 
     await writeIndustryColumns(supabase, userId, updatedPrefs);
+    await writePreferenceExclusionColumns(supabase, userId, updatedPrefs);
 
   }
 

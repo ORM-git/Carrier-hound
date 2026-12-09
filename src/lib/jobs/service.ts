@@ -7,6 +7,7 @@ import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
@@ -513,10 +514,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const industriesInclude = industryGate ? normalizeIndustryList(preferences?.preferredIndustries) : [];
   const industriesExclude = industryGate ? normalizeIndustryList(preferences?.excludedIndustries) : [];
   const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0;
+  // Owner 9 Dec exclusions (clearance/citizen/IC-manager/staffing): same gate; the server ignores them while its flag is off.
+  const prefExclusions = industryGate ? preferences?.preferenceExclusions : undefined;
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
-  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
+  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
   const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
   if (shouldUseServer) {
     try {
@@ -564,6 +567,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendRequiredYearsParams(recParams, requiredYears);
         appendExcludedSkillParams(recParams, excludedSkills);
         appendIndustryParams(recParams, industriesInclude, industriesExclude);
+        appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
@@ -637,6 +641,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendRequiredYearsParams(params, requiredYears);
       appendExcludedSkillParams(params, excludedSkills);
       appendIndustryParams(params, industriesInclude, industriesExclude);
+      appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
       if (salaryMin) params.set("salaryMin", String(salaryMin));

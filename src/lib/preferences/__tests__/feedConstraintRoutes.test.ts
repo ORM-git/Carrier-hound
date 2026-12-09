@@ -413,6 +413,70 @@ describe.each([
   });
 });
 
+describe.each([
+  ["recommended", recommended],
+  ["search", search],
+])("/api/jobs/%s preference exclusions (owner 9 Dec unlock; SQL filters, unknown rows stay visible)", (_name, call) => {
+  beforeEach(() => {
+    process.env.PREFERENCE_EXCLUSIONS_ENABLED = "true";
+    const war = (clearance: string | null, citizenship: string | null) => ({
+      clearance: clearance ? { status: clearance } : { status: null },
+      citizenship: citizenship ? { status: citizenship } : { status: null },
+    });
+    for (const r of rows as any[]) {
+      if (r.title === "Frontend Engineer") r.work_authorization_requirements = war("requirement_stated", null);
+      else if (r.title === "Backend Engineer") r.work_authorization_requirements = war(null, "requirement_stated");
+      else if (r.title === "Platform Engineer") r.work_authorization_requirements = war("stated_no", "stated_no");
+      else r.work_authorization_requirements = null;
+      if (r.title === "Data Engineer") r.company = "Robert Half";
+      if (r.title === "Editor") r.company = "Haystack"; // contains "hays" as a substring; must stay visible (QA2 r397 word boundaries)
+    }
+  });
+  afterEach(() => { delete process.env.PREFERENCE_EXCLUSIONS_ENABLED; });
+
+  it("excludeClearance hides only stated requirements; unknown and stated_no stay visible", async () => {
+    const t = titles((await call("pageSize=50&excludeClearance=true")).body);
+    expect(t).not.toContain("Frontend Engineer");
+    expect(t).toContain("Platform Engineer");
+    expect(t).toContain("Sales Engineer");
+  });
+  it("excludeCitizenOnly hides only stated citizenship requirements", async () => {
+    const t = titles((await call("pageSize=50&excludeCitizenOnly=true")).body);
+    expect(t).not.toContain("Backend Engineer");
+    expect(t).toContain("Frontend Engineer");
+  });
+  it("roleTrack=manager hides clear-IC titles, keeps manager and unclear titles", async () => {
+    const t = titles((await call("pageSize=50&roleTrack=manager")).body);
+    expect(t).not.toContain("Frontend Engineer");
+    expect(t).toContain("Editor"); // unclear title stays
+  });
+  it("roleTrack=ic hides manager-signal titles only", async () => {
+    rows.push(job("Engineering Manager", "Acme", 4));
+    byTitle[rows[rows.length - 1].id] = "Engineering Manager";
+    const t = titles((await call("pageSize=50&roleTrack=ic")).body);
+    expect(t).not.toContain("Engineering Manager");
+    expect(t).toContain("Frontend Engineer");
+    expect(t).toContain("Editor");
+  });
+  it("excludeStaffing hides the curated agency company, keeps everyone else", async () => {
+    const t = titles((await call("pageSize=50&excludeStaffing=true")).body);
+    expect(t).not.toContain("Data Engineer"); // Robert Half
+    expect(t).toContain("Frontend Engineer");
+  });
+  it("excludeStaffing word boundaries: Haystack stays visible, Hays/Robert Half hide", async () => {
+    const t = titles((await call("pageSize=50&excludeStaffing=true")).body);
+    expect(t).not.toContain("Data Engineer"); // Robert Half
+    expect(t).toContain("Editor"); // Haystack: "hays" inside a longer word is not a match
+  });
+  it("flag OFF: every exclusion param is ignored, the feed is unchanged", async () => {
+    delete process.env.PREFERENCE_EXCLUSIONS_ENABLED;
+    const t = titles((await call("pageSize=50&excludeClearance=true&excludeCitizenOnly=true&roleTrack=manager&excludeStaffing=true")).body);
+    expect(t).toContain("Frontend Engineer");
+    expect(t).toContain("Backend Engineer");
+    expect(t).toContain("Data Engineer");
+  });
+});
+
 describe("client serializer: saved excluded skills", () => {
   const capture = async (opts: Record<string, unknown>) => {
     const urls: string[] = [];

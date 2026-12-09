@@ -113,6 +113,17 @@ export interface AdvancedCapabilities {
    * are kept, so data coverage is not promised. Recommended feed tab only.
    */
   requiredYearsFilter: boolean;
+  /**
+   * Owner 9 Dec preference exclusions (clearance, citizen-only, IC/manager, staffing agencies) are applied:
+   * owner gate + service key + PREFERENCE_EXCLUSIONS_ENABLED=true. Same for Free and Pro.
+   */
+  preferenceExclusions: boolean;
+  /**
+   * Live read-only probe that jobs.work_authorization_requirements is queryable (migration 20261204e).
+   * While false the clearance/citizen exclusions degrade to no-ops server-side; the title/staffing exclusions
+   * do not depend on this column.
+   */
+  workAuthRequirementsQueryable: boolean;
 }
 
 /** Pure: callers pass the server-side values (nothing here reads the client). */
@@ -124,6 +135,10 @@ export function computeAdvancedCapabilities(input: {
   industryFilterRpcFlag?: string | undefined | null;
   /** Result of probeRequiredYearsColumns; false when not probed. */
   requiredYearsQueryable?: boolean;
+  /** PREFERENCE_EXCLUSIONS_ENABLED value (strict "true"). */
+  preferenceExclusionsFlag?: string | undefined | null;
+  /** Result of probeWorkAuthRequirementsColumn; false when not probed. */
+  workAuthRequirementsQueryable?: boolean;
 }): AdvancedCapabilities {
   return {
     savedConstraintsApplied: input.enforced,
@@ -131,6 +146,8 @@ export function computeAdvancedCapabilities(input: {
     industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",
     requiredYearsFilter: input.enforced && input.hasServiceKey && input.requiredYearsQueryable === true,
+    preferenceExclusions: input.enforced && input.hasServiceKey && input.preferenceExclusionsFlag === "true",
+    workAuthRequirementsQueryable: input.workAuthRequirementsQueryable === true,
   };
 }
 
