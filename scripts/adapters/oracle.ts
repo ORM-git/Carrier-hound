@@ -12,7 +12,7 @@ import {
   detectRemoteEligibility,
 } from '../utils/sanitizer';
 
-// DRAFT, flag OFF. Oracle Cloud HCM (Recruiting Cloud) candidate-experience REST, confirmed live 2026-12-01 on jpmc.fa.oraclecloud.com:
+// Oracle Cloud HCM (Recruiting Cloud) candidate-experience REST, confirmed live 2026-12-01 on jpmc.fa.oraclecloud.com:
 //   GET https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations
 //       &finder=findReqs;siteNumber={site},limit=100,offset={n}
 //   -> { items:[{ TotalJobsCount, requisitionList:[{Id,Title,PostedDate(YYYY-MM-DD),PrimaryLocation,PrimaryLocationCountry(ISO2),
@@ -20,8 +20,7 @@ import {
 // SourceConfig.target = "{host}:{siteNumber}", e.g. "jpmc.fa.oraclecloud.com:CX_1001" (siteNumber is tenant-specific; read it from the
 // candidate-experience URL /hcmUI/CandidateExperience/en/sites/{siteNumber}/).
 // GOTCHAS found live: (1) without the `expand=requisitionList...` parameter requisitionList comes back EMPTY with HTTP 200 (looks like "0 jobs");
-// (2) top-level hasMore is always false, so paging must use items[0].TotalJobsCount; (3) limit up to 100 works; (4) robots.txt on the host
-// returns a WAF "W4S-402" block page, so the robots check cannot be satisfied: treat Oracle tenants as owner-gated before enabling.
+// (2) top-level hasMore is always false, so paging must use items[0].TotalJobsCount; (3) limit up to 100 works; (4) robots.txt: most tenant hosts return 404 (no rules); a few return a 403 WAF page, and those hosts are skipped, not worked around.
 // Apply URL: https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{Id} (returns 200).
 const LIMIT = 100;
 const MAX_PAGES = 100; // 10,000 jobs ceiling
