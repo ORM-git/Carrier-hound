@@ -868,6 +868,9 @@ export function detectCountryCode(
   ]);
   // Country-qualified remote names a real country: "Remote US", "Remote (US)", "Remote - India". Only names and
   // the unambiguous codes are accepted; IN / CA / DE and friends stay ambiguous (Indiana, California, Delaware).
+  // The location string wins over the ATS country code here: "Remote US" with an ATS value of CA/DE/IN resolves
+  // to US, because the location text is the explicit statement about where the remote sits. Do not "fix" this by
+  // preferring the ATS code.
   const qualified = loc.match(/^remote\s*[-\u2013\u2014:(\[]?\s*([a-z][a-z .]{0,40}?)\s*[)\]]?$/i);
   if (qualified) {
     const target = qualified[1].trim().toLowerCase();

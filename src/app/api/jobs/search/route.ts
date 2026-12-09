@@ -611,9 +611,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
       const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
       if (code) {
-        // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): country_code = the picked country OR
-        // country_code IS NULL (no country = remote anywhere, shows for every country), with no location
-        // text. OFF keeps the historical OR clause unchanged.
+        // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
+        // country_code list, where XX is the reserved remote-anywhere sentinel written at ingest. A null
+        // country_code matches nothing.
+        // No location text is compared. OFF keeps the historical OR clause unchanged.
         const countryClause = countryFilter(code, countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }));
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);

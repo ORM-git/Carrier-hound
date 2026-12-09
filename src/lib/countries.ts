@@ -186,10 +186,11 @@ export function getCountryName(countryCode?: string | null): string | null {
  * - "MX": matches "Mexico" but excludes "New Mexico"
  */
 /**
- * Owner flag (strict "true"): a country search constrains jobs by country_code equality alone, instead of
- * the historical OR of the code and a location-text match. ON = country_code = X OR country_code IS NULL
- * (a job with no country is remote with no country and matches every country search), with no location text.
- * OFF = today's clause, byte for byte.
+ * Owner flag (strict "true"): a country search constrains jobs to the picked country codes plus the
+ * reserved XX remote-anywhere sentinel, instead of the historical OR of the code and a location-text match.
+ * ON = country_code.in.(<codes>,XX): ingest writes XX for a bare or region-only remote, so remote-anywhere
+ * rows still match every country search, while a null country_code matches nothing and no location text is
+ * compared. OFF = today's clause, byte for byte.
  */
 export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
 
