@@ -402,8 +402,15 @@ function cleanSegment(seg: string): string {
  * Indian resume ("+91 98765 43210") produced no phone at all and the contact block showed nothing.
  */
 const PHONE_PATTERNS: RegExp[] = [
-  /(?:\+\d{1,3}[\s.-]?)?\d{5}[\s.-]?\d{5}\b/, // +91 98765 43210
-  /(?:\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/, // (555) 123-4567, +1 555 123 4567
+  // A country code makes the number unambiguous: "+91 98765 43210", "+1 555 123 4567".
+  /(?<!\d)\+\d{1,3}[\s.-]?\(?\d{2,5}\)?[\s.-]?\d{3,5}(?:[\s.-]?\d{2,5})?(?!\d)/,
+  // 5+5 grouping with a separator. Without a country code the first digit must be 6-9: an Indian mobile
+  // does, an order number ("12345 67890") does not.
+  /(?<!\d)[6-9]\d{4}[\s.-]\d{5}(?!\d)/,
+  // A bare ten-digit Indian mobile, same 6-9 rule, never inside a longer digit run.
+  /(?<!\d)[6-9]\d{9}(?!\d)/,
+  // North-American 3-3-4 grouping.
+  /(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
 ];
 
 export function extractPhone(text: string): string {

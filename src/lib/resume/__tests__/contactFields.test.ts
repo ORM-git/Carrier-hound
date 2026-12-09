@@ -22,6 +22,29 @@ describe("phone extraction", () => {
   it("returns nothing when there is no phone", () => {
     expect(extractPhone("Jane Doe, jane@example.com")).toBe("");
   });
+
+  // QA2 (9 Dec) on the first version of the rule: a 5+5 shape with no boundary matches inside an order
+  // number. These four must yield nothing, and the first is a pure regression against main.
+  it.each([
+    ["Order No 12345 67890", "an order number"],
+    ["Ref 560001 12345", "a reference that is six digits plus five"],
+    ["123456789012", "a twelve-digit run"],
+    ["Invoice 2025123456789", "a thirteen-digit run"],
+  ])("does not read %s as a phone (%s)", (text) => {
+    expect(extractPhone(text)).toBe("");
+  });
+
+  // ...and the tightening must not eat the numbers that are real.
+  it.each([
+    ["+91 98765 43210", "+91 98765 43210"],
+    ["+91-98765-43210", "+91-98765-43210"],
+    ["98765 43210", "98765 43210"],
+    ["Call me on 9876543210 today", "9876543210"],
+    ["(555) 123-4567", "(555) 123-4567"],
+    ["+1 555 123 4567", "+1 555 123 4567"],
+  ])("still reads %s", (text, expected) => {
+    expect(extractPhone(text)).toBe(expected);
+  });
 });
 
 describe("location on a contact line that also carries the email", () => {
