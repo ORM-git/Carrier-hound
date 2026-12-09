@@ -4,10 +4,19 @@
  *
  * - Default is a dry run: it reads and classifies and prints coverage counts, and writes nothing.
  * - --write updates ONLY the work_authorization_requirements column, only on rows where it is still NULL.
- *   Every classified row gets a non-null object (a "not stated" result is still an object), so a re-run
+ *   A classified row always gets a non-null object (a "not stated" result is still an object), so a re-run
  *   resumes where it stopped and never reclassifies finished rows.
- * - Keyset pagination on id (no OFFSET). Description text comes from job_descriptions.description_text,
- *   falling back to jobs.description when the row has none there.
+ * - A row with NO description text is never stamped: it stays NULL, is counted in noDescription, and a later run
+ *   picks it up again. Writing "not stated" there would look final forever, because the resume rule skips non-null
+ *   rows, and the column would silently understate coverage.
+ *   Description text comes from job_descriptions.description_text. jobs.description is used only when the whole
+ *   job_descriptions table is absent: production does not write jobs.description once that table exists and the
+ *   descriptions upsert is not fatal, so a missing description_text means missing text, not empty text.
+ * - A row counts as updated only when the write actually changed it: the update carries .select('id'), so a row a
+ *   concurrent ingest write won the race for lands in raced, not updated.
+ * - Only is_active = true rows are read. The feed filters that use this column only ever query active jobs, and a
+ *   row that reactivates later still has the column NULL, so a later run picks it up.
+ * - Keyset pagination on id (no OFFSET).
  * - Bounded: --max-rows, --concurrency (default 4), --pause-ms between batches, and it stops on a high error rate
  *   or a slow database (abort threshold) instead of pushing harder.
  * Usage: npx tsx scripts/backfill-work-authorization.ts [--write] [--max-rows N] [--batch 200] [--concurrency 4] [--pause-ms 250]
@@ -59,7 +68,10 @@ export interface Tally {
   scanned: number;
   updated: number;
   failed: number;
+  /** Rows left NULL because they carry no description text at all (never stamped). */
   noDescription: number;
+  /** Rows a concurrent writer classified first: the guarded update matched no row. */
+  raced: number;
   byField: Record<'sponsorship' | 'citizenship' | 'clearance' | 'workAuthorization', Record<string, number>>;
 }
 
@@ -68,6 +80,7 @@ export const emptyTally = (): Tally => ({
   updated: 0,
   failed: 0,
   noDescription: 0,
+  raced: 0,
   byField: { sponsorship: {}, citizenship: {}, clearance: {}, workAuthorization: {} },
 });
 
@@ -78,9 +91,24 @@ export function tallyResult(t: Tally, r: WorkAuthRequirements): void {
   }
 }
 
-/** Pure: classify one row. Rows with no description text still get an object (all "not stated"). */
-export function classifyRow(description: string | null | undefined): WorkAuthRequirements {
-  return extractWorkAuthorizationRequirements({ description: description ?? '' });
+/**
+ * Pure: classify one row. A row with no description text returns null and must be left NULL - an all-"not stated"
+ * object written now would be indistinguishable from a real classification on every later run.
+ */
+export function classifyRow(description: string | null | undefined): WorkAuthRequirements | null {
+  if (typeof description !== 'string' || description.trim() === '') return null;
+  return extractWorkAuthorizationRequirements({ description });
+}
+
+export interface WorkItem {
+  id: string;
+  result: WorkAuthRequirements | null;
+  hadText: boolean;
+}
+
+/** Pure: the rows this run may write. Rows with no text are held back so they stay NULL. */
+export function rowsToWrite(items: WorkItem[]): WorkItem[] {
+  return items.filter((w) => w.result !== null);
 }
 
 export function shouldAbort(t: Tally, slowBatches: number, o: BackfillOptions): string | null {
@@ -130,27 +158,36 @@ export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise
       for (const j of jobs as any[]) if (typeof j.description === 'string') text.set(j.id, j.description);
     }
 
-    const work = ids.map((id) => ({ id, result: classifyRow(text.get(id)), hadText: text.has(id) }));
+    const work: WorkItem[] = ids.map((id) => ({ id, result: classifyRow(text.get(id)), hadText: text.has(id) }));
     for (const w of work) {
       t.scanned++;
-      if (!w.hadText) t.noDescription++;
+      if (w.result === null) { t.noDescription++; continue; }
       tallyResult(t, w.result);
     }
     if (o.write) {
-      for (let i = 0; i < work.length; i += o.concurrency) {
+      const writable = rowsToWrite(work);
+      for (let i = 0; i < writable.length; i += o.concurrency) {
         await Promise.all(
-          work.slice(i, i + o.concurrency).map(async (w) => {
+          writable.slice(i, i + o.concurrency).map(async (w) => {
             // Only touches rows still NULL: a concurrent ingest write (same extractor) is never overwritten.
-            const { error: uErr } = await supabase.from('jobs').update({ work_authorization_requirements: w.result }).eq('id', w.id).is('work_authorization_requirements', null);
+            // .select('id') is what makes the counter honest: no returned row means the guarded update matched
+            // nothing (another writer got there first), which is not an update.
+            const { data: changed, error: uErr } = await supabase
+              .from('jobs')
+              .update({ work_authorization_requirements: w.result })
+              .eq('id', w.id)
+              .is('work_authorization_requirements', null)
+              .select('id');
             if (uErr) t.failed++;
-            else t.updated++;
+            else if (changed && changed.length > 0) t.updated++;
+            else t.raced++;
           }),
         );
       }
     }
     const elapsed = Date.now() - started;
     if (elapsed > o.slowBatchMs) slow++;
-    console.log(`[batch] scanned=${t.scanned} updated=${t.updated} failed=${t.failed} noDesc=${t.noDescription} lastId=${cursor} ms=${elapsed}`);
+    console.log(`[batch] scanned=${t.scanned} updated=${t.updated} failed=${t.failed} noDesc=${t.noDescription} raced=${t.raced} lastId=${cursor} ms=${elapsed}`);
     abortedReason = o.write ? shouldAbort(t, slow, o) : null;
     if (abortedReason) break;
     if (o.pauseMs) await sleep(o.pauseMs);
