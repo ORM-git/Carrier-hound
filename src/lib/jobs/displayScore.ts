@@ -64,3 +64,21 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
   return raw === null ? null : remapMatchScore(raw);
 }
 
+export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }
+const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5 } as const;
+
+/**
+ * The preference parts of the same score sharedDisplayScore returns, each as a whole % of its own maximum (role 40,
+ * location/work model 30, level 20, job type 10, recency 5). Same inputs and the same non-paid stripping as
+ * sharedDisplayScore, so a Free viewer's parts never read description, skills or salary. Null without saved answers.
+ */
+export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
+  if (!answers) return null;
+  const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
+  const b = scoreJobRecommendation(input, answers, now).breakdown;
+  const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
+  return {
+    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
+    jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+  };
+}

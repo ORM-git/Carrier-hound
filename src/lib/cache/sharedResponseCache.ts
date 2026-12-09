@@ -138,7 +138,7 @@ export async function sharedSearchCache(req: Request, env: (name: string) => str
 export const SIGNED_IN_CACHE_FLAG = "SIGNED_IN_SHARED_CACHE_ENABLED";
 export const SEARCH_ROWS_SCHEMA_VERSION = "search-rows-v1";
 /** Computed per user after the read. An entry that contains any of these keys anywhere is never stored. */
-export const PER_USER_FIELDS = ["matchScore", "scoreRevision", "salary_display", "salary_original", "displayAnswers", "appliedEligibility", "isSaved", "saved", "userId", "user_id"] as const;
+export const PER_USER_FIELDS = ["matchScore", "matchBreakdown", "scoreRevision", "salary_display", "salary_original", "displayAnswers", "appliedEligibility", "isSaved", "saved", "userId", "user_id"] as const;
 
 export interface RowsEntry { rows: unknown[]; hasNextPage: boolean; nextCursor: string | null; approximateTotalCount: number; totalCountScope: string }
 export interface SignedInRowsCache { hit: RowsEntry | null; store: (e: RowsEntry) => Promise<void> }
