@@ -1,0 +1,32 @@
+-- PROPOSED, NOT APPLIED. Owner-run, ALONE (no transaction; CONCURRENTLY cannot run inside one).
+-- Load finding 9 Dec: after 20261209c the exclusion itself is cheap (1399 pkey probes) but the outer scan on
+-- idx_jobs_active_posted_at_desc filters ~162k rows to serve the country_code='IN' + job_type='full-time' +
+-- ORDER BY posted_at DESC, id DESC LIMIT 25 shape (EXPLAIN ANALYZE 8.4s cold). The non-excluded baseline has
+-- the same outer scan, so this index helps both paths for any country/type hard-filter combination.
+-- PGlite proof (200k rows, prod plan shape): posted_at-only index: baseline 1.02ms / exclusion 1.89ms;
+-- with this composite: baseline 0.085ms / exclusion 0.78ms; plan flips from Index-Scan+Filter
+-- (Rows Removed by Filter) to Index Cond on (country_code, job_type) walking posted_at DESC, id DESC in order
+-- (no sort, no Incremental Sort). WASM-relative numbers; prod timing proven by POST-CHECK only.
+-- Partial predicate is ONLY (status='active' AND is_active=true) - both routes filter those with plain eq,
+-- so any hard-filter shape implies it; the source_type OR-expression is deliberately NOT in the predicate so
+-- planner predicate-implication cannot miss.
+-- PRE-CHECK: SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname='idx_jobs_active_country_type_posted';  -- expect 0 rows
+-- PRE-CHECK (drop a dead failed build first): SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid=c.oid
+--   WHERE c.relname='idx_jobs_active_country_type_posted' AND c.relnamespace='public'::regnamespace;
+--   -- 1 row with indisvalid=false: DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_country_type_posted; then proceed.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_country_type_posted
+  ON public.jobs (country_code, job_type, posted_at DESC, id DESC)
+  WHERE status='active' AND is_active=true;
+-- POST-CHECK 1: SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid=c.oid WHERE c.relname='idx_jobs_active_country_type_posted';  -- expect true
+-- POST-CHECK 2 (PostgREST shape, no exclusion): EXPLAIN (ANALYZE, TIMING OFF)
+--   SELECT j.id, j.title, j.posted_at FROM public.jobs j
+--   WHERE j.status='active' AND j.is_active=true AND (j.source_type IS NULL OR j.source_type<>'jobspy')
+--     AND j.country_code='IN' AND j.job_type='full-time' ORDER BY j.posted_at DESC, j.id DESC LIMIT 25;
+--   expect: Limit -> Index Scan on idx_jobs_active_country_type_posted, Index Cond on country_code+job_type,
+--   Rows Removed by Filter near zero, no sort node.
+-- POST-CHECK 3 (same shape through the RPC): EXPLAIN (ANALYZE, TIMING OFF)
+--   SELECT j.id, j.title, j.posted_at FROM public.jobs_without_excluded_skills(ARRAY['PHP']) j
+--   WHERE j.country_code='IN' AND j.job_type='full-time' ORDER BY j.posted_at DESC, j.id DESC LIMIT 25;
+--   expect: Limit -> Nested Loop Anti Join -> Index Scan on idx_jobs_active_country_type_posted -> pkey probe;
+--   compare Execution Time warm (run twice, take the second).
+-- Rollback: DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_country_type_posted;  -- alone; no data change.

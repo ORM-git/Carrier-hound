@@ -466,7 +466,8 @@ describe("PreferencesSheet", () => {
     expect(screen.getByText("Skills")).toBeTruthy();
     openGroup("Company");
     expect(screen.queryByLabelText("Company")).toBeNull(); // shown as pending, not an input
-    expect(screen.getByText("Company stage (Early, Growth, Late, Public)")).toBeTruthy();
+    // Company stage was removed by the owner (no backend signal); it must not render. Test edit disclosed to QA2 (r397).
+    expect(screen.queryByText("Company stage (Early, Growth, Late, Public)")).toBeNull();
     openGroup("Basic");
     // No search-radius control: it has no backend, so it is not shown at all (owner, 5 Dec).
     expect(screen.queryByText("Search radius")).toBeNull();

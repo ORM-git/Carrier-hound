@@ -36,7 +36,13 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs', 'comeet', 'paylocity', 'manatal', 'careerplug', 'softgarden']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs', 'comeet', 'paylocity', 'manatal', 'careerplug', 'softgarden', 'arbeitnow', 'remoteok', 'weworkremotely']);
+// Owner-approved public feeds (robots/ToS checked 9 Dec): exact URL targets only, one entry each.
+const FEED_TARGETS: Record<string, string> = {
+  arbeitnow: 'https://www.arbeitnow.com/api/job-board-api',
+  remoteok: 'https://remoteok.com/api',
+  weworkremotely: 'https://weworkremotely.com/categories/remote-programming-jobs.rss',
+};
 const ZOHO_HOST_RE = /^[a-z0-9-]+\.zohorecruit\.(com|eu|in|com\.au|com\.cn|jp)$/;
 // eightfold targets are "{tenant}.eightfold.ai:{email-domain}" (the PCSX API needs both); nothing else may carry a dot or colon.
 const EIGHTFOLD_TARGET_RE = /^[a-z0-9-]+\.eightfold\.ai:[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
@@ -120,10 +126,12 @@ export function validateBoardList(
       const isJsonLdTarget = (ats === 'jsonld' || ats === 'htmllist' || ats === 'embeddedjson') && JSONLD_TARGET_RE.test(target) && !target.includes('..');
       const isWpJobsTarget = ats === 'wpjobs' && WPJOBS_TARGET_RE.test(target);
       const isComeetTarget = ats === 'comeet' && COMEET_TARGET_RE.test(target);
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !isComeetTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
+      const isFeedTarget = FEED_TARGETS[ats] === target;
+      if (FEED_TARGETS[ats] && !isFeedTarget) errors.push(`Entry at index ${i} (${b.id}) feed target "${target}" is not the approved URL`);
+      if (!isFeedTarget && !isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !isComeetTarget && (/^https?:\/\//i.test(target) || target.includes('/') || target.includes('?'))) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" must be a bare slug, not a URL or path`);
       }
-      if (!isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !isComeetTarget && !(ats === 'ashby' && /^[a-z0-9_.-]+$/i.test(target) && !target.includes('..')) && !/^[a-z0-9_-]+$/i.test(target)) {
+      if (!isFeedTarget && !isZohoHost && !isEightfoldTarget && !isSfHost && !isOracleTarget && !isJsonLdTarget && !isJsonApiTarget && !isWpJobsTarget && !isComeetTarget && !(ats === 'ashby' && /^[a-z0-9_.-]+$/i.test(target) && !target.includes('..')) && !/^[a-z0-9_-]+$/i.test(target)) {
         errors.push(`Entry at index ${i} (${b.id}) target "${target}" contains invalid characters`);
       }
 

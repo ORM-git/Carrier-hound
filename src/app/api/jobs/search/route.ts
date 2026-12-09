@@ -6,6 +6,8 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
+import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
@@ -442,6 +444,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
 
+    // Preference exclusions (owner 9 Dec): clearance / citizen-only / IC-vs-manager / staffing agencies, applied as
+    // SQL filters before paging so counts and cursors stay exact. Unknown/unclear rows stay visible. Flag OFF: params
+    // ignored. Requires the service key (jobs_public lacks the columns), same as the other saved-constraint filters.
+    const prefExclusionsRaw =
+      getRuntimeEnv(PREFERENCE_EXCLUSIONS_FLAG, cfEnv) === "true" && hasServiceKey
+        ? parsePreferenceExclusionParams(searchParams)
+        : {};
+    // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
+    // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
+    const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+
     const excludedParse = parseExcludedSkillParams(searchParams);
     if (!excludedParse.ok) {
       return NextResponse.json({ ok: false, error: "Invalid excluded skills" }, { status: 400 });
@@ -675,6 +688,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
+    // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
+    if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
     // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
     // ignored - filtering by employer would unmask the locked company.

@@ -3,7 +3,7 @@ import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
-import { probeRequiredYearsColumns } from "@/lib/jobs/yearsReadiness";
+import { probeRequiredYearsColumns, probeWorkAuthRequirementsColumn } from "@/lib/jobs/yearsReadiness";
 import { computeAdvancedCapabilities } from "@/lib/preferences/advancedFilters";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
@@ -19,11 +19,18 @@ export async function GET() {
   const enforced = savedFeedConstraintsEnforcedFor(cfEnv);
   const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) || getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv));
   let requiredYearsQueryable = false;
+  let workAuthRequirementsQueryable = false;
   if (enforced && hasServiceKey) {
+    // Parallel: two sequential probes could take 2 x probe timeout on one request.
+    const admin = getSupabaseAdminClient(cfEnv, false) as any;
     try {
-      requiredYearsQueryable = await probeRequiredYearsColumns(getSupabaseAdminClient(cfEnv, false) as any);
+      [requiredYearsQueryable, workAuthRequirementsQueryable] = await Promise.all([
+        probeRequiredYearsColumns(admin).catch(() => false),
+        probeWorkAuthRequirementsColumn(admin).catch(() => false),
+      ]);
     } catch {
       requiredYearsQueryable = false;
+      workAuthRequirementsQueryable = false;
     }
   }
   const caps = computeAdvancedCapabilities({
@@ -33,6 +40,8 @@ export async function GET() {
     preferredSkillsRankingFlag: getRuntimeEnv("CM_PREFERRED_SKILLS_RANKING", cfEnv),
     industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
     requiredYearsQueryable,
+    preferenceExclusionsFlag: getRuntimeEnv("PREFERENCE_EXCLUSIONS_ENABLED", cfEnv),
+    workAuthRequirementsQueryable,
   });
   return NextResponse.json(caps, { headers: { "Cache-Control": "no-store" } });
 }

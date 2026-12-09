@@ -1,0 +1,189 @@
+/**
+ * Owner 9 Dec (11:44-11:48): the locked Preference-sheet exclusions must really work or be removed. This module is
+ * the "really work" half for four of them. One flag: PREFERENCE_EXCLUSIONS_ENABLED (server, strict "true", OFF).
+ *
+ * Honesty rules (owner's own words, via main):
+ * - Clearance / citizen-only: a job drops out ONLY when its stored work_authorization_requirements classification
+ *   says requirement_stated (the deterministic description classifier in workAuthorizationRequirements.ts - exact
+ *   quoted statements, never a guess). Unknown, ambiguous, stated_no and unclassified rows stay visible.
+ * - Individual contributor vs manager (title rule): manager/head/director/VP/lead-of-people titles = manager; clear
+ *   IC titles = IC; anything unclear stays visible under BOTH choices. So "manager" excludes only clear-IC titles
+ *   and "ic" excludes only clear-manager titles.
+ * - Staffing agencies: a curated list of unambiguous staffing/recruiting agency names matched on the company name.
+ *   Consultancies are NOT assumed to be agencies; any company not on the list stays visible.
+ *
+ * All four are expressed as SQL filters on the existing query (PostgREST), so pagination, cursors and counts stay
+ * exact - no app-side window shrinking. The JS classifiers below exist for tests and for the live verification
+ * checklist; the route asserts the generated filter text.
+ */
+
+// --- Title rule ---------------------------------------------------------------------------------------------
+
+/** Manager/leadership signals. Word-ish fragments safe for ILIKE (%...%) matching. */
+export const MANAGER_TITLE_ILIKE = [
+  "%manager%",
+  "%director%",
+  "%head of%",
+  "%vice president%",
+  "vp %",
+  "% vp %",
+  "% vp",
+  "%chief%",
+  "%superintendent%",
+  "%team lead%",
+  "%people lead%",
+  "%engineering lead%",
+  "%general manager%",
+];
+
+/** Clear individual-contributor signals. */
+export const IC_TITLE_ILIKE = [
+  "%engineer%",
+  "%developer%",
+  "%programmer%",
+  "%analyst%",
+  "%designer%",
+  "%intern%",
+  "%scientist%",
+  "%architect%",
+  "%consultant%",
+  "%specialist%",
+  "%coordinator%",
+  "%technician%",
+  "%accountant%",
+  "%writer%",
+  "%tester%",
+  "%qa %",
+  "%associate%",
+];
+
+const ilikeAny = (value: string, patterns: string[]): boolean => {
+  const v = value.toLowerCase();
+  return patterns.some((p) => v.includes(p.replace(/%/g, "").toLowerCase()));
+};
+
+export type TitleTrack = "manager" | "ic" | "unclear";
+
+/** JS mirror of the SQL rule, for tests and verification. */
+export function classifyTitleTrack(title: string | null | undefined): TitleTrack {
+  if (!title) return "unclear";
+  const manager = ilikeAny(title, MANAGER_TITLE_ILIKE);
+  const ic = ilikeAny(title, IC_TITLE_ILIKE);
+  if (manager) return "manager"; // a title with both signals (e.g. "Engineering Manager") is manager-led
+  if (ic) return "ic";
+  return "unclear";
+}
+
+// --- Staffing agencies --------------------------------------------------------------------------------------
+
+/** Curated, unambiguous staffing/recruiting agencies. Lowercase; matched case-insensitively on WORD BOUNDARIES
+ * (QA2 r397): "hays" must not hide "Haystack". PostgreSQL ARE \y = JS \b for these word-char names. */
+export const STAFFING_AGENCY_NAMES = [
+  "robert half",
+  "randstad",
+  "adecco",
+  "kelly services",
+  "manpowergroup",
+  "manpower",
+  "hays",
+  "michael page",
+  "page personnel",
+  "kforce",
+  "teksystems",
+  "insight global",
+  "aerotek",
+  "apex systems",
+  "cybercoders",
+  "allegis",
+  "robert walters",
+  "huxley",
+  "computer futures",
+];
+
+const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** PostgREST imatch pattern for one agency name, word-bounded. Exported for tests. */
+export const staffingImatchPattern = (name: string): string => `\\y${escapeRegex(name)}\\y`;
+const STAFFING_AGENCY_REGEXES = STAFFING_AGENCY_NAMES.map((n) => new RegExp(`\\b${escapeRegex(n)}\\b`, "i"));
+
+/** JS mirror for tests/verification: true when the company name contains a listed agency name as whole words. */
+export function isStaffingAgency(company: string | null | undefined): boolean {
+  if (!company) return false;
+  return STAFFING_AGENCY_REGEXES.some((r) => r.test(company));
+}
+
+// --- PostgREST filter builder --------------------------------------------------------------------------------
+
+export const PREFERENCE_EXCLUSIONS_FLAG = "PREFERENCE_EXCLUSIONS_ENABLED";
+
+export interface PreferenceExclusions {
+  excludeClearance?: boolean;
+  excludeCitizenOnly?: boolean;
+  /** "manager" hides clear-IC titles; "ic" hides clear-manager titles; anything else is no filter. */
+  roleTrack?: string | null;
+  excludeStaffingAgencies?: boolean;
+}
+
+export function parsePreferenceExclusionParams(params: URLSearchParams): PreferenceExclusions {
+  const on = (k: string) => params.get(k) === "true";
+  const track = params.get("roleTrack");
+  return {
+    excludeClearance: on("excludeClearance"),
+    excludeCitizenOnly: on("excludeCitizenOnly"),
+    roleTrack: track === "manager" || track === "ic" ? track : null,
+    excludeStaffingAgencies: on("excludeStaffing"),
+  };
+}
+
+export function preferenceExclusionsActive(x: PreferenceExclusions): boolean {
+  return Boolean(x.excludeClearance || x.excludeCitizenOnly || x.roleTrack || x.excludeStaffingAgencies);
+}
+
+/** Client-side serializer: saved exclusions to request params (server ignores them while the flag is off). */
+export function appendPreferenceExclusionParams(params: URLSearchParams, x: PreferenceExclusions | undefined | null): void {
+  if (!x) return;
+  if (x.excludeClearance) params.set("excludeClearance", "true");
+  if (x.excludeCitizenOnly) params.set("excludeCitizenOnly", "true");
+  if (x.roleTrack === "ic" || x.roleTrack === "manager") params.set("roleTrack", x.roleTrack);
+  if (x.excludeStaffingAgencies) params.set("excludeStaffing", "true");
+}
+
+/** Escapes a value for use inside a PostgREST or()/and() group (commas and parens are structural there). */
+const safe = (v: string) => v.replace(/[(),."']/g, " ");
+
+const WAR = "work_authorization_requirements";
+
+/**
+ * Applies the active exclusions to a PostgREST query builder (supabase-js chaining API).
+ * Rows with NULL/unknown classification are always kept (owner's honesty rule).
+ */
+export function applyPreferenceExclusions<Q extends { or: (f: string) => Q; not: (c: string, o: string, v: unknown) => Q }>(
+  q: Q,
+  x: PreferenceExclusions
+): Q {
+  let out = q;
+  if (x.excludeClearance) {
+    // Three terms: the whole classification column is NULL, or the sub-status is NULL (partially classified row),
+    // or the sub-status is anything but requirement_stated. A bare `neq` against a NULL sub-status is NULL in SQL
+    // three-valued logic and would hide unknown rows - the owner's honesty rule forbids that.
+    out = out.or(`${WAR}.is.null,${WAR}->clearance->>status.is.null,${WAR}->clearance->>status.neq.requirement_stated`);
+  }
+  if (x.excludeCitizenOnly) {
+    out = out.or(`${WAR}.is.null,${WAR}->citizenship->>status.is.null,${WAR}->citizenship->>status.neq.requirement_stated`);
+  }
+  if (x.roleTrack === "manager") {
+    // Keep: NOT any clear-IC signal, or a manager signal (a title with both signals is manager-led).
+    const noIc = `and(${IC_TITLE_ILIKE.map((p) => `title.not.ilike.${safe(p)}`).join(",")})`;
+    const mgr = `or(${MANAGER_TITLE_ILIKE.map((p) => `title.ilike.${safe(p)}`).join(",")})`;
+    out = out.or(`${noIc},${mgr}`);
+  } else if (x.roleTrack === "ic") {
+    // Keep: no manager signal at all. A title with both signals ("Engineering Manager") is manager-led, so it hides.
+    out = out.or(`and(${MANAGER_TITLE_ILIKE.map((p) => `title.not.ilike.${safe(p)}`).join(",")})`);
+  }
+  if (x.excludeStaffingAgencies) {
+    // Word-bounded regex (imatch = ~*): a listed name inside a longer word ("hays" in "Haystack") must not hide it.
+    for (const name of STAFFING_AGENCY_NAMES) {
+      out = out.not("company", "imatch", staffingImatchPattern(name));
+    }
+  }
+  return out;
+}
