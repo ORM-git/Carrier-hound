@@ -373,7 +373,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       Match Score
                                     </span>
                                     <span className="text-[11px] text-slate-300 group-hover/cta:text-blue-300 transition-colors leading-tight px-1">
-                                      Upload your resume to see your real match
+                                      Scored on your preferences.
                                     </span>
                                   </div>
                                 </Link>
