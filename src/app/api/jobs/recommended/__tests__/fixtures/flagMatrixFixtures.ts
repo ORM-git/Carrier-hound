@@ -1,6 +1,7 @@
 // Fixture set for the flag-matrix integration suite (flagMatrix.test.ts). Pure data, no I/O.
 // Signed-in users u1/u2 save "Frontend Developer" in India (engineering). The jobs cover the strict pool, a
-// row 50 twin (known vs unknown requirements), a geography-widened job and occupation-widened jobs.
+// row 50 twin (known vs unknown requirements), role-tier widened jobs and on-site US rows that never widen in
+// (owner 9 Dec: the other-countries tier is worldwide/open remote only).
 export const MATRIX_NOW = new Date("2026-12-01T09:00:00.000Z");
 
 const job = (id: string, title: string, country: "IN" | "US", daysAgo: number, o: Record<string, unknown> = {}) => ({

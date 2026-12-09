@@ -67,7 +67,8 @@ const job = (id: string, title: string, country: string, o: Record<string, unkno
   salary_period: "year", salary_text: "$100k - $120k", source_type: "direct", source: "direct", status: "active", is_active: true,
   posted_at: new Date(NOW.getTime() - 2 * 864e5).toISOString(), created_at: new Date(NOW.getTime() - 2 * 864e5).toISOString(), ...o,
 });
-// Strict: frontend in India (with an unknown-requirements twin). Widened: frontend in the US (geography), sales (occupation).
+// Strict: frontend in India (with an unknown-requirements twin). Widened (9 Dec, reading B): sales in India at the
+// role tier; the on-site US row never widens in (other countries is worldwide/open remote only).
 const JOBS = [
   job("t0-known", "Frontend Developer", "IN"),
   job("t0-unknown", "Frontend Developer", "IN", { job_type: null, salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null, remote_scope: null, remote_eligibility: null }),
@@ -110,9 +111,9 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
   it("995.2 flag on: widened jobs appear after the strict pool, each with tierProvenance", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const b = await call();
-    expect(b.totalCount).toBe(4);
+    expect(b.totalCount).toBe(3);
     expect(b.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations])).toEqual([
-      [b.jobs[0].id, 0, []], [b.jobs[1].id, 0, []], ["t1-us-frontend", 1, ["geography"]], ["t2-in-sales", 2, ["geography", "occupation"]],
+      [b.jobs[0].id, 0, []], [b.jobs[1].id, 0, []], ["t2-in-sales", 1, ["role"]],
     ]);
   });
   it("995.3 flag on: no end-of-results message or flag anywhere in the response", async () => {

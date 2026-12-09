@@ -295,9 +295,17 @@ async function getHandler(req: Request) {
       return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
     }
 
+    // The explicit filter-bar choices as one strict set. Row 71 continuation (owner 9 Dec, reading B) relaxes ONE
+    // entry per tier via the `filters` argument below; everything else stays strict.
+    const strictFilters = {
+      category: categoryParam, remoteOnly, countryCode: countryCodeParam, location: locationParam, jobType: jobTypeParam,
+      level: levelParam, experience: experienceParam, workModel: workModelParam, date: dateParam, salaryMin: salaryMinParam,
+    };
+
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
-    // copies, which only change the saved-country superset (step 3) and the relevance pre-filter (step 14).
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }) => {
+    // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
+    // other-countries guarantee: worldwide/open remote rows only, never restricted-region or on-site.
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
@@ -310,8 +318,8 @@ async function getHandler(req: Request) {
 
     // Apply HARD filters before ranking:
     // 1. Category hard filter
-    if (categoryParam && categoryParam !== "all") {
-      const c = sanitizeSearchQuery(categoryParam).toLowerCase().trim();
+    if (filters.category && filters.category !== "all") {
+      const c = sanitizeSearchQuery(filters.category).toLowerCase().trim();
       if (c === "trending") {
         query = query.in("category", ["ai", "engineering", "devops"]);
       } else if (c === "tech") {
@@ -357,13 +365,19 @@ async function getHandler(req: Request) {
     }
 
     // 2. Remote only hard filter
-    if (remoteOnly) {
+    if (filters.remoteOnly) {
       query = query.eq("remote", true);
     }
 
+    // T7 (owner 9 Dec): the other-countries tier holds worldwide/open remote rows only - never a
+    // restricted-region or on-site job.
+    if (worldwideOnly) {
+      query = query.eq("remote", true).or("remote_scope.eq.worldwide,remote_eligibility.eq.worldwide");
+    }
+
     // 3. Country code hard filter
-    if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
-      const rawCountry = sanitizeSearchQuery(countryCodeParam).trim();
+    if (filters.countryCode && filters.countryCode.trim() && filters.countryCode.toLowerCase() !== "all") {
+      const rawCountry = sanitizeSearchQuery(filters.countryCode).trim();
       if (rawCountry) {
         // Accept both ISO codes ("IN") and full names ("India") - the UI has sent both (owner P0, 6 Dec).
         const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
@@ -390,8 +404,8 @@ async function getHandler(req: Request) {
     }
 
     // 4. Location hard filter
-    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(locationParam);
+    if (filters.location && filters.location.trim() && filters.location.toLowerCase() !== "all") {
+      const loc = sanitizeSearchQuery(filters.location);
       if (loc.toLowerCase() === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
       } else if (loc) {
@@ -400,17 +414,17 @@ async function getHandler(req: Request) {
     }
 
     // 5. Job type hard filter
-    const jobTypeClause = jobTypeOrClause(jobTypeParam);
+    const jobTypeClause = jobTypeOrClause(filters.jobType);
     if (jobTypeClause) query = query.or(jobTypeClause);
 
     // 6. Level hard filter
-    if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
-      query = applyExperienceLevelQuery(query, levelParam);
+    if (filters.level && filters.level.trim() && filters.level.toLowerCase() !== "all") {
+      query = applyExperienceLevelQuery(query, filters.level);
     }
 
     // 7. Experience hard filter
-    if (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
-      const exp = experienceParam.trim().toLowerCase();
+    if (filters.experience && filters.experience.trim() && filters.experience.toLowerCase() !== "all" && filters.experience.toLowerCase() !== "all experience") {
+      const exp = filters.experience.trim().toLowerCase();
       if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
         query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
       } else if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
@@ -436,12 +450,12 @@ async function getHandler(req: Request) {
     }
 
     // 8. Work model hard filter
-    const workModelClause = workModelOrClause(workModelParam);
+    const workModelClause = workModelOrClause(filters.workModel);
     if (workModelClause) query = query.or(workModelClause);
 
     // 9. Date posted hard filter
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
-    const postedCutoff = datePostedCutoff(dateParam);
+    const postedCutoff = datePostedCutoff(filters.date);
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
 
     // 9b. Saved feed constraints (Preferences sheet), AND-ed with everything else, before the pool range.
@@ -461,9 +475,9 @@ async function getHandler(req: Request) {
     }
 
     // 11. Salary min hard filter (server-side, jobs table only)
-    if (salaryMinParam) {
+    if (filters.salaryMin) {
       if (hasServiceKey) {
-        const minVal = parseInt(salaryMinParam, 10);
+        const minVal = parseInt(filters.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
           query = applySalaryMin(query, minVal, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
@@ -720,8 +734,9 @@ async function getHandler(req: Request) {
     }
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
-    // requirements pass unchanged). Default off. Widened tiers rank with relaxed inputs; displayed scores below
-    // still use the user's real answers, so a job's score never depends on the tier it came from.
+    // requirements pass unchanged; 9 Dec reading B: each tier relaxes only its own filter). Default off. Widened
+    // tiers rank with relaxed inputs; displayed scores below still use the user's real answers, so a job's score
+    // never depends on the tier it came from.
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
     // Skip widening when the strict pool was slow, or already covers rows beyond this page (QA, owner
     // P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract, row 49).
@@ -731,44 +746,72 @@ async function getHandler(req: Request) {
     }
     const tierStart = Date.now();
     if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true" && !skipTierContinuation) {
-      const relax: Record<Relaxation, (a: OnboardingAnswers) => OnboardingAnswers> = {
-        geography: (a) => ({ ...a, locations: [], country: null, countryCode: null }),
-        occupation: (a) => ({
-          ...a, roles: [], categories: [],
-          resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
-        }),
+      // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
+      // filter stays strict, and the feed steps down one filter at a time. Approved ladder: role, salary,
+      // seniority, place, work model, date, job type, then other countries last. Explicit filter-bar choices
+      // relax the same way, one at a time, only as continuation after the strict list is exhausted. Never
+      // relaxed: excluded titles/companies, the paid-only company filter, the non-paid display rule.
+      const relaxTier: Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }> = {
+        role: {
+          filters: { category: "" },
+          answers: (a) => ({
+            ...a, roles: [], categories: [],
+            resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
+          }),
+        },
+        salary: { filters: { salaryMin: "" } },
+        seniority: { filters: { level: "", experience: "" } }, // Level + Experience together are one seniority filter.
+        place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
+        work_model: { filters: { workModel: "", remoteOnly: false } },
+        date: { filters: { date: "" } },
+        job_type: { filters: { jobType: "" } },
+        // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
+        // worldwideOnly scope keeps restricted-region and on-site rows out of this tier. No label.
+        other_countries: { filters: { countryCode: "", location: "" }, answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }), worldwideOnly: true },
       };
       const personal = isPersonalized || hasResume;
-      // Explicit filter-bar geography stays hard: only saved country preferences widen.
-      const geographyWidens = personal && !countryCodeParam && !locationParam && !remoteOnly
-        && ((answers.locations?.length ?? 0) > 0 || Boolean(answers.country) || Boolean(answers.countryCode));
+      const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
+      const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
+      const salaryMinValue = parseInt(salaryMinParam || "", 10);
       const declaredOrder: Relaxation[] = [];
-      if (geographyWidens) declaredOrder.push("geography");
-      if (personal && buildRelevancePrefilter(answers)) declaredOrder.push("occupation");
-
-      const tierAnswers = [answers];
-      declaredOrder.forEach((r, i) => tierAnswers.push(relax[r](tierAnswers[i])));
+      if (personal && (buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all"))) declaredOrder.push("role");
+      if (salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0) declaredOrder.push("salary");
+      if (hasLevelFilter || hasExperienceFilter) declaredOrder.push("seniority");
+      if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") declaredOrder.push("place"); // saved country-level places open at T7
+      if ((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly) declaredOrder.push("work_model");
+      if (dateParam && datePostedCutoff(dateParam)) declaredOrder.push("date");
+      if (jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all") declaredOrder.push("job_type");
+      if ((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
+        || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       let widenedOk = true;
-      for (let t = 1; t < tierAnswers.length && widenedOk; t++) {
-        const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers[t]));
+      for (let t = 0; t < declaredOrder.length && widenedOk; t++) {
+        // Cap the tier queries: once the pools already cover this page, no further widening query runs.
+        if (pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1) break;
+        const spec = relaxTier[declaredOrder[t]];
+        const tierAnswers = spec.answers ? spec.answers(answers) : answers;
+        const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)));
         if (tierOutcome.kind === "timeout") {
           // Over the shared query budget: serve the strict pool rather than stall the feed (owner P0 6 Dec).
-          log.warn("Tier continuation query exceeded budget; serving the strict pool", { tier: t });
+          log.warn("Tier continuation query exceeded budget; serving the strict pool", { tier: t + 1 });
           widenedOk = false;
           break;
         }
         const { data: tierRows, error: tierError } = tierOutcome.result;
         if (tierError) {
           // A failed widening never takes the strict feed down: serve the strict list.
-          log.warn("Tier continuation query failed; serving the strict pool", { tier: t, error: tierError.message || tierError });
+          log.warn("Tier continuation query failed; serving the strict pool", { tier: t + 1, error: tierError.message || tierError });
           widenedOk = false;
           break;
         }
-        const ranked = rankPool(tierRows || [], tierAnswers[t]);
+        const rankedAll = rankPool(tierRows || [], tierAnswers);
+        // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
+        const ranked = spec.worldwideOnly
+          ? rankedAll.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide"))
+          : rankedAll;
         ranked.forEach((j: any) => { if (!rowsById.has(j.id)) rowsById.set(j.id, j); });
-        pools.push({ tier: t, freshness: "fresh" as const, jobs: ranked.map((j: any) => ({ canonicalJobId: j.id })) });
+        pools.push({ tier: t + 1, freshness: "fresh" as const, jobs: ranked.map((j: any) => ({ canonicalJobId: j.id })) });
       }
       const usedPools = widenedOk ? pools : pools.slice(0, 1);
       const usedOrder = widenedOk ? declaredOrder : [];

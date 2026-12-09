@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { continueAcrossTiers, ROW71_MATRIX, snapshotServing, validateTierPlan, type PoolJob, type TierPlan, type TierPool } from "../tierContinuation";
 
-const plan: TierPlan = { declaredOrder: ["geography", "occupation"], tiers: [{ tier: 0, relaxes: null }, { tier: 1, relaxes: "geography" }, { tier: 2, relaxes: "occupation" }] };
+const plan: TierPlan = { declaredOrder: ["place", "role"], tiers: [{ tier: 0, relaxes: null }, { tier: 1, relaxes: "place" }, { tier: 2, relaxes: "role" }] };
 const j = (id: string, extra: Partial<PoolJob> = {}): PoolJob => ({ canonicalJobId: id, ...extra });
 const pools: TierPool[] = [
   { tier: 0, freshness: "fresh", jobs: [j("a"), j("b", { requirementsKnown: false, eligibility: "unknown" }), j("c")] },
@@ -18,13 +18,13 @@ const ROW50 = /eligib|requirement|penalt|down.?rank|demot|unknown/i;
 describe("tier definitions", () => {
   it("accept the declared order and reject undeclared or out-of-order relaxations", () => {
     expect(validateTierPlan(plan)).toEqual([]);
-    expect(validateTierPlan({ ...plan, tiers: [plan.tiers[0], { tier: 1, relaxes: "seniority" as never }] })).toEqual(["tier 1 relaxes seniority; declared order expects geography"]);
-    expect(validateTierPlan({ declaredOrder: ["geography", "salary" as never], tiers: [plan.tiers[0]] })[0]).toMatch(/undeclared relaxation: salary/);
-    expect(validateTierPlan({ ...plan, tiers: [plan.tiers[0], { tier: 1, relaxes: "occupation" }] })[0]).toMatch(/expects geography/);
-    expect(validateTierPlan({ ...plan, tiers: [{ tier: 0, relaxes: "geography" }] })).toContain("tier 0 must be strict (relaxes null)");
-    expect(validateTierPlan({ declaredOrder: ["geography", "geography"], tiers: [plan.tiers[0]] })).toContain("declaredOrder repeats a relaxation");
+    expect(validateTierPlan({ ...plan, tiers: [plan.tiers[0], { tier: 1, relaxes: "salary" }] })).toEqual(["tier 1 relaxes salary; declared order expects place"]);
+    expect(validateTierPlan({ declaredOrder: ["place", "industry" as never], tiers: [plan.tiers[0]] })[0]).toMatch(/undeclared relaxation: industry/);
+    expect(validateTierPlan({ ...plan, tiers: [plan.tiers[0], { tier: 1, relaxes: "role" }] })[0]).toMatch(/expects place/);
+    expect(validateTierPlan({ ...plan, tiers: [{ tier: 0, relaxes: "place" }] })).toContain("tier 0 must be strict (relaxes null)");
+    expect(validateTierPlan({ declaredOrder: ["place", "place"], tiers: [plan.tiers[0]] })).toContain("declaredOrder repeats a relaxation");
     expect(run(null, 4, [], pools).state).toBe("has_more");
-    expect(continueAcrossTiers({ plan: { ...plan, tiers: [plan.tiers[0], { tier: 1, relaxes: "occupation" }] }, pools, cursor: null, pageSize: 3, shownIds: [] }).state).toBe("rejected");
+    expect(continueAcrossTiers({ plan: { ...plan, tiers: [plan.tiers[0], { tier: 1, relaxes: "role" }] }, pools, cursor: null, pageSize: 3, shownIds: [] }).state).toBe("rejected");
   });
   it("continuation follows the declared tier order across pages", () => {
     const p1 = run(null);
@@ -37,13 +37,13 @@ describe("tier definitions", () => {
 });
 
 describe("tier provenance and the row 49 terminal state", () => {
-  it("every job carries its tier and cumulative relaxations; repeats keep the stricter tier", () => {
+  it("every job carries its tier and its own single relaxation (9 Dec, reading B); repeats keep the stricter tier", () => {
     const all = run(null, 50);
     expect(all.jobs).toEqual([
       { canonicalJobId: "a", tier: 0, relaxations: [], rankInTier: 1 }, { canonicalJobId: "b", tier: 0, relaxations: [], rankInTier: 2 },
-      { canonicalJobId: "c", tier: 0, relaxations: [], rankInTier: 3 }, { canonicalJobId: "d", tier: 1, relaxations: ["geography"], rankInTier: 2 },
-      { canonicalJobId: "e", tier: 1, relaxations: ["geography"], rankInTier: 3 }, { canonicalJobId: "f", tier: 2, relaxations: ["geography", "occupation"], rankInTier: 1 },
-      { canonicalJobId: "g", tier: 2, relaxations: ["geography", "occupation"], rankInTier: 3 },
+      { canonicalJobId: "c", tier: 0, relaxations: [], rankInTier: 3 }, { canonicalJobId: "d", tier: 1, relaxations: ["place"], rankInTier: 2 },
+      { canonicalJobId: "e", tier: 1, relaxations: ["place"], rankInTier: 3 }, { canonicalJobId: "f", tier: 2, relaxations: ["role"], rankInTier: 1 },
+      { canonicalJobId: "g", tier: 2, relaxations: ["role"], rankInTier: 3 },
     ]);
     expect(all.tiers.map((t) => t.freshness)).toEqual(["fresh", "fresh", "stale_servable"]);
   });
@@ -57,7 +57,7 @@ describe("tier provenance and the row 49 terminal state", () => {
   });
   it("an exhausted strict tier widens and shows the widened jobs", () => {
     const widened = run(null, 2, ["a", "b", "c"]);
-    expect(widened.jobs.map((x) => [x.canonicalJobId, x.relaxations])).toEqual([["d", ["geography"]], ["e", ["geography"]]]);
+    expect(widened.jobs.map((x) => [x.canonicalJobId, x.relaxations])).toEqual([["d", ["place"]], ["e", ["place"]]]);
   });
 });
 
