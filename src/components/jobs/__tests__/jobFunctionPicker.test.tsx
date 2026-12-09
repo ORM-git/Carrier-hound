@@ -5,6 +5,7 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
 import AllFiltersDrawer from "../AllFiltersDrawer";
 import {
+  EXTRA_CATEGORY_VALUES,
   JOB_FUNCTION_PANES,
   JOB_FUNCTION_VALUE_LABELS,
   JOB_FUNCTION_VALUES,
@@ -91,9 +92,25 @@ describe("JobFilterBar Job Function picker", () => {
     fireEvent.click(screen.getByLabelText(/job category filter/i));
     expect(screen.queryByLabelText(/sub-roles/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Backend Engineer" })).toBeNull();
-    // Every value the API can filter on is still one click away, under its canonical label.
+    // Every value the API can filter on is still one click away, under its canonical label, plus the
+    // owner's six extra categories (8 Dec "option a") at the end.
     const rows = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(rows).toEqual(JOB_FUNCTION_VALUES.map((v) => jobFunctionLabel(v)));
+    expect(rows).toEqual([...JOB_FUNCTION_VALUES.map((v) => jobFunctionLabel(v)), ...EXTRA_CATEGORY_VALUES.map((v) => jobFunctionLabel(v))]);
+    expect(rows.slice(-6)).toEqual(["Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail", "Other"]);
+    // Picker-only: the extra rows never enter the ranking/suggestion value set.
+    expect(EXTRA_CATEGORY_VALUES.length).toBe(6);
+    for (const v of EXTRA_CATEGORY_VALUES) expect(JOB_FUNCTION_VALUES.includes(v)).toBe(false);
+  });
+
+  it("an extra category row submits its own slug and shows its label in the trigger", () => {
+    const { onChange } = renderBar();
+    fireEvent.click(screen.getByLabelText(/job category filter/i));
+    fireEvent.click(screen.getByRole("option", { name: "Education" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "education" }));
+    cleanup();
+    renderBar(vi.fn(), { category: "construction-trades" });
+    expect(screen.getByLabelText(/job category filter/i).textContent).toContain("Construction & Skilled Trades");
   });
 
   it("trigger and Active row chip show the canonical label, not the raw slug", () => {

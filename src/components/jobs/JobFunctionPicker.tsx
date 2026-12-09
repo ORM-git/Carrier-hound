@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
-import { JOB_FUNCTION_PANES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { EXTRA_CATEGORY_VALUES, JOB_FUNCTION_PANES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 
 /**
  * Canonical Job Function picker (owner, 5 Dec; PC surfaces): selected chip with x, a search input,
@@ -32,7 +32,8 @@ export default function JobFunctionPicker({
 }) {
   const [query, setQuery] = useState("");
 
-  // One row per distinct filter value, in taxonomy order (first pane/group that offers it).
+  // One row per distinct filter value: taxonomy order first (first pane/group that offers it), then the
+  // owner's six extra categories (8 Dec "option a"), which the taxonomy does not carry as subgroups.
   const options = useMemo(() => {
     const seen = new Set<string>();
     const out: Array<{ value: string; label: string }> = [];
@@ -42,6 +43,11 @@ export default function JobFunctionPicker({
         seen.add(g.value);
         out.push({ value: g.value, label: jobFunctionLabel(g.value) });
       }
+    }
+    for (const v of EXTRA_CATEGORY_VALUES) {
+      if (seen.has(v)) continue;
+      seen.add(v);
+      out.push({ value: v, label: jobFunctionLabel(v) });
     }
     return out;
   }, []);
