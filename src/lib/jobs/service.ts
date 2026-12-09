@@ -45,6 +45,39 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
+/**
+ * Resolves the feed's bearer token, and tells the caller when the session read FAILED rather than when
+ * there simply is no session.
+ *
+ * Owner report 9 Dec: the recommended route authenticates on the Authorization header only, and the guest
+ * shared cache bypasses on that header only. The client called getSession() and, on any error, carried on
+ * without the header, so a signed-in Pro user whose token refresh raced or failed was served the shared
+ * guest body: isPro false, every salary masked, no match scores. A failed read is not a guest, so it is
+ * retried once and then reported, never silently downgraded.
+ */
+type SessionLike = { auth: { getSession: () => Promise<{ data: { session: { access_token?: string } | null }; error?: unknown }> } };
+
+export async function resolveFeedToken(makeClient: () => SessionLike): Promise<{ token?: string; readFailed: boolean }> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let client: SessionLike;
+    try {
+      client = makeClient();
+    } catch {
+      // No client at all (tests, SSR without config): there is no session to lose, so this is a guest.
+      return { readFailed: false };
+    }
+    try {
+      const { data, error } = await client.auth.getSession();
+      if (error) continue;
+      return { token: data?.session?.access_token || undefined, readFailed: false };
+    } catch {
+      // fall through to the retry
+    }
+  }
+  return { readFailed: true };
+}
+
+
 export interface LiveJob {
   id: string;
   isExpired?: boolean;
@@ -609,13 +642,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   if (shouldUseServer) {
     try {
       let token: string | undefined;
-      try {
-        const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        token = session?.access_token;
-      } catch {
-        // Unauthenticated guest or testing environment
+      const resolvedToken = await resolveFeedToken(() => createClient() as unknown as SessionLike);
+      if (resolvedToken.readFailed) {
+        // Never fetch the feed without the token after a failed read: that is how a Pro user ends up with
+        // the masked guest body from the shared cache. The page shows its retry state instead.
+        return { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "session_unavailable" };
       }
+      token = resolvedToken.token;
       const headers: Record<string, string> = {};
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
