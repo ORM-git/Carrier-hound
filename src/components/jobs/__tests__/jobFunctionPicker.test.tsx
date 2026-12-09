@@ -77,14 +77,23 @@ describe("canonical Job Function taxonomy", () => {
 });
 
 describe("JobFilterBar Job Function picker", () => {
-  it("category popover offers the two-pane picker; a role pill plus Confirm submits the canonical category id", () => {
+  it("category popover offers one row per filterable category; a row plus Confirm submits its canonical id", () => {
     const { onChange } = renderBar();
     fireEvent.click(screen.getByLabelText(/job category filter/i));
-    // Left pane lists categories from the taxonomy; the default pane shows its grouped role pills.
     expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Backend Engineer" }));
+    fireEvent.click(screen.getByRole("option", { name: "Engineering & Software" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));
+  });
+
+  it("the sub-role panel is gone: no role pills and no second pane (owner, 9 Dec)", () => {
+    renderBar();
+    fireEvent.click(screen.getByLabelText(/job category filter/i));
+    expect(screen.queryByLabelText(/sub-roles/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Backend Engineer" })).toBeNull();
+    // Every value the API can filter on is still one click away, under its canonical label.
+    const rows = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(rows).toEqual(JOB_FUNCTION_VALUES.map((v) => jobFunctionLabel(v)));
   });
 
   it("trigger and Active row chip show the canonical label, not the raw slug", () => {
@@ -105,7 +114,7 @@ describe("All Filters drawer Job Function picker and Experience band", () => {
   it("the picker replaces the old category select and submits the same canonical value", () => {
     const { onApply } = openDrawer();
     expect(screen.queryByLabelText("Select job category")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Backend Engineer" }));
+    fireEvent.click(screen.getByRole("option", { name: "Engineering & Software" }));
     fireEvent.click(screen.getByText("Confirm"));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));
   });
