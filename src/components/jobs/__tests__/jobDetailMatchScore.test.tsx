@@ -160,7 +160,9 @@ describe("honest states: never a percentage", () => {
   it("unconfirmed resume: asks to confirm, does not score", () => {
     show({ candidate: null, resumeState: "unconfirmed" });
     noNumbers();
-    expect(screen.getByTestId("mobile-match-resume-prompt").textContent).toContain("Confirm your resume");
+    const prompt = screen.getByTestId("mobile-match-resume-prompt");
+    expect(prompt.textContent).toBe("Scored on your preferences. Confirm your resume.");
+    expect(prompt.textContent).not.toMatch(/sharpen/i);
     expect(computeFitDiagnostics).not.toHaveBeenCalled();
   });
 

@@ -171,12 +171,12 @@ function run() {
   // your real match"). Both unconfirmed and no-resume states now say what is true, and both still
   // link to /resume. The guard keeps its point: no percentage without a confirmed resume, and a
   // /resume CTA present.
-  // Owner copy change, 10 Dec: the no-resume branch no longer promises that a resume
-  // sharpens the score, because we do not know that a resume changes a score at all.
-  // The unconfirmed branch still asks for the confirmation it needs. The guard keeps
-  // its point: exact copy in both states, a /resume CTA, and no percentage claim.
+  // Owner copy change, 10 Dec: neither branch promises that a resume sharpens the score,
+  // because we do not know that a resume changes a score at all. The unconfirmed branch
+  // still asks for the confirmation it needs. The guard keeps its point: exact copy in
+  // both states, a /resume CTA, and no percentage claim.
   const hasDetailUploadCta =
-    detailCode.includes('state === "unconfirmed" ? "Scored on your preferences. Confirm your resume to sharpen it." : "Scored on your preferences."') &&
+    detailCode.includes('state === "unconfirmed" ? "Scored on your preferences. Confirm your resume." : "Scored on your preferences."') &&
     detailCode.includes('href="/resume"') &&
     !detailCode.includes("Upload your resume to see your real match");
   if (!hasDetailResumeCondition || !hasDetailUploadCta) {
