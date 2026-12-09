@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 import { callLogBuilder } from "@/lib/pagination/readScan";
-import { COUNTRY_EQUALITY_FLAG, getCountryFilterClause } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, COUNTRY_REMOTE_ANYWHERE_CLAUSE, getCountryFilterClause } from "@/lib/countries";
 
 const ctx = (countryCodeParam: string): SearchFilterCtx => ({
   category: "", remoteOnly: false, countryCodeParam, locationParam: "", jobTypeParam: "", levelParam: "",
@@ -51,15 +51,26 @@ describe("search recorder (applySearchFilters) keeps today's clause with the fla
   });
 });
 
-describe("search recorder with the flag on", () => {
-  it("IN becomes country_code equality and nothing else", () => {
+describe("search recorder with the rule on", () => {
+  it("IN becomes the picked country or no country, in one clause", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
-    expect(countryCalls("IN")).toEqual([{ method: "eq", args: ["country_code", "IN"] }]);
+    expect(countryCalls("IN")).toEqual([
+      { method: "or", args: [`country_code.eq.IN,${COUNTRY_REMOTE_ANYWHERE_CLAUSE}`] },
+    ]);
   });
 
-  it("an unknown code is unchanged by the flag", () => {
+  it("an unknown code keeps the null half too", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
-    expect(countryCalls("ZZ")).toEqual([{ method: "eq", args: ["country_code", "ZZ"] }]);
+    expect(countryCalls("ZZ")).toEqual([
+      { method: "or", args: [`country_code.eq.ZZ,${COUNTRY_REMOTE_ANYWHERE_CLAUSE}`] },
+    ]);
+  });
+
+  it("no location ILIKE is applied to the country filter when the rule is on", () => {
+    process.env[COUNTRY_EQUALITY_FLAG] = "true";
+    for (const c of countryCalls("IN")) {
+      expect(JSON.stringify(c.args)).not.toContain("ilike");
+    }
   });
 
   it("anything other than the exact string true stays on the old clause", () => {

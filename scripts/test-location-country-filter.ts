@@ -213,13 +213,13 @@ async function run() {
   const apiJobsPath = path.resolve(process.cwd(), "src/lib/api/jobs.ts");
   const apiJobsCode = fs.readFileSync(apiJobsPath, "utf-8");
 
-  // Contract since CM_COUNTRY_EQUALITY_ONLY: these three sites no longer call getCountryFilterClause by name.
-  // They resolve the flag with countryEqualityOnly(), build the clause with countryFilter(), and apply the
-  // equality branch with countryClause.code. Assert that shape, not one exact string.
+  // Contract since CM_COUNTRY_EQUALITY_ONLY: these sites no longer call getCountryFilterClause by name.
+  // They resolve the flag with countryEqualityOnly(), build the clause with countryFilter(), and apply BOTH
+  // branches: the .or() clause and the equality fallback. The local identifier is deliberately not pinned.
+  const hasBothCountryBranches = (code: string) =>
+    /\.or\(\s*\w+\.expr\s*\)/.test(code) && /\.eq\(\s*"country_code"\s*,\s*\w+\.code\s*\)/.test(code);
   const usesCountryRule = (code: string) =>
-    code.includes("countryFilter(") &&
-    code.includes("countryEqualityOnly(") &&
-    code.includes("countryClause.code");
+    code.includes("countryFilter(") && code.includes("countryEqualityOnly(") && hasBothCountryBranches(code);
 
   if (!usesCountryRule(serviceCode)) {
     failures.push("src/lib/jobs/service.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
@@ -270,9 +270,7 @@ async function run() {
     apiJobsCode.includes("countryEqualityOnly(");
 
   const hasBothBranches =
-    /countryClause\.kind\s*===\s*"or"/.test(apiJobsCode) &&
-    /\.or\(\s*countryClause\.expr\s*\)/.test(apiJobsCode) &&
-    /\.eq\(\s*"country_code"\s*,\s*countryClause\.code\s*\)/.test(apiJobsCode);
+    /\w+\.kind\s*===\s*"or"/.test(apiJobsCode) && hasBothCountryBranches(apiJobsCode);
 
   const buildsNoClauseOfItsOwn =
     !apiJobsCode.includes("country_code.eq.${") &&

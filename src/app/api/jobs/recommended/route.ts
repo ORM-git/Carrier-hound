@@ -385,11 +385,9 @@ async function getHandler(req: Request) {
           rawCountry,
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
         );
-        if (picked.kind === "in") {
-          // Equality only: the shape the partial composite country index serves. Rows whose country_code
-          // is missing or disagrees with the location text are not returned (see COUNTRY_EQUALITY_FLAG).
-          query = query.in("country_code", picked.codes);
-        } else if (picked.kind === "or") {
+        if (picked.kind === "or") {
+          // Country rule on: country_code in the picked codes, OR no country at all (a job with no country is
+          // remote with no country and shows for every country). No location text. Off: the historical clause.
           query = query.or(picked.expr);
         } else {
           query = query.eq("country_code", picked.code);

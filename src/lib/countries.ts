@@ -186,9 +186,9 @@ export function getCountryName(countryCode?: string | null): string | null {
  */
 /**
  * Owner flag (strict "true"): a country search constrains jobs by country_code equality alone, instead of
- * the historical OR of the code and a location-text match. Turn on only after the country_code backfill
- * post-verify: the OR exists for rows whose country_code is missing or disagrees with the location text,
- * and those are the rows the equality form stops returning. OFF = today's clause, byte for byte.
+ * the historical OR of the code and a location-text match. ON = country_code = X OR country_code IS NULL
+ * (a job with no country is remote with no country and matches every country search), with no location text.
+ * OFF = today's clause, byte for byte.
  */
 export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
 
@@ -200,6 +200,20 @@ export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
 export function countryEqualityOnly(env?: Record<string, string | undefined>): boolean {
   return isFlagEnabled(COUNTRY_EQUALITY_FLAG, env);
 }
+
+/**
+ * Owner rule (9 Dec): a job with no country_code is remote with no country, so it matches EVERY country
+ * search. This is the remote-anywhere half of the country rule, and it replaces the location ILIKE that
+ * used to stand in for it.
+ */
+export const COUNTRY_REMOTE_ANYWHERE_CLAUSE = "country_code.is.null";
+
+/** The remote/worldwide half of the saved-countries clause when the country rule is on: boolean columns only, no location text. */
+export const SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES = [
+  "remote.eq.true",
+  "remote_scope.eq.worldwide",
+  "remote_eligibility.eq.worldwide",
+] as const;
 
 /** The remote/worldwide half of the saved-countries clause; a country restriction never stands alone. */
 export const SAVED_COUNTRY_REMOTE_CLAUSES = [
@@ -217,21 +231,31 @@ export const SAVED_COUNTRY_REMOTE_CLAUSES = [
  */
 export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): string | null {
   if (codes.length === 0) return null;
-  const countryClauses = equalityOnly
-    ? [`country_code.in.(${codes.join(",")})`]
-    : codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+  if (equalityOnly) {
+    // country_code in the saved list, OR no country at all, OR a boolean remote/worldwide flag. No location text.
+    return [
+      `country_code.in.(${codes.join(",")})`,
+      COUNTRY_REMOTE_ANYWHERE_CLAUSE,
+      ...SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES,
+    ].join(",");
+  }
+  const countryClauses = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
   if (countryClauses.length === 0) return null;
   return [...countryClauses, ...SAVED_COUNTRY_REMOTE_CLAUSES].join(",");
 }
 
 export type ExplicitCountryConstraint =
-  | { kind: "in"; codes: string[] }
   | { kind: "or"; expr: string }
   | { kind: "eq"; code: string };
 
-/** An explicit country pick: an in-list with the flag on, otherwise the historical clause or equality. */
+/**
+ * An explicit country pick. With the country rule on: country_code in the picked codes OR no country at all.
+ * Otherwise the historical clause, or equality when the text resolves to no country name.
+ */
 export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
-  if (equalityOnly && codes.length > 0) return { kind: "in", codes };
+  if (equalityOnly && codes.length > 0) {
+    return { kind: "or", expr: `country_code.in.(${codes.join(",")}),${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` };
+  }
   const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
   if (ors.length > 0) return { kind: "or", expr: ors.join(",") };
   return { kind: "eq", code: raw.toUpperCase() };
@@ -246,7 +270,12 @@ export type CountryFilter = { kind: "or"; expr: string } | { kind: "eq"; code: s
  */
 export function countryFilter(countryCode: string, equalityOnly: boolean): CountryFilter {
   const normalized = countryCode.trim().toUpperCase();
-  const orExpr = equalityOnly ? null : getCountryFilterClause(normalized);
+  if (!normalized) return { kind: "eq", code: normalized };
+  if (equalityOnly) {
+    // country_code = the picked country, OR no country at all (remote with no country shows for every country).
+    return { kind: "or", expr: `country_code.eq.${normalized},${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` };
+  }
+  const orExpr = getCountryFilterClause(normalized);
   return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
 }
 
