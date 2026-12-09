@@ -402,12 +402,14 @@ describe.each([
     const fifty = await call(`pageSize=50&${ex(...Array.from({ length: 50 }, (_, i) => `s${i}`))}`);
     expect(fifty.status).toBe(200);
   });
-  it("RPC not applied (readiness flag off) or no service key: refused with 503, never silently broadened", async () => {
+  it("RPC not applied (readiness flag off) or no service key: saved exclusions are IGNORED, the feed is never refused (owner 9 Dec)", async () => {
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
-    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(503);
+    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
+    expect(titles((await call(`pageSize=50&${ex("react")}`)).body)).toEqual(ALL);
     process.env.CM_EXCLUDED_SKILLS_RPC = "1";
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(503);
+    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
+    expect(db.rpcCalls).toEqual([]);
   });
 });
 
