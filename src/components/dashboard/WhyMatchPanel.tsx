@@ -742,7 +742,7 @@ export default function WhyMatchPanel({
               Match Score
             </span>
             <span className="text-[11px] text-emerald-100 group-hover/cta:text-[#5EEAD4] transition-colors leading-tight px-1">
-              Upload your resume to see your real match
+              Scored on your preferences.
             </span>
           </Link>
         )}
