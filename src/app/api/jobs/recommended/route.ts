@@ -30,7 +30,7 @@ import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCac
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { getCountryFilterClause, normalizeUserCountries } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
@@ -380,11 +380,17 @@ async function getHandler(req: Request) {
       if (rawCountry) {
         // Accept both ISO codes ("IN") and full names ("India") - the UI has sent both (owner P0, 6 Dec).
         const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
-        const orClauses = resolvedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
-        if (orClauses.length > 0) {
-          query = query.or(orClauses.join(","));
+        const picked = explicitCountryConstraint(
+          resolvedCodes,
+          rawCountry,
+          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
+        );
+        if (picked.kind === "or") {
+          // Country rule on: country_code in the picked codes, OR no country at all (a job with no country is
+          // remote with no country and shows for every country). No location text. Off: the historical clause.
+          query = query.or(picked.expr);
         } else {
-          query = query.eq("country_code", rawCountry.toUpperCase());
+          query = query.eq("country_code", picked.code);
         }
       }
     } else {
@@ -394,12 +400,11 @@ async function getHandler(req: Request) {
       const savedCodes = normalizeEligibleCountries(
         [...(tierAnswers.locations || []), tierAnswers.country || "", tierAnswers.countryCode || ""].filter(Boolean)
       ).codes;
-      const countryClauses = savedCodes.map((c) => getCountryFilterClause(c)).filter(Boolean);
-      if (countryClauses.length > 0) {
-        query = query.or(
-          [...countryClauses, "remote.eq.true", "remote_scope.eq.worldwide", "remote_eligibility.eq.worldwide", "location.ilike.%remote%", "location.ilike.%worldwide%"].join(",")
-        );
-      }
+      const savedClause = savedCountriesOrClause(
+        savedCodes,
+        countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
+      );
+      if (savedClause) query = query.or(savedClause);
     }
 
     // 4. Location hard filter
@@ -975,7 +980,7 @@ async function getHandler(req: Request) {
           remote: Boolean(row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
-          country: row.country_code || row.country || "",
+          country: displayCountry(row.country_code, row.country),
           type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
           applyUrl: row.apply_url || "",
@@ -1014,7 +1019,7 @@ async function getHandler(req: Request) {
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
-        country: row.country_code || row.country || "",
+        country: displayCountry(row.country_code, row.country),
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified ?? true),
         applyUrl: "",

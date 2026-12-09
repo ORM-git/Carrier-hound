@@ -11,7 +11,7 @@ import {
   type SearchJobRowParsed,
 } from "./clientSchemas";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_CODE_TO_NAME } from "@/lib/countries";
+import { COUNTRY_CODE_TO_NAME, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 const log = createLogger({ context: { module: "api/jobs" } });
@@ -144,12 +144,13 @@ export async function searchJobs(
     const code = country.toUpperCase();
     const countryName = COUNTRY_CODE_TO_NAME[code];
     if (countryName) {
-      if (code === "IN") {
-        query = query.or("country_code.eq.IN,country.eq.India,and(location.ilike.%India%,location.not.ilike.%Indiana%)");
-      } else if (code === "MX") {
-        query = query.or("country_code.eq.MX,country.eq.Mexico,and(location.ilike.%Mexico%,location.not.ilike.%New Mexico%)");
+      // One country rule for the whole app: this used to be a third, divergent builder that also matched
+      // the country text column. It now reads the same helper (and the same flag) as every route.
+      const countryClause = countryFilter(code, countryEqualityOnly());
+      if (countryClause.kind === "or") {
+        query = query.or(countryClause.expr);
       } else {
-        query = query.or(`country_code.eq.${code},country.eq.${countryName},location.ilike.%${countryName}%`);
+        query = query.eq("country_code", countryClause.code);
       }
     } else {
       const sanitized = sanitizeSearchQuery(country);
@@ -261,7 +262,7 @@ export async function searchJobs(
     salary: d.salary_text || "Competitive",
     category: d.category || "software",
     remote: d.remote === true || d.remote_scope === "remote",
-    country: d.country_code || d.country || "",
+    country: displayCountry(d.country_code, d.country),
     type: wireJobType(d.job_type),
     directSource: true,
     applyUrl: sanitizeExternalUrl(d.apply_url) || "#",

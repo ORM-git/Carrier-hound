@@ -1,3 +1,5 @@
+import { isFlagEnabled } from "@/lib/flags/flags";
+
 /**
  * src/lib/countries.ts
  *
@@ -173,6 +175,7 @@ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
 export function getCountryName(countryCode?: string | null): string | null {
   if (!countryCode) return null;
   const upper = countryCode.trim().toUpperCase();
+  if (upper === COUNTRY_REMOTE_ANYWHERE_CODE) return null;
   return COUNTRY_CODE_TO_NAME[upper] || null;
 }
 
@@ -182,6 +185,119 @@ export function getCountryName(countryCode?: string | null): string | null {
  * - "IN": matches "India" but excludes "Indiana"
  * - "MX": matches "Mexico" but excludes "New Mexico"
  */
+/**
+ * Owner flag (strict "true"): a country search constrains jobs to the picked country codes plus the
+ * reserved XX remote-anywhere sentinel, instead of the historical OR of the code and a location-text match.
+ * ON = country_code.in.(<codes>,XX): ingest writes XX for a bare or region-only remote, so remote-anywhere
+ * rows still match every country search, while a null country_code matches nothing and no location text is
+ * compared. OFF = today's clause, byte for byte.
+ */
+export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
+
+/**
+ * The one reader for that flag. Callers that have a runtime env object (route handlers reading cfEnv)
+ * resolve the value with getRuntimeEnv and pass it in; everything else gets process.env by default, which
+ * is what isFlagEnabled falls back to. One constant, one rule, no literal duplicated at a call site.
+ */
+export function countryEqualityOnly(env?: Record<string, string | undefined>): boolean {
+  return isFlagEnabled(COUNTRY_EQUALITY_FLAG, env);
+}
+
+/**
+ * Owner rule (9 Dec): a job that is remote and names no country is remote anywhere and shows for EVERY
+ * country search. XX is the ISO 3166-1 user-assigned code, so it can never collide with a real country, and
+ * it must never be rendered as one - use displayCountryCode()/displayCountry() on any display path.
+ * A NULL country_code keeps its old meaning: we could not resolve the country at all.
+ */
+export const COUNTRY_REMOTE_ANYWHERE_CODE = "XX";
+
+export function isRemoteAnywhereCode(code?: string | null): boolean {
+  return (code ?? "").trim().toUpperCase() === COUNTRY_REMOTE_ANYWHERE_CODE;
+}
+
+/** A country code that is safe to render: "" for the remote-anywhere sentinel and for anything blank. */
+export function displayCountryCode(code?: string | null): string {
+  const c = (code ?? "").trim().toUpperCase();
+  return !c || isRemoteAnywhereCode(c) ? "" : c;
+}
+
+/** What to render for a job's country: a real code if it has one, else its stored country text, never the sentinel. */
+export function displayCountry(code?: string | null, country?: string | null): string {
+  return displayCountryCode(code) || (country ?? "");
+}
+
+/** The remote/worldwide half of the saved-countries clause when the country rule is on: boolean columns only, no location text. */
+export const SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES = [
+  "remote.eq.true",
+  "remote_scope.eq.worldwide",
+  "remote_eligibility.eq.worldwide",
+] as const;
+
+/** The remote/worldwide half of the saved-countries clause; a country restriction never stands alone. */
+export const SAVED_COUNTRY_REMOTE_CLAUSES = [
+  "remote.eq.true",
+  "remote_scope.eq.worldwide",
+  "remote_eligibility.eq.worldwide",
+  "location.ilike.%remote%",
+  "location.ilike.%worldwide%",
+] as const;
+
+/**
+ * The saved-countries superset as ONE or() string, or null when there is nothing to restrict. With the
+ * equality flag on the country half is a single in-list; off, it is one clause per country. This string is
+ * hand-built, so it is built here once and pinned by a test rather than assembled inside the route.
+ */
+export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): string | null {
+  if (codes.length === 0) return null;
+  if (equalityOnly) {
+    // The saved countries plus the remote-anywhere sentinel in ONE in-list, plus the boolean remote/worldwide
+    // flags. No location text anywhere.
+    return [
+      `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})`,
+      ...SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES,
+    ].join(",");
+  }
+  const countryClauses = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+  if (countryClauses.length === 0) return null;
+  return [...countryClauses, ...SAVED_COUNTRY_REMOTE_CLAUSES].join(",");
+}
+
+export type ExplicitCountryConstraint =
+  | { kind: "or"; expr: string }
+  | { kind: "eq"; code: string };
+
+/**
+ * An explicit country pick. With the country rule on: country_code in the picked codes OR no country at all.
+ * Otherwise the historical clause, or equality when the text resolves to no country name.
+ */
+export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
+  if (equalityOnly && codes.length > 0) {
+    return { kind: "or", expr: `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})` };
+  }
+  const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
+  if (ors.length > 0) return { kind: "or", expr: ors.join(",") };
+  return { kind: "eq", code: raw.toUpperCase() };
+}
+
+export type CountryFilter = { kind: "or"; expr: string } | { kind: "eq"; code: string };
+
+/**
+ * How a single-country search should constrain jobs. The equality form is the shape the partial composite
+ * index on (country_code, job_type, posted_at, id) can serve; the OR form cannot be served by it, because
+ * its second branch is an unindexed location ILIKE.
+ */
+export function countryFilter(countryCode: string, equalityOnly: boolean): CountryFilter {
+  const normalized = countryCode.trim().toUpperCase();
+  if (!normalized) return { kind: "eq", code: normalized };
+  if (equalityOnly) {
+    // The picked country plus the remote-anywhere sentinel, as one in-list: both halves are equality, so the
+    // composite country index can serve them (measured 3.9k buffers vs 21k for an OR with IS NULL).
+    return { kind: "or", expr: `country_code.in.(${normalized},${COUNTRY_REMOTE_ANYWHERE_CODE})` };
+  }
+  const orExpr = getCountryFilterClause(normalized);
+  return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
+}
+
 export function getCountryFilterClause(countryCode: string): string | null {
   const code = countryCode.trim().toUpperCase();
   const countryName = COUNTRY_CODE_TO_NAME[code];

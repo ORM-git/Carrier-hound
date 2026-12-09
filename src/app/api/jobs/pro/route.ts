@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { getCountryFilterClause } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { sanitizeSearchQuery } from "@/lib/api/jobs";
 import { detectCompanyCategory, detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 
@@ -230,11 +230,11 @@ export async function GET(req: Request) {
           .eq("status", "active")
           .eq("is_active", true);
 
-        const orClause = getCountryFilterClause(code);
-        if (orClause) {
-          query = query.or(orClause);
+        const countryClause = countryFilter(code, countryEqualityOnly());
+        if (countryClause.kind === "or") {
+          query = query.or(countryClause.expr);
         } else {
-          query = query.eq("country_code", code);
+          query = query.eq("country_code", countryClause.code);
         }
 
         const { data: jobs, error } = await query.order("posted_at", { ascending: false, nullsFirst: false }).limit(50);
@@ -265,7 +265,7 @@ export async function GET(req: Request) {
               : extractTopKeywords(j.title, resolvedDesc, j.skills, 8),
             is_remote: Boolean(j.is_remote ?? j.remote),
             company_category: j.companies?.category || detectCompanyCategory(j.company, null, null, j.country_code),
-            country: j.country_code || j.country || "",
+            country: displayCountry(j.country_code, j.country),
             salary_text: displaySalary || originalSalary || "",
             salary_display: displaySalary,
             salary_original: originalSalary,
@@ -311,7 +311,7 @@ export async function GET(req: Request) {
         : extractTopKeywords(job.title, resolvedSingleDesc, job.skills, 8),
       is_remote: Boolean(job.is_remote ?? job.remote),
       company_category: job.companies?.category || detectCompanyCategory(job.company, null, null, job.country_code),
-      country: job.country_code || job.country || "",
+      country: displayCountry(job.country_code, job.country),
       salary_text: displaySalary || originalSalary || "",
       salary_display: displaySalary,
       salary_original: originalSalary,
@@ -420,7 +420,7 @@ export async function POST(req: Request) {
           : extractTopKeywords(j.title, resolvedDesc, j.skills, 8),
         is_remote: Boolean(j.is_remote ?? j.remote),
         company_category: j.companies?.category || detectCompanyCategory(j.company, null, null, j.country_code),
-        country: j.country_code || j.country || "",
+        country: displayCountry(j.country_code, j.country),
         salary_text: displaySalary || originalSalary || "",
         salary_display: displaySalary,
         salary_original: originalSalary,

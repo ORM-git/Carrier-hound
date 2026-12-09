@@ -10,6 +10,7 @@ import {
   COUNTRY_CODE_TO_NAME,
   matchCountryWithStrictFallback,
   getCountryName,
+  isRemoteAnywhereCode,
 } from "../countries";
 
 export interface NormalizedUserCountries {
@@ -236,7 +237,9 @@ export function isJobEligible(
 
   // 3. Remote with NO country restriction
   if (isRemote && elig !== "country_restricted" && scope !== "onsite") {
-    const hasKnownCode = countryCode && countryCode !== "UNKNOWN" && countryCode !== "ALL" && countryCode !== "WW";
+    // The remote-anywhere sentinel is not a country: a job carrying it is eligible for every country.
+    const hasKnownCode =
+      countryCode && countryCode !== "UNKNOWN" && countryCode !== "ALL" && countryCode !== "WW" && !isRemoteAnywhereCode(countryCode);
     const hasForeignLoc = hasForeignCountryRestriction(loc, normalized.codes);
 
     if (!hasKnownCode && !hasForeignLoc) {

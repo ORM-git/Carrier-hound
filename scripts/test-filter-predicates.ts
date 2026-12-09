@@ -19,6 +19,16 @@ import * as path from "path";
 
 const isNegativeControl = process.argv.includes("--negative-control");
 
+  // Contract since CM_COUNTRY_EQUALITY_ONLY: the site resolves the flag with countryEqualityOnly(), builds the
+  // clause with countryFilter(), and applies BOTH branches - the .or() clause and the equality fallback.
+  // The local identifier is deliberately not pinned, so renaming countryClause does not break the guard.
+  const hasBothCountryBranches = (src: string) =>
+    /\.or\(\s*\w+\.expr\s*\)/.test(src) && /\.eq\(\s*"country_code"\s*,\s*\w+\.code\s*\)/.test(src);
+  const usesCountryRule = (src: string) =>
+    src.includes("countryFilter(") && src.includes("countryEqualityOnly(") && hasBothCountryBranches(src);
+
+
+
 async function run() {
   console.log("==================================================================================");
   console.log("         CAREERMONKE FILTER CHIPS & PREDICATES VALIDATION SUITE                   ");
@@ -105,11 +115,11 @@ async function run() {
 
     // 2a. Country Code predicate
     const hasCountryParam = routeCode.includes('searchParams.get("country_code")') || routeCode.includes('searchParams.get("country")');
-    const hasCountryPredicate = routeCode.includes('.eq("country_code", code)');
+    const hasCountryPredicate = usesCountryRule(routeCode);
     if (!hasCountryParam || !hasCountryPredicate) {
-      failures.push("route.ts: country_code parameter parsing or .eq('country_code', code) predicate missing!");
+      failures.push("route.ts: country_code parameter parsing or countryFilter()/countryClause.code equality predicate missing!");
     } else {
-      console.log("  [PASS] route.ts: country_code parsed and .eq('country_code', code) predicate applied");
+      console.log("  [PASS] route.ts: country_code parsed, countryFilter() clause applied as .eq('country_code', countryClause.code)");
     }
 
     // 2b. Location predicate
@@ -184,11 +194,11 @@ async function run() {
     const serviceCode = fs.readFileSync(servicePath, "utf-8");
 
     // 3a. Direct query applies country_code mirroring route.ts lines 137-141
-    const hasDirectCountry = serviceCode.includes('query.eq("country_code", code)');
+    const hasDirectCountry = usesCountryRule(serviceCode);
     if (!hasDirectCountry) {
-      failures.push("service.ts: direct jobs_public query does not apply .eq('country_code', code) predicate!");
+      failures.push("service.ts: direct jobs_public query does not apply the countryFilter()/.eq('country_code', countryClause.code) predicate!");
     } else {
-      console.log("  [PASS] service.ts: direct query applies .eq('country_code', code)");
+      console.log("  [PASS] service.ts: direct query applies .eq('country_code', countryClause.code) from countryFilter()");
     }
 
     // 3b. Direct query applies experience with title-keyword logic

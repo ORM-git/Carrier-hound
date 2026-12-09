@@ -38,6 +38,7 @@ import {
   SUPPORTED_COUNTRIES,
   COUNTRY_CODE_TO_NAME,
   getCountryFilterClause,
+  getCountryName,
   matchCountryWithStrictFallback,
 } from "../src/lib/countries";
 
@@ -213,16 +214,24 @@ async function run() {
   const apiJobsPath = path.resolve(process.cwd(), "src/lib/api/jobs.ts");
   const apiJobsCode = fs.readFileSync(apiJobsPath, "utf-8");
 
-  if (!serviceCode.includes("getCountryFilterClause")) {
-    failures.push("src/lib/jobs/service.ts: does not use getCountryFilterClause!");
+  // Contract since CM_COUNTRY_EQUALITY_ONLY: these sites no longer call getCountryFilterClause by name.
+  // They resolve the flag with countryEqualityOnly(), build the clause with countryFilter(), and apply BOTH
+  // branches: the .or() clause and the equality fallback. The local identifier is deliberately not pinned.
+  const hasBothCountryBranches = (code: string) =>
+    /\.or\(\s*\w+\.expr\s*\)/.test(code) && /\.eq\(\s*"country_code"\s*,\s*\w+\.code\s*\)/.test(code);
+  const usesCountryRule = (code: string) =>
+    code.includes("countryFilter(") && code.includes("countryEqualityOnly(") && hasBothCountryBranches(code);
+
+  if (!usesCountryRule(serviceCode)) {
+    failures.push("src/lib/jobs/service.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
   } else {
-    console.log("  [PASS] src/lib/jobs/service.ts uses getCountryFilterClause in main and category queries");
+    console.log("  [PASS] src/lib/jobs/service.ts uses countryFilter() in main and category queries");
   }
 
-  if (!searchRouteCode.includes("getCountryFilterClause")) {
-    failures.push("src/app/api/jobs/search/route.ts: does not use getCountryFilterClause!");
+  if (!usesCountryRule(searchRouteCode)) {
+    failures.push("src/app/api/jobs/search/route.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
   } else {
-    console.log("  [PASS] src/app/api/jobs/search/route.ts uses getCountryFilterClause");
+    console.log("  [PASS] src/app/api/jobs/search/route.ts uses countryFilter()");
   }
 
   if (!netlifySearchCode.includes("getCountryFilterClause")) {
@@ -231,10 +240,10 @@ async function run() {
     console.log("  [PASS] netlify/functions/jobs-search.ts uses getCountryFilterClause");
   }
 
-  if (!proRouteCode.includes("getCountryFilterClause")) {
-    failures.push("src/app/api/jobs/pro/route.ts: does not use getCountryFilterClause!");
+  if (!usesCountryRule(proRouteCode)) {
+    failures.push("src/app/api/jobs/pro/route.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
   } else {
-    console.log("  [PASS] src/app/api/jobs/pro/route.ts uses getCountryFilterClause");
+    console.log("  [PASS] src/app/api/jobs/pro/route.ts uses countryFilter()");
   }
 
   if (!netlifyProCode.includes("getCountryFilterClause")) {
@@ -244,27 +253,91 @@ async function run() {
   }
 
   // ---------------------------------------------------------------------------
+  // 4b. The country rule is an in-list that carries the remote-anywhere sentinel, and it builds no location text
+  // ---------------------------------------------------------------------------
+  console.log("\nTEST 4b: Verifying the sentinel in-list and that the sentinel is never displayable...");
+
+  const countriesPath = path.resolve(process.cwd(), "src/lib/countries.ts");
+  const countriesCode = fs.readFileSync(countriesPath, "utf-8");
+  const builderBody = (fn: string) => {
+    const start = countriesCode.indexOf(`export function ${fn}`);
+    if (start < 0) return "";
+    const rest = countriesCode.slice(start + 1);
+    const nextExport = rest.indexOf("\nexport ");
+    return nextExport < 0 ? rest : rest.slice(0, nextExport);
+  };
+
+  for (const fn of ["countryFilter", "explicitCountryConstraint", "savedCountriesOrClause"]) {
+    const body = builderBody(fn);
+    if (!body) {
+      failures.push(`${fn}: not found in src/lib/countries.ts!`);
+      continue;
+    }
+    if (!body.includes("COUNTRY_REMOTE_ANYWHERE_CODE")) {
+      failures.push(`${fn}: the country rule does not include the remote-anywhere sentinel!`);
+    }
+    if (/ilike/i.test(body)) {
+      failures.push(`${fn}: builds a location ILIKE, which the country rule must not do!`);
+    }
+  }
+  if (failures.length === 0) {
+    console.log("  [PASS] countryFilter, explicitCountryConstraint and savedCountriesOrClause all carry the sentinel and build no location ILIKE");
+  }
+
+  if (getCountryName("XX") !== null) {
+    failures.push("getCountryName('XX') resolves a name; the sentinel must never be displayable!");
+  }
+  if (SUPPORTED_COUNTRIES.some((c) => c.code === "XX")) {
+    failures.push("SUPPORTED_COUNTRIES contains XX; the sentinel must never appear in a picker!");
+  }
+  if (getCountryName("XX") === null && !SUPPORTED_COUNTRIES.some((c) => c.code === "XX")) {
+    console.log("  [PASS] XX has no display name and is absent from the country pickers");
+  }
+
+  for (const [label, code] of [
+    ["src/app/api/jobs/search/route.ts", searchRouteCode],
+    ["src/app/api/jobs/recommended/route.ts", fs.readFileSync(path.resolve(process.cwd(), "src/app/api/jobs/recommended/route.ts"), "utf-8")],
+    ["src/app/api/jobs/pro/route.ts", proRouteCode],
+    ["src/lib/jobs/service.ts", serviceCode],
+    ["src/lib/api/jobs.ts", apiJobsCode],
+  ] as const) {
+    if (!code.includes("displayCountry(")) {
+      failures.push(`${label}: renders a job country without displayCountry(), so the sentinel could leak!`);
+    }
+  }
+  console.log("  [PASS] every job-country display path goes through displayCountry()");
+
+  // ---------------------------------------------------------------------------
   // 5. Security & Sanitization in src/lib/api/jobs.ts
   // ---------------------------------------------------------------------------
   console.log("\nTEST 5: Verifying security in src/lib/api/jobs.ts (allowlist & sanitization)...");
 
+  // Since CM_COUNTRY_EQUALITY_ONLY this file routes its country clause through the same helper as the routes:
+  // countryFilter() with the flag from countryEqualityOnly(), an .or() branch for the historical clause and an
+  // .eq("country_code", ...) branch for equality. It must not build a clause of its own any more; the strict
+  // Indiana / New Mexico exclusions now live in countries.ts and are asserted through getCountryFilterClause
+  // in TEST 4 above.
   const hasOrAllowlistCheck =
     apiJobsCode.includes("COUNTRY_CODE_TO_NAME[code]") &&
     apiJobsCode.includes("sanitizeSearchQuery(country)");
 
-  const hasNoRawOrInterpolation =
-    !apiJobsCode.includes("`country_code.eq.${code},country.eq.${countryName},location.ilike.%${countryName}%`") ||
-    apiJobsCode.includes("if (countryName)");
+  const routesThroughHelper =
+    apiJobsCode.includes("countryFilter(") &&
+    apiJobsCode.includes("countryEqualityOnly(");
 
-  const hasStrictInAndMxInApiJobs =
-    apiJobsCode.includes("not.ilike.%Indiana%") &&
-    apiJobsCode.includes("not.ilike.%New Mexico%");
+  const hasBothBranches =
+    /\w+\.kind\s*===\s*"or"/.test(apiJobsCode) && hasBothCountryBranches(apiJobsCode);
 
-  if (!hasOrAllowlistCheck || !hasNoRawOrInterpolation || !hasStrictInAndMxInApiJobs) {
-    failures.push("src/lib/api/jobs.ts: missing allowlist gating or strict IN/MX exclusion for .or() queries!");
+  const buildsNoClauseOfItsOwn =
+    !apiJobsCode.includes("country_code.eq.${") &&
+    !apiJobsCode.includes("country.eq.${countryName}") &&
+    !/\.or\(\s*`country_code/.test(apiJobsCode);
+
+  if (!hasOrAllowlistCheck || !routesThroughHelper || !hasBothBranches || !buildsNoClauseOfItsOwn) {
+    failures.push("src/lib/api/jobs.ts: country clause does not go through countryFilter()/countryEqualityOnly() with both branches, or the file builds its own clause!");
   } else {
-    console.log("  [PASS] src/lib/api/jobs.ts: country .or() strictly allowlisted; raw inputs sanitized with .eq('country', ...)");
-    console.log("  [PASS] src/lib/api/jobs.ts: includes strict not.ilike.%Indiana% and not.ilike.%New Mexico% exclusions");
+    console.log("  [PASS] src/lib/api/jobs.ts: country .or() allowlisted via COUNTRY_CODE_TO_NAME; raw inputs sanitized with .eq('country', ...)");
+    console.log("  [PASS] src/lib/api/jobs.ts: countryFilter() + countryEqualityOnly() with .or() and .eq('country_code', countryClause.code) branches, no clause of its own");
   }
 
   // ---------------------------------------------------------------------------
