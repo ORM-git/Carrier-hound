@@ -105,11 +105,16 @@ async function run() {
 
     // 2a. Country Code predicate
     const hasCountryParam = routeCode.includes('searchParams.get("country_code")') || routeCode.includes('searchParams.get("country")');
-    const hasCountryPredicate = routeCode.includes('.eq("country_code", code)');
+    // Contract since CM_COUNTRY_EQUALITY_ONLY: the route resolves the flag with countryEqualityOnly(), builds the
+    // clause with countryFilter() and applies the equality branch with countryClause.code.
+    const hasCountryPredicate =
+      routeCode.includes("countryFilter(") &&
+      routeCode.includes("countryEqualityOnly(") &&
+      /\.eq\(\s*"country_code"\s*,\s*countryClause\.code\s*\)/.test(routeCode);
     if (!hasCountryParam || !hasCountryPredicate) {
-      failures.push("route.ts: country_code parameter parsing or .eq('country_code', code) predicate missing!");
+      failures.push("route.ts: country_code parameter parsing or countryFilter()/countryClause.code equality predicate missing!");
     } else {
-      console.log("  [PASS] route.ts: country_code parsed and .eq('country_code', code) predicate applied");
+      console.log("  [PASS] route.ts: country_code parsed, countryFilter() clause applied as .eq('country_code', countryClause.code)");
     }
 
     // 2b. Location predicate
@@ -184,11 +189,14 @@ async function run() {
     const serviceCode = fs.readFileSync(servicePath, "utf-8");
 
     // 3a. Direct query applies country_code mirroring route.ts lines 137-141
-    const hasDirectCountry = serviceCode.includes('query.eq("country_code", code)');
+    const hasDirectCountry =
+      serviceCode.includes("countryFilter(") &&
+      serviceCode.includes("countryEqualityOnly(") &&
+      /\.eq\(\s*"country_code"\s*,\s*countryClause\.code\s*\)/.test(serviceCode);
     if (!hasDirectCountry) {
-      failures.push("service.ts: direct jobs_public query does not apply .eq('country_code', code) predicate!");
+      failures.push("service.ts: direct jobs_public query does not apply the countryFilter()/.eq('country_code', countryClause.code) predicate!");
     } else {
-      console.log("  [PASS] service.ts: direct query applies .eq('country_code', code)");
+      console.log("  [PASS] service.ts: direct query applies .eq('country_code', countryClause.code) from countryFilter()");
     }
 
     // 3b. Direct query applies experience with title-keyword logic
