@@ -138,11 +138,12 @@ describe("honest states: never a percentage", () => {
     expect(screen.queryAllByTestId("match-tile")).toHaveLength(0);
   };
 
-  it("no resume: upload prompt on phone and desktop", () => {
+  it("no resume: the prompt says what the score is, on phone and desktop", () => {
     show({ candidate: null, resumeState: "none" });
     noNumbers();
-    expect(screen.getByTestId("mobile-match-resume-prompt").textContent).toContain("Upload your resume");
-    expect(screen.getByTestId("desktop-match-resume-prompt").textContent).toContain("Upload your resume");
+    expect(screen.getByTestId("mobile-match-resume-prompt").textContent).toContain("Scored on your preferences");
+    // The desktop state is the locked panel, whose approved title names the same fact.
+    expect(screen.getByTestId("desktop-match-resume-prompt").textContent).toContain("Your score is built from your preferences");
   });
 
   it("unconfirmed resume: asks to confirm, does not score", () => {
