@@ -8,6 +8,7 @@ import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { workModelLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
+import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -337,11 +338,10 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
                                       {scoreDescription ? "PREVIEW SCORE" : cardZeroSkills
                                         ? "EXPERIENCE MATCH"
-                                        : matchScore !== null && matchScore >= 80
-                                        ? "STRONG MATCH"
-                                        : matchScore !== null && matchScore >= 60
-                                        ? "GOOD MATCH"
-                                        : "FAIR MATCH"}
+                                        : (() => {
+                                            const tier = matchTier(matchScore);
+                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
+                                          })()}
                                     </div>
                                   </div>
 
