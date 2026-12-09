@@ -657,6 +657,21 @@ async function getHandler(req: Request) {
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
     const STRICT_SLOW_MS = Math.min(4000, Math.floor(TOTAL_QUERY_BUDGET_MS / 2));
+    // Hedge trigger (owner 9 Dec). The plain pool used to be started only after the strict pool was cut at
+    // STRICT_SLOW_MS, so a slow request spent the second half of the budget starting its own fallback and
+    // returned an empty degraded page. Starting it on a timer instead means a slow request has the fallback
+    // in hand when strict is abandoned, and a fast request never pays for it.
+    // Justified, not tuned: strict;dur is bimodal in the captures, 1926/1935ms when it finishes against
+    // 4848-4877ms when it is cut, with nothing in between. The fast cluster tops out at 1935ms, so 2500ms
+    // costs a fast request nothing; every slow request reaches the cut, so 2500ms catches all of them and
+    // leaves ~2.3s of the 1.2-3.5s the plain pool is measured to take. Resting on two fast and three slow
+    // distinct values, so treat it as justified rather than tuned. The watchdog timer itself fires about
+    // 850ms late under load, so none of these constants is a hard bound.
+    const hedgeOverride = parseInt(getRuntimeEnv("RECOMMENDED_HEDGE_MS", cfEnv) || "", 10);
+    const HEDGE_MS = Math.max(500, Math.min(
+      Number.isFinite(hedgeOverride) && hedgeOverride > 0 ? hedgeOverride : 2500,
+      Math.floor(TOTAL_QUERY_BUDGET_MS / 3),
+    ));
     const queryDeadline = Date.now() + TOTAL_QUERY_BUDGET_MS;
     const serverTiming: string[] = [];
     let poolDegraded = false;
@@ -679,13 +694,25 @@ async function getHandler(req: Request) {
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
+    let hedge: Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> | null = null;
+    let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+    if (!cachedIds && !dbPaging) {
+      // Started, not awaited: if strict lands first this query is left to finish server-side and its result
+      // is discarded. Its own budget is the shared deadline, so it can never outlive the request.
+      hedgeTimer = setTimeout(() => {
+        hedge = withQueryBudget(buildPoolQuery({} as OnboardingAnswers, true));
+        hedge.catch(() => undefined);
+      }, HEDGE_MS);
+    }
     let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
+    if (hedgeTimer !== undefined) clearTimeout(hedgeTimer); // strict finished before the trigger: no plain pool at all
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
-      // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
-      // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
+      // Strict pool over budget: serve the plain pool (no prefilter, no saved-country superset - the
+      // guest-shaped query) so the feed still renders (QA, owner P0). It is already running when the hedge
+      // trigger fired; otherwise it starts here with whatever time is left.
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
       poolDegraded = true;
-      poolOutcome = await withQueryBudget(buildPoolQuery({} as OnboardingAnswers, true));
+      poolOutcome = hedge ? await hedge : await withQueryBudget(buildPoolQuery({} as OnboardingAnswers, true));
     }
     // Pro free-text search: the description-inclusive query runs only when title+company left the page short, inside
     // the remaining budget. If it times out, the title+company rows already fetched are served (never an error).
