@@ -33,10 +33,17 @@ let activeProStatusPromise: Promise<ProAccessStatus> | null = null;
 let activeProStatusUserId: string | null = null;
 const CACHE_TTL_MS = 60 * 1000; // 60 seconds session cache
 
+// A failed read is never cached as an answer, but it is remembered for a short while so a remount
+// or a Retry inside the same minute does not pay the whole retry stack again (3 x 10s). Callers
+// still get the unknown state; they just do not wait 31.5s twice for it.
+const UNKNOWN_TTL_MS = 30 * 1000;
+let cachedUnknown: { userId: string; timestamp: number } | null = null;
+
 export function invalidateProAccessCache(): void {
   cachedProStatus = null;
   activeProStatusPromise = null;
   activeProStatusUserId = null;
+  cachedUnknown = null;
 }
 
 if (typeof window !== "undefined") {
@@ -61,22 +68,30 @@ async function querySubscriptionWithRetry(
 
   while (attempt <= maxRetries) {
     try {
+      // A timed-out attempt is cancelled, not abandoned. Three abandoned queries would still be
+      // running in the browser while the next attempt starts, which makes a stall worse rather
+      // than recovering from it.
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | null = null;
       const fetchPromise = supabase
         .from("subscriptions")
         .select("status, plan_id, current_period_end, grace_period_end")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(1)
+        .abortSignal(controller.signal)
         .maybeSingle();
 
-      const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
-        setTimeout(
-          () => resolve({ data: null, error: new Error(`Subscription query timeout (${timeoutMs}ms)`) }),
-          timeoutMs
-        )
-      );
+      const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve({ data: null, error: new Error(`Subscription query timeout (${timeoutMs}ms)`) });
+        }, timeoutMs);
+      });
 
-      const res = await Promise.race([fetchPromise, timeoutPromise]);
+      const res = await Promise.race([fetchPromise, timeoutPromise]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
 
       if (!res.error) {
         // Successful response: res.data is either the subscription row OR null (if user has no subscription).
@@ -152,6 +167,18 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
       return cachedProStatus.status;
     }
 
+    // A read that failed moments ago is remembered, so a remount or a Retry does not pay the
+    // whole retry stack again. This is the unknown state, never a Free answer.
+    if (cachedUnknown && cachedUnknown.userId === resolvedUserId && now - cachedUnknown.timestamp < UNKNOWN_TTL_MS) {
+      return {
+        isPro: false,
+        status: "unknown",
+        inGracePeriod: false,
+        isLoading: true,
+        isDefinitive: false,
+      };
+    }
+
     // Deduplicate concurrent in-flight queries
     if (activeProStatusPromise && activeProStatusUserId === resolvedUserId) {
       return activeProStatusPromise;
@@ -174,7 +201,9 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
             };
           }
 
-          // Otherwise, stay in loading/unknown state (never Free)
+          // Otherwise, stay in loading/unknown state (never Free), and remember that we checked
+          // just now so the next mount does not repeat the whole retry stack.
+          cachedUnknown = { userId: resolvedUserId!, timestamp: Date.now() };
           return {
             isPro: false,
             status: "unknown",

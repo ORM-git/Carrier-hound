@@ -21,7 +21,7 @@ import {
   quickTrackJob,
   isMatchingTrackerJob,
 } from "@/lib/tracker/storage";
-import { getProAccessStatus } from "@/lib/billing/subscription";
+import { getProAccessStatus, invalidateProAccessCache } from "@/lib/billing/subscription";
 import AppIconRail from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
@@ -2708,10 +2708,25 @@ function JobsPageInner() {
                       <div className="pt-2">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
                             setIsDegraded(false);
                             setLoadingJobs(true);
+                            // A human pressing Retry has asked for a fresh answer: never serve it the
+                            // remembered unknown from the last 30s (owner: the button must not look dead).
+                            invalidateProAccessCache();
+                            // React at once. The feed gate reads isPro, and the only other billing reads
+                            // are the mount load and a billing/auth event, so a press has to re-read it.
+                            // But a failing read is three 10s attempts plus backoff: waiting for it here
+                            // would freeze a button pressed because the page looked dead, so the feed
+                            // re-runs first and the fresh answer re-runs it again when it lands.
                             setRetryNonce((n) => n + 1);
+                            const access = await getProAccessStatus().catch(() => null);
+                            if (access) {
+                              setIsPro(Boolean(access.isPro));
+                              setIsProDefinitive(Boolean(access.isDefinitive));
+                              // Second bump: without it the first re-run used the answer we just replaced.
+                              setRetryNonce((n) => n + 1);
+                            }
                           }}
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px]"
                         >
