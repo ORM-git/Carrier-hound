@@ -109,13 +109,6 @@ interface SavedFilterPreset {
   remoteOnly?: boolean;
 }
 
-const SAVED_PRESETS: SavedFilterPreset[] = [
-  { name: "Full Stack Engineer, US", search: "Full Stack", remoteOnly: true },
-  { name: "Senior React & Fullstack", search: "React", remoteOnly: true },
-  { name: "Staff Distributed Systems", search: "Distributed", remoteOnly: true },
-  { name: "AI & Machine Learning", category: "ai", remoteOnly: false },
-  { name: "Product Design (Worldwide)", category: "design", remoteOnly: true },
-];
 
 
 function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJob {
@@ -467,6 +460,10 @@ function JobsPageInner() {
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  // Suggested Searches (owner, 9 Dec): live, per-user suggestions from /api/jobs/suggested-searches.
+  // null = not loaded or unavailable: the sidebar section is then simply not rendered (fail-open,
+  // never a stale hardcoded list).
+  const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
@@ -2182,6 +2179,51 @@ function JobsPageInner() {
     }
   };
 
+  useEffect(() => {
+    const roles = (user && preferences?.roles ? preferences.roles : [])
+      .filter((r): r is string => typeof r === "string" && Boolean(r.trim()))
+      .slice(0, 3);
+    const cacheKey = `suggested-searches:v1:${roles.join("|").toLowerCase()}`;
+    try {
+      const cached = sessionStorage.getItem(cacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSuggestedSearches(parsed);
+          return;
+        }
+      }
+    } catch {}
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const qs = roles.length ? `?roles=${encodeURIComponent(roles.join(","))}` : "";
+    fetch(`/api/jobs/suggested-searches${qs}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`))))
+      .then((body) => {
+        const list: SavedFilterPreset[] = Array.isArray(body?.suggestions)
+          ? body.suggestions.filter(
+              (x: unknown): x is SavedFilterPreset =>
+                Boolean(x) && typeof (x as SavedFilterPreset).name === "string" && typeof (x as SavedFilterPreset).category === "string"
+            )
+          : [];
+        if (list.length > 0) {
+          setSuggestedSearches(list);
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify(list));
+          } catch {}
+        }
+      })
+      .catch(() => {
+        // fail-open: the section stays hidden
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      ctrl.abort();
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, preferences?.roles]);
+
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
     // company from the previous state would AND with the preset and return rows that do not fit it.
@@ -2960,13 +3002,15 @@ function JobsPageInner() {
                     )}
                   </section>
 
+                  {suggestedSearches && suggestedSearches.length > 0 && (
+                  <>
                   <div className="border-b border-[#E2E8F0]" />
 
-                  {/* Static example searches (not personal saved filters): each applies its real filter */}
+                  {/* Live suggestions (signed-in: saved roles first, else biggest live categories); each applies its real category filter and had results when served */}
                   <section className="space-y-2" aria-labelledby="suggested-searches-title">
                     <h3 id="suggested-searches-title" className="font-bold text-sm text-[#0F172A]">Suggested Searches</h3>
                     <div className="space-y-1.5">
-                      {SAVED_PRESETS.map((preset) => {
+                      {suggestedSearches.map((preset) => {
                         const isActive = search === preset.search || (preset.category && selectedCategory === preset.category);
                         return (
                           <button
@@ -2984,6 +3028,8 @@ function JobsPageInner() {
                       })}
                     </div>
                   </section>
+                  </>
+                  )}
 
                   <div className="border-b border-[#E2E8F0]" />
 
