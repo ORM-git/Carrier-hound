@@ -373,8 +373,24 @@ function isNonRoleTerm(term: string): boolean {
   return words.every((w) => NON_ROLE_HEADINGS.has(w) || STRICT_DEGREES.has(w) || SCHOOL_WORDS.has(w));
 }
 
-/** True when the term contains a heading or a degree at all, which no real title does. */
-function containsNonRoleWord(term: string): boolean {
+/**
+ * True when the term contains a degree at all. A degree never appears in a job title, so this is safe on a
+ * whole role: "B.Tech Computer Science" is an education line the parser handed back as a role.
+ *
+ * Headings are deliberately NOT checked this way. "Project Manager", "Personal Assistant", "Education
+ * Counsellor", "Contact Centre Agent" and "Training Specialist" all contain a heading word and are real
+ * titles; rejecting any term that contains one deleted the only title term those candidates had, which
+ * left the list empty and silently dropped them off the resume-driven feed.
+ */
+function containsStrictDegree(term: string): boolean {
+  return term
+    .split(/\s+/)
+    .filter(Boolean)
+    .some((w) => STRICT_DEGREES.has(normalizeTermWord(w)));
+}
+
+/** A two-word fragment is not a title, so a heading word in it is junk ("Summary Computer"). */
+function fragmentHasNonRoleWord(term: string): boolean {
   return term
     .split(/\s+/)
     .filter(Boolean)
@@ -415,7 +431,9 @@ export function extractCandidateRelevanceTerms(
   for (const r of rawRoles) {
     if (!r || typeof r !== "string") continue;
     const clean = r.replace(/[\(\)\[\],\-\/]/g, " ").replace(/\s+/g, " ").trim();
-    if (!clean || isNonRoleTerm(clean) || containsNonRoleWord(clean)) continue;
+    // Only a term that IS a heading or a degree is dropped whole; one that merely contains a heading
+    // word is usually a real title, and dropping it was what emptied the list for whole job families.
+    if (!clean || isNonRoleTerm(clean) || containsStrictDegree(clean)) continue;
     if (clean.length >= 4) push(phrases, clean);
 
     const parts = clean.split(/\s+/).filter(Boolean);
@@ -425,7 +443,7 @@ export function extractCandidateRelevanceTerms(
         const lowerPair = pair.toLowerCase();
         if (lowerPair.includes("senior") || lowerPair.includes("junior")) continue;
         // "Summary Computer", "B.Tech Computer": the heading or degree makes the fragment junk.
-        if (containsNonRoleWord(pair)) continue;
+        if (fragmentHasNonRoleWord(pair)) continue;
         // "Full Stack" and "Stack Developer" are made only of generic words and match nearly everything.
         if (parts.slice(i, i + 2).every((w) => GENERIC_JOB_STOPWORDS.has(w.toLowerCase()))) continue;
         push(pairs, pair);

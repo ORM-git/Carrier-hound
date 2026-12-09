@@ -21,12 +21,17 @@
 
 -- ---------------------------------------------------------------------------
 -- STEP 1 - the statement to run. One paste, no branch.
+--
+-- Run it as a plain statement with NO BEGIN around it: CREATE INDEX CONCURRENTLY cannot run inside a
+-- transaction block, so wrapping it fails with "cannot run inside a transaction block".
 -- ---------------------------------------------------------------------------
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_title_trgm_v2
   ON public.jobs USING GIN (title extensions.gin_trgm_ops);
 
--- The only way this fails is if pg_trgm is not installed at all, which it is on this project
--- (it was installed for autocomplete and the phase C file relies on it living in `extensions`).
+-- If it fails with "operator class gin_trgm_ops does not exist", pg_trgm lives in public on this
+-- project instead of extensions: remove the `extensions.` prefix and run the same statement again.
+-- That is the only fallback needed. The only other way it fails is pg_trgm not being installed at
+-- all, which it is (it was installed for autocomplete).
 
 -- ---------------------------------------------------------------------------
 -- OPTIONAL VERIFICATION. Not steps: nothing below has to run for the fix to work.

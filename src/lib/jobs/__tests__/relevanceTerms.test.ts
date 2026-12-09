@@ -60,6 +60,40 @@ describe("extractCandidateRelevanceTerms", () => {
     expect(lower(terms)).not.toContain("stack developer");
   });
 
+  // QA2 measured these twelve resume shapes against the first version of this fix: a term that merely
+  // contained a heading word was dropped, so whole job families lost their only title term. An empty
+  // list sets isRecommendedWithoutResume, so those users silently lost the resume-driven feed instead
+  // of seeing an error. Every one of these must keep its title term.
+  const TITLES_WITH_HEADING_WORDS = [
+    "Project Manager",
+    "Personal Assistant",
+    "Education Counsellor",
+    "Contact Centre Agent",
+    "Training Specialist",
+    "Experience Designer",
+  ];
+
+  it.each(TITLES_WITH_HEADING_WORDS)("keeps the title term for %s even though it contains a heading word", (title) => {
+    const terms = extractCandidateRelevanceTerms(candidate({ experience: [{ role: title }] }));
+    expect(terms.length).toBeGreaterThan(0);
+    expect(lower(terms)).toContain(title.toLowerCase());
+  });
+
+  it("keeps Project Manager alongside a skill list, and never comes out empty", () => {
+    const withSkills = extractCandidateRelevanceTerms(
+      candidate({ skills: ["PMP", "Agile", "Jira", "Stakeholder Management"] })
+    );
+    expect(withSkills.length).toBeGreaterThan(0);
+    const terms = extractCandidateRelevanceTerms(
+      candidate({
+        skills: ["PMP", "Agile", "Jira", "Stakeholder Management"],
+        experience: [{ role: "Project Manager" }],
+      })
+    );
+    expect(terms[0]).toBe("Project Manager");
+    expect(lower(terms)).toContain("agile");
+  });
+
   it("keeps a schooling word that is part of a real title", () => {
     const terms = extractCandidateRelevanceTerms(candidate({ experience: [{ role: "Graduate Engineer Trainee" }] }));
     expect(terms).toContain("Graduate Engineer Trainee");
