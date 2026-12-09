@@ -10,7 +10,7 @@ import {
   savedCountriesOrClause,
 } from "@/lib/countries";
 
-const REMOTE_ANYWHERE = "country_code.is.null";
+const REMOTE_ANYWHERE = "XX";
 
 const REMOTE =
   "remote.eq.true,remote_scope.eq.worldwide,remote_eligibility.eq.worldwide,location.ilike.%remote%,location.ilike.%worldwide%";
@@ -24,18 +24,18 @@ describe("countryFilter", () => {
   });
 
   it("with the rule on: the picked country, or no country at all, and no location text", () => {
-    expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.eq.IN,${REMOTE_ANYWHERE}` });
-    expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.eq.IN,${REMOTE_ANYWHERE}` });
-    expect(countryFilter("  gb  ", true)).toEqual({ kind: "or", expr: `country_code.eq.GB,${REMOTE_ANYWHERE}` });
+    expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE})` });
+    expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE})` });
+    expect(countryFilter("  gb  ", true)).toEqual({ kind: "or", expr: `country_code.in.(GB,${REMOTE_ANYWHERE})` });
     const on = countryFilter("IN", true);
     if (on.kind === "or") {
       expect(on.expr).not.toContain("ilike");
-      expect(on.expr).toContain("country_code.is.null");
+      expect(on.expr).toContain("XX");
     }
   });
 
   it("a code with no display name keeps the null half with the rule on", () => {
-    expect(countryFilter("ZZ", true)).toEqual({ kind: "or", expr: `country_code.eq.ZZ,${REMOTE_ANYWHERE}` });
+    expect(countryFilter("ZZ", true)).toEqual({ kind: "or", expr: `country_code.in.(ZZ,${REMOTE_ANYWHERE})` });
     expect(countryFilter("ZZ", false)).toEqual({ kind: "eq", code: "ZZ" });
   });
 
@@ -48,22 +48,23 @@ describe("countryFilter", () => {
     expect(COUNTRY_EQUALITY_FLAG).toBe("CM_COUNTRY_EQUALITY_ONLY");
   });
 
-  it("the remote-anywhere clause is the null country check", () => {
-    expect(REMOTE_ANYWHERE).toBe("country_code.is.null");
+  it("the remote-anywhere half is the XX sentinel inside the in-list, not a null check", () => {
+    expect(REMOTE_ANYWHERE).toBe("XX");
+    expect(savedCountriesOrClause(["IN"], true)?.startsWith("country_code.in.(IN,XX)")).toBe(true);
   });
 });
 
 describe("savedCountriesOrClause (recommended, saved countries)", () => {
   it("pins the exact generated or() string with the rule on: the in-list, no country, and the boolean remote half", () => {
     expect(savedCountriesOrClause(["IN", "GB"], true)).toBe(
-      `country_code.in.(IN,GB),${REMOTE_ANYWHERE},${REMOTE_BOOLEAN}`
+      `country_code.in.(IN,GB,${REMOTE_ANYWHERE}),${REMOTE_BOOLEAN}`
     );
   });
 
   it("with the rule on it carries no location ILIKE at all", () => {
     const clause = savedCountriesOrClause(["IN"], true) ?? "";
     expect(clause).not.toContain("ilike");
-    expect(clause).toContain("country_code.is.null");
+    expect(clause).toContain("XX");
   });
 
   it("pins the rule-off string: one clause per country, then the same remote half as today", () => {
@@ -74,7 +75,7 @@ describe("savedCountriesOrClause (recommended, saved countries)", () => {
 
   it("a single saved country is still one in-list, not a bare equality", () => {
     expect(savedCountriesOrClause(["IN"], true)).toBe(
-      `country_code.in.(IN),${REMOTE_ANYWHERE},${REMOTE_BOOLEAN}`
+      `country_code.in.(IN,${REMOTE_ANYWHERE}),${REMOTE_BOOLEAN}`
     );
   });
 
@@ -93,14 +94,14 @@ describe("explicitCountryConstraint (recommended, picked country)", () => {
   it("multi-code pick with the rule on: in-list plus no country", () => {
     expect(explicitCountryConstraint(["IN", "GB"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN,GB),${REMOTE_ANYWHERE}`,
+      expr: `country_code.in.(IN,GB,${REMOTE_ANYWHERE})`,
     });
   });
 
   it("single-code pick with the rule on is the same shape", () => {
     expect(explicitCountryConstraint(["IN"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN),${REMOTE_ANYWHERE}`,
+      expr: `country_code.in.(IN,${REMOTE_ANYWHERE})`,
     });
   });
 

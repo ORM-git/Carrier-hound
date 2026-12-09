@@ -8,7 +8,7 @@ import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilte
 import { callLogBuilder } from "@/lib/pagination/readScan";
 import { COUNTRY_EQUALITY_FLAG, getCountryFilterClause } from "@/lib/countries";
 
-const REMOTE_ANYWHERE = "country_code.is.null";
+const REMOTE_ANYWHERE = "XX";
 
 const ctx = (countryCodeParam: string): SearchFilterCtx => ({
   category: "", remoteOnly: false, countryCodeParam, locationParam: "", jobTypeParam: "", levelParam: "",
@@ -57,14 +57,14 @@ describe("search recorder with the rule on", () => {
   it("IN becomes the picked country or no country, in one clause", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
     expect(countryCalls("IN")).toEqual([
-      { method: "or", args: [`country_code.eq.IN,${REMOTE_ANYWHERE}`] },
+      { method: "or", args: [`country_code.in.(IN,${REMOTE_ANYWHERE})`] },
     ]);
   });
 
   it("an unknown code keeps the null half too", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
     expect(countryCalls("ZZ")).toEqual([
-      { method: "or", args: [`country_code.eq.ZZ,${REMOTE_ANYWHERE}`] },
+      { method: "or", args: [`country_code.in.(ZZ,${REMOTE_ANYWHERE})`] },
     ]);
   });
 

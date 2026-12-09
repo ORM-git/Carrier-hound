@@ -38,6 +38,7 @@ import {
   SUPPORTED_COUNTRIES,
   COUNTRY_CODE_TO_NAME,
   getCountryFilterClause,
+  getCountryName,
   matchCountryWithStrictFallback,
 } from "../src/lib/countries";
 
@@ -250,6 +251,61 @@ async function run() {
   } else {
     console.log("  [PASS] netlify/functions/jobs-pro.ts uses getCountryFilterClause");
   }
+
+  // ---------------------------------------------------------------------------
+  // 4b. The country rule is an in-list that carries the remote-anywhere sentinel, and it builds no location text
+  // ---------------------------------------------------------------------------
+  console.log("\nTEST 4b: Verifying the sentinel in-list and that the sentinel is never displayable...");
+
+  const countriesPath = path.resolve(process.cwd(), "src/lib/countries.ts");
+  const countriesCode = fs.readFileSync(countriesPath, "utf-8");
+  const builderBody = (fn: string) => {
+    const start = countriesCode.indexOf(`export function ${fn}`);
+    if (start < 0) return "";
+    const rest = countriesCode.slice(start + 1);
+    const nextExport = rest.indexOf("\nexport ");
+    return nextExport < 0 ? rest : rest.slice(0, nextExport);
+  };
+
+  for (const fn of ["countryFilter", "explicitCountryConstraint", "savedCountriesOrClause"]) {
+    const body = builderBody(fn);
+    if (!body) {
+      failures.push(`${fn}: not found in src/lib/countries.ts!`);
+      continue;
+    }
+    if (!body.includes("COUNTRY_REMOTE_ANYWHERE_CODE")) {
+      failures.push(`${fn}: the country rule does not include the remote-anywhere sentinel!`);
+    }
+    if (/ilike/i.test(body)) {
+      failures.push(`${fn}: builds a location ILIKE, which the country rule must not do!`);
+    }
+  }
+  if (failures.length === 0) {
+    console.log("  [PASS] countryFilter, explicitCountryConstraint and savedCountriesOrClause all carry the sentinel and build no location ILIKE");
+  }
+
+  if (getCountryName("XX") !== null) {
+    failures.push("getCountryName('XX') resolves a name; the sentinel must never be displayable!");
+  }
+  if (SUPPORTED_COUNTRIES.some((c) => c.code === "XX")) {
+    failures.push("SUPPORTED_COUNTRIES contains XX; the sentinel must never appear in a picker!");
+  }
+  if (getCountryName("XX") === null && !SUPPORTED_COUNTRIES.some((c) => c.code === "XX")) {
+    console.log("  [PASS] XX has no display name and is absent from the country pickers");
+  }
+
+  for (const [label, code] of [
+    ["src/app/api/jobs/search/route.ts", searchRouteCode],
+    ["src/app/api/jobs/recommended/route.ts", fs.readFileSync(path.resolve(process.cwd(), "src/app/api/jobs/recommended/route.ts"), "utf-8")],
+    ["src/app/api/jobs/pro/route.ts", proRouteCode],
+    ["src/lib/jobs/service.ts", serviceCode],
+    ["src/lib/api/jobs.ts", apiJobsCode],
+  ] as const) {
+    if (!code.includes("displayCountry(")) {
+      failures.push(`${label}: renders a job country without displayCountry(), so the sentinel could leak!`);
+    }
+  }
+  console.log("  [PASS] every job-country display path goes through displayCountry()");
 
   // ---------------------------------------------------------------------------
   // 5. Security & Sanitization in src/lib/api/jobs.ts

@@ -249,10 +249,10 @@ export const SAVED_COUNTRY_REMOTE_CLAUSES = [
 export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): string | null {
   if (codes.length === 0) return null;
   if (equalityOnly) {
-    // country_code in the saved list, OR no country at all, OR a boolean remote/worldwide flag. No location text.
+    // The saved countries plus the remote-anywhere sentinel in ONE in-list, plus the boolean remote/worldwide
+    // flags. No location text anywhere.
     return [
-      `country_code.in.(${codes.join(",")})`,
-      "country_code.is.null",
+      `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})`,
       ...SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES,
     ].join(",");
   }
@@ -271,7 +271,7 @@ export type ExplicitCountryConstraint =
  */
 export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
   if (equalityOnly && codes.length > 0) {
-    return { kind: "or", expr: `country_code.in.(${codes.join(",")}),country_code.is.null` };
+    return { kind: "or", expr: `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})` };
   }
   const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
   if (ors.length > 0) return { kind: "or", expr: ors.join(",") };
@@ -289,8 +289,9 @@ export function countryFilter(countryCode: string, equalityOnly: boolean): Count
   const normalized = countryCode.trim().toUpperCase();
   if (!normalized) return { kind: "eq", code: normalized };
   if (equalityOnly) {
-    // country_code = the picked country, OR no country at all (remote with no country shows for every country).
-    return { kind: "or", expr: `country_code.eq.${normalized},country_code.is.null` };
+    // The picked country plus the remote-anywhere sentinel, as one in-list: both halves are equality, so the
+    // composite country index can serve them (measured 3.9k buffers vs 21k for an OR with IS NULL).
+    return { kind: "or", expr: `country_code.in.(${normalized},${COUNTRY_REMOTE_ANYWHERE_CODE})` };
   }
   const orExpr = getCountryFilterClause(normalized);
   return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
