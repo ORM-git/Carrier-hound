@@ -54,7 +54,7 @@ export interface LiveJob {
   location: string;
   date: string;
   salary: string;
-  /** Experience bounds (jobs.min/max_experience_years). Absent until the part-B migration and the select change; the card falls back to "0+ years exp". */
+  /** Experience bounds (jobs.min/max_experience_years). Absent until the part-B migration and the select change; the card renders nothing when the value is unknown, never a 0+ default. */
   min_experience_years?: number | null;
   max_experience_years?: number | null;
   category: string;

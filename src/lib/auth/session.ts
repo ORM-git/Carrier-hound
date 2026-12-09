@@ -139,6 +139,40 @@ const PREFS_COLUMNS_WITHOUT_COUNTRY =
 const PREFS_COLUMNS_WITH_COUNTRY = `${PREFS_COLUMNS_WITHOUT_COUNTRY}, country, country_code`;
 
 /**
+ * Every preference column in one read. The owner measured five sequential `user_preferences` round trips
+ * (1.33s-2.74s) before the feed request even started: the base row plus one read each for the feed
+ * constraint, advanced, industry and exclusion column groups. They are all columns of the same row, so a
+ * normal schema reads them together. The per-group reads stay as the fallback for a schema that is missing
+ * one of the groups, where reading them together would fail as a whole.
+ */
+// Built lazily: the column groups are declared further down the module.
+function allPreferenceColumns(): string {
+  return [
+    PREFS_COLUMNS_WITH_COUNTRY,
+    "deleted_at",
+    FEED_CONSTRAINT_COLUMNS,
+    ADVANCED_COLUMNS,
+    "preferred_industries, excluded_industries",
+    "preference_exclusions",
+  ].join(", ");
+}
+
+async function readAllPreferenceColumns(supabase: any, userId: string): Promise<{ ok: boolean; row?: any }> {
+  try {
+    const { data, error } = await supabase
+      .from("user_preferences")
+      .select(allPreferenceColumns())
+      .eq("user_id", userId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (error) return { ok: false };
+    return { ok: true, row: data };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
  * Retrieves user preferences from Supabase with fallback to local storage.
  * A missing row means the user has saved nothing yet: return blank preferences
  * and write NOTHING (no seeded roles, experience level, salary or work auth).
@@ -146,6 +180,19 @@ const PREFS_COLUMNS_WITH_COUNTRY = `${PREFS_COLUMNS_WITHOUT_COUNTRY}, country, c
 export async function getUserPreferences(userId?: string, clientOverride?: any): Promise<UserPreferences> {
   const supabase = clientOverride || createClient();
   if (userId && userId !== "local-user") {
+    // One read for the whole row. A failed read falls through to the per-group path below, which is what
+    // an unmigrated schema needs; nothing about the degraded shapes changes.
+    const single = await readAllPreferenceColumns(supabase, userId);
+    if (single.ok) {
+      const row = single.row;
+      if (!row) return emptyUserPreferences();
+      if (row.deleted_at) return emptyUserPreferences();
+      const prefs = preferencesFromRow(row);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+      }
+      return prefs;
+    }
     try {
       let { data, error } = await supabase
         .from("user_preferences")
@@ -266,23 +313,28 @@ async function readFeedConstraintColumns(supabase: any, userId: string, remotePr
       }
       return { ...legacy, feedConstraintsAvailable: false };
     }
-    const c = normalizeFeedConstraints({
-      excludedTitles: row?.excluded_titles,
-      includedCompanies: row?.included_companies,
-      excludedCompanies: row?.excluded_companies,
-      datePosted: row?.date_posted,
-    });
-    return {
-      workModels: Array.isArray(row?.work_models) ? normalizeWorkModels(row.work_models) : legacy.workModels,
-      datePosted: c.datePosted,
-      excludedTitles: c.excludedTitles,
-      includedCompanies: normalizeTextList(row?.included_companies), // stored as saved; conflict settled at query time
-      excludedCompanies: c.excludedCompanies,
-      feedConstraintsAvailable: true,
-    };
+    return mapFeedConstraintColumns(row, remotePreference);
   } catch {
     return { ...legacy, feedConstraintsAvailable: false };
   }
+}
+
+function mapFeedConstraintColumns(row: any, remotePreference: string): Partial<UserPreferences> {
+  const legacy: Partial<UserPreferences> = { workModels: workModelsFromLegacy(remotePreference) };
+  const c = normalizeFeedConstraints({
+    excludedTitles: row?.excluded_titles,
+    includedCompanies: row?.included_companies,
+    excludedCompanies: row?.excluded_companies,
+    datePosted: row?.date_posted,
+  });
+  return {
+    workModels: Array.isArray(row?.work_models) ? normalizeWorkModels(row.work_models) : legacy.workModels,
+    datePosted: c.datePosted,
+    excludedTitles: c.excludedTitles,
+    includedCompanies: normalizeTextList(row?.included_companies), // stored as saved; conflict settled at query time
+    excludedCompanies: c.excludedCompanies,
+    feedConstraintsAvailable: true,
+  };
 }
 
 const ADVANCED_COLUMNS = "required_years_min, required_years_max, preferred_skills, excluded_skills";
@@ -308,16 +360,21 @@ async function readAdvancedColumns(supabase: any, userId: string): Promise<Parti
       return { advancedPreferencesAvailable: false };
     }
     const range = normalizeRequiredYearsRange({ min: row?.required_years_min, max: row?.required_years_max });
-    return {
-      requiredYearsMin: range.min,
-      requiredYearsMax: range.max,
-      preferredSkills: normalizeSkillList(row?.preferred_skills),
-      excludedSkills: normalizeSkillList(row?.excluded_skills),
-      advancedPreferencesAvailable: true,
-    };
+    return mapAdvancedColumns(row);
   } catch {
     return { advancedPreferencesAvailable: false };
   }
+}
+
+function mapAdvancedColumns(row: any): Partial<UserPreferences> {
+  const range = normalizeRequiredYearsRange({ min: row?.required_years_min, max: row?.required_years_max });
+  return {
+    requiredYearsMin: range.min,
+    requiredYearsMax: range.max,
+    preferredSkills: normalizeSkillList(row?.preferred_skills),
+    excludedSkills: normalizeSkillList(row?.excluded_skills),
+    advancedPreferencesAvailable: true,
+  };
 }
 
 /**
@@ -329,13 +386,17 @@ async function readIndustryColumns(supabase: any, userId: string): Promise<Parti
   try {
     const { data: row, error } = await supabase.from("user_preferences").select("preferred_industries, excluded_industries").eq("user_id", userId).maybeSingle();
     if (error) return {};
-    return {
-      preferredIndustries: normalizeIndustryList(row?.preferred_industries),
-      excludedIndustries: normalizeIndustryList(row?.excluded_industries),
-    };
+    return mapIndustryColumns(row);
   } catch {
     return {};
   }
+}
+
+function mapIndustryColumns(row: any): Partial<UserPreferences> {
+  return {
+    preferredIndustries: normalizeIndustryList(row?.preferred_industries),
+    excludedIndustries: normalizeIndustryList(row?.excluded_industries),
+  };
 }
 
 async function writeIndustryColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
@@ -371,10 +432,43 @@ async function readPreferenceExclusionColumns(supabase: any, userId: string): Pr
   try {
     const { data: row, error } = await supabase.from("user_preferences").select("preference_exclusions").eq("user_id", userId).maybeSingle();
     if (error) return {}; // unmigrated schema: no keys, same as the industry columns; the sheet treats !== true as unavailable
-    return { preferenceExclusions: normalizePreferenceExclusionsValue(row?.preference_exclusions), preferenceExclusionsAvailable: true };
+    return mapPreferenceExclusionColumns(row);
   } catch {
     return {};
   }
+}
+
+function mapPreferenceExclusionColumns(row: any): Partial<UserPreferences> {
+  return { preferenceExclusions: normalizePreferenceExclusionsValue(row?.preference_exclusions), preferenceExclusionsAvailable: true };
+}
+
+/**
+ * One saved row -> the whole preference object. Same mapping as the per-group reads, applied to a single
+ * row, so a normal schema costs one round trip instead of five.
+ */
+function preferencesFromRow(data: any): UserPreferences {
+  const prefs: UserPreferences = {
+    roles: data.roles || [],
+    categories: data.categories || [],
+    experienceLevel: data.experience_level || undefined,
+    employmentTypes: data.employment_types || [],
+    locations: data.locations || [],
+    remotePreference: data.remote_preference || "any",
+    workAuth: data.work_auth || undefined,
+    country: data.country || undefined,
+    countryCode: data.country_code || undefined,
+    minSalary: data.min_salary ?? undefined,
+    salaryCurrency: data.salary_currency || undefined,
+    dailyDigestOptIn: data.daily_digest_opt_in ?? false,
+    onboardingCompleted: Boolean(data.onboarding_completed),
+    eligibilityFilter: data.eligibility_filter ?? true,
+    updatedAt: data.updated_at || new Date().toISOString(),
+  };
+  Object.assign(prefs, mapFeedConstraintColumns(data, prefs.remotePreference));
+  Object.assign(prefs, mapAdvancedColumns(data));
+  Object.assign(prefs, mapIndustryColumns(data));
+  Object.assign(prefs, mapPreferenceExclusionColumns(data));
+  return prefs;
 }
 async function writePreferenceExclusionColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
   if (p.advancedPreferencesAvailable === false) return;
