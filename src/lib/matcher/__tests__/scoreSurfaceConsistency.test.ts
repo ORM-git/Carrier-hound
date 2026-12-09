@@ -8,15 +8,19 @@ import { clampMatchScore, displayMatchScore, remapMatchScore, scoreInputRevision
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
 import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
+import { MATCH_TIER_CARD_LABEL, MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 const src = (p: string) => readFileSync(p, "utf8");
-// The label rule as written in JobDetailView and JobAiToolsPanel (asserted below to be the literal source in both).
-const DETAIL_LABEL_RULE = `matchScore > 70
-        ? "Great match"
-        : matchScore >= 50
-        ? "Good match"
-        : "Fair match"`;
-const detailLabel = (n: number | null) => (n === null ? null : n > 70 ? "Great match" : n >= 50 ? "Good match" : "Fair match");
+// Owner report 9 Dec: the ladder is no longer duplicated per surface. Every label comes from
+// src/lib/jobs/matchLabel.ts, so these helpers read that table rather than a copy of it.
+const detailLabel = (n: number | null) => {
+  const tier = matchTier(n);
+  return tier ? MATCH_TIER_SENTENCE_LABEL[tier] : null;
+};
+const cardLabel = (n: number | null) => {
+  const tier = matchTier(n);
+  return tier ? MATCH_TIER_CARD_LABEL[tier] : null;
+};
 
 // Same job/profile through each client path. Card (page.tsx getJobMatchScore, Pro): server score, else fit fallback.
 // Detail (JobDetailView) and AI panel (JobAiToolsPanel): displayMatchScore(job, diagnostics).
@@ -53,8 +57,12 @@ describe("rows 12/43: card, detail and AI panel show one number and one label", 
   });
 
   it("detail and AI panel use the identical label rule (literal source)", () => {
-    expect(src("src/components/jobs/JobDetailView.tsx")).toContain(DETAIL_LABEL_RULE);
-    expect(src("src/components/jobs/JobAiToolsPanel.tsx")).toContain(DETAIL_LABEL_RULE);
+    for (const file of ["src/components/jobs/JobDetailView.tsx", "src/components/jobs/JobAiToolsPanel.tsx", "src/components/jobs/JobCardContent.tsx", "src/components/dashboard/WhyMatchPanel.tsx"]) {
+      const text = src(file);
+      expect(text).not.toContain('"Great match"\n        : matchScore >= 50');
+      expect(text).not.toMatch(/matchScore > 70[\s\S]{0,80}Great match/);
+      expect(text).not.toMatch(/matchScore >= 80[\s\S]{0,60}STRONG MATCH/);
+    }
   });
 
   it("card and detail both go through displayMatchScore (no second formatter)", () => {
@@ -133,11 +141,26 @@ describe("rows 12/43: revision check (stale is detected, never silent)", () => {
 });
 
 describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server score behind a flag, recommended fallback kept)", () => {
-  it("labels: one descending ladder, cut-offs unchanged (panel 'Strong match' and detail 'Great match' both above 70)", () => {
-    expect(getMatchThresholdLabel(71)).toBe("Strong match");
-    expect(detailLabel(71)).toBe("Great match");
-    expect(getMatchThresholdLabel(50)).toBe("Good match");
-    expect(getMatchThresholdLabel(49)).toBe("Fair match");
+  it("labels: one descending ladder from the shared table, pinned at both boundaries", () => {
+    // 80 and above is strong on every surface (owner report 9 Dec: 95 used to read "Great match" in
+    // the detail and "STRONG MATCH" on the card).
+    for (const n of [80, 95, 99]) {
+      expect(matchTier(n)).toBe("strong");
+      expect(getMatchThresholdLabel(n)).toBe("Strong match");
+      expect(detailLabel(n)).toBe("Strong match");
+      expect(cardLabel(n)).toBe("STRONG MATCH");
+    }
+    for (const n of [60, 70, 79]) {
+      expect(matchTier(n)).toBe("good");
+      expect(getMatchThresholdLabel(n)).toBe("Good match");
+      expect(cardLabel(n)).toBe("GOOD MATCH");
+    }
+    for (const n of [0, 49, 59]) {
+      expect(matchTier(n)).toBe("fair");
+      expect(getMatchThresholdLabel(n)).toBe("Fair match");
+      expect(cardLabel(n)).toBe("FAIR MATCH");
+    }
+    expect(detailLabel(null)).toBeNull();
   });
 
   // Panel OFF reference (owner 9 Dec: fit fallback goes through the same 50..99 remap as every surface).
@@ -158,7 +181,7 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
       const n = panelOverallScore(job, fit, true);
       expect(n).toBe(card(job, fit));
       expect(n).toBe(detail(job, fit));
-      if (n !== null) expect(getMatchThresholdLabel(n).replace("Strong", "Great")).toBe(detailLabel(n));
+      if (n !== null) expect(getMatchThresholdLabel(n)).toBe(detailLabel(n));
     }
     expect(panelOverallScore({ matchScore: 88 }, { score: 41 }, true)).toBe(88);
   });

@@ -18,15 +18,15 @@ export function matchTier(score: number | null | undefined): MatchTier | null {
 }
 
 /** Card badge wording (rendered uppercase by its own class). */
-export const MATCH_TIER_CARD_LABEL: Record<MatchTier, string> = {
+export const MATCH_TIER_CARD_LABEL = {
   strong: "STRONG MATCH",
   good: "GOOD MATCH",
   fair: "FAIR MATCH",
-};
+} as const satisfies Record<MatchTier, string>;
 
 /** Detail and AI panel wording. */
-export const MATCH_TIER_SENTENCE_LABEL: Record<MatchTier, string> = {
+export const MATCH_TIER_SENTENCE_LABEL = {
   strong: "Strong match",
   good: "Good match",
   fair: "Fair match",
-};
+} as const satisfies Record<MatchTier, string>;
