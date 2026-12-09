@@ -261,16 +261,15 @@ async function getHandler(req: Request) {
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
-    // Excluded skills: decided in the database (RPC) before paging. Needs the service key, the applied RPC and the
-    // owner readiness flag; otherwise fail rather than silently broaden a personalized feed.
+    // Excluded skills: decided in the database (RPC) before paging. Until the service key, applied RPC and owner
+    // readiness flag are all in place the saved exclusions are IGNORED (never a 503): a saved preference must not
+    // degrade anyone's feed. (Owner 9 Dec.)
     const excludedParse = parseExcludedSkillParams(searchParams);
     if (!excludedParse.ok) {
       return respond({ error: "Invalid excluded skills", jobs: [], totalCount: 0 }, { status: 400 });
     }
-    const excludedSkillKeys = excludedParse.keys;
-    if (excludedSkillKeys.length && (!hasServiceKey || !excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)))) {
-      return respond({ error: "Skill preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
-    }
+    const excludedSkillKeys =
+      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
     // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.

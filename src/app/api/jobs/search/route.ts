@@ -445,13 +445,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (!excludedParse.ok) {
       return NextResponse.json({ ok: false, error: "Invalid excluded skills" }, { status: 400 });
     }
-    const excludedSkillKeys = excludedParse.keys;
-    if (excludedSkillKeys.length && (!hasServiceKey || !excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)))) {
-      return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
-        { status: 503 }
-      );
-    }
+    // Owner 9 Dec: until the service key + owner readiness flag are in place the saved excluded skills are IGNORED
+    // (never a 503): a saved preference must not degrade anyone's feed. Same rule as industries below.
+    const excludedSkillKeys =
+      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
 
     // Industry include/exclude: real companies.category only, decided in the database before paging. While the
     // owner flag / gate / service key is not ready the saved industry params are IGNORED (never a 503): a saved
