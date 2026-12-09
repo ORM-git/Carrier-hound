@@ -195,7 +195,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     className="flex items-center gap-1.5 min-w-0 truncate h-5"
                                     title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
-                                    <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
+                                    {canSeeSalary && job.salary ? <DollarSign className="w-4 h-4 text-[#475569] shrink-0" /> : canSeeSalary ? null : <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />}
                                     {canSeeSalary ? (
                                       <>
                                         <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
@@ -465,7 +465,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 </span>
                                 <span className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}>
-                                  <DollarSign className="w-3 h-3 text-[#475569] shrink-0" />
+                                  {canSeeSalary && job.salary ? <DollarSign className="w-3 h-3 text-[#475569] shrink-0" /> : canSeeSalary ? null : <DollarSign className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {canSeeSalary ? (
                                     <span className="truncate">
                                       {job.salary || "Unlisted"}
