@@ -60,6 +60,7 @@ import {
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { postedAgeLabel } from "@/lib/jobs/cardAge";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -83,30 +84,9 @@ export function getReportJobMailto(job: { id: string; title: string; company?: s
 }
 
 export function formatRelativeTime(dateStr?: string | null): string {
-  if (!dateStr || typeof dateStr !== "string" || !dateStr.trim()) {
-    return "Posted recently";
-  }
-  const clean = dateStr.trim().toLowerCase();
-  if (clean === "today" || clean === "recently" || clean === "recently posted") {
-    return "Posted recently";
-  }
-  try {
-    const d = new Date(dateStr);
-    const time = d.getTime();
-    if (isNaN(time)) return "Posted recently";
-    const now = Date.now();
-    const diffMs = now - time;
-    if (diffMs < 0) return "Posted recently";
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours} hours ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "1 day ago";
-    if (diffDays < 30) return `${diffDays} days ago`;
-    return "Posted recently";
-  } catch {
-    return "Posted recently";
-  }
+  // One renderer, and the future clamp with it: a posted_at in the future used to render as
+  // "Just now" here too (owner report 9 Dec). The detail page still shows the employer's posted date.
+  return postedAgeLabel(dateStr);
 }
 
 function inferJobLevel(title: string): string {
