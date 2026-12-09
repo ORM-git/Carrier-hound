@@ -581,62 +581,67 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // failure now gets one bounded retry before the degraded state.
         const recommendedUrl = `${baseUrl}/api/jobs/recommended?${recParams.toString()}`;
         const fetchRecommended = (signal: AbortSignal) => fetch(recommendedUrl, { headers, signal });
-        let recRes: Response | null = null;
-        try {
-          recRes = await withStallGuardRetry(options.signal, fetchRecommended);
-        } catch {
-          recRes = null;
-        }
-        // The route's own pool watchdog answers 503 when its budget is spent. That answer is
-        // transient by design (a second request usually gets a plain pool), so it gets the same
-        // single retry before the user sees the degraded state.
-        if (recRes && recRes.status === 503) {
+
+        // One attempt at the personalized page.
+        //
+        // Owner report 9 Dec (signed-in first load, saved filters): the route's pool watchdog answers
+        // 200 + degraded:"pool-timeout" + an empty list when its pool budget is spent. That is not a
+        // stall (nothing aborts, so the stall guard never fires) and not a 503 (the only status that
+        // used to retry), so a single request became "Couldn't load jobs" at ~10s with no second
+        // attempt. The condition is as transient as a 503 (the route says so itself: a second request
+        // usually gets a plain pool), so it is retryable here too. One retry, then the degraded state.
+        const attemptRecommended = async (retryStalls: boolean): Promise<{ retryable: true } | { retryable: false; result: GetJobsResult }> => {
+          let recRes: Response | null = null;
           try {
-            recRes = await withStallGuard(options.signal, fetchRecommended);
+            recRes = retryStalls
+              ? await withStallGuardRetry(options.signal, fetchRecommended)
+              : await withStallGuard(options.signal, fetchRecommended);
           } catch {
-            /* keep the first 503: the degraded branch below handles it */
+            recRes = null;
           }
-        }
-        if (!recRes) return DEGRADED_JOBS_RESULT;
-        if (recRes.status === 403) {
+          if (!recRes) return { retryable: true };
+          if (recRes.status === 403) {
+            return {
+              retryable: false,
+              result: { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "forbidden" },
+            };
+          }
+          if (!recRes.ok) {
+            log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
+            return { retryable: true };
+          }
+          const json = await recRes.json();
+          const count = json.totalCount ?? (json.jobs?.length || 0);
+          const rows = (json.jobs || []).map(normalizeLeanWireRow);
+          const degraded = Boolean(json.degraded);
+          // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
+          // carry rows is a real list and renders (owner: never blank rows we already have), marked
+          // degraded so the notice shows.
+          if (degraded && rows.length === 0) return { retryable: true };
+          // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
+          // a degraded full page is a plain-pool fallback and renders as a normal list.
+          const degradedShort = degraded && rows.length < pageSize;
+          trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
           return {
-            jobs: [],
-            totalCount: 0,
-            nextCursor: null,
-            hasNextPage: false,
-            error: "forbidden",
+            retryable: false,
+            result: {
+              jobs: rows,
+              totalCount: count,
+              nextCursor: null,
+              hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
+              isDegraded: degradedShort,
+              ...(degradedShort ? { error: "degraded" } : {}),
+            },
           };
-        }
-        if (recRes.status === 503) {
-          return {
-            jobs: [],
-            totalCount: 0,
-            nextCursor: null,
-            hasNextPage: false,
-            isDegraded: true,
-            error: "degraded",
-          };
-        }
-        if (!recRes.ok) {
-          log.warn(`Recommended endpoint responded with status ${recRes.status}; returning a retryable error.`);
-          return DEGRADED_JOBS_RESULT;
-        }
-        const json = await recRes.json();
-        const count = json.totalCount ?? (json.jobs?.length || 0);
-        // A degraded answer that cannot fill a page (pool-timeout partials: 0, 1, 13 rows of a 460k feed) is a retryable
-        // state, never a short list that ends with "You've reached the end". A degraded full page still renders.
-        const degradedEmpty = Boolean(json.degraded) && (json.jobs?.length || 0) < pageSize;
-        trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
-        return {
-          jobs: (json.jobs || []).map(normalizeLeanWireRow),
-          totalCount: count,
-          nextCursor: null,
-          hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
-          // A degraded 200 that cannot fill a page (0 or a short partial) is a retryable state, not a list that ends.
-          // A degraded 200 with a full page (plain-pool fallback) still renders.
-          isDegraded: degradedEmpty,
-          ...(degradedEmpty ? { error: "degraded" } : {}),
         };
+
+        const firstRecommended = await attemptRecommended(true);
+        if (!firstRecommended.retryable) return firstRecommended.result;
+        // A parent abort is the caller changing its mind: no retry, and no second request.
+        if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
+        const secondRecommended = await attemptRecommended(false);
+        if (!secondRecommended.retryable) return secondRecommended.result;
+        return DEGRADED_JOBS_RESULT;
       }
 
       const params = new URLSearchParams({
