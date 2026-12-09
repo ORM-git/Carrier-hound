@@ -415,6 +415,10 @@ export default function JobDetailView({
   const matchTierValue = matchTier(matchScore);
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
+  // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
+  // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
+  const postedAge = formatRelativeTime(job.postedAt || job.date);
+
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);
     const source = job as typeof job & Record<string, unknown>;
@@ -861,20 +865,22 @@ export default function JobDetailView({
                   <span className={`text-[14px] text-[#0F172A] font-semibold ${!isUnlocked ? "filter blur-[4.5px] select-none" : ""}`}>
                     {displayCompany(isUnlocked, job.company)}
                   </span>
-                  <span className="text-[14px] text-[#475569]">
-                    <span aria-hidden="true">· </span>{formatRelativeTime(job.postedAt || job.date)}
-                  </span>
+                  {postedAge ? (
+                    <span className="text-[14px] text-[#475569]">
+                      <span aria-hidden="true">· </span>{postedAge}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
 
             {/* Mobile pills: posted time + category (real data only) */}
             <div className="md:hidden flex flex-wrap items-center gap-2">
-              {(job.postedAt || job.date) && (
+              {postedAge ? (
                 <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#F1F5F9] text-[#334155] text-[12px] font-semibold">
-                  {formatRelativeTime(job.postedAt || job.date)}
+                  {postedAge}
                 </span>
-              )}
+              ) : null}
               {job.category && (
                 <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[12px] font-semibold capitalize">
                   {job.category}
