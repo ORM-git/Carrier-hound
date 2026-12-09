@@ -29,7 +29,9 @@ function run() {
     cardCode = cardCode.replace(/job-card-posted-tag/g, "corrupted-tag");
     cardCode = cardCode.replace(/getTagColorClass/g, "corruptedColor");
     cardCode = cardCode.replace(/font-semibold text-\[#0F172A\]/g, "text-gray-200");
-    jobsPageCode = jobsPageCode.replace(/formatDesktopPillTime/g, "formatBrokenPillTime");
+    // QA2 9 Dec: the control must break the path the audit pins, which is now arrivalAgeLabel on
+    // firstSeenAt. Corrupting formatDesktopPillTime (no longer used) proved nothing.
+    jobsPageCode = jobsPageCode.replace(/arrivalAgeLabel\(job\.firstSeenAt\)/g, "formatBrokenPillTime(job.postedAt)");
     jobsPageCode = jobsPageCode.replace(/getCompanyTagPills\(job\.category\)/g, "getCompanyTagPills((job as any))");
     menuCompCode = menuCompCode.replace(/Remove From List/g, "Delete All");
     menuCompCode = menuCompCode.replace(/Already Applied/g, "");
@@ -64,16 +66,21 @@ function run() {
   // -------------------------------------------------------------------------
   // 2. TOP ROW PILL TAGS (POSTED TIME & EARLY APPLICANT) & REMOTE ELIGIBLE
   // -------------------------------------------------------------------------
-  // Posted time pill: Clock SVG icon, soft CM-blue pill, rendered ONLY from real postedAt via formatDesktopPillTime
+  // Posted time pill (owner decision 9 Dec): one renderer feeds both viewports, and that renderer is
+  // arrivalAgeLabel(firstSeenAt) from src/lib/jobs/cardAge.ts. The card no longer formats posted_at,
+  // and it invents no age: the pill renders only when the renderer returned a label.
   const hasPostedPill = cardCode.includes("data-testid=\"job-card-posted-tag\"") &&
-    cardCode.includes("job.postedAt && postedRelative ?") &&
+    cardCode.includes("{postedRelative ? (") &&
     cardCode.includes("<Clock className=\"w-3 h-3 text-[#2563EB]") &&
     cardCode.includes("bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE]") &&
-    jobsPageCode.includes("formatDesktopPillTime(job.postedAt)");
+    jobsPageCode.includes('import { arrivalAgeLabel } from "@/lib/jobs/cardAge"') &&
+    jobsPageCode.includes("arrivalAgeLabel(job.firstSeenAt)") &&
+    !jobsPageCode.includes("formatDesktopPillTime") &&
+    !cardCode.includes("formatDesktopPillTime");
   if (!hasPostedPill) {
-    failures.push("TOP PILL FAIL: Card top row must include posted-time tag with Clock SVG icon in soft CM-blue pill derived strictly from real postedAt via formatDesktopPillTime (empty when missing).");
+    failures.push("TOP PILL FAIL: Card top row must include the posted-time tag with Clock SVG icon in a soft CM-blue pill, fed by arrivalAgeLabel(firstSeenAt) through the single cardAge renderer and rendered only when that label is non-empty; the card must not format posted_at.");
   } else {
-    console.log("  [PASS] Top pills: Posted-time tag with Clock SVG icon and soft CM-blue pill from real postedAt via formatDesktopPillTime");
+    console.log("  [PASS] Top pill: posted-time tag from arrivalAgeLabel(firstSeenAt), the one cardAge renderer, empty when the arrival is unknown");
   }
 
   // Early applicant pill: strictly derived from real data under 24h with matching CM-blue tint
@@ -100,13 +107,21 @@ function run() {
     jobsPageCode.includes("bg-emerald-50 text-emerald-800") &&
     jobsPageCode.includes("bg-violet-50 text-violet-800") &&
     jobsPageCode.includes("bg-amber-50 text-amber-800");
+  // One fact, both viewports (owner decision 9 Dec): the desktop pill and the mobile footer both come
+  // from the card's cmArrivalAt(job) through the same arrivalAgeLabel renderer, and the page carries
+  // no fallback age string of its own. This replaces the old "formatRelativeTime preserved for
+  // mobile" clause, which pinned two renderers for one fact.
   const hasNoAnyOrUnused = !jobsPageCode.includes("(job as any)") &&
     !jobsPageCode.includes("_contractEarly") &&
-    jobsPageCode.includes("if (!dateStr) return \"Recently posted\";");
+    cardCode.includes("const arrivalAt = cmArrivalAt(job);") &&
+    cardCode.includes("arrivalAt ? formatRelativeTime(arrivalAt) : null") &&
+    jobsPageCode.includes("formatRelativeTime={arrivalAgeLabel}") &&
+    !jobsPageCode.includes("Recently posted") &&
+    !jobsPageCode.includes("Just now");
   if (!hasCompanyPills || !hasNoAnyOrUnused) {
-    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash strictly from real job.category with no (job as any) and formatRelativeTime preserved for mobile.");
+    failures.push("CATEGORY PILLS FAIL: Category words must render as separate small pills with soft tints (blue, green, violet, amber) rotated by stable hash strictly from real job.category with no (job as any), and the card's age must come from the single cardAge renderer (cmArrivalAt + arrivalAgeLabel) on both viewports with no invented fallback string in the page.");
   } else {
-    console.log("  [PASS] Category pills: Real category rendered with soft tints by stable hash, zero (job as any), formatRelativeTime preserved");
+    console.log("  [PASS] Category pills: real category with soft tints by stable hash, zero (job as any); card age from the single cardAge renderer on both viewports");
   }
 
   // -------------------------------------------------------------------------

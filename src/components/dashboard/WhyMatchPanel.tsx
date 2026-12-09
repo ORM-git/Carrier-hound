@@ -8,6 +8,7 @@ import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { clampMatchScore, computeFitDiagnostics, displayMatchScore, remapMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
+import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import {
   generateJobFitExplanation,
   GENERIC_AI_UNAVAILABLE_MESSAGE,
@@ -93,13 +94,13 @@ export function computeSubScores(diagnostics: FitDiagnosticsResult | null) {
 }
 
 /**
- * Returns overall score label based on canonical thresholds:
- * >70: Strong match, >=50: Good match, else: Fair match.
+ * The panel's label for an overall score. Owner report 9 Dec: this used to carry its own thresholds
+ * (>70 Strong, >=50 Good), so a 75 read "Strong match" here and "GOOD MATCH" on the card. It now uses
+ * the one shared table (src/lib/jobs/matchLabel.ts): 80 and above strong, 60 and above good.
  */
 export function getMatchThresholdLabel(score: number): "Strong match" | "Good match" | "Fair match" {
-  if (score > 70) return "Strong match";
-  if (score >= 50) return "Good match";
-  return "Fair match";
+  const tier = matchTier(score);
+  return tier ? MATCH_TIER_SENTENCE_LABEL[tier] : "Fair match";
 }
 
 // Owner decision for #1144 (4 Dec): the panel shows the server matchScore, as the card and detail do. Build-time flag, OFF.
@@ -742,7 +743,7 @@ export default function WhyMatchPanel({
               Match Score
             </span>
             <span className="text-[11px] text-emerald-100 group-hover/cta:text-[#5EEAD4] transition-colors leading-tight px-1">
-              Upload your resume to see your real match
+              Scored on your preferences.
             </span>
           </Link>
         )}

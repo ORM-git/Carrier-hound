@@ -59,6 +59,8 @@ import {
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
+import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { postedAgeLabel } from "@/lib/jobs/cardAge";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -82,30 +84,9 @@ export function getReportJobMailto(job: { id: string; title: string; company?: s
 }
 
 export function formatRelativeTime(dateStr?: string | null): string {
-  if (!dateStr || typeof dateStr !== "string" || !dateStr.trim()) {
-    return "Posted recently";
-  }
-  const clean = dateStr.trim().toLowerCase();
-  if (clean === "today" || clean === "recently" || clean === "recently posted") {
-    return "Posted recently";
-  }
-  try {
-    const d = new Date(dateStr);
-    const time = d.getTime();
-    if (isNaN(time)) return "Posted recently";
-    const now = Date.now();
-    const diffMs = now - time;
-    if (diffMs < 0) return "Posted recently";
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours} hours ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "1 day ago";
-    if (diffDays < 30) return `${diffDays} days ago`;
-    return "Posted recently";
-  } catch {
-    return "Posted recently";
-  }
+  // One renderer, and the future clamp with it: a posted_at in the future used to render as
+  // "Just now" here too (owner report 9 Dec). The detail page still shows the employer's posted date.
+  return postedAgeLabel(dateStr);
 }
 
 function inferJobLevel(title: string): string {
@@ -274,7 +255,7 @@ function MatchScorePrompt({ state, testId, className = "" }: {
   return (
     <Link href="/resume" data-testid={testId} data-state={state} className={`flex items-center gap-2 min-h-[44px] text-xs font-bold text-[#1D4ED8] hover:underline ${className}`}>
       <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-      <span>{state === "unconfirmed" ? "Confirm your resume to see your real match" : "Upload your resume to see your real match"}</span>
+      <span>{state === "unconfirmed" ? "Scored on your preferences. Confirm your resume to sharpen it." : "Scored on your preferences. Add a resume to sharpen it."}</span>
     </Link>
   );
 }
@@ -429,14 +410,14 @@ export default function JobDetailView({
     : null;
   const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
 
-  const matchLabel =
-    matchScore !== null
-      ? matchScore > 70
-        ? "Great match"
-        : matchScore >= 50
-        ? "Good match"
-        : "Fair match"
-      : "";
+  // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
+  // and "STRONG MATCH" on the card).
+  const matchTierValue = matchTier(matchScore);
+  const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
+
+  // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
+  // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
+  const postedAge = formatRelativeTime(job.postedAt || job.date);
 
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);
@@ -884,20 +865,22 @@ export default function JobDetailView({
                   <span className={`text-[14px] text-[#0F172A] font-semibold ${!isUnlocked ? "filter blur-[4.5px] select-none" : ""}`}>
                     {displayCompany(isUnlocked, job.company)}
                   </span>
-                  <span className="text-[14px] text-[#475569]">
-                    <span aria-hidden="true">· </span>{formatRelativeTime(job.postedAt || job.date)}
-                  </span>
+                  {postedAge ? (
+                    <span className="text-[14px] text-[#475569]">
+                      <span aria-hidden="true">· </span>{postedAge}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
 
             {/* Mobile pills: posted time + category (real data only) */}
             <div className="md:hidden flex flex-wrap items-center gap-2">
-              {(job.postedAt || job.date) && (
+              {postedAge ? (
                 <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#F1F5F9] text-[#334155] text-[12px] font-semibold">
-                  {formatRelativeTime(job.postedAt || job.date)}
+                  {postedAge}
                 </span>
-              )}
+              ) : null}
               {job.category && (
                 <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#EFF6FF] text-[#1D4ED8] text-[12px] font-semibold capitalize">
                   {job.category}
@@ -1098,10 +1081,10 @@ export default function JobDetailView({
               >
                 <div className="flex items-center gap-2 text-xs font-bold text-[#1D4ED8]">
                   <Sparkles className="w-4 h-4 text-blue-600" />
-                  <span>Upload your resume to see your real match</span>
+                  <span>Your score is built from your preferences</span>
                 </div>
                 <p className="text-[11px] text-[#475569] leading-snug">
-                  Confirm your resume facts to unlock full match percentage and sub-score breakdown.
+                  Role, location, level, job type and recency. Add a resume to sharpen it with your skills.
                 </p>
               </Link>
             ) : (

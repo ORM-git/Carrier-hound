@@ -80,6 +80,8 @@ import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREF
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
+import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
@@ -155,49 +157,6 @@ function inferJobLevel(title: string): string {
   if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
   if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
   return "";
-}
-
-function formatRelativeTime(dateStr?: string): string {
-  if (!dateStr) return "Recently posted";
-  try {
-    const s = dateStr.trim().toLowerCase();
-    if (s === "today") return "Today";
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - d.getTime();
-    if (isNaN(diffMs)) return dateStr;
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "1 day ago";
-    if (diffDays < 30) return `${diffDays} days ago`;
-    return "Recently posted";
-  } catch {
-    return "Recently posted";
-  }
-}
-
-function formatDesktopPillTime(dateStr?: string): string {
-  if (!dateStr) return "";
-  try {
-    const s = dateStr.trim().toLowerCase();
-    if (s === "today") return "Today";
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - d.getTime();
-    if (isNaN(diffMs)) return dateStr;
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHours < 1) return "Just now";
-    if (diffHours === 1) return "1 hour ago";
-    if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) return "1 day ago";
-    if (diffDays < 30) return `${diffDays} days ago`;
-    return `${Math.floor(diffDays / 30)} mo ago`;
-  } catch {
-    return dateStr;
-  }
 }
 
 function isPostedUnder24Hours(dateStr?: string): boolean {
@@ -2731,7 +2690,7 @@ function JobsPageInner() {
                         </div>
                       ))}
                     </div>
-                  ) : isDegraded ? (
+                  ) : showsDegradedFeedState(activeTab, isDegraded) ? (
                     /* Degraded / HTTP 503 error state */
                     <div data-testid="search-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
@@ -2828,7 +2787,7 @@ function JobsPageInner() {
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
-                        const postedRelative = job.postedAt ? formatDesktopPillTime(job.postedAt) : null;
+                        const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
                         const locInfo = parseJobLocation(job.location);
                         const jobLevel = inferJobLevel(job.title);
@@ -2872,7 +2831,7 @@ function JobsPageInner() {
                               jobLevel={jobLevel}
                               formattedJobType={formattedJobType}
                               getTagColorClass={getTagColorClass}
-                              formatRelativeTime={formatRelativeTime}
+                              formatRelativeTime={arrivalAgeLabel}
                               handleHideJob={handleHideJob}
                               isHidden={hiddenJobIds.includes(job.id)}
                               handleUnhideJob={handleUnhideJob}

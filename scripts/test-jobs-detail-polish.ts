@@ -13,7 +13,8 @@ import { getLiveJobs, getLiveJobById, LiveJob } from "../src/lib/jobs/service";
  *    - Inactive database row fixture (is_active: false, status: "closed") returns with isExpired: true.
  *    - Guests receive only title, location, category, with NO apply URL, company masked, and salary masked.
  * 3. Date Relative Formatting Behavioral Test:
- *    - Undated, invalid, and "today" dates strictly format to "Posted recently", never "today".
+ *    - A missing or unparseable date renders nothing (the header separator hides). A feed literal
+ *      ("today", "recently") keeps main's "Posted recently" and never prints a bare "today".
  * 4. Similar Jobs Ranking Behavior Test:
  *    - Same category prioritized first; country only used as fallback.
  * 5. Negative Control:
@@ -189,16 +190,18 @@ async function runInactiveRowFixtureTest() {
 }
 
 async function runUndatedRelativeTimeBehaviorTest() {
-  console.log("\n[3/5] Testing Date Relative Formatting Behavior ('Posted recently', never 'today')...");
+  console.log("\n[3/5] Testing Date Relative Formatting Behavior (nothing when unusable, never 'today')...");
 
-  // Undated and edge inputs
-  assert.strictEqual(formatRelativeTime(null), "Posted recently");
-  assert.strictEqual(formatRelativeTime(undefined), "Posted recently");
-  assert.strictEqual(formatRelativeTime(""), "Posted recently");
-  assert.strictEqual(formatRelativeTime("   "), "Posted recently");
-  assert.strictEqual(formatRelativeTime("invalid-date-format"), "Posted recently");
+  // A missing or unparseable date renders NOTHING: the detail header drops the separator rather
+  // than print an age (QA2, 9 Dec). This is the one genuinely new case in this guard.
+  assert.strictEqual(formatRelativeTime(null), "");
+  assert.strictEqual(formatRelativeTime(undefined), "");
+  assert.strictEqual(formatRelativeTime(""), "");
+  assert.strictEqual(formatRelativeTime("   "), "");
+  assert.strictEqual(formatRelativeTime("invalid-date-format"), "");
 
-  // Explicit "today" variants must NEVER return "today"
+  // A feed's relative literal is not a timestamp. Main printed "Posted recently" for these and the
+  // owner kept that wording on 9 Dec, so the detail's copy does not change and it is never "today".
   assert.strictEqual(formatRelativeTime("today"), "Posted recently");
   assert.strictEqual(formatRelativeTime("Today"), "Posted recently");
   assert.strictEqual(formatRelativeTime("TODAY"), "Posted recently");
@@ -217,11 +220,19 @@ async function runUndatedRelativeTimeBehaviorTest() {
   assert.strictEqual(formatRelativeTime(sixDaysAgo), "6 days ago");
   assert.strictEqual(formatRelativeTime(ninetyDaysAgo), "Posted recently");
 
-  // Assert none of the formatted outputs contain "today" (case-insensitive)
+  // A date in the future is a bad clock: clamped to "Just now" and logged once, never a negative age.
+  const nextWeek = new Date(now + 7 * 24 * 3600 * 1000).toISOString();
+  assert.strictEqual(formatRelativeTime(nextWeek), "Just now");
+
+  // Assert no rendered label is a bare "today" (case-insensitive), and that a missing or unparseable
+  // date renders nothing rather than an invented "Posted recently".
   const allOutputs = [
     formatRelativeTime(null),
+    formatRelativeTime(undefined),
+    formatRelativeTime("invalid-date-format"),
     formatRelativeTime("today"),
     formatRelativeTime("Today"),
+    formatRelativeTime("recently posted"),
     formatRelativeTime(threeHoursAgo),
     formatRelativeTime(oneDayAgo),
     formatRelativeTime(sixDaysAgo),
@@ -230,8 +241,11 @@ async function runUndatedRelativeTimeBehaviorTest() {
   for (const out of allOutputs) {
     assert.ok(!out.toLowerCase().includes("today"), `Output "${out}" must not contain "today"`);
   }
+  for (const blank of [null, undefined, "", "   ", "invalid-date-format"]) {
+    assert.strictEqual(formatRelativeTime(blank as any), "", `A missing or unparseable date must render nothing, got "${formatRelativeTime(blank as any)}"`);
+  }
 
-  console.log("  [PASS] formatRelativeTime: strictly returns 'Posted recently' when undated/today, relative when dated");
+  console.log("  [PASS] formatRelativeTime: nothing for a missing/unparseable date, 'Posted recently' for a feed literal, relative when dated, future clamped");
 }
 
 async function runSimilarJobsRankingBehaviorTest() {

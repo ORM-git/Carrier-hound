@@ -8,6 +8,7 @@ import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { workModelLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
+import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -107,7 +108,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     {/* Top row: small colored pill tags (posted time & early applicant) left aligned, options menu at right */}
                                     <div className="flex items-center justify-between gap-2 min-h-[22px]">
                                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                        {job.postedAt && postedRelative ? (
+                                        {postedRelative ? (
                                           <span
                                             data-testid="job-card-posted-tag"
                                             className="h-[22px] px-2 py-0.5 rounded text-[11px] font-medium bg-[#EFF6FF] text-[#1E40AF] border border-[#BFDBFE] inline-flex items-center gap-1"
@@ -195,7 +196,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     className="flex items-center gap-1.5 min-w-0 truncate h-5"
                                     title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
-                                    <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />
+                                    {canSeeSalary && job.salary ? <DollarSign className="w-4 h-4 text-[#475569] shrink-0" /> : canSeeSalary ? null : <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />}
                                     {canSeeSalary ? (
                                       <>
                                         <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
@@ -337,11 +338,10 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
                                       {scoreDescription ? "PREVIEW SCORE" : cardZeroSkills
                                         ? "EXPERIENCE MATCH"
-                                        : matchScore !== null && matchScore >= 80
-                                        ? "STRONG MATCH"
-                                        : matchScore !== null && matchScore >= 60
-                                        ? "GOOD MATCH"
-                                        : "FAIR MATCH"}
+                                        : (() => {
+                                            const tier = matchTier(matchScore);
+                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
+                                          })()}
                                     </div>
                                   </div>
 
@@ -373,7 +373,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       Match Score
                                     </span>
                                     <span className="text-[11px] text-slate-300 group-hover/cta:text-blue-300 transition-colors leading-tight px-1">
-                                      Upload your resume to see your real match
+                                      Scored on your preferences.
                                     </span>
                                   </div>
                                 </Link>
@@ -465,7 +465,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 </span>
                                 <span className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}>
-                                  <DollarSign className="w-3 h-3 text-[#475569] shrink-0" />
+                                  {canSeeSalary && job.salary ? <DollarSign className="w-3 h-3 text-[#475569] shrink-0" /> : canSeeSalary ? null : <DollarSign className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {canSeeSalary ? (
                                     <span className="truncate">
                                       {job.salary || "Unlisted"}
