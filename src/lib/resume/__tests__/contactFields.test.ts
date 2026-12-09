@@ -42,6 +42,10 @@ describe("phone extraction", () => {
     ["Call me on 9876543210 today", "9876543210"],
     ["(555) 123-4567", "(555) 123-4567"],
     ["+1 555 123 4567", "+1 555 123 4567"],
+    ["+91 80 2345 6789", "+91 80 2345 6789"],
+    // QA2 (9 Dec) on round two: an optional trailing group swallowed the next field.
+    ["+91 98765 43210 2020", "+91 98765 43210"],
+    ["+91 98765 43210, 2019-2021", "+91 98765 43210"],
   ])("still reads %s", (text, expected) => {
     expect(extractPhone(text)).toBe(expected);
   });
