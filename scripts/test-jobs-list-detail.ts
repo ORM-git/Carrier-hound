@@ -206,12 +206,13 @@ function run() {
       /\b(score|scores|scored|scoring|match|matches|sharpen|sharper|improve|improves|boost|raise|raises)\b/i.test(t) &&
       !approvedSentences.has(t.replace(/\s+/g, " ").trim()),
   );
-  const hasSharpenWord = /sharpen/i.test(detailCode);
-  if (hasSharpenWord || resumeScoreClaims.length > 0) {
-    const offenders = [
-      ...(hasSharpenWord ? ["sharpen"] : []),
-      ...resumeScoreClaims.slice(0, 3).map((t) => t.replace(/\s+/g, " ").trim()),
-    ];
+  // "sharpen" is checked in the same extracted text, never across the whole file: a comment that
+  // explains this rule would otherwise fail the guard, and a check that punishes a comment gets
+  // deleted by the next person.
+  const sharpenClaims = sentenceLike.filter((t) => /\bsharpen(s|ed|ing)?\b|\bsharper\b/i.test(t));
+  const claims = [...new Set([...resumeScoreClaims, ...sharpenClaims])];
+  if (claims.length > 0) {
+    const offenders = claims.slice(0, 3).map((t) => t.replace(/\s+/g, " ").trim());
     failures.push(`DETAIL COPY FAIL: the detail page must not claim a resume changes the score. Offenders: ${JSON.stringify(offenders)}`);
   } else {
     console.log("  [PASS] detail copy: no resume-plus-score claim in the page's user-visible text");
