@@ -11,7 +11,7 @@ import { normalizeSkillList } from "./skillKey";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
-import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, clampMatchScore } from "../matcher/scoring";
+import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, remapMatchScore, displayScoreFromRankedRow } from "../matcher/scoring";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
@@ -1016,7 +1016,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         };
       }
       // Browser-ranked scores, applied only to rows the server unlocks as Pro (below).
-      const rankedScores = new Map<string, number>(data.filter((r: any) => typeof (r.matchScore ?? r._matchScore) === "number").map((r: any) => [r.id, Math.max(10, Math.min(99, Math.round(r.matchScore ?? r._matchScore)))]));
+      // Rows here come from rankJobsByRecommendation (raw ranker score in matchScore/_matchScore), never from a wire response: remap once.
+      const rankedScores = new Map<string, number>(data.flatMap((r: any) => { const v = displayScoreFromRankedRow(r); return v === null ? [] : [[r.id, v] as [string, number]]; }));
       // Free score needs a real signed-in session; a guest (or a client-only claim) never gets one.
       let signedInSession = false;
       if (!isPro) {
@@ -1029,7 +1030,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!preferences || !hasOnboardingAnswers(preferences as any)) return null;
         const masked = { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
         const r = scoreJobRecommendation(masked, preferences as any, scoredAt);
-        return typeof r?.score === "number" && Number.isFinite(r.score) ? clampMatchScore(r.score) : null;
+        return typeof r?.score === "number" && Number.isFinite(r.score) ? remapMatchScore(r.score) : null;
       };
       const mappedJobs: LiveJob[] = data.map((row: any) => {
         const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")

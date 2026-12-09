@@ -4,7 +4,7 @@ import { wireJobType } from "@/lib/jobs/formatJobType";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { computeFitDiagnostics, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, remapMatchScore, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
 import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
@@ -271,7 +271,7 @@ export async function POST(req: Request) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), shared.score);
+      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), remapMatchScore(shared.score)); // raw gate above; shown score is the remapped one
 
       const liveJob: LiveJob = {
         id: row.id,

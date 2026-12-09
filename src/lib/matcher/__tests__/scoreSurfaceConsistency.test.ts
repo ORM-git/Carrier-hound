@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { clampMatchScore, displayMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
+import { clampMatchScore, displayMatchScore, remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
 import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
@@ -140,8 +140,8 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     expect(getMatchThresholdLabel(49)).toBe("Fair match");
   });
 
-  // Today's panel expression, kept verbatim as the OFF reference.
-  const legacyPanel = (d: { score: number } | null) => (d ? Math.max(10, Math.min(99, Math.round(d.score))) : null);
+  // Panel OFF reference (owner 9 Dec: fit fallback goes through the same 50..99 remap as every surface).
+  const legacyPanel = (d: { score: number } | null) => (d ? clampMatchScore(remapMatchScore(d.score)) : null);
   const grid: Array<[number | null | undefined, { score: number } | null]> = [
     [88, { score: 41 }], [64, { score: 30 }], [70.5, null], [3, { score: 120 }], [Number.NaN, { score: 77.2 }],
     [undefined, { score: 41 }], [null, null], [undefined, null], [140, { score: 69.5 }], [49.5, { score: 9 }],

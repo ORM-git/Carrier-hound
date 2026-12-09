@@ -28,8 +28,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 55,
-    "scoreRevision": "2.f.c3b22a03"
+    "matchScore": 81.46,
+    "scoreRevision": "3.f.c3b22a03"
    },
    {
     "id": "b",
@@ -58,8 +58,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 49,
-    "scoreRevision": "2.f.cd40f66d"
+    "matchScore": 78.33,
+    "scoreRevision": "3.f.cd40f66d"
    },
    {
     "id": "c",
@@ -88,8 +88,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 29,
-    "scoreRevision": "2.f.85daa09e"
+    "matchScore": 66.57,
+    "scoreRevision": "3.f.85daa09e"
    }
   ],
   "totalCount": 4,
@@ -127,8 +127,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 27,
-    "scoreRevision": "2.f.9f27e76b"
+    "matchScore": 65.61,
+    "scoreRevision": "3.f.9f27e76b"
    }
   ],
   "totalCount": 4,
@@ -167,7 +167,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "2.f.bc1e0f5"
+    "scoreRevision": "3.f.bc1e0f5"
    },
    {
     "id": "d",
@@ -197,7 +197,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "2.f.6052b0e"
+    "scoreRevision": "3.f.6052b0e"
    },
    {
     "id": "a",
@@ -227,7 +227,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "2.f.c3b22a03"
+    "scoreRevision": "3.f.c3b22a03"
    },
    {
     "id": "b",
@@ -257,7 +257,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "2.f.cd40f66d"
+    "scoreRevision": "3.f.cd40f66d"
    },
    {
     "id": "c",
@@ -287,7 +287,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "2.f.85daa09e"
+    "scoreRevision": "3.f.85daa09e"
    },
    {
     "id": "f",
@@ -317,7 +317,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "2.f.9f27e76b"
+    "scoreRevision": "3.f.9f27e76b"
    }
   ],
   "totalCount": 6,
@@ -355,8 +355,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 55,
-    "scoreRevision": "2.f.c3b22a03"
+    "matchScore": 81.46,
+    "scoreRevision": "3.f.c3b22a03"
    },
    {
     "id": "b",
@@ -385,8 +385,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 49,
-    "scoreRevision": "2.f.cd40f66d"
+    "matchScore": 78.33,
+    "scoreRevision": "3.f.cd40f66d"
    },
    {
     "id": "c",
@@ -415,8 +415,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 29,
-    "scoreRevision": "2.f.85daa09e"
+    "matchScore": 66.57,
+    "scoreRevision": "3.f.85daa09e"
    },
    {
     "id": "f",
@@ -445,8 +445,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 27,
-    "scoreRevision": "2.f.9f27e76b"
+    "matchScore": 65.61,
+    "scoreRevision": "3.f.9f27e76b"
    },
    {
     "id": "e",
@@ -475,8 +475,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 10,
-    "scoreRevision": "2.f.bc1e0f5"
+    "matchScore": 50,
+    "scoreRevision": "3.f.bc1e0f5"
    }
   ],
   "totalCount": 4,
@@ -514,8 +514,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 27,
-    "scoreRevision": "2.f.9f27e76b"
+    "matchScore": 65.61,
+    "scoreRevision": "3.f.9f27e76b"
    }
   ],
   "totalCount": 1,

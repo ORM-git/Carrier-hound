@@ -90,9 +90,11 @@ function run() {
         };
         // shared helpers from src/lib/matcher/scoring.ts (CM mobile item 18)
         const toFitInput = (j) => j;
-        const clampMatchScore = (n) => Math.max(10, Math.min(99, Math.round(n)));
+        const clampMatchScore = (n) => Math.max(50, Math.min(99, Math.round(n)));
+        // owner 9 Dec remap (src/lib/matcher/scoring.ts remapMatchScore): raw 0 -> 50, 78 -> 95, 100 -> 99
+        const remapMatchScore = (raw) => { const r = Math.max(0, Math.min(100, raw)); const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22; return Math.round(Math.max(50, Math.min(99, v)) * 100) / 100; };
         // real displayMatchScore semantics (src/lib/matcher/scoring.ts)
-        const displayMatchScore = (j, fb) => typeof j.matchScore === "number" ? clampMatchScore(j.matchScore) : (fb && typeof fb.score === "number" ? clampMatchScore(fb.score) : null);
+        const displayMatchScore = (j, fb) => typeof j.matchScore === "number" ? clampMatchScore(j.matchScore) : (fb && typeof fb.score === "number" ? clampMatchScore(remapMatchScore(fb.score)) : null);
         ${jsFn}
         return getJobMatchScore;
       `;
@@ -141,7 +143,7 @@ function run() {
 
       // Case E: Pro candidate profile exists WITH confirmedAt
       const scoreConfirmed = fn(testJob, { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] }, true);
-      if (typeof scoreConfirmed !== "number" || scoreConfirmed < 10 || scoreConfirmed > 99) {
+      if (typeof scoreConfirmed !== "number" || scoreConfirmed < 50 || scoreConfirmed > 99) {
         failures.push(`ACCURACY FAIL: Candidate with confirmedAt received invalid score ${scoreConfirmed}.`);
       } else {
         console.log(`  [PASS] Case E (Confirmed candidate): real calculated score returned (${scoreConfirmed}%)`);

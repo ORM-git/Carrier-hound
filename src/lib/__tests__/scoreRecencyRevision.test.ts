@@ -3,7 +3,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { matchScoreSnapshot, recallMatchScore, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { rankJobsByRecommendation, scoreJobRecommendation, withFeedScore, type OnboardingAnswers } from "@/lib/jobs/recommendations";
-import { sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { sharedRawScore } from "@/lib/jobs/displayScore";
+// This file pins how the score-input REVISION follows the scorer's recency step. The revision hashes the raw scorer's
+// integer recency, so the invariant is tied to the raw score on its old integer display scale (round, clamp 10..99),
+// not to the 9 Dec remapped number (covered in matchScoreRemap.test.ts). Disclosed test edit.
+const sharedDisplayScore = (row: any, answers: any, paid: boolean, now: number) => {
+  const raw = sharedRawScore(row, answers, paid, now);
+  return raw === null ? null : Math.max(10, Math.min(99, Math.round(raw)));
+};
 import type { CandidateProfile } from "@/lib/resume/types";
 
 // gap #60/#43 time validity: the shared score's recency points (continuous decay from 5, halving every 7 days;
