@@ -19,6 +19,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { displayCountry } from "@/lib/countries";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/top10" } });
 
@@ -286,7 +287,7 @@ export async function POST(req: Request) {
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
-        country: row.country_code || row.country || "",
+        country: displayCountry(row.country_code, row.country),
         type: wireJobType(row.job_type),
         directSource: Boolean(row.apply_url),
         applyUrl: row.apply_url || "",

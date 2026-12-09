@@ -16,7 +16,7 @@ import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInpu
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
-import { countryEqualityOnly, countryFilter } from "@/lib/countries";
+import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
@@ -1063,7 +1063,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           is_remote: Boolean(row.is_remote ?? row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
-          country: row.country_code || row.country || "",
+          country: displayCountry(row.country_code, row.country),
           type: wireJobType(row.job_type),
           directSource: Boolean(row.verified),
           applyUrl: "",
@@ -1299,7 +1299,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 is_remote: Boolean(job.is_remote ?? job.remote),
                 remoteScope: job.remote_scope || undefined,
                 remoteEligibility: job.remote_eligibility || undefined,
-                country: job.country || job.country_code || "",
+                country: displayCountry(job.country_code, job.country),
                 type: wireJobType(job.job_type),
                 directSource: Boolean(job.verified ?? true),
                 applyUrl: isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || ""),
@@ -1425,7 +1425,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
-        country: row.country_code || row.country || "",
+        country: displayCountry(row.country_code, row.country),
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",
@@ -1514,7 +1514,7 @@ async function loadAllActiveJobs(): Promise<LiveJob[]> {
         remote: Boolean(row.remote),
         remoteScope: row.remote_scope || undefined,
         remoteEligibility: row.remote_eligibility || undefined,
-        country: row.country_code || row.country || "",
+        country: displayCountry(row.country_code, row.country),
         type: wireJobType(row.job_type),
         directSource: Boolean(row.verified),
         applyUrl: "",

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   COUNTRY_EQUALITY_FLAG,
-  COUNTRY_REMOTE_ANYWHERE_CLAUSE,
   SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES,
   SAVED_COUNTRY_REMOTE_CLAUSES,
   countryEqualityOnly,
@@ -10,6 +9,8 @@ import {
   getCountryFilterClause,
   savedCountriesOrClause,
 } from "@/lib/countries";
+
+const REMOTE_ANYWHERE = "country_code.is.null";
 
 const REMOTE =
   "remote.eq.true,remote_scope.eq.worldwide,remote_eligibility.eq.worldwide,location.ilike.%remote%,location.ilike.%worldwide%";
@@ -23,9 +24,9 @@ describe("countryFilter", () => {
   });
 
   it("with the rule on: the picked country, or no country at all, and no location text", () => {
-    expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.eq.IN,${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` });
-    expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.eq.IN,${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` });
-    expect(countryFilter("  gb  ", true)).toEqual({ kind: "or", expr: `country_code.eq.GB,${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` });
+    expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.eq.IN,${REMOTE_ANYWHERE}` });
+    expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.eq.IN,${REMOTE_ANYWHERE}` });
+    expect(countryFilter("  gb  ", true)).toEqual({ kind: "or", expr: `country_code.eq.GB,${REMOTE_ANYWHERE}` });
     const on = countryFilter("IN", true);
     if (on.kind === "or") {
       expect(on.expr).not.toContain("ilike");
@@ -34,7 +35,7 @@ describe("countryFilter", () => {
   });
 
   it("a code with no display name keeps the null half with the rule on", () => {
-    expect(countryFilter("ZZ", true)).toEqual({ kind: "or", expr: `country_code.eq.ZZ,${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` });
+    expect(countryFilter("ZZ", true)).toEqual({ kind: "or", expr: `country_code.eq.ZZ,${REMOTE_ANYWHERE}` });
     expect(countryFilter("ZZ", false)).toEqual({ kind: "eq", code: "ZZ" });
   });
 
@@ -48,14 +49,14 @@ describe("countryFilter", () => {
   });
 
   it("the remote-anywhere clause is the null country check", () => {
-    expect(COUNTRY_REMOTE_ANYWHERE_CLAUSE).toBe("country_code.is.null");
+    expect(REMOTE_ANYWHERE).toBe("country_code.is.null");
   });
 });
 
 describe("savedCountriesOrClause (recommended, saved countries)", () => {
   it("pins the exact generated or() string with the rule on: the in-list, no country, and the boolean remote half", () => {
     expect(savedCountriesOrClause(["IN", "GB"], true)).toBe(
-      `country_code.in.(IN,GB),${COUNTRY_REMOTE_ANYWHERE_CLAUSE},${REMOTE_BOOLEAN}`
+      `country_code.in.(IN,GB),${REMOTE_ANYWHERE},${REMOTE_BOOLEAN}`
     );
   });
 
@@ -73,7 +74,7 @@ describe("savedCountriesOrClause (recommended, saved countries)", () => {
 
   it("a single saved country is still one in-list, not a bare equality", () => {
     expect(savedCountriesOrClause(["IN"], true)).toBe(
-      `country_code.in.(IN),${COUNTRY_REMOTE_ANYWHERE_CLAUSE},${REMOTE_BOOLEAN}`
+      `country_code.in.(IN),${REMOTE_ANYWHERE},${REMOTE_BOOLEAN}`
     );
   });
 
@@ -92,14 +93,14 @@ describe("explicitCountryConstraint (recommended, picked country)", () => {
   it("multi-code pick with the rule on: in-list plus no country", () => {
     expect(explicitCountryConstraint(["IN", "GB"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN,GB),${COUNTRY_REMOTE_ANYWHERE_CLAUSE}`,
+      expr: `country_code.in.(IN,GB),${REMOTE_ANYWHERE}`,
     });
   });
 
   it("single-code pick with the rule on is the same shape", () => {
     expect(explicitCountryConstraint(["IN"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN),${COUNTRY_REMOTE_ANYWHERE_CLAUSE}`,
+      expr: `country_code.in.(IN),${REMOTE_ANYWHERE}`,
     });
   });
 

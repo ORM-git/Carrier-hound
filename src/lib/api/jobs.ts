@@ -11,7 +11,7 @@ import {
   type SearchJobRowParsed,
 } from "./clientSchemas";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_CODE_TO_NAME, countryEqualityOnly, countryFilter } from "@/lib/countries";
+import { COUNTRY_CODE_TO_NAME, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 const log = createLogger({ context: { module: "api/jobs" } });
@@ -262,7 +262,7 @@ export async function searchJobs(
     salary: d.salary_text || "Competitive",
     category: d.category || "software",
     remote: d.remote === true || d.remote_scope === "remote",
-    country: d.country_code || d.country || "",
+    country: displayCountry(d.country_code, d.country),
     type: wireJobType(d.job_type),
     directSource: true,
     applyUrl: sanitizeExternalUrl(d.apply_url) || "#",

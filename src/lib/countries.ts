@@ -175,6 +175,7 @@ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
 export function getCountryName(countryCode?: string | null): string | null {
   if (!countryCode) return null;
   const upper = countryCode.trim().toUpperCase();
+  if (upper === COUNTRY_REMOTE_ANYWHERE_CODE) return null;
   return COUNTRY_CODE_TO_NAME[upper] || null;
 }
 
@@ -202,11 +203,27 @@ export function countryEqualityOnly(env?: Record<string, string | undefined>): b
 }
 
 /**
- * Owner rule (9 Dec): a job with no country_code is remote with no country, so it matches EVERY country
- * search. This is the remote-anywhere half of the country rule, and it replaces the location ILIKE that
- * used to stand in for it.
+ * Owner rule (9 Dec): a job that is remote and names no country is remote anywhere and shows for EVERY
+ * country search. XX is the ISO 3166-1 user-assigned code, so it can never collide with a real country, and
+ * it must never be rendered as one - use displayCountryCode()/displayCountry() on any display path.
+ * A NULL country_code keeps its old meaning: we could not resolve the country at all.
  */
-export const COUNTRY_REMOTE_ANYWHERE_CLAUSE = "country_code.is.null";
+export const COUNTRY_REMOTE_ANYWHERE_CODE = "XX";
+
+export function isRemoteAnywhereCode(code?: string | null): boolean {
+  return (code ?? "").trim().toUpperCase() === COUNTRY_REMOTE_ANYWHERE_CODE;
+}
+
+/** A country code that is safe to render: "" for the remote-anywhere sentinel and for anything blank. */
+export function displayCountryCode(code?: string | null): string {
+  const c = (code ?? "").trim().toUpperCase();
+  return !c || isRemoteAnywhereCode(c) ? "" : c;
+}
+
+/** What to render for a job's country: a real code if it has one, else its stored country text, never the sentinel. */
+export function displayCountry(code?: string | null, country?: string | null): string {
+  return displayCountryCode(code) || (country ?? "");
+}
 
 /** The remote/worldwide half of the saved-countries clause when the country rule is on: boolean columns only, no location text. */
 export const SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES = [
@@ -235,7 +252,7 @@ export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): 
     // country_code in the saved list, OR no country at all, OR a boolean remote/worldwide flag. No location text.
     return [
       `country_code.in.(${codes.join(",")})`,
-      COUNTRY_REMOTE_ANYWHERE_CLAUSE,
+      "country_code.is.null",
       ...SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES,
     ].join(",");
   }
@@ -254,7 +271,7 @@ export type ExplicitCountryConstraint =
  */
 export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
   if (equalityOnly && codes.length > 0) {
-    return { kind: "or", expr: `country_code.in.(${codes.join(",")}),${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` };
+    return { kind: "or", expr: `country_code.in.(${codes.join(",")}),country_code.is.null` };
   }
   const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
   if (ors.length > 0) return { kind: "or", expr: ors.join(",") };
@@ -273,7 +290,7 @@ export function countryFilter(countryCode: string, equalityOnly: boolean): Count
   if (!normalized) return { kind: "eq", code: normalized };
   if (equalityOnly) {
     // country_code = the picked country, OR no country at all (remote with no country shows for every country).
-    return { kind: "or", expr: `country_code.eq.${normalized},${COUNTRY_REMOTE_ANYWHERE_CLAUSE}` };
+    return { kind: "or", expr: `country_code.eq.${normalized},country_code.is.null` };
   }
   const orExpr = getCountryFilterClause(normalized);
   return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
