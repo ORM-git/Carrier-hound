@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { jobFunctionOrExpression, jobMatchesFunction, parseFunctionTokens, EXTRA_FUNCTION_SLUGS } from "../jobFunctionFilter";
 import { parseYearsBands, yearsBandsOrExpression } from "../yearsBands";
+import { categoryFallbackOrClause } from "../categoryTitleFallback";
 
 const m = (title: string, raw: string, category: string | null = null) => jobMatchesFunction({ title, category }, raw);
 
@@ -79,6 +80,19 @@ describe("job function v2", () => {
     expect(m("Security Engineer", "cyber-security")).toBe(true);
     expect(m("Warehouse Operations Lead", "operations")).toBe(true);
   });
+  it("the owner's six extra categories resolve in both paths, never through the unknown-token fallback", () => {
+    // Owner, 8 Dec "option a": Education, Logistics, Construction & Skilled Trades, Hospitality, Retail, Other.
+    for (const v of ["education", "logistics", "construction-trades", "hospitality", "retail", "other"]) {
+      const expr = jobFunctionOrExpression(v)!;
+      expect(expr, v).toContain("category.in.(");
+      expect(expr, v).not.toContain(`category.eq.${v}`);
+      // flag OFF: the legacy branch has an explicit case (applyCategoryFallback) or an exact equality.
+      const fallback = categoryFallbackOrClause(v);
+      if (v === "other") expect(fallback).toBeNull();
+      else expect(fallback, v).toContain(`category.eq.${v}`);
+    }
+  });
+
   it("route: flag OFF keeps the old branches, flag ON goes through the helper", () => {
     const s = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
     expect(s).toContain("if (jobFunctionExpr) {\n        query = query.or(jobFunctionExpr);\n      } else if (category && category !== \"all\") {");

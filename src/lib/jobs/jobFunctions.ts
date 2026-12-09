@@ -95,7 +95,30 @@ export const JOB_FUNCTION_VALUE_LABELS: Record<string, string> = {
   "customer-support": "Customer Support",
   devops: "DevOps & Cloud",
   "qa-testing": "QA & Testing",
+  // Owner, 8 Dec 14:47 "option a": six extra categories in the Category dropdown.
+  education: "Education",
+  logistics: "Logistics",
+  "construction-trades": "Construction & Skilled Trades",
+  hospitality: "Hospitality",
+  retail: "Retail",
+  other: "Other",
 };
+
+/**
+ * Extra Category rows offered by the picker (owner, 8 Dec "option a") that the onboarding taxonomy does
+ * not carry as pickable subgroups. Picker-only on purpose: JOB_FUNCTION_VALUES stays the ranking and
+ * suggestion value set (the Suggested Searches route counts exactly those), so these never enter it.
+ * Every one of them is a category the search route resolves in both paths - category.in.(...) with
+ * JOB_FUNCTION_FILTER_V2 on, and category.eq + title word-boundaries (applyCategoryFallback) with it off.
+ */
+export const EXTRA_CATEGORY_VALUES: string[] = [
+  "education",
+  "logistics",
+  "construction-trades",
+  "hospitality",
+  "retail",
+  "other",
+];
 
 /** Canonical label for a category value; falls back to the raw value when unknown. */
 export function jobFunctionLabel(value: string): string {
