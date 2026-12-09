@@ -59,6 +59,7 @@ import {
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
+import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -429,14 +430,10 @@ export default function JobDetailView({
     : null;
   const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
 
-  const matchLabel =
-    matchScore !== null
-      ? matchScore > 70
-        ? "Great match"
-        : matchScore >= 50
-        ? "Good match"
-        : "Fair match"
-      : "";
+  // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
+  // and "STRONG MATCH" on the card).
+  const matchTierValue = matchTier(matchScore);
+  const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);

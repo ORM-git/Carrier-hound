@@ -14,6 +14,7 @@ import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { displayMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import type { User } from "@supabase/supabase-js";
+import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 // Match insights + tracker actions only. AI tool entry points (resume tailoring) are
 // intentionally not offered outside the landing page.
@@ -55,14 +56,9 @@ export default function JobAiToolsPanel({
   const diagnostics = canSeeScore ? diagnosticsProp : null;
   const job = canSeeScore ? jobProp : { ...jobProp, matchScore: null };
   const matchScore = displayMatchScore(job, diagnostics);
-  const matchLabel =
-    matchScore !== null
-      ? matchScore > 70
-        ? "Great match"
-        : matchScore >= 50
-        ? "Good match"
-        : "Fair match"
-      : null;
+  // Same threshold table as the card and the detail (owner report 9 Dec).
+  const matchTierValue = matchTier(matchScore);
+  const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : null;
 
   const topMatchedSkills = diagnostics?.matchedSkills ? diagnostics.matchedSkills.slice(0, 5) : [];
   const topMissingSkills = diagnostics?.missingSkills ? diagnostics.missingSkills.slice(0, 4) : [];
