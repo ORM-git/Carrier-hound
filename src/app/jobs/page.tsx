@@ -80,6 +80,7 @@ import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREF
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
+import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
@@ -2731,7 +2732,7 @@ function JobsPageInner() {
                         </div>
                       ))}
                     </div>
-                  ) : isDegraded ? (
+                  ) : showsDegradedFeedState(activeTab, isDegraded) ? (
                     /* Degraded / HTTP 503 error state */
                     <div data-testid="search-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
