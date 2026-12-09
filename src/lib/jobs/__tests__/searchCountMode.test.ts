@@ -36,6 +36,6 @@ describe("offset-path hasNextPage guard", () => {
     expect(src).toMatch(/hasNextPage = \(!\(estimatedCountFlagOn && usedCountMode === "estimated"\) && count \? from \+ rows\.length < count : false\)/);
   });
   it("tracks the 57014 fallback as an estimated count", () => {
-    expect(src).toMatch(/usedCountMode = "estimated";\s+queryResult = await buildSearchQuery\("estimated"\)/);
+    expect(src).toMatch(/usedCountMode = "estimated";\s+queryResult = await fetchPageRows\("estimated"\)/);
   });
 });
