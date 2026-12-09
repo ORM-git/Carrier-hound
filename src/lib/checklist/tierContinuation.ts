@@ -2,20 +2,24 @@
  * Tier continuation contract (checklist row 71, offline half). Pure and UNWIRED: nothing imports it and it imports
  * nothing. It encodes the owner's settled policy (1 Dec, rows 49/50) and fills the row71_tier_continuation slot #986
  * left undecided:
- *   row 49 - when a pool runs out, widen (geography or occupation) and show the widened jobs; no end message.
+ *   row 49 - when a pool runs out, widen and show the widened jobs; no end message.
  *   row 50 - unknown eligibility/requirements pass by default: no label, no rank or score change.
+ * Widening shape (owner, 9 Dec, reading B): each tier relaxes ONLY its own filter; every other filter stays strict,
+ * and the feed keeps stepping down one filter at a time. Approved ladder: role, salary, seniority, place, work
+ * model, date, job type, then other countries last (other countries: Free and paid alike, worldwide/open remote
+ * only, no restricted-region or on-site rows, no label).
  * Snapshot freshness uses #986's states ("fresh" | "stale_servable" | "expired"), supplied by the caller.
  * See docs/proposed/tier_continuation_schema.md.
  */
 
-export const CONTRACT_VERSION = "tier-continuation-v1";
+export const CONTRACT_VERSION = "tier-continuation-v2";
 export const CLAIM = "contract_only" as const;
 export const EVIDENCE_BASIS = "fixture-derived" as const;
-/** Owner decisions, 1 Dec 14:14 (row 49) and 14:41 IST (row 50), relayed via Instinct. */
-export const POLICY_ID = "owner-2026-12-01-row49-row50" as const;
+/** Owner decisions, 1 Dec 14:14 (row 49) and 14:41 IST (row 50); widening shape re-decided 9 Dec (reading B). */
+export const POLICY_ID = "owner-2026-12-01-row49-row50+2026-12-09-reading-b" as const;
 export const FILLS_SLOT = "row71_tier_continuation" as const;
 
-export const RELAXATIONS = ["geography", "occupation"] as const;
+export const RELAXATIONS = ["role", "salary", "seniority", "place", "work_model", "date", "job_type", "other_countries"] as const;
 export type Relaxation = (typeof RELAXATIONS)[number];
 export interface TierDefinition { tier: number; relaxes: Relaxation | null }
 export interface TierPlan { declaredOrder: Relaxation[]; tiers: TierDefinition[] }
@@ -23,7 +27,7 @@ export interface TierPlan { declaredOrder: Relaxation[]; tiers: TierDefinition[]
 const base = { contractVersion: CONTRACT_VERSION, row: "71", claim: CLAIM, evidenceBasis: EVIDENCE_BASIS, policy: POLICY_ID } as const;
 const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 
-/** Tier 0 is strict; tier k (k >= 1) adds exactly declaredOrder[k-1] on top of every earlier relaxation. */
+/** Tier 0 is strict; tier k (k >= 1) relaxes ONLY declaredOrder[k-1] - every other filter stays strict (9 Dec, B). */
 export function validateTierPlan(plan: TierPlan | null | undefined): string[] {
   const order = plan?.declaredOrder, tiers = plan?.tiers;
   if (!Array.isArray(order) || !Array.isArray(tiers) || tiers.length === 0) return ["declaredOrder and tiers are required"];
@@ -38,8 +42,8 @@ export function validateTierPlan(plan: TierPlan | null | undefined): string[] {
   return errors;
 }
 
-/** Cumulative relaxations in effect for a tier. */
-const relaxationsAt = (plan: TierPlan, tier: number) => plan.declaredOrder.slice(0, tier);
+/** The single relaxation in effect for a tier (reading B): tier 0 is strict, tier k relaxes only its own filter. */
+const relaxationsAt = (plan: TierPlan, tier: number): Relaxation[] => (tier <= 0 ? [] : [plan.declaredOrder[tier - 1]]);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Continuation. Pools are ranked best-first within each tier. Any eligibility/requirements field on an input job is
@@ -117,7 +121,7 @@ export function snapshotServing(s: { snapshotId: string; tier: number; freshness
 export const ROW71_MATRIX = {
   row: "71",
   closeout: "Partial",
-  provenOffline: ["tier plans reject undeclared or out-of-order relaxations", "continuation follows declared tier order with per-job tier provenance",
+  provenOffline: ["tier plans reject undeclared or out-of-order relaxations", "continuation follows declared tier order with per-job tier provenance", "each tier relaxes only its own filter (9 Dec, reading B)",
     "exhausted_all_tiers is a data state only (row 49)", "unknown eligibility/requirements pass unchanged (row 50)",
     "expired snapshots dropped with a backfill rebuild; stale_servable labeled, not silently refreshed"],
   ownerGates: ["route wiring (backend lane)", "snapshot store", "serving changes in Recommended and Search", "live behavior verification"],

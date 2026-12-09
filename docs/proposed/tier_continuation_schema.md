@@ -8,7 +8,7 @@ Every output carries `claim: "contract_only"`, `evidenceBasis: "fixture-derived"
 
 These were settled by the owner on 1 Dec at 14:14 and 14:41 IST and relayed via Instinct:
 
-- **Row 49:** when the pool runs out, widen by relaxing geography or occupation, and show the widened jobs. There is no
+- **Row 49:** when the pool runs out, widen and show the widened jobs. There is no
   end-of-results message.
 - **Row 50:** jobs with unknown eligibility or requirements pass by default and show normally, with no label and no
   down-ranking.
@@ -23,17 +23,19 @@ this contract adds validated tier definitions, per-job provenance and the row 49
 ## Tier definition schema
 
 ```ts
-Relaxation = "geography" | "occupation"
+Relaxation = "role" | "salary" | "seniority" | "place" | "work_model" | "date" | "job_type" | "other_countries"
 TierPlan = { declaredOrder: Relaxation[], tiers: Array<{ tier: number, relaxes: Relaxation | null }> }
 ```
 
 - Tier 0 is strict (`relaxes: null`).
-- Tier *k* (*k* ≥ 1) adds exactly `declaredOrder[k-1]` on top of every earlier relaxation, so relaxations accumulate.
-- A plan is rejected if a relaxation is undeclared (for example `seniority` or `salary`), out of the declared order or
+- Tier *k* (*k* ≥ 1) relaxes ONLY `declaredOrder[k-1]`; every other filter stays strict (owner, 9 Dec, reading B).
+  Approved ladder: role, salary, seniority, place, work model, date, job type, then other countries last
+  (other countries: Free and paid alike, worldwide/open remote only, no restricted-region or on-site rows, no label).
+- A plan is rejected if a relaxation is undeclared (for example `industry`), out of the declared order or
   repeated, if tier 0 isn't strict, or if tiers are misnumbered.
 
-**Declared fixture plan:** `declaredOrder: ["geography", "occupation"]`, with tiers `0: strict`, `1: geography`,
-`2: occupation` (cumulative: geography + occupation).
+**Declared fixture plan:** `declaredOrder: ["place", "role"]`, with tiers `0: strict`, `1: place`, `2: role`
+(reading B: each tier relaxes only its own filter).
 
 ## Continuation rules
 
@@ -45,7 +47,7 @@ OutputJob = { canonicalJobId, tier, relaxations: Relaxation[], rankInTier }
 
 - Tiers are walked in declared order. When a tier's pool is used up, continuation moves to the next tier and the
   widened jobs are shown (row 49).
-- Every output job carries its `tier` and cumulative `relaxations`, so widened jobs can be identified in the data.
+- Every output job carries its `tier` and its single `relaxations` entry, so widened jobs can be identified in the data.
 - A job that appears in several tiers is shown once, with the strictest tier as its provenance. Already shown ids are
   skipped.
 - `exhausted_all_tiers` is a **data state only**. The output has no end-of-results field, flag or wording.

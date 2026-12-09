@@ -174,7 +174,8 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     for (const r of each((f) => f.T)) {
       const all = r.cases[0].bodies[0];
       const prov = all.jobs.map((j: any) => [j.id, j.tierProvenance.tier]);
-      expect(prov.filter((p: any) => p[1] > 0).map((p: any) => p[0]).sort(), r.label).toEqual(["m-geo-us", "m-occ-in", "m-occ-us"]);
+      // 9 Dec (reading B): the role tier adds m-occ-in; the on-site US rows never widen in (other countries is worldwide remote only).
+      expect(prov.filter((p: any) => p[1] > 0).map((p: any) => p[0]).sort(), r.label).toEqual(["m-occ-in"]);
       expect(prov.map((p: any) => p[1]), r.label).toEqual([...prov.map((p: any) => p[1])].sort());
       expect(all.totalCount).toBeGreaterThan(runs.T0C0P0.cases[0].bodies[0].totalCount);
     }
@@ -200,10 +201,10 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     for (const r of Object.values(runs)) for (const c of r.cases) for (const b of c.bodies) for (const j of b.jobs)
       expect([j.matchScore, j.scoreRevision], `${r.label} ${c.name} ${j.id}`).toEqual(ref.get(`${c.name}|${j.id}`));
   });
-  it("M11 tiers on with an explicit filter-bar country: only occupation widens", () => {
+  it("M11 tiers on with an explicit filter-bar country: the role tier widens; other countries stays worldwide-remote-only", () => {
     for (const r of each((f) => f.T)) {
       const b = r.cases.find((c) => c.name === "u1 explicit country IN")!.bodies[0];
-      expect(b.jobs.filter((j: any) => j.tierProvenance.tier > 0).map((j: any) => [j.id, j.tierProvenance.relaxations]), r.label).toEqual([["m-occ-in", ["occupation"]]]);
+      expect(b.jobs.filter((j: any) => j.tierProvenance.tier > 0).map((j: any) => [j.id, j.tierProvenance.relaxations]), r.label).toEqual([["m-occ-in", ["role"]]]);
     }
   });
   it("M12 strict-pool part of every tiers-on response equals the all-OFF strict list (tier 0 unchanged)", () => {

@@ -111,25 +111,29 @@ describe("flag off (default)", () => {
 describe("flag on", () => {
   beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
 
-  it("continues past the exhausted strict pool into the declared tiers, with provenance, in order", async () => {
+  it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(state.jobQueries).toBe(3); // strict, +geography, +geography+occupation
+    expect(state.jobQueries).toBe(3); // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out)
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
-    expect(prov.slice(2)).toEqual([
-      ["t1-us-frontend", 1, ["geography"]],
-      ...prov.slice(3).map((p: any) => [p[0], 2, ["geography", "occupation"]]),
-    ]);
-    expect(ids(body).slice(3).sort()).toEqual(["t2-in-sales", "t2-us-sales"]);
-    expect(body.totalCount).toBe(5);
+    expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
+    // Owner 9 Dec: the other-countries tier is worldwide/open remote only - an on-site US row never widens in.
+    expect(ids(body)).not.toContain("t1-us-frontend");
+    expect(ids(body)).not.toContain("t2-us-sales");
+    expect(body.totalCount).toBe(3);
   });
 
-  it("explicit filter-bar geography stays hard: only occupation widens", async () => {
+  it("explicit filter-bar country relaxes only at the last tier: other countries, worldwide remote only (owner 9 Dec)", async () => {
+    const WW = job("t7-ww-frontend", { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US" });
+    const ONSITE = job("t7-onsite-frontend", { title: "Frontend Developer", location: "London, UK", country_code: "GB", country: "GB" });
+    state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
+    state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&country_code=IN");
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
-      expect.arrayContaining([["t2-in-sales", ["occupation"]]]),
+      expect.arrayContaining([["t2-in-sales", ["role"]], ["t7-ww-frontend", ["other_countries"]]]),
     );
+    expect(ids(body)).not.toContain("t7-onsite-frontend");
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
   });

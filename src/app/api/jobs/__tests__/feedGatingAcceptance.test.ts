@@ -268,8 +268,19 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     "%s / %s: %s", async (route, tier, _n, qs, want) => {
       const { status, body } = await ROUTES[route](tier, qs);
       expect(status).toBe(200);
-      expect(ids(body)).toEqual([...want].sort());
+      // Owner 9 Dec (reading B): on recommended with tiers on, an explicit datePosted relaxes as its own
+      // continuation tier (T6) once the strict list is exhausted, so the 48h-old row follows as a date-tier row.
+      const wantIds = route === "recommended" && _n.startsWith("datePosted") ? [...want, IDC] : want;
+      expect(ids(body)).toEqual([...wantIds].sort());
     });
+
+  it.each(["free", "pro"] as const)("recommended / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec, T6)", async (tier) => {
+    const { body } = await ROUTES.recommended(tier, { datePosted: "24h" });
+    const idc = body.jobs.find((j: any) => j.id === IDC);
+    expect(idc.tierProvenance.tier).toBeGreaterThan(0);
+    expect(idc.tierProvenance.relaxations).toEqual(["date"]);
+    for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+  });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free (degraded empty)", async (route) => {
     // The route no longer 503s on includeCompany for non-Pro (the constraint is dropped before the
