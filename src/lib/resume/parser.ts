@@ -383,6 +383,37 @@ export function splitEducationLine(line: string): { degree: string; institution:
   return { degree: segments[0], institution: "", year };
 }
 
+/**
+ * Trims what a PDF line leaves behind on a segment: the trailing separator, the opening bracket that lost
+ * its partner, the leading comma. "Zephyr Analytics (" becomes "Zephyr Analytics"; ", - ." becomes "".
+ */
+function cleanSegment(seg: string): string {
+  return seg
+    .replace(/[\s,;|\u2022\u00b7\u2013\u2014-]+$/g, "")
+    .replace(/^[\s,;|\u2022\u00b7\u2013\u2014-]+/g, "")
+    .replace(/[\s(\[{]+$/g, "")
+    .replace(/^[\s)\]}]+/g, "")
+    .replace(/[\s,;|]+[)\]}]+$/g, "")
+    .trim();
+}
+
+/**
+ * Phone shapes, most specific first. The old pattern only knew the North-American 3-3-4 grouping, so an
+ * Indian resume ("+91 98765 43210") produced no phone at all and the contact block showed nothing.
+ */
+const PHONE_PATTERNS: RegExp[] = [
+  /(?:\+\d{1,3}[\s.-]?)?\d{5}[\s.-]?\d{5}\b/, // +91 98765 43210
+  /(?:\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/, // (555) 123-4567, +1 555 123 4567
+];
+
+export function extractPhone(text: string): string {
+  for (const pattern of PHONE_PATTERNS) {
+    const match = text.match(pattern);
+    if (match) return match[0].trim();
+  }
+  return "";
+}
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
   if (!rawText || rawText.trim().length < 15) {
@@ -432,8 +463,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     });
   }
 
-  const phoneMatch = rawText.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-  const phone = phoneMatch ? phoneMatch[0] : "";
+  const phone = extractPhone(rawText);
   if (phone) {
     facts.push({
       id: "fact-phone",
@@ -453,13 +483,19 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       location = locMatch[1].trim();
       break;
     }
-    const geoMatch = line.match(/\b([A-Z][a-zA-Z\s.-]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b/);
-    if (geoMatch && !line.includes("@") && !line.includes("http") && line.length < 60) {
-      location = geoMatch[0].trim();
+    // A contact line usually carries the email and the phone next to the city ("ravi@x.com | +91 ... | Pune,
+    // Maharashtra"), so the address is stripped out of the line rather than the whole line being skipped.
+    const addressable = line
+      .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, " ")
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/\+?\d[\d\s().-]{6,}/g, " ");
+    const geoMatch = addressable.match(/\b([A-Z][a-zA-Z\s.-]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b/);
+    if (geoMatch && addressable.length < 60) {
+      location = cleanSegment(geoMatch[0]);
       break;
     }
-    if (/\b(remote|worldwide)\b/i.test(line) && line.length < 40 && !line.includes("@")) {
-      location = line.trim();
+    if (/\b(remote|worldwide)\b/i.test(addressable) && addressable.trim().length < 40) {
+      location = addressable.trim();
       break;
     }
   }
@@ -483,7 +519,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http")) {
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !headingSection(line)) {
       headline = line;
       break;
     }
@@ -562,7 +598,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
 
       const beforeDate = line.substring(0, match.index).trim();
       if (beforeDate.length > 3) {
-        const parts = beforeDate.split(/[-–|@,]/).map((p) => p.trim());
+        const parts = beforeDate.split(/[-–|@,]/).map((p) => cleanSegment(p));
         if (parts.length >= 2) {
           roleCandidate = parts[0];
           companyCandidate = parts[1];
@@ -572,7 +608,8 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       }
 
       if (!companyCandidate && i > 0 && lines[i - 1].length < 70 && !headingSection(lines[i - 1]) && !isDegreeLine(lines[i - 1])) {
-        companyCandidate = lines[i - 1];
+        // A PDF often ends the company line with an opening bracket that has no partner ("Zephyr Analytics (").
+        companyCandidate = cleanSegment(lines[i - 1]);
       }
 
       const bullets: string[] = [];
