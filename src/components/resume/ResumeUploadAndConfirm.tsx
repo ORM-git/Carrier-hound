@@ -648,8 +648,8 @@ export default function ResumeUploadAndConfirm({
               {needsReviewPositions > 0 && (
                 <>
                   Check the job title, dates and company name on{" "}
-                  {needsReviewPositions === 1 ? "the flagged position" : "the flagged positions"}. A line that also
-                  named a degree is kept as a position, so confirm it is a job.
+                  {needsReviewPositions === 1 ? "the flagged position" : "the flagged positions"}. If this is actually a
+                  degree, delete it.
                 </>
               )}{" "}
               {needsReviewEducation > 0 && (

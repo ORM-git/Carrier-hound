@@ -36,7 +36,8 @@ describe('review banner copy',()=>{
     await renderWith({experience:[position(true)],education:[education(false)]});
     const b=banner();
     expect(b.textContent).toContain('Check the job title, dates and company name on the flagged position.');
-    expect(b.textContent).toContain('A line that also named a degree is kept as a position, so confirm it is a job.');
+    expect(b.textContent).toContain('If this is actually a degree, delete it.');
+    expect(b.textContent).not.toContain('parser');
     expect(b.textContent).not.toContain('flagged education entry');
   });
 
@@ -52,6 +53,19 @@ describe('review banner copy',()=>{
     const b=banner();
     expect(b.textContent).toContain('Check the job title, dates and company name on the flagged position.');
     expect(b.textContent).toContain('Check the dates and institution on the flagged education entry.');
+  });
+
+  it('says "1 item needs review" for one flagged row',async()=>{
+    await renderWith({experience:[position(true)],education:[education(false)]});
+    expect(screen.getByText('1 item needs review:')).toBeTruthy();
+  });
+
+  it('says "4 items need review" for four flagged rows',async()=>{
+    await renderWith({
+      experience:[position(true),{...position(true),id:'exp-2'},{...position(true),id:'exp-3'}],
+      education:[education(true)],
+    });
+    expect(screen.getByText('4 items need review:')).toBeTruthy();
   });
 
   it('nothing flagged: no banner at all',async()=>{
