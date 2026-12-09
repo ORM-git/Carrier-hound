@@ -125,6 +125,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
+  { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Owner 9 Dec: Preference-sheet exclusions (clearance, citizen-only, IC/manager, staffing agencies) apply as SQL filters on search/recommended. Unknown/unclear rows stay visible." },
 ];
 
 export function getFlagDefinition(envVar: string): FlagDefinition | undefined {

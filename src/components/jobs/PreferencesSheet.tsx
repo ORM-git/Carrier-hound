@@ -47,7 +47,7 @@ interface PreferencesSheetProps {
   onSave: (next: UserPreferences) => Promise<void>;
   triggerRef?: React.RefObject<HTMLElement | null>;
   /** What the server can apply now (GET /api/jobs/capabilities). Fetched when omitted; a failure means false. */
-  capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean; industryFilter?: boolean };
+  capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean; industryFilter?: boolean; preferenceExclusions?: boolean; workAuthRequirementsQueryable?: boolean };
   /** This account's plan, from the page's Pro check. "unknown" until that check is definitive. Preferred-skill ordering needs Pro. */
   accountPlan?: "pro" | "free" | "unknown";
 }
@@ -366,10 +366,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       cancelled = true;
     };
   }, [isOpen, expanded, skillSuggestions.length]);
-  const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean; industryFilter: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false });
+  const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean; industryFilter: boolean; preferenceExclusions: boolean; workAuthRequirementsQueryable: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false, preferenceExclusions: false, workAuthRequirementsQueryable: false });
   useEffect(() => {
     // Readiness is never carried over: closed, a new open, a prop override, a failed or stale answer all mean false.
-    const none = { excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false };
+    const none = { excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false, preferenceExclusions: false, workAuthRequirementsQueryable: false };
     setFetchedCaps(none);
     if (!isOpen || capabilities || typeof fetch !== "function") return;
     let cancelled = false;
@@ -377,7 +377,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (cancelled) return;
-        setFetchedCaps(j ? { excludedSkillsFilter: j.excludedSkillsFilter === true, preferredSkillsRanking: j.preferredSkillsRanking === true, industryFilter: j.industryFilter === true } : none);
+        setFetchedCaps(j ? { excludedSkillsFilter: j.excludedSkillsFilter === true, preferredSkillsRanking: j.preferredSkillsRanking === true, industryFilter: j.industryFilter === true, preferenceExclusions: j.preferenceExclusions === true, workAuthRequirementsQueryable: j.workAuthRequirementsQueryable === true } : none);
       })
       .catch(() => {
         if (!cancelled) setFetchedCaps(none);
@@ -408,6 +408,12 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const excludedSkillsApplied = (capabilities ? capabilities.excludedSkillsFilter === true : fetchedCaps.excludedSkillsFilter);
   const industryApplied = (capabilities ? capabilities.industryFilter === true : fetchedCaps.industryFilter);
   const preferredRankingReady = capabilities ? capabilities.preferredSkillsRanking === true : fetchedCaps.preferredSkillsRanking;
+  // Server-reported availability for the 9 Dec exclusions (QA2 r397 honesty): while the flag is off the
+  // controls stay savable but must not look active; labels say "(saved, not applied)" and the captions stay hidden.
+  const exclusionsServerApplied = capabilities ? capabilities.preferenceExclusions === true : fetchedCaps.preferenceExclusions;
+  // Clearance/citizen additionally need jobs.work_authorization_requirements (20261204e); while it is missing they
+  // degrade to no-ops server-side, so they carry "(saved, not applied)" too (QA2 r401).
+  const workAuthReady = capabilities ? capabilities.workAuthRequirementsQueryable === true : fetchedCaps.workAuthRequirementsQueryable;
   // Global readiness is not an account entitlement: ordering applies only when the server is ready AND the account is Pro.
   const preferredSkillsApplied = preferredRankingReady && accountPlan === "pro";
   const preferredHelp = !preferredRankingReady
@@ -447,6 +453,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const notAppliedTag = constraintsApplied ? "" : " (saved, not applied)";
   // Advanced columns (years, skills) exist. Never assumed: only an explicit true enables those controls.
   const advancedAvailable = committed.advancedPreferencesAvailable === true;
+  const exclusionsAvailable = advancedAvailable && committed.preferenceExclusionsAvailable === true;
   const yearsRange = { min: draft.requiredYearsMin ?? null, max: draft.requiredYearsMax ?? null };
   const yearsActive = advancedAvailable && isRequiredYearsRangeActive(yearsRange);
 
@@ -1104,8 +1111,15 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     ))}
                   </div>
                 </fieldset>
-                <PendingControl label="Exclude jobs requiring security clearance" reason="We don't have verified clearance requirements for jobs yet. Unknown isn't the same as “not required”." />
-                <PendingControl label={isUS ? "Exclude US-citizen-only jobs" : "Exclude citizen-only jobs"} reason="We don't have verified citizenship requirements for jobs yet." />
+                <CheckOption checked={draft.excludeClearance} disabled={!exclusionsAvailable} onChange={() => set("excludeClearance", !draft.excludeClearance)}>
+                  Exclude jobs requiring security clearance{exclusionsAvailable && (!exclusionsServerApplied || !workAuthReady) ? " (saved, not applied)" : ""}
+                </CheckOption>
+                <CheckOption checked={draft.excludeCitizenOnly} disabled={!exclusionsAvailable} onChange={() => set("excludeCitizenOnly", !draft.excludeCitizenOnly)}>
+                  {isUS ? "Exclude US-citizen-only jobs" : "Exclude citizen-only jobs"}{exclusionsAvailable && (!exclusionsServerApplied || !workAuthReady) ? " (saved, not applied)" : ""}
+                </CheckOption>
+                {exclusionsAvailable && exclusionsServerApplied && workAuthReady && (draft.excludeClearance || draft.excludeCitizenOnly) && (
+                  <p className="text-[12px] text-[#8A94AE]">Only jobs whose description explicitly states the requirement are hidden. Unknown stays visible.</p>
+                )}
               </>
             )}
 
@@ -1180,7 +1194,15 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 ) : (
                   <PendingControl label="Skills" reason="This control isn't enabled yet. Your resume skills are unchanged." />
                 )}
-                <PendingControl label="Individual contributor or manager" reason="Jobs aren't classified as people-manager roles yet; seniority alone can't tell." />
+                <CheckOption checked={draft.roleTrack === "ic"} disabled={!exclusionsAvailable} onChange={() => set("roleTrack", draft.roleTrack === "ic" ? null : "ic")}>
+                  Individual contributor roles only{exclusionsAvailable && !exclusionsServerApplied ? " (saved, not applied)" : ""}
+                </CheckOption>
+                <CheckOption checked={draft.roleTrack === "manager"} disabled={!exclusionsAvailable} onChange={() => set("roleTrack", draft.roleTrack === "manager" ? null : "manager")}>
+                  Manager roles only{exclusionsAvailable && !exclusionsServerApplied ? " (saved, not applied)" : ""}
+                </CheckOption>
+                {exclusionsAvailable && exclusionsServerApplied && draft.roleTrack && (
+                  <p className="text-[12px] text-[#8A94AE]">Titles decide: manager/head/director/VP titles are manager roles, clear IC titles are individual contributor, anything unclear stays visible under both.</p>
+                )}
               </>
             )}
 
@@ -1220,8 +1242,12 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     {conflicts.join(", ")} {conflicts.length === 1 ? "is" : "are"} in both lists. {validation.errors.companies}
                   </p>
                 )}
-                <PendingControl label="Company stage (Early, Growth, Late, Public)" reason="We don't have verified funding-stage data for employers." />
-                <PendingControl label="Exclude staffing agencies" reason="We don't have a verified staffing-agency classification; consultancies aren't assumed to be agencies." />
+                <CheckOption checked={draft.excludeStaffingAgencies} disabled={!exclusionsAvailable} onChange={() => set("excludeStaffingAgencies", !draft.excludeStaffingAgencies)}>
+                  Exclude staffing agencies{exclusionsAvailable && !exclusionsServerApplied ? " (saved, not applied)" : ""}
+                </CheckOption>
+                {exclusionsAvailable && exclusionsServerApplied && draft.excludeStaffingAgencies && (
+                  <p className="text-[12px] text-[#8A94AE]">Hides jobs from known staffing/recruiting agencies only. Every other company stays visible.</p>
+                )}
               </>
             )}
             <div className="pointer-events-none sticky bottom-0 flex justify-end px-4 pb-3 pt-2">

@@ -5,6 +5,8 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
+import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
@@ -270,6 +272,15 @@ async function getHandler(req: Request) {
     }
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
+    // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
+    const prefExclusionsRaw =
+      getRuntimeEnv(PREFERENCE_EXCLUSIONS_FLAG, cfEnv) === "true" && hasServiceKey
+        ? parsePreferenceExclusionParams(searchParams)
+        : {};
+    // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
+    // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
+    const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
     // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
@@ -314,6 +325,7 @@ async function getHandler(req: Request) {
     if (hasServiceKey) {
       query = query.eq("is_active", true);
     }
+    if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
     // Apply HARD filters before ranking:
     // 1. Category hard filter

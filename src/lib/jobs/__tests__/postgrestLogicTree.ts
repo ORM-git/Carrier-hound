@@ -39,7 +39,10 @@ export function evalPostgrestNode(node: string, row: Record<string, any>): Tri {
   const [op, ...valParts] = negate ? rest.slice(1) : rest;
   let value = valParts.join(".");
   if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1); // quoted value
-  const v = row[col];
+  // jsonb arrow paths (`col->key->>key2`): walk the row object; any missing step is SQL NULL.
+  const path = col.split(/->>?/);
+  let v: any = row[path[0]];
+  for (let i = 1; i < path.length && v != null; i++) v = v[path[i]];
   let r: Tri;
   if (op === "is") r = value === "null" ? v === null || v === undefined : String(v) === value;
   else if (v === null || v === undefined) r = null;

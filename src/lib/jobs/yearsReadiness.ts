@@ -43,3 +43,32 @@ export async function probeRequiredYearsColumns(
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+
+/**
+ * Same bounded read-only probe for jobs.work_authorization_requirements (migration 20261204e). Used by the
+ * capabilities route and by the feed routes' degrade-to-no-op guard for the clearance/citizen exclusions.
+ */
+export async function probeWorkAuthRequirementsColumn(
+  client: YearsProbeClient | null | undefined,
+  opts: { timeoutMs?: number } = {}
+): Promise<boolean> {
+  if (!client) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  try {
+    let builder = client.from("jobs").select("work_authorization_requirements", { head: true }).limit(1);
+    if (ctrl && typeof builder.abortSignal === "function") builder = builder.abortSignal(ctrl.signal);
+    const attempt = Promise.resolve(builder).then(
+      (r) => typeof r === "object" && r !== null && (r as { error?: unknown }).error === null,
+      () => false
+    );
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => { ctrl?.abort(); resolve(false); }, opts.timeoutMs ?? YEARS_PROBE_TIMEOUT_MS);
+    });
+    return await Promise.race([attempt, timeout]);
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
