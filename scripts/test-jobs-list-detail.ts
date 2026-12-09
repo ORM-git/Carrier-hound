@@ -167,11 +167,19 @@ function run() {
     detailCode.includes('scoreState === "ready" && matchScore !== null ?') &&
     detailCode.includes('!hasConfirmedResume ? "none"') &&
     detailCode.includes('diagnostics && matchScore !== null ? "ready"');
-  const hasDetailUploadCta = detailCode.includes("Upload your resume to see your real match") && detailCode.includes('href="/resume"');
+  // Owner-approved copy, 9 Dec: the old line claimed a score nobody had ("Upload your resume to see
+  // your real match"). Both unconfirmed and no-resume states now say what is true, and both still
+  // link to /resume. The guard keeps its point: no percentage without a confirmed resume, and a
+  // /resume CTA present.
+  const hasDetailUploadCta =
+    detailCode.includes("Scored on your preferences. Confirm your resume to sharpen it.") &&
+    detailCode.includes("Scored on your preferences. Add a resume to sharpen it.") &&
+    detailCode.includes('href="/resume"') &&
+    !detailCode.includes("Upload your resume to see your real match");
   if (!hasDetailResumeCondition || !hasDetailUploadCta) {
-    failures.push('DETAIL MATCH FAIL: Match breakdown must only render score with confirmed resume, otherwise the upload CTA linking to /resume.');
+    failures.push('DETAIL MATCH FAIL: Match breakdown must only render score with confirmed resume, otherwise the honest preferences copy ("Scored on your preferences. ...") linking to /resume.');
   } else {
-    console.log('  [PASS] detail match breakdown: strictly requires confirmed resume; renders "Upload your resume to see your real match" when unconfirmed');
+    console.log('  [PASS] detail match breakdown: strictly requires confirmed resume; renders "Scored on your preferences. ..." linking to /resume when unconfirmed');
   }
 
   // 2f. Requirements and Benefits only if data exists

@@ -40,7 +40,19 @@ describe("postedAgeLabel (posted_at surfaces, clamped)", () => {
 
   it("keeps the posted wording for a real date", () => {
     expect(postedAgeLabel(ago(90 * 60_000), NOW)).toBe("1 hour ago");
-    expect(postedAgeLabel("today", NOW)).toBe("Today");
+    expect(postedAgeLabel(ago(45 * 86_400_000), NOW)).toBe("Posted recently");
     expect(postedAgeLabel("", NOW)).toBe("");
+  });
+
+  it("a feed literal is not a timestamp: main's wording, never a bare Today (owner 9 Dec)", () => {
+    for (const v of ["today", "Today", "TODAY", "recently", "recently posted"]) {
+      expect(postedAgeLabel(v, NOW)).toBe("Posted recently");
+    }
+  });
+
+  it("a missing or unparseable date renders nothing at all", () => {
+    for (const v of [null, undefined, "", "   ", "invalid-date-format"]) {
+      expect(postedAgeLabel(v as any, NOW)).toBe("");
+    }
   });
 });

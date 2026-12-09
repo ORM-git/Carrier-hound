@@ -40,15 +40,24 @@ export function arrivalAgeLabel(firstSeenAt: string | null | undefined, now: num
   return relativeAge(at, now);
 }
 
+/** Feed literals that are not timestamps. Main printed "Posted recently" for these; the owner kept it. */
+const RELATIVE_LITERALS = new Set(["today", "recently", "recently posted"]);
+
 /**
- * The employer's posted age, for surfaces that show posted_at. A date in the future is clamped to
- * "Just now" and logged once per value.
+ * The employer's posted age, for the surfaces that show posted_at (the job detail).
+ *
+ * Owner decision 9 Dec: this only ever produces a relative age from a real parseable timestamp. A
+ * feed literal ("today", "recently", "recently posted") is not a timestamp, so it keeps main's
+ * wording, "Posted recently", and never a bare "Today". A missing or unparseable date renders
+ * nothing at all, which is what hides the detail header's separator instead of leaving it dangling.
+ * A date in the future is clamped to "Just now" and logged once per value, and anything older than
+ * a month keeps main's "Posted recently" so this surface's copy does not change.
  */
 export function postedAgeLabel(postedAt: string | null | undefined, now: number = Date.now()): string {
   if (!postedAt) return "";
   const raw = String(postedAt).trim();
   if (!raw) return "";
-  if (raw.toLowerCase() === "today") return "Today";
+  if (RELATIVE_LITERALS.has(raw.toLowerCase())) return "Posted recently";
   const at = new Date(raw).getTime();
   if (!Number.isFinite(at)) return "";
   if (at > now + CLOCK_SKEW_MS) {
@@ -59,5 +68,7 @@ export function postedAgeLabel(postedAt: string | null | undefined, now: number 
     }
     return "Just now";
   }
+  const hours = Math.floor(Math.max(now - at, 0) / 3_600_000);
+  if (hours >= 24 * 30) return "Posted recently";
   return relativeAge(at, now);
 }

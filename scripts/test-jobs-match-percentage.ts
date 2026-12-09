@@ -65,9 +65,14 @@ function run() {
   }
 
   // Check 4: Listings-only card panel verification; zero unconfirmed percentage leak
+  // Owner-approved copy, 9 Dec: "Upload your resume to see your real match" claimed a score nobody
+  // had. The unconfirmed panel now says "Scored on your preferences." and the guard's point stands:
+  // the percentage only renders behind the matchScore !== null guard.
   const hasListingFacts =
     cardCode.includes("Job Facts") ||
-    (cardCode.includes("matchScore !== null ?") && cardCode.includes("Upload your resume to see your real match"));
+    (cardCode.includes("matchScore !== null ?") &&
+      cardCode.includes("Scored on your preferences.") &&
+      !cardCode.includes("Upload your resume to see your real match"));
   if (!hasListingFacts) {
     failures.push('PANEL ERROR: Missing listing facts panel or conditioned Fit Match panel.');
   } else {

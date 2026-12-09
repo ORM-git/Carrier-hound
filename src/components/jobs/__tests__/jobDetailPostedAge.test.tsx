@@ -27,9 +27,15 @@ describe("job detail posted age (QA2, 9 Dec)", () => {
   });
 
   it("a date that exists but does not parse: no dangling separator and no empty pill", () => {
-    const { container } = view({ postedAt: "recently", date: "recently" } as any);
+    const { container } = view({ postedAt: "invalid-date-format", date: "invalid-date-format" } as any);
     expect(container.textContent).not.toContain("·");
     expect(container.textContent).not.toMatch(/\s{2,}/);
+  });
+
+  it("a feed literal keeps main's wording and is never printed as a bare Today", () => {
+    const { container } = view({ postedAt: "today", date: "today" } as any);
+    expect(container.textContent).toContain("Posted recently");
+    expect(container.textContent).not.toMatch(/Today/);
   });
 
   it("a real date still renders the age next to the company", () => {
