@@ -42,7 +42,7 @@ import {
   EARLY_CAREER_OR_CLAUSE,
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
-import { withStallGuard } from "./stallGuard";
+import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
 export interface LiveJob {
@@ -576,10 +576,27 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
         // A failed request is a retryable error, never a silently unpersonalized or empty feed.
         // The stall guard bounds the wait: a hung request becomes the same retryable degraded
-        // result instead of infinite skeletons (owner report 6 Dec).
-        const recRes = await withStallGuard(options.signal, (stallSignal) =>
-          fetch(`${baseUrl}/api/jobs/recommended?${recParams.toString()}`, { headers, signal: stallSignal }).catch(() => null)
-        );
+        // result instead of infinite skeletons (owner report 6 Dec). Owner report 9 Dec: a cold
+        // page that answers in 15s must land, not render as an error, so a stall or transport
+        // failure now gets one bounded retry before the degraded state.
+        const recommendedUrl = `${baseUrl}/api/jobs/recommended?${recParams.toString()}`;
+        const fetchRecommended = (signal: AbortSignal) => fetch(recommendedUrl, { headers, signal });
+        let recRes: Response | null = null;
+        try {
+          recRes = await withStallGuardRetry(options.signal, fetchRecommended);
+        } catch {
+          recRes = null;
+        }
+        // The route's own pool watchdog answers 503 when its budget is spent. That answer is
+        // transient by design (a second request usually gets a plain pool), so it gets the same
+        // single retry before the user sees the degraded state.
+        if (recRes && recRes.status === 503) {
+          try {
+            recRes = await withStallGuard(options.signal, fetchRecommended);
+          } catch {
+            /* keep the first 503: the degraded branch below handles it */
+          }
+        }
         if (!recRes) return DEGRADED_JOBS_RESULT;
         if (recRes.status === 403) {
           return {
