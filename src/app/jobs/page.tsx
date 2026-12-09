@@ -1023,10 +1023,10 @@ function JobsPageInner() {
       setLoadingJobs(true);
       return;
     }
-    if (user && !isPro && !isProDefinitive) {
-      setLoadingJobs(true);
-      return;
-    }
+    // Owner P0 9 Dec: the feed used to wait here while the billing answer was unknown, so a signed-in
+    // user whose subscription read failed never had a request issued at all and the stall guard turned
+    // that into the error card. The server decides masking from the subscription and the bearer token,
+    // so the feed does not need the client's billing answer in order to be issued.
 
     const isRecommended = activeTab === "recommended";
     const effectiveSortBy = sortBy;
@@ -1151,6 +1151,11 @@ function JobsPageInner() {
           cursorRef.current = res.nextCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           hasNextPageRef.current = Boolean(res.hasNextPage);
+          // The server's own isPro is authoritative for what it sent us. While the client's billing answer
+          // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
+          // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
+          // overridden here.
+          if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);

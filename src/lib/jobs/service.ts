@@ -191,6 +191,9 @@ export interface GetJobsResult {
   isDegraded?: boolean;
   error?: string | null;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
+  /** The server's own entitlement answer for this request (recommended feed). Used while the client's
+   *  billing read is still unknown, so the page never has to gate the feed on it. */
+  isPro?: boolean;
 }
 
 /**
@@ -631,6 +634,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
               isDegraded: degradedShort,
               ...(degradedShort ? { error: "degraded" } : {}),
+              // The server's entitlement answer for this request, so the page never has to gate the feed on
+              // the client's own billing read.
+              ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
             },
           };
         };
