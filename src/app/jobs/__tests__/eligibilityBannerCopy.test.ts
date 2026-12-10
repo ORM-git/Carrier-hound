@@ -14,6 +14,9 @@ describe("eligibility banner copy", () => {
     expect(line!).toContain('{appliedEligibility.countries.join(", ")} (+ worldwide remote)');
     expect(line!).not.toContain("filteredOut");
     expect(line!).not.toContain("hidden");
+    // No digits anywhere on the line: a count worded differently ("- 12 filtered", "12 more") would otherwise slip
+    // past the two checks above. The banner names eligibility, never a quantity.
+    expect(line!).not.toMatch(/\d/);
   });
 
   it("still renders only when a country list is present", () => {
