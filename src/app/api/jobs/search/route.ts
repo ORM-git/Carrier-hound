@@ -1472,4 +1472,4 @@ export async function GET(req: Request) {
   let cfEnv: Record<string, any> | undefined;
   try { cfEnv = getRequestContext()?.env as Record<string, any> | undefined; } catch {}
   return applyGuestEdgeCache(req, res, searchEdgeCacheEnabled(getRuntimeEnv(SEARCH_EDGE_CACHE_FLAG, cfEnv)));
-          }
+}
