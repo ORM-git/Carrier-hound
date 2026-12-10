@@ -4,26 +4,54 @@
 so Claude Code can work on this repository from GitHub instead of someone
 pasting prompts into a terminal.
 
-## Two things a repo admin does once
+## The one thing to set up: a repository secret
 
-1. Install the Claude GitHub App on `ORM-git/Carrier-hound`:
-   <https://github.com/apps/claude>.
-2. Add the secret `CLAUDE_CODE_OAUTH_TOKEN`. Generate it locally with
-   `claude setup-token` while signed in to the Claude plan the runs should use,
-   then paste it into Settings, Secrets and variables, Actions, as a new
-   repository secret. It runs on that plan, so there is no separate Anthropic
-   API bill.
+1. On your own computer, install Claude Code once:
+   `npm install -g @anthropic-ai/claude-code`.
+2. Run `claude setup-token`. It opens a browser, you sign in to the Claude plan
+   the runs should use, and when it finishes it prints a long token. Copy it.
+3. In this repository: Settings, Secrets and variables, Actions, then
+   New repository secret.
+4. Name it exactly `CLAUDE_CODE_OAUTH_TOKEN`. Paste the token as the value.
+   Add secret.
 
-If a run fails with an auth error, check that the secret exists and that the
-App is installed on this repository, not only on the account.
+Adding a repository secret needs admin access to the repository.
+
+That token runs on the Claude plan you already pay for, so there is no separate
+Anthropic API bill. `ANTHROPIC_API_KEY` is the alternative: create that secret
+instead and swap `claude_code_oauth_token:` for `anthropic_api_key:` in the
+workflow, which bills a separate API account.
+
+Until the secret exists the workflow is present and every run fails at the auth
+step. That is expected, not a defect.
+
+## Why there is no Claude GitHub App
+
+The action can work two ways: through the Claude GitHub App, or through a plain
+GitHub token. This repository uses the token, `github_token: ${{ secrets.GITHUB_TOKEN }}`,
+for two reasons:
+
+- The app installs on the account that owns the repository. That account here is
+  a personal account belonging to someone else, so installing it needs that
+  person, not a collaborator.
+- The app's permission set is fixed and much wider than this job needs: read on
+  administration and Dependabot alerts, read and write on repository creation,
+  repository hooks and workflows. That is not a trade worth making for a
+  convenience on our side.
+
+Two consequences, both expected:
+
+- Comments from Claude appear as `github-actions` rather than `claude[bot]`.
+- Sticky comments do not work, so a run leaves separate comments rather than
+  updating one.
 
 ## How a run starts
 
 - **Dispatched, no UI needed.** Actions, Claude Code, Run workflow, with a
   prompt. The same thing over the API:
   `POST /repos/ORM-git/Carrier-hound/actions/workflows/claude.yml/dispatches`
-  with `{"ref":"main","inputs":{"prompt":"..."}}`. Anyone who can dispatch a
-  workflow needs write access to the repository.
+  with `{"ref":"main","inputs":{"prompt":"..."}}`. Dispatching a workflow needs
+  write access to the repository.
 - **A comment that mentions `@claude`**, on an issue, a pull request or a review
   comment. The action checks that the person commenting has write access before
   it does anything.
@@ -33,7 +61,7 @@ App is installed on this repository, not only on the account.
 - Read the repository, push to a new branch, open and update pull requests, and
   comment.
 - Read this pull request's CI results (`actions: read`).
-- It does not merge. `main` is protected, and the job has no merge rights, so
+- It does not merge. `main` is protected and the job has no merge rights, so
   every change it makes arrives as a pull request for review.
 
 ## Limits worth knowing
@@ -45,10 +73,6 @@ App is installed on this repository, not only on the account.
   first rather than pushing to the same branch underneath it.
 - **A run is capped at 60 minutes** (`timeout-minutes`), so a stuck session
   cannot hold that concurrency slot indefinitely.
-- **The other auth route** is a repository secret named `ANTHROPIC_API_KEY`,
-  wired by swapping `claude_code_oauth_token:` for `anthropic_api_key:`. It
-  bills a separate API account, which is why the OAuth token is the default
-  here.
 
 ## Config drift
 
