@@ -750,7 +750,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         experience: "senior",
         salaryMin: 100000,
         sourceType: "direct",
-        company: "Frontend Masters Inc",
         search: "Frontend",
       });
 
@@ -764,6 +763,26 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(res.jobs.some((j) => j.category === "sales")).toBe(false);
       expect(res.jobs.every((j) => j.remote === true)).toBe(true);
       expect(res.jobs.some((j) => j.remote === false)).toBe(false);
+    });
+
+    it("Forwards ?company from getLiveJobs and surfaces the Pro paywall to a guest", async () => {
+      // Owner, 10 Dec: ?company is a paywall for a non-Pro caller, so the filter-plumbing test above no longer
+      // carries it. This pins that getLiveJobs still forwards it and hands the paywall signal back to the page.
+      const freePrefs = state.tables.user_preferences[0];
+
+      const res = await getLiveJobs({
+        baseUrl: "http://localhost",
+        sortBy: "match",
+        page: 1,
+        pageSize: 25,
+        candidate: null,
+        preferences: freePrefs,
+        company: "Frontend Masters Inc",
+      });
+
+      expect(res.isDegraded).toBe(false);
+      expect(res.companyFilterGated).toBe(true);
+      expect(res.jobs).toEqual([]);
     });
 
     it("Route-level test: explicit workModel=remote&experience=entry hard filters, assert no returned row has remote=false or matchScore=0", async () => {
@@ -1924,23 +1943,27 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
 
 });
 
-describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filters ignored, paid unchanged", () => {
-  // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed.
+describe("Company filter paywall (owner, 10 Dec): a non-Pro ?company is refused with the signal, paid unchanged", () => {
+  // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed for Pro.
   const COMPANY = "Frontend Masters Inc";
 
-  it("guest: ?company is ignored - full page, not the 1 matching row", async () => {
+  it("guest: ?company is refused with companyFilterGated and an empty set", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.length).toBe(25);
+    expect(body.companyFilterGated).toBe(true);
+    expect(body.jobs).toEqual([]);
+    expect(body.totalCount).toBe(0);
   });
 
-  it("Free user: ?company is ignored - full page, not the 1 matching row", async () => {
+  it("Free user: ?company is refused with companyFilterGated and an empty set", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.isPro).toBe(false);
-    expect(body.jobs.length).toBe(25);
+    expect(body.companyFilterGated).toBe(true);
+    expect(body.jobs).toEqual([]);
+    expect(body.totalCount).toBe(0);
   });
 
   it("Pro user: ?company filters to the named company only", async () => {

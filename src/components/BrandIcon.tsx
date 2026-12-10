@@ -46,7 +46,7 @@ export default function BrandIcon({
 
   return (
     <Image
-      src="/icon-v2.png"
+      src="/icon.png"
       alt="Career Monke"
       width={w}
       height={h}

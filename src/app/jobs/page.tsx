@@ -448,6 +448,9 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // Owner, 10 Dec: a company filter from a non-Pro request is a paywall, not a zero-match. The server says so with
+  // companyFilterGated, and the feed renders the Pro lock instead of the empty state.
+  const [companyFilterGated, setCompanyFilterGated] = useState<boolean>(false);
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
@@ -880,6 +883,16 @@ function JobsPageInner() {
 
     loadInitialContext();
 
+    // Watchdog: the neutral header is bounded by the allSettled above, but not every promise under it is.
+    // getAuthUser has a 5s timeout; getProAccessStatus (session, then user, then a subscription query
+    // retried on a 10s per-attempt cap) and getCandidateProfile have none, so a hung one leaves
+    // accessContextReady false for good: the header stays neutral and the feed stays gated on it at the
+    // !accessContextReady return below. After 10s the context counts as settled whatever has arrived, and
+    // the auth listener above can still upgrade a late session.
+    const accessWatchdog = window.setTimeout(() => {
+      if (!cancelled) setAccessContextReady(true);
+    }, 10_000);
+
     // Cold-boot recovery: on a hard navigation the mount read above can settle before the client
     // finishes restoring the session from cookies (refresh contention, slow network, or the 5s
     // auth timeout). Re-run the load once a session appears so a signed-in user never stays on
@@ -937,6 +950,7 @@ function JobsPageInner() {
     window.addEventListener("careermonke_tracker_updated", handleTrackerUpdate);
     return () => {
       cancelled = true;
+      window.clearTimeout(accessWatchdog);
       authListener.subscription.unsubscribe();
       window.removeEventListener("careermonke_pro_updated", handleSubUpdate);
       window.removeEventListener("careermonke_auth_updated", handleSubUpdate);
@@ -1179,7 +1193,11 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          // A degraded answer is the transient-failure state: the stall retry and the pool-timeout retry are both
+          // spent, and a 503 from the search route lands here too. It keeps its Retry block whatever filters are set,
+          // because telling the reader "no matches" during an outage is a worse lie than a retry that may work.
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
+          setCompanyFilterGated(Boolean(res.companyFilterGated));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -2449,7 +2467,8 @@ function JobsPageInner() {
     {
       id: "saved",
       label: "Saved",
-      count: savedCount,
+      // No badge until the session is known: a pre-load 0 reads as "nothing saved".
+      count: accessContextReady ? savedCount : undefined,
       active: activeTab === "saved" || activeTab === "liked",
       onClick: () => {
         setActiveTab("saved");
@@ -2459,7 +2478,7 @@ function JobsPageInner() {
     {
       id: "applied",
       label: "Applied",
-      count: appliedCount,
+      count: accessContextReady ? appliedCount : undefined,
       active: activeTab === "applied",
       onClick: () => {
         setActiveTab("applied");
@@ -2485,6 +2504,7 @@ function JobsPageInner() {
           onSearchChange={setSearch}
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
+          authPending={!accessContextReady}
           isPro={isPro}
           hidePlanPill
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
@@ -2751,6 +2771,15 @@ function JobsPageInner() {
                           <span>Retry</span>
                         </button>
                       </div>
+                    </div>
+                  ) : displayedJobs.length === 0 && companyFilterGated ? (
+                    /* Owner, 10 Dec: filtering by company is a Pro feature. The server refuses the request for a
+                       non-Pro caller and says so, so this is a paywall, not "no positions match". */
+                    <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="company-filter-paywall">
+                      <ProUpgradeScreen
+                        title="Filter jobs by company with Pro"
+                        subtitle="Filtering the feed to one employer is a Career Monke Pro feature. Upgrade to search a single company, then narrow it with the filters you already use."
+                      />
                     </div>
                   ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused || logoHidAny)) ? (
                     /* With zero cards but a running, failed or paused continuation, the list branch below renders
