@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
+import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
 import { createLogger } from "@/lib/observability/logger";
 import { verifyWebhookSignatureBytes } from "@/lib/billing/webhookSignature";
@@ -992,6 +993,18 @@ export async function POST(req: Request) {
           { status: 500 }
         );
       }
+
+      // The payment reference lands here, in the same request as the paid flip the RPC just made: on payment.captured
+      // (and order.paid) the event carries the payment entity, so the id, method and captured amount are recorded
+      // without a second pass. This also covers the replay case, where the row is already paid and the id is missing.
+      // recordProviderPayment only writes onto a paid row with no payment id yet, and never throws.
+      const paymentEntity = payload.payload?.payment?.entity;
+      await recordProviderPayment(supabaseAdmin, {
+        providerOrderId: orderId,
+        paymentId: paymentEntity?.id,
+        method: paymentEntity?.method,
+        amountPaise: paymentEntity?.amount,
+      });
 
       if (!fulfilRes || !fulfilRes.success) {
         const isGenuinelyPaid =
