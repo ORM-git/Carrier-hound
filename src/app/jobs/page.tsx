@@ -1029,6 +1029,26 @@ function JobsPageInner() {
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
 
+    // The Applied, Saved and Liked tabs list what the user already stored (trackedApplications, loaded with the
+    // account context above) and resolve card details per id in the effect below. None of them runs the feed
+    // pipeline (the 1000-row jobs_public pool plus the pro call), which is what made them take 12-22 s.
+    // Nothing in the feed query applies to a stored list, so no page-1 request is issued; the sentinel key makes
+    // a return to a feed tab fetch fresh instead of trusting a feed that was aborted here.
+    if (activeTab === "applied" || activeTab === "saved" || activeTab === "liked") {
+      lastQueryKeyRef.current = `tab:${activeTab}`;
+      pageLoaderRef.current.reset();
+      firstPageAbortRef.current?.abort();
+      chainGenRef.current++;
+      pendingRefillRef.current = false;
+      hasNextPageRef.current = false;
+      setHasNextPage(false);
+      setLoadingMore(false);
+      setLoadMoreError(false);
+      setAppliedEligibility(null);
+      setLoadingJobs(false);
+      return;
+    }
+
     const queryKey = JSON.stringify({
       retryNonce,
       tab: activeTab,
@@ -1043,6 +1063,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1126,6 +1148,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1186,6 +1210,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+            salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -1305,6 +1331,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+            salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2307,6 +2335,8 @@ function JobsPageInner() {
     datePosted: selectedDatePosted,
     experience: selectedExperience,
     salaryMin: selectedSalaryMin,
+    // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+    salaryCurrency: preferences?.salaryCurrency ?? null,
     sourceType: selectedSourceType,
     company: selectedCompany,
     excludedTitles: selectedExcludedTitles,
@@ -2784,7 +2814,10 @@ function JobsPageInner() {
                     <div className="space-y-3">
                       {appliedEligibility && appliedEligibility.countries && appliedEligibility.countries.length > 0 && (
                         <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="eligibility-banner">
-                          Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote) - {appliedEligibility.filteredOut} hidden
+                          {/* No number: appliedEligibility.filteredOut is a page or scan drop, not a corpus count
+                              (the search route sets it from the served page and from the scanned candidates), so a
+                              "N hidden" here claimed a corpus total it never had. The sentence alone is true. */}
+                          Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
                       {displayedJobs.map((job, index) => {

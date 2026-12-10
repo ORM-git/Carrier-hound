@@ -162,6 +162,8 @@ export interface GetJobsOptions {
   countryCode?: string;
   experience?: string;
   salaryMin?: number | string | null;
+  /** Currency the salary minimum is expressed in (the user's Preferences target currency), so it is not read as USD. */
+  salaryCurrency?: string | null;
   sourceType?: string | null;
   company?: string | null;
   /** Transient repeatable list filters; sent only when savedFeedConstraintsEnforced() (owner flag). */
@@ -618,6 +620,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     countryCode,
     experience,
     salaryMin,
+    salaryCurrency,
     sourceType,
     company,
     excludedTitles,
@@ -825,7 +828,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
-      if (salaryMin) params.set("salaryMin", String(salaryMin));
+      if (salaryMin) {
+        params.set("salaryMin", String(salaryMin));
+        if (salaryCurrency && String(salaryCurrency).trim()) {
+          params.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
+        }
+      }
       if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
       if (company && company !== "all") params.set("company", company);
       if (cursor) params.set("cursor", cursor);

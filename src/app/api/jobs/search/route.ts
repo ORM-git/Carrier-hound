@@ -18,9 +18,11 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -537,6 +539,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Timeout-only fallback (guest/Free list path): set when the verified-first query hit a statement timeout (57014) and the
     // query is re-issued in plain date order. Never set on a normal search, so normal ordering and cursors are unchanged.
     let verifiedOrderDropped = false;
+    // Statement-timeout ladder: the number of days the retry window used, or null when no retry happened.
+    let windowDaysApplied: number | null = null;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
@@ -548,13 +552,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     let ftsDisabled = false;
     let relatedAppended = false;
+    // Which of the four query shapes below actually ran. Only read by the ?diag=1 line further down, which exists so a
+    // feed anomaly can be pinned from one load instead of from guesswork.
+    let queryShape = "unset";
+
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
       activeFrom?: number,
       activeLimit?: number,
       selectOverride?: string,
-      titleOnlyOr?: string
+      titleOnlyOr?: string,
+      postedAfter?: string | null
     ) => {
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
@@ -684,7 +693,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
     const postedCutoff = datePostedCutoff(dateParam);
+    // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
+
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
+    // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
+    if (postedAfter) query = query.gte("posted_at", postedAfter);
 
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
@@ -702,12 +715,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    // Salary Min filter (only where salary exists)
+    // Salary Min filter (only where salary exists). The threshold is converted to USD-yearly first, because the number
+    // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
+    // USD let almost every rupee row through. A request without salaryMinCurrency keeps the old behaviour exactly.
     if (salaryMinParam) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          query = applySalaryMin(query, minVal, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
+          const minUsdYearly = salaryMinToUsdYearly(minVal, searchParams.get("salaryMinCurrency"));
+          query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
     }
@@ -787,8 +803,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const winFrom = activeFrom !== undefined ? activeFrom : from;
 
     if (isMultiWord) {
+      queryShape = "multi-word-limit-200";
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
+      queryShape = "keyset-cursor";
       // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
       // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
       const kc = { ...winCursor, id: String(winCursor.id) };
@@ -798,12 +816,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(winLimit);
     } else if (page > 1 && !cursorParam && winFrom > 0) {
+      queryShape = "offset-range";
       // Legacy offset pagination fallback for backward compatibility
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(winFrom, winFrom + winLimit - 1);
     } else {
+      queryShape = "page-1-keyset";
       // Page 1 initial keyset query
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
@@ -899,6 +919,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
           queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
         }
+
+        // Same ladder on the eligibility (Pro country/location) path, which otherwise answers 503 when its first window
+        // query times out: one narrower window before giving up, flagged in the payload.
+        if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
+          for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+            const after = new Date(Date.now() - days * 86_400_000).toISOString();
+            log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
+            queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after);
+            if (!queryResult.error) { windowDaysApplied = days; break; }
+            if (!isStatementTimeout(queryResult.error)) break;
+          }
+        }
         if (queryResult.error) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
@@ -982,9 +1014,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
-      const fetchPageRows = async (mode: "exact" | "estimated") => {
-        if (!idFirstPage) return buildSearchQuery(mode);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id");
+      const fetchPageRows = async (mode: "exact" | "estimated", postedAfter?: string | null) => {
+        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
         const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
@@ -1022,6 +1054,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         verifiedOrderDropped = true;
         queryResult = await fetchPageRows("estimated");
         usedCountMode = "estimated";
+      }
+
+      // Statement-timeout ladder (reported 10 Dec: country IN + category Logistics + sortBy=match answered 503 on
+      // the live site). A filtered page that ranks a large candidate set can exceed the 15s statement timeout even after
+      // the count fallbacks above (measured 12.7s cold and 29.5s on a repeat, because the scattered heap pages do not stay
+      // in shared buffers). Each rung runs ONLY after a 57014 and narrows posted_at, so the worst case is a page of recent
+      // jobs flagged as windowed instead of an error screen. A normal search never reaches this code.
+      if (queryResult.error && isStatementTimeout(queryResult.error)) {
+        for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+          const after = new Date(Date.now() - days * 86_400_000).toISOString();
+          log.warn("page query timed out (57014); retrying with a posted_at window", { days });
+          queryResult = await fetchPageRows("estimated", after);
+          usedCountMode = "estimated";
+          if (!queryResult.error) { windowDaysApplied = days; break; }
+          if (!isStatementTimeout(queryResult.error)) break;
+        }
       }
 
       // Offset past the end of the result set: PostgREST answers 416 / PGRST103. That is an empty page, not a failure.
@@ -1180,6 +1228,43 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Ensures mass postings are capped even for free users using opaque company_id
     rows = capJobsPerCompany(rows, 3, 30);
 
+    // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
+    // params as received, whether the service key was present (it decides the table), which query shape ran, and the
+    // ids that came back. No PII, no bodies, nothing a caller did not already send.
+    // Declared here so the response below can echo it: the header is what a load reads without anyone needing to tail
+    // logs. Temporary diagnostic surface, gated on the same explicit param, and it goes when the engine question does.
+    let diagHeader: string | null = null;
+
+    if (searchParams.get("diag") === "1") {
+      const diagFacts = {
+        params: {
+          // Aliases included: a caller using search/salary_min/source_type would otherwise report null for a param
+          // the route did resolve, which would mislead whoever reads this line.
+          q: searchParams.get("q") ?? searchParams.get("search"),
+          page,
+          pageSize,
+          salaryMin: searchParams.get("salaryMin") ?? searchParams.get("salary_min"),
+          salaryMinCurrency: searchParams.get("salaryMinCurrency"),
+          company: searchParams.get("company"),
+          sourceType: searchParams.get("sourceType") ?? searchParams.get("source_type"),
+          sort: searchParams.get("sortBy"),
+          cursor: Boolean(cursorParam),
+        },
+        hasServiceKey,
+        isPro: Boolean(isPro),
+        targetTable,
+        queryShape,
+        rowCount: rows.length,
+        ids: rows.map((r: any) => String(r.id)),
+      };
+      log.info("[jobs/search] feed shape", diagFacts);
+      // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
+      // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
+      // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
+      // back to the same object.
+      diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
+    }
+
     // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
     let listGroupIds = new Map<string, string>();
     if (!(isPro && hasServiceKey)) {
@@ -1315,6 +1400,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
       totalCountScope,
+      // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
+      ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
@@ -1323,7 +1410,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
-    }, sessionOpened || sessionServed !== null ? { headers: { "Cache-Control": "no-store" } } : undefined));
+    }, {
+      headers: {
+        ...(sessionOpened || sessionServed !== null ? { "Cache-Control": "no-store" } : {}),
+        ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
+        // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
+        ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
+      },
+    }));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
@@ -1340,10 +1434,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
   }
 }
 
+// Posted_at windows tried, in order, when a page query hits the 15s statement timeout. Narrowing the candidate set is
+// the only lever a code-only change has: the timeout itself is a database setting. Kept short so the retry cannot itself
+// run past the route budget.
+// One rung only: the existing posted_at retry runs first, then this narrows the same page to the last 30 days. Two rungs
+// would mean four page queries on a persistently slow database, each of which can burn the full 15s statement timeout.
+const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
+
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
 
 export async function GET(req: Request) {
+  // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
+  if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req))
   );

@@ -133,16 +133,21 @@ class IsolationTests(Base):
         self.assertEqual(report["workday"]["completed"], 2)
         self.assertEqual(report["workday"]["failed"], 1)
 
-    def test_all_tenants_blocked_each_fail_once_and_persist_their_own_cooldown(self):
+    def test_all_tenants_blocked_each_defer_with_their_own_persisted_cooldown(self):
         self.seed_state_all_ok()
         before = datetime.now(timezone.utc)
         report, writer = self.ingest({s: (lambda r: httpx.Response(429, headers={"Retry-After": "90000"})) for s in BOARDS})
-        self.assertEqual(self.requests, BOARDS, "one request per tenant: a long Retry-After fails that tenant at once")
-        self.assertEqual([f["source"] for f in report["failed_sources"]], [f"workday:{s}" for s in BOARDS])
+        # A Retry-After longer than the ceiling is waited out only up to the ceiling, then the board is deferred:
+        # two requests per tenant, never a hard failure and never an early retry.
+        self.assertEqual(self.requests, ["a", "a", "b", "b", "c", "c"])
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], [f"workday:{s}" for s in BOARDS])
+        self.assertEqual(report["failed_sources"], [])
         self.assertEqual(report["deferred_sources"], [])
-        writer.sync_jobs_set_diff.assert_not_called()
-        self.assertIn("write_withheld", report["guard_block_reason"])
-        self.assertTrue(engine.ingestion_has_errors(report), "429 is degraded, never successful-empty")
+        writer.assert_not_called()  # nothing was fetched, so no writer is built and no database call is made
+        self.assertIn("rate-limited board(s) deferred", report["guard_block_reason"])
+        # Nothing was written, so the run is a no-op, never green: that is what keeps a fully throttled run red.
+        self.assertEqual(report["outcome"], "noop_deferred")
+        self.assertEqual(run_ingestion.exit_code_for(report), run_ingestion.NOOP_EXIT_CODE)
         state = self.saved()
         for s in BOARDS:
             nxt = datetime.fromisoformat(state[f"workday:{s}"]["next_eligible_at"])
