@@ -24,9 +24,37 @@ read at build time, so they need a new build. Do not put a secret value in a fla
    inline them. Server code may call `isFlagEnabled(name, env)`.
 3. Run `npx tsx scripts/test-flags-registry.ts`.
 
-## What this is not (row stays PARTIAL)
+## Runtime overrides (admin)
 
-- No flag service: no per-user or percentage rollout, no change without a redeploy, no audit trail beyond host logs.
-- No existing call site was changed to use the helper. The registry documents and guards them; the rules were copied
-  from the call sites and the test checks the AI rule against the handler's own parser.
+Five switches can be changed from `/admin/flags` without a redeploy, stored in `public.admin_flag_overrides`:
+
+| Flag | Effect while on |
+| --- | --- |
+| `PLATFORM_JOBS_API_PAUSED` | `/api/jobs/search` and `/api/jobs/recommended` answer 503 with a maintenance message |
+| `PLATFORM_SIGNUPS_PAUSED` | `/api/auth/signup` refuses new accounts (existing accounts keep signing in) |
+| `PLATFORM_ONBOARDING_PAUSED` | `/api/onboarding` refuses submissions, so a half-finished onboarding is retried later |
+| `PLATFORM_INGEST_PAUSED` | the scheduled ingest run exits at the start; a run already in progress is not stopped |
+| `PUBLIC_EDGE_CACHE_DISABLED` | the public ticker and anonymous stats skip the shared edge cache |
+
+How it works (`src/lib/flags/flagOverrides.ts`):
+
+- The environment value is the base. A row replaces it only for a flag on the code allowlist (`RUNTIME_FLAGS`); a row
+  for any other name is ignored, so a build-time or unreviewed flag can never be flipped from the panel.
+- Reads are cached 30s per server instance with an 800ms ceiling, so a slow database never slows a job request.
+- Every failure is fail-open: table missing, network error, timeout or a bad row means no override, and the switch
+  behaves exactly as its environment value says (today's behavior).
+- Writes are audit-first and fail-closed: the admin API writes the audit row first and refuses the change if that
+  fails. Switching a platform switch on requires a reason. Turning it off or clearing it does not.
+- The migration is `20261210a_admin_flag_overrides.sql` and is not applied by the app; until it is, the page says so
+  and every switch stays on its environment value.
+
+A new flag becomes runtime-controllable only by adding it to `RUNTIME_FLAGS` and reading it through
+`runtimeFlagOn(flag)` at its call site. `NEXT_PUBLIC_*` flags are inlined at build time and can never be overridden
+here.
+
+## What this is not
+
+- No flag service: no per-user or percentage rollout, no scheduling, no gradual rollout. Everything is global.
+- Most flags still need a redeploy. Only the five switches above are runtime-controllable, and each one is wired
+  individually.
 - `docs/edge-kv.md` describes a possible later runtime store (owner decision, not set up).
