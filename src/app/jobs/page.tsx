@@ -81,6 +81,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { degradedAnswerBecomesEmpty } from "@/lib/jobs/degradedAnswerAsEmpty";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -1120,6 +1121,24 @@ function JobsPageInner() {
     tailCursorRef.current = null;
     hasNextPageRef.current = false;
 
+    // Captured so a degraded answer can be judged against the filters that produced it: with filters, degraded means
+    // "no matches", not "the directory is down".
+    const feedFilterParams = {
+      category: selectedCategory,
+      search: debouncedSearch,
+      remoteOnly,
+      location: selectedLocation,
+      level: selectedLevel,
+      jobType: selectedJobType,
+      countryCode: selectedCountryCode,
+      workModel: selectedWorkModel,
+      datePosted: selectedDatePosted,
+      experience: selectedExperience,
+      salaryMin: selectedSalaryMin,
+      sourceType: selectedSourceType,
+      company: selectedCompany,
+    };
+
     getLiveJobs({
       page: 1,
       pageSize: FEED_PAGE_SIZE,
@@ -1163,7 +1182,17 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
-          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
+          // A filtered request the server could not honour is "no matches", never the fatal block. Rows already in
+          // hand always render.
+          const degradedNow = Boolean(res.isDegraded || res.error === "degraded");
+          const asEmpty = degradedAnswerBecomesEmpty({ isDegraded: degradedNow, rowCount: res.jobs.length, params: feedFilterParams });
+          setIsDegraded(degradedNow && !asEmpty);
+          if (asEmpty) {
+            setLiveJobs([]);
+            setTotalCount(0);
+            setTotalCountScope("matched");
+            setHasNextPage(false);
+          }
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
