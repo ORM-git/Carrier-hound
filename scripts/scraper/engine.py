@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sys
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -725,6 +725,13 @@ class SupabaseSetDiffWriter:
         inserted_keys: set[tuple[str, str]] = set()
         updated_keys: set[tuple[str, str]] = set()
         batch_size = 50
+        # Ids per last_seen_at touch request. The touch asks for `select=id`, so the response is ids
+        # and not 50 full job rows with their descriptions.
+        touch_batch_size = 100
+        pending_touches: list[tuple[str, str, str]] = []  # (existing_id, source_id, source_job_id)
+        # Rows per last_seen_at touch request. A board's rows go in one request, so this is the
+        # only thing that decides how many pool acquisitions the unchanged path costs.
+        touch_batch_size = 100
         # Shared CHECK-constraint validator: invalid rows are reported individually, valid rows continue.
         jobs, stats["salary_sanitized"] = sanitize_salaries(jobs)
         jobs, stats["rejected"] = prevalidate_jobs(jobs)
@@ -806,6 +813,7 @@ class SupabaseSetDiffWriter:
         for i in range(0, len(jobs), batch_size):
             chunk = jobs[i : i + batch_size]
             planned_inserts, to_update, unchanged_ids = partitions[i]
+            unchanged_set = set(unchanged_ids)
             to_insert: list[dict[str, Any]] = []
             next_candidates: list[dict[str, Any]] = []  # same URL as an earlier row of this batch: tried after it
             batch_urls: set[str] = set()
@@ -821,41 +829,13 @@ class SupabaseSetDiffWriter:
                     batch_urls.add(url)
                 to_insert.append(row)
 
-            # Unchanged jobs must still refresh last_seen_at
-            if unchanged_ids:
-                now_iso = datetime.now(timezone.utc).isoformat()
-                for k in range(0, len(unchanged_ids), 50):
-                    u_chunk = unchanged_ids[k : k + 50]
-                    quoted_u = ",".join(f'"{uid}"' for uid in u_chunk)
-                    try:
-                        touch_resp = await client.patch(
-                            f"{self.base_url}/jobs?id=in.({quoted_u})",
-                            headers={**self.headers, "Prefer": "return=representation"},
-                            json={"last_seen_at": now_iso},
-                        )
-                        touch_rows = touch_resp.json() if touch_resp.status_code < 300 and isinstance(touch_resp.json(), list) else []
-                        confirmed_ids = [row["id"] for row in touch_rows if isinstance(row, dict) and row.get("id")]
-                        if touch_resp.status_code >= 300 or len(confirmed_ids) != len(u_chunk):
-                            self.failed_writes += len(u_chunk)
-                            self.persistence_failed = True
-                            self.write_errors.append(
-                                f"Touch last_seen_at error {touch_resp.status_code}" if touch_resp.status_code >= 300
-                                else "Touch last_seen_at response did not confirm every row"
-                            )
-                        else:
-                            stats["skipped_unchanged"] += len(confirmed_ids)
-                            stats["persisted_ids"].extend(confirmed_ids)
-                            u_set = set(confirmed_ids)
-                            for j in chunk:
-                                if j.get("_existing_id") in u_set:
-                                    sid = str(j.get("source_id") or "")
-                                    sjid = str(j.get("source_job_id") or "")
-                                    if sid and sjid:
-                                        persisted_source_keys.add((sid, sjid))
-                    except Exception as exc:
-                        self.failed_writes += len(u_chunk)
-                        self.persistence_failed = True
-                        self.write_errors.append(f"Touch last_seen_at exception: {redact_sensitive_params(str(exc))}")
+            # Unchanged jobs must still refresh last_seen_at. Collected across the whole run and sent
+            # in 100-id batches at the end, instead of one request per 50 ids per batch.
+            for j in chunk:
+                ex_id = j.get("_existing_id")
+                if not ex_id or ex_id not in unchanged_set:
+                    continue
+                pending_touches.append((ex_id, str(j.get("source_id") or ""), str(j.get("source_job_id") or "")))
 
             if self.persistence_failed:
                 break
@@ -930,6 +910,42 @@ class SupabaseSetDiffWriter:
                     break
             if self.persistence_failed:
                 break
+
+        # One touch pass for the whole run: the same statement per 100 ids, half the requests, and
+        # an ids-only response. Row versions are unchanged; this is round trips and payload, not churn.
+        if pending_touches and not self.persistence_failed:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for k in range(0, len(pending_touches), touch_batch_size):
+                part = pending_touches[k : k + touch_batch_size]
+                quoted_ids = ",".join(f'"{ex_id}"' for ex_id, _sid, _sjid in part)
+                try:
+                    touch_resp = await client.patch(
+                        f"{self.base_url}/jobs?id=in.({quoted_ids})&select=id",
+                        headers={**self.headers, "Prefer": "return=representation"},
+                        json={"last_seen_at": now_iso},
+                    )
+                    touch_rows = touch_resp.json() if touch_resp.status_code < 300 and isinstance(touch_resp.json(), list) else []
+                    confirmed_ids = {row["id"] for row in touch_rows if isinstance(row, dict) and row.get("id")}
+                    expected_ids = {ex_id for ex_id, _sid, _sjid in part}
+                    if touch_resp.status_code >= 300 or confirmed_ids != expected_ids:
+                        self.failed_writes += len(part)
+                        self.persistence_failed = True
+                        self.write_errors.append(
+                            f"Touch last_seen_at error {touch_resp.status_code}" if touch_resp.status_code >= 300
+                            else "Touch last_seen_at response did not confirm every row"
+                        )
+                    else:
+                        stats["skipped_unchanged"] += len(confirmed_ids)
+                        stats["persisted_ids"].extend(sorted(confirmed_ids))
+                        for _ex_id, sid, sjid in part:
+                            if sid and sjid:
+                                persisted_source_keys.add((sid, sjid))
+                except Exception as exc:
+                    self.failed_writes += len(part)
+                    self.persistence_failed = True
+                    self.write_errors.append(f"Touch last_seen_at exception: {redact_sensitive_params(str(exc))}")
+                if self.persistence_failed:
+                    break
 
         stats["persisted_source_keys"] = [list(k) for k in persisted_source_keys]
         stats["inserted_source_keys"] = [list(k) for k in inserted_keys]
