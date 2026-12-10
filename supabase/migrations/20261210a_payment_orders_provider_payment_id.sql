@@ -6,7 +6,7 @@
 -- Effect:      payment_orders.provider_payment_id text (nullable), provider_payment_method text (nullable),
 --              provider_amount_paise integer (nullable). One unique index over provider_payment_id, non-null values only.
 -- Safety:      guarded and idempotent; safe to re-run. All three columns are nullable with no default, so the table is
---              not rewritten and existing rows are untouched. The four paid orders are filled by the backfill script,
+--              not rewritten and existing rows are untouched. Existing paid orders are filled by the backfill script,
 --              not by this migration.
 -- Locking:     the ADD COLUMN block takes ACCESS EXCLUSIVE for the catalog update only (no rewrite). The unique index
 --              takes SHARE on payment_orders for the build, which blocks writes to that table while it builds. This
