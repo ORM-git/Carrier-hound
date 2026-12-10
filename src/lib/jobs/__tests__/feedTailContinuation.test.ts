@@ -204,6 +204,35 @@ describe("the feed continues past the matched pool", () => {
     expect(served.length).toBeGreaterThanOrEqual(100);
   });
 
+  it("does not pay a round trip per row when the pool is interleaved through the corpus", async () => {
+    // QA's regression: a broad title term interleaves the composed pool at about half density, so every tail
+    // window comes back with roughly as many duplicates as fresh rows. A page that lands a few rows short must
+    // scale its next window by that ratio, not ask for exactly the shortfall and pay a round trip per row.
+    // 200 matched rows interleaved through a 400-row corpus: pages 1-8 are the composed pool, so the tail
+    // starts at page 9.
+    const c = corpus(400);
+    const pool = c.filter((_, i) => i % 2 === 0).map((r) => ({ ...r, title: "Backend Engineer" }));
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+
+    const perPage: number[] = [];
+    const served: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 9; page <= 12; page++) {
+      calls.length = 0;
+      (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
+      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
+      perPage.push(calls.length - 1);
+      served.push(...res.jobs.map((j: any) => j.id));
+      cursor = res.tailCursor ?? undefined;
+      if (!res.hasNextPage) break;
+    }
+
+    // Before the ratio scaling this shape cost about a round trip per row: six or more queries per page.
+    expect(perPage.every((n) => n <= 3)).toBe(true);
+    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
+  });
+
+
   it("continues from the keyset anchor instead of re-reading the newest rows", async () => {
     (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60));
     const { getLiveJobs } = await import("@/lib/jobs/service");

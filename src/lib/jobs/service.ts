@@ -1157,7 +1157,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // match a title would never be served.
           let anchor: FeedTailCursor | null = prevTail ? { ...prevTail } : null;
           const read: any[] = [];
-          let ask = want;
+          // The first window of a fresh walk asks for the page plus the composed pool, because the pool's own
+          // rows come back as duplicates. Later windows scale by the duplicate ratio below.
+          let ask = prevTail ? want : Math.min(want + composedPool.length, CLIENT_MATCH_POOL);
           // The window grows only while it comes back entirely as rows the composed pool already holds, which
           // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
           // for; a window of duplicates says nothing about the end.
@@ -1188,7 +1190,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               read.push(row);
               fresh++;
             }
-            ask = fresh === 0 ? Math.min(ask * 2, CLIENT_MATCH_POOL) : Math.max(1, want - read.length);
+            if (fresh === 0) {
+              ask = Math.min(ask * 2, CLIENT_MATCH_POOL);
+            } else {
+              // Scale the next window by this window's duplicate ratio. Asking for exactly the shortfall costs
+              // a round trip per row when the pool is interleaved through the corpus at half density.
+              const remaining = Math.max(1, want - read.length);
+              ask = Math.min(Math.max(remaining, Math.ceil((remaining * rows.length) / fresh)), CLIENT_MATCH_POOL);
+            }
           }
           if (read.length > 0) {
             // Take the newest rows the page can show, in corpus order, and anchor on the oldest of those. Any
