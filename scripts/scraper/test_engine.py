@@ -278,6 +278,113 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertEqual(len(to_update2), 0)
         self.assertEqual(unchanged2, ["uuid-1"])
 
+    def _salary_probe_job(self, *, description: str, salary: dict | None = None) -> dict:
+        """A real build_normalized_job row for the salary-preservation tests below."""
+        seed = {"name": "Probe Co", "slug": "probe-co", "canonical_domain": "probe.example"}
+        job = build_normalized_job(
+            seed=seed,
+            source="greenhouse",
+            source_type="ats",
+            source_job_id="12345",
+            source_id="greenhouse:probe-co",
+            title="Registered Nurse",
+            location="Austin, TX",
+            apply_url="https://boards.greenhouse.io/probe-co/jobs/12345",
+            description_raw=description,
+            posted_at="2026-12-09T00:00:00Z",
+        )
+        if salary:
+            job.update(salary)
+        return job
+
+    def test_reupsert_without_salary_keeps_existing_salary_columns(self) -> None:
+        """Bug: the writer nulls salary columns it never set. A fetch that states no salary must not."""
+        existing_salary = {
+            "salary_text": "$60.00 - $66.00 /hr",
+            "salary_min": 60,
+            "salary_max": 66,
+            "salary_period": "hourly",
+            "currency": "USD",
+        }
+        incoming = self._salary_probe_job(description="<p>Pay: $60.00 - $66.00 per hour</p>")
+        # Same board identity, a genuinely changed description, no pay range in the fetch.
+        incoming = {**incoming, "description": "<p>Pay: $60.00 - $66.00 per hour. Now with a signing bonus.</p>"}
+        existing = {"id": "uuid-salary-1", **self._salary_probe_job(description="<p>Pay: $60.00 - $66.00 per hour</p>"), **existing_salary}
+
+        to_insert, to_update, unchanged = partition_set_diff([incoming], [existing])
+        self.assertEqual(len(to_insert), 0)
+        self.assertEqual(len(unchanged), 0)
+        self.assertEqual(len(to_update), 1)
+        _, payload = to_update[0]
+        for field, value in existing_salary.items():
+            self.assertEqual(payload.get(field), value, f"{field} was cleared by a null-salary re-upsert")
+
+    def test_reupsert_without_salary_keeps_all_nine_salary_columns(self) -> None:
+        """Same guard, widened: the four annual/normalization columns must survive an unstated salary too."""
+        existing_salary = {
+            "salary_text": "$147,000 - $196,000",
+            "salary_min": 147000,
+            "salary_max": 196000,
+            "salary_period": "yearly",
+            "currency": "USD",
+            "salary_annual_min": 147000,
+            "salary_annual_max": 196000,
+            "salary_period_inferred": False,
+            "salary_conversion_assumed": False,
+        }
+        base = self._salary_probe_job(description="<p>Registered Nurse</p>")
+        existing = {"id": "uuid-salary-4", **base, **existing_salary}
+        incoming = {**base, "description": "<p>Registered Nurse. Now offering a relocation stipend.</p>"}
+
+        _, to_update, _ = partition_set_diff([incoming], [existing])
+        self.assertEqual(len(to_update), 1)
+        payload = to_update[0][1]
+        for field, value in existing_salary.items():
+            self.assertEqual(payload.get(field), value, f"{field} was cleared by a null-salary re-upsert")
+
+    def test_incoming_salary_still_overwrites_existing_salary(self) -> None:
+        """Salary is not write-once: a fetch that states a salary still updates the row."""
+        existing = {
+            "id": "uuid-salary-2",
+            **self._salary_probe_job(description="<p>Registered Nurse</p>"),
+            "salary_text": "$55.00 - $60.00 /hr",
+            "salary_min": 55,
+            "salary_max": 60,
+            "salary_period": "hourly",
+            "currency": "USD",
+        }
+        incoming = self._salary_probe_job(
+            description="<p>Registered Nurse</p>",
+            salary={"salary_text": "$62.00 - $70.00 /hr", "salary_min": 62, "salary_max": 70,
+                    "salary_period": "hourly", "currency": "USD"},
+        )
+
+        _, to_update, _ = partition_set_diff([incoming], [existing])
+        self.assertEqual(len(to_update), 1)
+        payload = to_update[0][1]
+        self.assertEqual(payload.get("salary_min"), 62)
+        self.assertEqual(payload.get("salary_max"), 70)
+        self.assertEqual(payload.get("salary_text"), "$62.00 - $70.00 /hr")
+
+    def test_null_salary_reupsert_is_not_a_content_change(self) -> None:
+        """Identical content whose only difference is an unstated salary stays unchanged (last_seen_at refresh)."""
+        base = self._salary_probe_job(description="<p>Registered Nurse</p>")
+        existing = {
+            "id": "uuid-salary-3",
+            **base,
+            "salary_text": "$147,000 - $196,000",
+            "salary_min": 147000,
+            "salary_max": 196000,
+            "salary_period": "yearly",
+            "currency": "USD",
+        }
+        incoming = {**base}
+
+        to_insert, to_update, unchanged = partition_set_diff([incoming], [existing])
+        self.assertEqual(len(to_insert), 0)
+        self.assertEqual(len(to_update), 0)
+        self.assertEqual(unchanged, ["uuid-salary-3"])
+
     def test_same_dedupe_hash_on_two_boards_coexists_never_merged(self) -> None:
         """#643 contract: dedupe_hash is advisory; two boards with the same hash both persist."""
         a = {"company": "Stripe", "title": "SWE", "source_type": "greenhouse", "source_id": "greenhouse:stripe",
