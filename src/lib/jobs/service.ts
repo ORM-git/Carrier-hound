@@ -843,7 +843,27 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
       const sessionToken = sessionTokenFor(params);
-      const res = await fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      // A stall guard, not a bare fetch: the search route can be slow enough to hang the browser with no status
+      // code at all, which reads to the user as a dead page. Every request to it now resolves to either a
+      // response or a degraded answer the page can render and retry.
+      let res: Response;
+      try {
+        res = await withStallGuard(options.signal, (signal) =>
+          fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, {
+            headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers,
+            signal,
+          })
+        );
+      } catch {
+        return {
+          jobs: [],
+          totalCount: 0,
+          nextCursor: null,
+          hasNextPage: false,
+          isDegraded: true,
+          error: "degraded",
+        };
+      }
       if (res.status === 403) {
         return {
           jobs: [],
@@ -1671,7 +1691,10 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
-      const res = await fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers });
+      const res = await withStallGuard(undefined, (signal) =>
+        fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers, signal })
+      ).catch(() => null);
+      if (!res) return null;
       if (res.status === 403) {
         return null;
       }
