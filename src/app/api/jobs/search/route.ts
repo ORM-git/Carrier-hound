@@ -539,6 +539,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Timeout-only fallback (guest/Free list path): set when the verified-first query hit a statement timeout (57014) and the
     // query is re-issued in plain date order. Never set on a normal search, so normal ordering and cursors are unchanged.
     let verifiedOrderDropped = false;
+    // Statement-timeout ladder: the number of days the retry window used, or null when no retry happened.
+    let windowDaysApplied: number | null = null;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
@@ -560,7 +562,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeFrom?: number,
       activeLimit?: number,
       selectOverride?: string,
-      titleOnlyOr?: string
+      titleOnlyOr?: string,
+      postedAfter?: string | null
     ) => {
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
@@ -690,7 +693,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
     const postedCutoff = datePostedCutoff(dateParam);
+    // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
+
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
+    // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
+    if (postedAfter) query = query.gte("posted_at", postedAfter);
 
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
@@ -912,6 +919,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
           queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
         }
+
+        // Same ladder on the eligibility (Pro country/location) path, which otherwise answers 503 when its first window
+        // query times out: one narrower window before giving up, flagged in the payload.
+        if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
+          for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+            const after = new Date(Date.now() - days * 86_400_000).toISOString();
+            log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
+            queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after);
+            if (!queryResult.error) { windowDaysApplied = days; break; }
+            if (!isStatementTimeout(queryResult.error)) break;
+          }
+        }
         if (queryResult.error) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
@@ -995,9 +1014,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
-      const fetchPageRows = async (mode: "exact" | "estimated") => {
-        if (!idFirstPage) return buildSearchQuery(mode);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id");
+      const fetchPageRows = async (mode: "exact" | "estimated", postedAfter?: string | null) => {
+        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
         const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
@@ -1035,6 +1054,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         verifiedOrderDropped = true;
         queryResult = await fetchPageRows("estimated");
         usedCountMode = "estimated";
+      }
+
+      // Statement-timeout ladder (reported 10 Dec: country IN + category Logistics + sortBy=match answered 503 on
+      // the live site). A filtered page that ranks a large candidate set can exceed the 15s statement timeout even after
+      // the count fallbacks above (measured 12.7s cold and 29.5s on a repeat, because the scattered heap pages do not stay
+      // in shared buffers). Each rung runs ONLY after a 57014 and narrows posted_at, so the worst case is a page of recent
+      // jobs flagged as windowed instead of an error screen. A normal search never reaches this code.
+      if (queryResult.error && isStatementTimeout(queryResult.error)) {
+        for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+          const after = new Date(Date.now() - days * 86_400_000).toISOString();
+          log.warn("page query timed out (57014); retrying with a posted_at window", { days });
+          queryResult = await fetchPageRows("estimated", after);
+          usedCountMode = "estimated";
+          if (!queryResult.error) { windowDaysApplied = days; break; }
+          if (!isStatementTimeout(queryResult.error)) break;
+        }
       }
 
       // Offset past the end of the result set: PostgREST answers 416 / PGRST103. That is an empty page, not a failure.
@@ -1365,6 +1400,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
       totalCountScope,
+      // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
+      ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
@@ -1377,6 +1414,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       headers: {
         ...(sessionOpened || sessionServed !== null ? { "Cache-Control": "no-store" } : {}),
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
+        // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
+        ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
       },
     }));
   } catch (err: any) {
@@ -1394,6 +1433,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     );
   }
 }
+
+// Posted_at windows tried, in order, when a page query hits the 15s statement timeout. Narrowing the candidate set is
+// the only lever a code-only change has: the timeout itself is a database setting. Kept short so the retry cannot itself
+// run past the route budget.
+// One rung only: the existing posted_at retry runs first, then this narrows the same page to the last 30 days. Two rungs
+// would mean four page queries on a persistently slow database, each of which can burn the full 15s statement timeout.
+const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
 
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
