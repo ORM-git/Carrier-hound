@@ -21,6 +21,10 @@ on:
   pull_request_review_comment:
     types: [created]
 
+# Least privilege at the workflow level. The job below widens only what it needs.
+permissions:
+  contents: read
+
 # One run per pull request or issue: a second trigger queues behind the first
 # instead of pushing to the same branch while the first run is still working.
 concurrency:
