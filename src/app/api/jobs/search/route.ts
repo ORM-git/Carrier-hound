@@ -1422,13 +1422,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     try {
       const parsed = JSON.parse(err?.message);
       if (parsed.missingVariable) {
-        return NextResponse.json({ ...parsed, jobs: [], totalCount: 0 }, { status: 500 });
+        // A failed request has no total to report: null is "unknown", 0 would claim there are no jobs.
+        return NextResponse.json({ ...parsed, jobs: [], totalCount: null }, { status: 500 });
       }
     } catch {}
     log.error("fatal error", { error: err?.message || String(err) });
     reportRequestErrorToSentry(req, err);
     return NextResponse.json(
-      { error: "Internal server error", jobs: [], totalCount: 0 },
+      // Same rule in the outer catch: a crash is not an empty result.
+      { error: "Internal server error", jobs: [], totalCount: null },
       { status: 500 }
     );
   }
