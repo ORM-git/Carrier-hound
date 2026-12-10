@@ -893,17 +893,41 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
       const scanSize = isEligibilityFilterActive ? Math.max(pageSize, 100) : pageSize; // this branch only runs when eligibility is active; the guard keeps any other caller at pageSize
+      // A total budget for this branch, not a per-query one. The window loop below can stack a first window, an
+      // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
+      // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
+      // and the same degraded body the recommended route already proves in production.
+      const searchBudgetMs = Math.max(
+        500,
+        parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
+      );
+      const searchDeadline = Date.now() + searchBudgetMs;
+      // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
+      // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
+      // holding a connection that everything else shares. AbortSignal.timeout fires the abort at the same moment,
+      // so the query is cancelled rather than abandoned.
+      const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
+      const budgetExpired = () => Date.now() >= searchDeadline;
+      const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
+        if (budgetExpired()) {
+          log.warn("search window budget expired; serving the degraded body instead of waiting");
+          return NextResponse.json(
+            { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+            { status: 503 }
+          );
+        }
         windowCount++;
         const isFirst = windowCount === 1;
         const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
-        let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        let queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
-          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+          queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
         }
         if (
           isFirst &&
@@ -913,7 +937,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
         ) {
           log.warn("count query timed out (57014); falling back to estimated");
-          queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit);
+          queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit));
         }
 
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
@@ -924,9 +948,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // query times out: one narrower window before giving up, flagged in the payload.
         if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
           for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+            if (budgetExpired()) {
+              log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
+              return NextResponse.json(
+                { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+                { status: 503 }
+              );
+            }
             const after = new Date(Date.now() - days * 86_400_000).toISOString();
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
-            queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after);
+            queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after));
             if (!queryResult.error) { windowDaysApplied = days; break; }
             if (!isStatementTimeout(queryResult.error)) break;
           }
