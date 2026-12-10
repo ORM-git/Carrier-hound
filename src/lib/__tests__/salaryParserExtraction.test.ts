@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseSalary, stripRetirementMentions } from "@/lib/salary/parser";
+import { parseSalary, stripRetirementMentions, detectPayPeriod, detectStatedPayPeriod } from "@/lib/salary/parser";
 
 // Regression cover for three extraction defects found on a 500-row production sample (2026-12-10):
 // a 401K-band salary was eaten by the retirement stripper, Amazon's pay line puts the currency code
@@ -51,5 +51,44 @@ describe("salary extraction: non-English labels", () => {
   it("reads a Spanish salary sentence", () => {
     const r = parseSalary("El salario es de 45.000 EUR a 55.000 EUR brutos al año.");
     expect([r.salary_min, r.salary_max, r.currency]).toEqual([45000, 55000, "EUR"]);
+  });
+});
+
+// The pay period is what annualises the figure, so a wrong period is a silent factor-of-12 or -52 error.
+// parseSalary now prefers the strict, stated detector and falls back to the loose one only when the snippet
+// states no period at all. Strict wins on purpose: the loose detector fires on bare words that are not a
+// period statement ("PM" as per month, "hr", "yr") and answers by its own priority order, so on
+// "Product Manager (PM) ... per year" it used to say monthly and annualise the figure by 12.
+describe("salary extraction: the stated pay period wins over a bare period word", () => {
+  it("does not read PM as per month", () => {
+    const text = "Product Manager (PM). Salary range: $150,000 - $170,000 per year.";
+    expect(detectPayPeriod(text)).toBe("monthly"); // the loose detector on its own
+    expect(detectStatedPayPeriod(text)).toBe("yearly");
+    const r = parseSalary(text, { isExplicitSalaryField: true });
+    expect([r.salary_min, r.salary_max, r.salary_period]).toEqual([150000, 170000, "yearly"]);
+  });
+
+  it("does not read a bare hr as hourly when the text states a year", () => {
+    const text = "Rate: $55 hr, about $114,000 annually.";
+    expect(detectPayPeriod(text)).toBe("hourly");
+    expect(detectStatedPayPeriod(text)).toBe("yearly");
+  });
+
+  it("falls back to the loose detector when no period is stated", () => {
+    const monthly = parseSalary("$5,000 mo", { isExplicitSalaryField: true });
+    expect([monthly.salary_min, monthly.salary_period]).toEqual([5000, "monthly"]);
+    const hourly = parseSalary("Rate: $55 hr", { isExplicitSalaryField: true });
+    expect([hourly.salary_min, hourly.salary_period]).toEqual([55, "hourly"]);
+  });
+
+  it("leaves the period unknown when the text states two, then keeps the loose answer", () => {
+    const text = "$4,000 per month, $48,000 per year";
+    expect(detectStatedPayPeriod(text)).toBeNull();
+    expect(detectPayPeriod(text)).toBe("monthly"); // unchanged from before this change
+  });
+
+  it("still refuses a bare daily or weekly rate", () => {
+    expect(parseSalary("Salary: $500 per day", { isExplicitSalaryField: true }).salary_text).toBeNull();
+    expect(parseSalary("Salary: $1,200 per week", { isExplicitSalaryField: true }).salary_text).toBeNull();
   });
 });
