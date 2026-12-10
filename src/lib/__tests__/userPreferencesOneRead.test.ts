@@ -3,8 +3,13 @@
 // last. One load now issues exactly one read. The per-slice readers stay as the fallback for a schema that has
 // not been migrated, where a missing column must degrade only its own slice; the second case here pins that
 // the fallback still answers preferences instead of blanking them.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { getUserPreferences } from "../auth/session";
+
+const SESSION_TS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../auth/session.ts");
 
 type Result = { data?: any; error?: any };
 type Call = { table: string; cols: string };
@@ -72,6 +77,23 @@ const FULL_ROW = {
 
 const isWideRead = (cols: string) => cols.includes("preference_exclusions") && cols.includes("work_models") && cols.includes("roles");
 
+const MAPPER_NAMES = [
+  "mapBasePreferenceRow",
+  "mapFeedConstraintColumns",
+  "mapAdvancedColumns",
+  "mapIndustryColumns",
+  "mapPreferenceExclusionColumns",
+];
+
+/** One top-level function's source: from its `function` line to the next top-level function. */
+function functionBody(source: string, name: string): string {
+  const start = source.indexOf(`function ${name}(`);
+  if (start < 0) throw new Error(`mapper ${name} not found in session.ts`);
+  const rest = source.slice(start);
+  const end = rest.slice(1).search(/\n(?:export )?(?:async )?function /);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+}
+
 describe("one load, one user_preferences read", () => {
   it("reads the row once and maps every slice from it", async () => {
     const { client, calls } = fakeClient(() => ({ data: FULL_ROW }));
@@ -93,6 +115,31 @@ describe("one load, one user_preferences read", () => {
     expect(prefs.preferredIndustries).toEqual(["MNC_BIGTECH"]);
     expect(prefs.preferenceExclusions?.excludeClearance).toBe(true);
     expect(prefs.preferenceExclusionsAvailable).toBe(true);
+  });
+
+  // QA, 11 Dec: the pin above guards one direction only - a mapper that reads a column the select lacks fails
+  // at once. The reverse had no guard, so deleting a mapper's read line (preferredSkills, say) left the field
+  // silently unmapped and every test stayed green. This one closes that direction: every column the one read
+  // asks for has to be named by one of the five mappers. deleted_at is the single exception - getUserPreferences
+  // reads it itself, before the mappers run, to skip a soft-deleted row.
+  it("names every column the one read asks for in a mapper, so a dropped read fails", async () => {
+    const { client, calls } = fakeClient(() => ({ data: FULL_ROW }));
+    await getUserPreferences("user-1", client);
+
+    const columns = calls[0].cols.split(",").map((c) => c.trim()).filter(Boolean);
+    expect(columns.length).toBeGreaterThan(20);
+
+    const source = fs.readFileSync(SESSION_TS, "utf8");
+    const bodies = MAPPER_NAMES.map((name) => functionBody(source, name));
+
+    const READ_OUTSIDE_A_MAPPER = new Set(["deleted_at"]);
+    const unread = columns.filter(
+      (col) =>
+        !READ_OUTSIDE_A_MAPPER.has(col) &&
+        !bodies.some((body) => new RegExp(`\\b(?:row|data)\\??\\.${col}\\b`).test(body))
+    );
+
+    expect(unread).toEqual([]);
   });
 
   it("still answers preferences on an unmigrated schema, one slice at a time", async () => {
