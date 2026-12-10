@@ -137,7 +137,7 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
 
 export interface ValidationResult {
   ok: boolean;
-  errors: Partial<Record<"minSalary" | "salaryCurrency" | "companies" | "requiredYears" | "skills" | "industries" | "workModels", string>>;
+  errors: Partial<Record<"minSalary" | "salaryCurrency" | "companies" | "requiredYears" | "skills" | "industries", string>>;
 }
 
 export function validateDraft(d: PreferencesDraft): ValidationResult {
@@ -146,10 +146,6 @@ export function validateDraft(d: PreferencesDraft): ValidationResult {
     errors.minSalary = "Enter a positive annual amount, or clear it.";
   }
   if (d.minSalary && !d.salaryCurrency) errors.salaryCurrency = "Choose the currency for your minimum salary.";
-  // The sheet has always told the reader to select at least one work model, and UPDATE applied anyway, so the
-  // message was decorative. Owner decision, 10 Dec: it blocks. Ranking reads one work model, so an empty list is a
-  // question the reader has not answered yet, not "any setup".
-  if (d.workModels.length === 0) errors.workModels = "Please select at least one work model.";
   const yearOk = (v: number | null) => v === null || (Number.isFinite(v) && v >= 0);
   if (!yearOk(d.requiredYearsMin) || !yearOk(d.requiredYearsMax) ||
       (d.requiredYearsMin !== null && d.requiredYearsMax !== null && d.requiredYearsMax < d.requiredYearsMin)) {

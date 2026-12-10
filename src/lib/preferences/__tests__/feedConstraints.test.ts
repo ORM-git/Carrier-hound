@@ -185,8 +185,7 @@ describe("preferences sheet model", () => {
   });
 
   it("blank salary is no minimum; a minimum needs a currency", () => {
-    // The fixture carries a work model because that rule blocks on its own since 10 Dec; this case is about salary.
-    const d = draftFromPreferences(committed({ workModels: ["remote"] }));
+    const d = draftFromPreferences(committed());
     expect(d.minSalary).toBeNull();
     expect(validateDraft({ ...d, minSalary: 50000, salaryCurrency: "" }).errors.salaryCurrency).toBeTruthy();
     expect(validateDraft({ ...d, minSalary: -1, salaryCurrency: "USD" }).errors.minSalary).toBeTruthy();

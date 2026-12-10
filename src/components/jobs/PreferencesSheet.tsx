@@ -791,7 +791,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
             <p role="alert" className="border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-[13px] font-medium text-rose-700">{saveError}</p>
           )}
           {showErrors && !validation.ok && (
-            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-[13px] font-medium text-amber-800">{validation.errors.companies || validation.errors.workModels || "Fix the highlighted fields before updating."}</p>
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-[13px] font-medium text-amber-800">{validation.errors.companies || "Fix the highlighted fields before updating."}</p>
           )}
         </div>
 
@@ -890,7 +890,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                  <ReqHint show={draft.workModels.length === 0}>Please select at least one work model.</ReqHint>
+                  {/* No required-hint here. An empty work model means "no work-model filter", the same as an empty
+                      job type, so the sheet must not ask for one: blocking the save over a box the reader does not
+                      care about stops them setting anything else, and the ones who push through tick something
+                      arbitrary, which is worse for the data than an empty list. Owner decision, 10 Dec. */}
                   <p className="mt-1.5 text-[12px] text-[#8A94AE]">
                     {!constraintsAvailable
                       ? "One choice for now: saving several needs a storage update on our side."
