@@ -223,7 +223,10 @@ async function getHandler(req: Request) {
     const queryRemote = searchParams.get("remotePreference") || searchParams.get("workModel") || "";
     const queryLocations = searchParams.get("locations") || searchParams.get("location") || "";
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
-    const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
+    // One parser for the minimum-salary intent: the same value feeds scoring, the SQL predicate
+    // (strictFilters.salaryMin) and the applied-filter order, whichever spelling the caller used.
+    const salaryMinParam = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
+    const queryMinSalary = salaryMinParam;
     const querySalaryCurrency = searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || "";
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
@@ -257,7 +260,6 @@ async function getHandler(req: Request) {
     const workModelParam = searchParams.get("workModel") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
     const experienceParam = searchParams.get("experience") || searchParams.get("exp") || "";
-    const salaryMinParam = searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
     const searchParam = searchParams.get("q") || searchParams.get("search") || "";

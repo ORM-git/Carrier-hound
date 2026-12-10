@@ -692,6 +692,25 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     });
   });
 
+  it("minSalary and salaryMin exclude unknown-salary rows identically (issue #1593)", async () => {
+    const base = state.tables.jobs[0];
+    const unknownSalary = {
+      ...base,
+      id: "00000000-0000-4000-8000-0000000000aa",
+      title: "Unknown Salary Engineer",
+      salary_min: null, salary_max: null, salary_text: null, salary_period: null, currency: null,
+      posted_at: new Date().toISOString(),
+    };
+    state.tables.jobs.push(unknownSalary);
+    state.tables.jobs_public.push(unknownSalary);
+    const ids = async (name: string) => {
+      const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&${name}=100000`, "tok-free-with-answers"));
+      const body = await res.json();
+      return (body.jobs || []).map((j: any) => j.id);
+    };
+    expect(await ids("minSalary")).toEqual(await ids("salaryMin"));
+  }, 20000);
+
   describe("2. Free User Masking vs Pro User (Page 1 & Page 11)", () => {
     it("Free user: company is 'Verified Employer', opaque companyGroupId, salary empty, applyUrl empty on Page 1 AND Page 11", async () => {
       for (const pageNum of [1, 11]) {
