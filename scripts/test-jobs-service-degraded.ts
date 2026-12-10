@@ -216,6 +216,7 @@ async function main() {
     assert.strictEqual(search503Result.isDegraded, true, "503 must return isDegraded: true even when fallback would succeed");
     assert.strictEqual(search503Result.jobs.length, 0, "503 must return 0 jobs");
     assert.strictEqual(search503Result.error, "degraded", "503 must set error: 'degraded'");
+    assert.strictEqual(search503Result.totalCount, null, "503 degraded must carry totalCount null (unknown), never 0");
     console.log("  [PASS] Server search 503 directly returned isDegraded: true (no fallback rescue)");
 
     // ---------------------------------------------------------------------------

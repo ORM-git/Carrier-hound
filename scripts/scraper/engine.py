@@ -348,6 +348,8 @@ class SupabaseSetDiffWriter:
             "Prefer": "return=representation",
         }
         self.write_errors: list[str] = []
+        self.tolerated_write_errors: list[str] = []
+        self.write_errors_by_source: dict[str, list[str]] = {}
         self.failed_writes: int = 0
         self.persistence_failed: bool = False
         self.logo_enqueue: dict[str, Any] = {"requested": 0, "enqueued": 0, "status": "skipped", "coverage": None}
@@ -701,6 +703,36 @@ class SupabaseSetDiffWriter:
             found.update(str(r.get("apply_url")) for r in rows if isinstance(r, dict) and r.get("apply_url"))
         return found
 
+    @staticmethod
+    def source_write_error_budget(rows_in_source: int) -> int:
+        """Failed writes one source may carry before the run counts as failed.
+
+        One percent of that source's rows in the run, with a floor of one row so a tiny
+        source is not failed by its single bad write. Per source, not per shard: a shard
+        carries several sources and one bad source must not buy the others' errors.
+        """
+        return max(1, int(rows_in_source * 0.01))
+
+    def record_row_write_error(self, source_id: str, message: str, rows_by_source: dict[str, int]) -> None:
+        """Record one row's failed write and keep going unless that source's budget is crossed.
+
+        Crossing the budget still sets persistence_failed, which stops the remaining writes
+        and vetoes expiry: expiring rows after failed writes is how live jobs get retired.
+        """
+        self.failed_writes += 1
+        source_errors = self.write_errors_by_source.setdefault(source_id, [])
+        source_errors.append(message)
+        rows_in_source = rows_by_source.get(source_id, 0)
+        budget = self.source_write_error_budget(rows_in_source)
+        if len(source_errors) > budget:
+            self.persistence_failed = True
+            self.write_errors.append(
+                f"Write error budget exceeded for source {source_id or '(none)'}: "
+                f"{len(source_errors)} failed of {rows_in_source} rows (budget {budget}); last error: {message}"
+            )
+        else:
+            self.tolerated_write_errors.append(f"{source_id or '(none)'}: {message}")
+
     async def sync_jobs_set_diff(
         self,
         client: httpx.AsyncClient,
@@ -730,6 +762,11 @@ class SupabaseSetDiffWriter:
         jobs, stats["rejected"] = prevalidate_jobs(jobs)
         if years_columns_enabled():
             apply_required_years(jobs)
+        # Row counts per source decide each source's write-error budget (1%, floor of one row).
+        rows_by_source: dict[str, int] = {}
+        for job in jobs:
+            source_key = str(job.get("source_id") or "")
+            rows_by_source[source_key] = rows_by_source.get(source_key, 0) + 1
 
         db_columns = {
             "company", "company_id", "title", "location", "country", "country_code",
@@ -900,9 +937,11 @@ class SupabaseSetDiffWriter:
                             updated_rows = None
                         confirmed_ids = [item["id"] for item in updated_rows if isinstance(item, dict) and item.get("id")] if isinstance(updated_rows, list) else []
                         if ex_id not in confirmed_ids:
-                            self.failed_writes += 1
-                            self.persistence_failed = True
-                            self.write_errors.append(f"Job update response did not confirm row {ex_id}")
+                            self.record_row_write_error(
+                                str(row.get("source_id") or ""),
+                                f"Job update response did not confirm row {ex_id}",
+                                rows_by_source,
+                            )
                         else:
                             stats["updated"] += 1
                             stats["persisted_ids"].append(ex_id)
@@ -918,13 +957,17 @@ class SupabaseSetDiffWriter:
                         elif is_duplicate_apply_url(upd_resp.status_code, upd_resp.text):  # another row owns the URL
                             stats["duplicate_skipped"].append(rejection(row, "update", reason, code))
                         else:
-                            self.failed_writes += 1
-                            self.persistence_failed = True
-                            self.write_errors.append(f"Job update error on {ex_id}: {reason}")
+                            self.record_row_write_error(
+                                str(row.get("source_id") or ""),
+                                f"Job update error on {ex_id}: {reason}",
+                                rows_by_source,
+                            )
                 except Exception as exc:
-                    self.failed_writes += 1
-                    self.persistence_failed = True
-                    self.write_errors.append(f"Job update exception on {ex_id}: {redact_sensitive_params(str(exc))}")
+                    self.record_row_write_error(
+                        str(row.get("source_id") or ""),
+                        f"Job update exception on {ex_id}: {redact_sensitive_params(str(exc))}",
+                        rows_by_source,
+                    )
 
                 if self.persistence_failed:
                     break
@@ -937,6 +980,9 @@ class SupabaseSetDiffWriter:
         stats["failed_writes"] = self.failed_writes
         stats["persistence_failed"] = self.persistence_failed
         stats["write_errors"] = self.write_errors
+        stats["tolerated_write_errors"] = self.tolerated_write_errors
+        stats["write_errors_by_source"] = {key: len(vals) for key, vals in self.write_errors_by_source.items()}
+        stats["write_error_budget_by_source"] = {key: self.source_write_error_budget(n) for key, n in rows_by_source.items()}
         return stats
 
 

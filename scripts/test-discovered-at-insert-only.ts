@@ -264,11 +264,23 @@ function cli() {
     sc = { name: 'S7 legacy+verified, 25 existing, 1 transient + 1 permanent update failure', verified: true, canonical: false, existing: 25, dated: true,
       patchFail: { 'row-3': 'transient', 'row-7': 'permanent' } };
     r = run(sc);
-    check(`${sc.name}: shard exits 1 on the permanent failure`, r.proc.status === 1, r.log);
+    // Owner decision 10 Dec 2026: the write-error budget is 1% of the source's rows, floor of one row.
+    // 60 rows give a budget of one, so a single permanent failure is recorded and the shard still succeeds.
+    check(`${sc.name}: shard exits 0, one failed row is inside the budget of 1 for 60 rows`, r.proc.status === 0, r.log);
+    check(`${sc.name}: the failure is recorded and the source kept ingesting`,
+      /Write Error Tolerated/.test(r.log) && /Total Errors:\s+1/.test(r.log) && !/Write Error Budget/.test(r.log), r.log);
     check(`${sc.name}: 25 update + exactly 2 retries (1 per failed row), 2 lookup`,
       r.count.update === 25 && r.count.retry === 2 && r.count.lookup === 2, r.count);
     check(`${sc.name}: transient row updated on retry, permanent row untouched`,
       r.byId('row-3').last_seen_at > OLD_SEEN && r.byId('row-7').last_seen_at === OLD_SEEN);
+
+    // Two permanent failures in the same 60-row source cross the budget of one: the shard fails.
+    sc = { name: 'S7b legacy+verified, 25 existing, 1 transient + 2 permanent update failures', verified: true, canonical: false, existing: 25, dated: true,
+      patchFail: { 'row-3': 'transient', 'row-7': 'permanent', 'row-9': 'permanent' } };
+    r = run(sc);
+    check(`${sc.name}: shard exits 1 when the source crosses its write-error budget`, r.proc.status === 1, r.log);
+    check(`${sc.name}: crossing the budget is logged as such`,
+      /Write Error Budget/.test(r.log) && /exceeds the budget of 1 for 60 rows/.test(r.log), r.log);
 
     sc = { name: 'S8 legacy+verified, 25 existing, identity lookup fails', verified: true, canonical: false, existing: 25, dated: true, lookupFail: true };
     r = run(sc);
