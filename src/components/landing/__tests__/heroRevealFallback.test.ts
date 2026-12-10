@@ -10,8 +10,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initCareerMonkeLandingV2 } from "../careermonke-landing-v2-runtime";
 
-const counters = () =>
-  `<span class="tnum" data-to="3" data-suf="x">3x</span><span class="tnum" data-to="94" data-suf="%">94%</span>`;
+/** The counters are built as nodes, not markup: the repo's static sink audit forbids writing HTML strings. */
+const counter = (to: string, suf: string) => {
+  const span = document.createElement("span");
+  span.className = "tnum";
+  span.setAttribute("data-to", to);
+  span.setAttribute("data-suf", suf);
+  span.textContent = to + suf;
+  return span;
+};
+
+const buildPage = () => {
+  const root = document.createElement("div");
+  root.className = "cmv2";
+  const hero = document.createElement("section");
+  hero.className = "hero";
+  hero.id = "top";
+  hero.append(counter("3", "x"), counter("94", "%"));
+  root.append(hero);
+  for (const face of ["old", "new"]) {
+    const el = document.createElement("div");
+    el.className = `vs-face ${face}`;
+    el.append(document.createElement("span"));
+    root.append(el);
+  }
+  document.body.replaceChildren(root);
+};
 
 /** Any id the owner's script asks for resolves to this, so the honest path can run to its end. */
 const anyElement = () => {
@@ -20,7 +44,6 @@ const anyElement = () => {
     dataset: {},
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     textContent: "",
-    innerHTML: "",
     offsetHeight: 0,
     offsetWidth: 0,
     get firstElementChild() {
@@ -47,9 +70,7 @@ let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.useFakeTimers();
   document.documentElement.className = "";
-  document.body.innerHTML =
-    `<div class="cmv2"><section class="hero" id="top">${counters()}</section>` +
-    `<div class="vs-face old"><span></span></div><div class="vs-face new"><span></span></div></div>`;
+  buildPage();
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => window.setTimeout(() => fn(0), 16));
   vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -61,7 +82,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  document.body.innerHTML = "";
+  document.body.replaceChildren();
   document.documentElement.className = "";
 });
 
