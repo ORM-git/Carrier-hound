@@ -21,6 +21,8 @@ import {
 } from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
@@ -1100,6 +1102,8 @@ async function getHandler(req: Request) {
 // Rows 45/74: the same route-level timing wrapper the search route has
 // (span + time-budget warning). The handler body is unchanged.
 export async function GET(req: Request) {
+  // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves the feed serving.
+  if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   return withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
     let waitUntil: ((p: Promise<unknown>) => void) | undefined;

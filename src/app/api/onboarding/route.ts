@@ -8,6 +8,8 @@ import { COUNTRY_CODE_TO_NAME, SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { COUNTRY_MIGRATION, isMissingCountryColumnError } from "@/lib/auth/countryColumns";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
 import { deriveCategoriesFromRoles } from "@/lib/onboarding/roleCategories";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { platformPausedResponse } from "@/lib/flags/platformPause";
 
 const log = createLogger({ context: { route: "/api/onboarding" } });
 
@@ -68,6 +70,8 @@ function jsonResponse(data: any, status: number = 200): NextResponse {
 }
 
 export async function POST(req: Request) {
+  // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves onboarding open.
+  if (await runtimeFlagOn("PLATFORM_ONBOARDING_PAUSED")) return platformPausedResponse("PLATFORM_ONBOARDING_PAUSED");
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
