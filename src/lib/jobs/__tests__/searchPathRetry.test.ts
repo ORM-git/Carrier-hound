@@ -46,6 +46,40 @@ describe("plain list: one retry on a server error", () => {
     expect(res.jobs).toHaveLength(1);
   });
 
+  it("makes exactly two requests when the retry is the one that throws", async () => {
+    const fn = vi.fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 500 }))
+      .mockRejectedValueOnce(new Error("fetch failed"));
+    vi.stubGlobal("fetch", fn);
+
+    const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
+
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(res.isDegraded).toBe(true);
+  });
+
+  it("makes exactly two requests when the first request throws and the retry answers 500", async () => {
+    const fn = vi.fn()
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    vi.stubGlobal("fetch", fn);
+
+    const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
+
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(res.isDegraded).toBe(true);
+  });
+
+  it("does not retry a 503: the route's own degraded answer is not second-guessed", async () => {
+    const fn = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ degraded: "pool-timeout" }), { status: 503 }));
+    vi.stubGlobal("fetch", fn);
+
+    const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
+
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(res.isDegraded).toBe(true);
+  });
+
   it("does not retry after the caller aborted", async () => {
     const ctrl = new AbortController();
     ctrl.abort();
