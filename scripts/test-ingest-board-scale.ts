@@ -34,6 +34,8 @@ interface ScheduledBoard {
   type: string;
   target: string;
   enabled: boolean;
+  /** Required when a row is disabled on purpose: it says why, so the row is not silently dead. */
+  disabledReason?: string;
 }
 
 const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs', 'comeet', 'paylocity', 'manatal', 'careerplug', 'softgarden', 'arbeitnow', 'remoteok', 'weworkremotely']);
@@ -168,7 +170,12 @@ export function validateBoardList(
     }
 
     if (b.enabled !== true) {
-      errors.push(`Entry at index ${i} (${b.id}) is not marked enabled`);
+      // A row disabled on purpose is allowed, but only with a stated reason: a scheduled board that
+      // quietly stops running is the failure mode this check exists for, so "disabled" alone is not
+      // enough and "disabled because the board 404s" is.
+      if (!(b.disabledReason || '').trim()) {
+        errors.push(`Entry at index ${i} (${b.id}) is not marked enabled and gives no disabledReason`);
+      }
     }
   }
 
@@ -301,6 +308,13 @@ function runSuite() {
     check(`eightfold rejects target "${bad}"`, efErrors('eightfold', bad).length > 0);
   }
   check('colon target is still rejected for greenhouse', efErrors('greenhouse', 'x.eightfold.ai:x.com').length > 0);
+
+  // 2b2. A disabled row is allowed only when it says why.
+  const disabledErrors = (row: Record<string, unknown>): string[] =>
+    validateBoardList([{ id: 'probe-x', name: 'Probe', type: 'greenhouse', target: 'probe', enabled: true, ...row } as any], { minBoards: 1 }).errors.filter(e => e.includes('probe-x'));
+  check('disabled row with a reason is accepted', disabledErrors({ enabled: false, disabledReason: 'board 404 on 2026-12-10' }).length === 0, disabledErrors({ enabled: false, disabledReason: 'board 404 on 2026-12-10' }).join('; '));
+  check('disabled row without a reason is rejected', disabledErrors({ enabled: false }).length > 0);
+  check('disabled row with a blank reason is rejected', disabledErrors({ enabled: false, disabledReason: '   ' }).length > 0);
 
 
   // 2c. successfactors host exception stays narrow
