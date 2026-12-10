@@ -1,5 +1,5 @@
 -- ==============================================================================
--- Migration: 20261210a_admin_flag_overrides.sql
+-- Migration: 20261210b_admin_flag_overrides.sql
 -- Description: Admin runtime overrides for a fixed allowlist of platform switches (pause the public jobs API,
 --   signups, onboarding or ingestion; turn off the public edge cache). Live code reads this table with a 30s
 --   cache and an 800ms timeout, and ANY problem (no table, network, bad row) means no override, so the
