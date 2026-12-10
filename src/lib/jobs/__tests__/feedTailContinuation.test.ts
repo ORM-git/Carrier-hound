@@ -220,3 +220,82 @@ describe("the feed continues past the matched pool", () => {
     expect(res.isDegraded).toBe(true);
   });
 });
+
+describe("the tail starts where the continuation stopped", () => {
+  const director = { roles: ["Backend Engineer"], experienceLevel: "director" } as any;
+  /** 1000 rows the director's gate declines, then 200 it allows, so the tail's first window is usable. */
+  const juniorThenSenior = () => [
+    ...corpus(1000, 10, "Junior Accountant"),
+    ...corpus(200, 1010, "Senior Accountant"),
+  ];
+  /** 6000 rows the gate declines below the anchor, so the tail's ask doubles all the way to its cap. */
+  const deepDeclined = () => [
+    ...corpus(1000, 10, "Junior Accountant"),
+    ...corpus(5000, 1010, "Warehouse Associate"),
+    ...corpus(200, 6010, "Senior Accountant"),
+  ];
+
+  const load = async (pool: any[], c: any[], pageNo: number, cursor?: string) => {
+    calls.length = 0;
+    (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+    return (await getLiveJobs({
+      sortBy: "match",
+      candidate: director,
+      preferences: director,
+      page: pageNo,
+      pageSize: 25,
+      tailCursor: cursor,
+    })) as any;
+  };
+
+  it("a full pool costs one read", async () => {
+    const full = corpus(1000, 0, "Backend Engineer");
+    const res = await load(full, full, 1);
+    expect(res.jobs.length).toBe(25);
+    expect(calls.length).toBe(1);
+  });
+
+  it("a thin pool reads the pool, the continuation, and one window below it, never the top again", async () => {
+    const pool = corpus(2, 0, "Backend Engineer");
+    const res = await load(pool, juniorThenSenior(), 1);
+    expect(res.jobs.length).toBe(25);
+    // pool, continuation, one tail window: the window that used to be spent re-reading the continuation's
+    // own 1000 rows is gone.
+    expect(calls.length).toBe(3);
+    expect(calls[2].ors.some((o) => o.includes("posted_at.lt."))).toBe(true);
+  });
+
+  it("serves exactly the ids the top-down walk reached after skipping the duplicates", async () => {
+    const pool = corpus(2, 0, "Backend Engineer");
+    const c = juniorThenSenior();
+    const res = await load(pool, c, 1);
+    // Today's path walked from the newest row, dropped every row the continuation had already returned, and
+    // then served the first rows that passed the gate. Those are the first 23 rows below the continuation's
+    // window, which is where the anchor now starts.
+    const expected = [...pool.map((r) => r.id), ...c.slice(1000, 1023).map((r) => r.id)];
+    expect(res.jobs.map((j: any) => j.id)).toEqual(expected);
+  });
+
+  it("keeps the anchor when the ask grows to its 1000-row cap on a later window", async () => {
+    const pool = corpus(2, 0, "Backend Engineer");
+    const res = await load(pool, deepDeclined(), 1);
+    const tailReads = calls.slice(2);
+    // Every window after the anchor is a keyset read. The ask doubles while the windows come back unusable
+    // and reaches the 1000-row cap, and none of those windows is allowed to restart at offset 0.
+    expect(tailReads.length).toBeGreaterThan(1);
+    expect(tailReads.every((x) => x.ors.some((o) => o.includes("posted_at.lt.")))).toBe(true);
+    expect(tailReads.some((x) => x.range && x.range[0] === 0 && x.range[1] === 999)).toBe(true);
+    expect(res.jobs.length).toBe(25);
+  });
+
+  it("a later page asked for without a cursor still starts below the continuation", async () => {
+    const pool = corpus(2, 0, "Backend Engineer");
+    const c = [...corpus(1000, 10, "Junior Accountant"), ...corpus(10, 1010, "Senior Accountant")];
+    const res = await load(pool, c, 2);
+    const tailReads = calls.slice(2);
+    expect(tailReads.length).toBeGreaterThan(0);
+    expect(tailReads.every((x) => x.ors.some((o) => o.includes("posted_at.lt.")))).toBe(true);
+    expect(res.jobs.length).toBeGreaterThanOrEqual(0);
+  });
+});

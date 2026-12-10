@@ -1137,15 +1137,22 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // 3. A tail that cannot run is a degraded feed, never an end of list.
         const answers = answersFromCandidate(candidate, preferences);
         let continuation: any[] = [];
+        // The oldest row this read returned. Every row above it has now been read once and either composed into
+        // the pool or declined by the same gate, so the tail can start below it instead of reading the top of the
+        // corpus again. Without this, a fresh walk's first window repeated this read byte for byte.
+        let continuationAnchor: FeedTailCursor | null = null;
         if (to + 1 >= cappedPool.length) {
           const contRes = await buildBaseQuery()
             .order("posted_at", { ascending: false, nullsFirst: false })
             .order("id", { ascending: false })
             .range(0, CLIENT_MATCH_POOL - 1);
           if (!contRes.error) {
+            const contRows: any[] = contRes.data || [];
+            const oldest = contRows[contRows.length - 1];
+            if (oldest) continuationAnchor = { at: oldest.posted_at ?? null, id: String(oldest.id) };
             const seenIds = new Set<string>(cappedPool.map((j: any) => String(j.id)));
             continuation = rankContinuation(
-              (contRes.data || []).filter((j: any) => !seenIds.has(String(j.id))),
+              contRows.filter((j: any) => !seenIds.has(String(j.id))),
               answers,
               scoredAt
             );
@@ -1171,8 +1178,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const seen = new Set<string>(composedPool.map((j: any) => String(j.id)));
           // The tail starts at the newest row of the corpus, not below the composed pool: the pool is the newest
           // block of the title-match set, not of the corpus, so anything newer than its oldest row that did not
-          // match a title would never be served.
-          let anchor: FeedTailCursor | null = prevTail ? { ...prevTail } : null;
+          // match a title would never be served. A continuation read above has already covered that top block,
+          // so a fresh walk starts where it stopped; a cursor from an earlier page always wins.
+          let anchor: FeedTailCursor | null = prevTail
+            ? { ...prevTail }
+            : continuationAnchor
+              ? { ...continuationAnchor }
+              : null;
           const read: any[] = [];
           // The first window of a fresh walk asks for the page plus the composed pool, because the pool's own
           // rows come back as duplicates. Later windows scale by the duplicate ratio below.
