@@ -31,6 +31,16 @@ describe("/api/jobs/search diag line", () => {
     }
   });
 
+
+  it("answers only to the signed-in owner: the block runs inside the owner check", () => {
+    const start = SRC.indexOf('if (searchParams.get("diag") === "1") {');
+    const block = SRC.slice(start, SRC.indexOf("\n    }\n", start));
+    expect(block).toContain("verifyAdminSession(req)");
+    expect(block).toContain("if (diagSession?.isAdmin) {");
+    // The facts and the header both sit inside that check, so an anonymous caller gets neither.
+    expect(block.indexOf("verifyAdminSession(req)")).toBeLessThan(block.indexOf("log.info(\"[jobs/search] feed shape\""));
+  });
+
   it("echoes the same facts as a response header, so a load reads without log access", () => {
     expect(SRC).toContain('let diagHeader: string | null = null;');
     // The header is the same object as the log, URI-encoded for header safety; the round-trip is what it means.

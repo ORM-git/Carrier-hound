@@ -18,6 +18,7 @@ import { leanProListFields } from "@/lib/jobs/leanList";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
 import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
+import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -1657,33 +1658,39 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     let diagHeader: string | null = null;
 
     if (searchParams.get("diag") === "1") {
-      const diagFacts = {
-        params: {
-          // Aliases included: a caller using search/salary_min/source_type would otherwise report null for a param
-          // the route did resolve, which would mislead whoever reads this line.
-          q: searchParams.get("q") ?? searchParams.get("search"),
-          page,
-          pageSize,
-          salaryMin: searchParams.get("salaryMin") ?? searchParams.get("salary_min"),
-          salaryMinCurrency: (searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency")),
-          company: searchParams.get("company"),
-          sourceType: searchParams.get("sourceType") ?? searchParams.get("source_type"),
-          sort: searchParams.get("sortBy"),
-          cursor: Boolean(cursorParam),
-        },
-        hasServiceKey,
-        isPro: Boolean(isPro),
-        targetTable,
-        queryShape,
-        rowCount: rows.length,
-        ids: rows.map((r: any) => String(r.id)),
-      };
-      log.info("[jobs/search] feed shape", diagFacts);
-      // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
-      // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
-      // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
-      // back to the same object.
-      diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
+      // The line names internal routing (which query shape ran, whether the service key is present, the table
+      // behind the read), so it answers only to the signed-in owner. Anyone else gets the ordinary response:
+      // no header, no log line.
+      const diagSession = await verifyAdminSession(req).catch(() => null);
+      if (diagSession?.isAdmin) {
+        const diagFacts = {
+          params: {
+            // Aliases included: a caller using search/salary_min/source_type would otherwise report null for a param
+            // the route did resolve, which would mislead whoever reads this line.
+            q: searchParams.get("q") ?? searchParams.get("search"),
+            page,
+            pageSize,
+            salaryMin: searchParams.get("salaryMin") ?? searchParams.get("salary_min"),
+            salaryMinCurrency: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
+            company: searchParams.get("company"),
+            sourceType: searchParams.get("sourceType") ?? searchParams.get("source_type"),
+            sort: searchParams.get("sortBy"),
+            cursor: Boolean(cursorParam),
+          },
+          hasServiceKey,
+          isPro: Boolean(isPro),
+          targetTable,
+          queryShape,
+          rowCount: rows.length,
+          ids: rows.map((r: any) => String(r.id)),
+        };
+        log.info("[jobs/search] feed shape", diagFacts);
+        // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
+        // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
+        // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
+        // back to the same object.
+        diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
+      }
     }
 
     // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
