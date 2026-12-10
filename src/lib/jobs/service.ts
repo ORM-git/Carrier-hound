@@ -480,9 +480,10 @@ export function extractCandidateRelevanceTerms(
 }
 
 const PUBLIC_SELECT_COLUMNS =
-  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at";
+  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at";
 
 import { capJobsPerCompany } from "./capping";
+import { hasServerApplicableFilter, shouldUseServerPath } from "./serverPath";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
@@ -672,8 +673,34 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
-  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
+  // Every filter the server route can apply forces the server path, so the same URL runs the same query
+  // whatever the tier. The list constraints that are not plain strings stay here.
+  const hasServerFilter = Boolean(
+    hasServerApplicableFilter({
+      category,
+      countryCode,
+      location,
+      level: effectiveLevel,
+      jobType,
+      workModel,
+      remoteOnly,
+      experience,
+      datePosted: effectiveDatePosted,
+      salaryMin,
+      sourceType,
+      company,
+      search,
+      cursor,
+    }) ||
+      hasFeedConstraints(feedConstraints) ||
+      isRequiredYearsRangeActive(requiredYears) ||
+      excludedSkills.length > 0 ||
+      industriesActive ||
+      preferenceExclusionsActive(prefExclusions ?? {})
+  );
+  const shouldUseServer =
+    (typeof window !== "undefined" || Boolean(baseUrl)) &&
+    shouldUseServerPath({ hasServerFilter, candidate: Boolean(candidate), relevanceTerms });
   if (shouldUseServer) {
     try {
       let token: string | undefined;
@@ -1056,7 +1083,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       let candidatePool = res.data || [];
       count = res.count;
 
-      if (candidatePool.length === 0 && preferences?.categories?.length) {
+      // A browse category in the URL is answered by the base query below, which already encodes it (aliases
+      // included). Answering it with the account's saved categories returns rows the client's category filter
+      // then drops, which is the same blank page by a second route.
+      const browseCategoryActive = Boolean((category ?? "").trim()) && (category ?? "").trim().toLowerCase() !== "all";
+      if (candidatePool.length === 0 && !browseCategoryActive && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
           .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
