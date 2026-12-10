@@ -10,7 +10,9 @@ const ROOT = join(__dirname, "..", "..", "..");
 
 describe("getUserPreferences column list (DB sheet rank 72)", () => {
   const src = readFileSync(join(ROOT, "src/lib/auth/session.ts"), "utf8");
-  const start = src.indexOf("export async function getUserPreferences");
+  // The exported getUserPreferences is now a deadline wrapper around the reader; the select list lives in
+  // the reader itself (renamed in the #1594 gate fix), so the scan starts there.
+  const start = src.indexOf("async function getUserPreferencesUnbounded");
   const end = src.indexOf("\n}\n", start);
   const body = src.slice(start, end);
 
