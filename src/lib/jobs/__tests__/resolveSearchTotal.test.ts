@@ -12,4 +12,11 @@ describe("resolveSearchTotal (client consumer of the search totalCountScope)", (
     expect(resolveSearchTotal({ totalCount: 12, jobs: [] })).toEqual({ totalCount: 12, totalCountScope: "matched" });
     expect(resolveSearchTotal({ jobs: [{}, {}, {}] })).toEqual({ totalCount: 3, totalCountScope: "matched" });
   });
+  it("a degraded answer carries no total: zero is a claim, unknown is the truth", () => {
+    expect(resolveSearchTotal({ totalCount: 0, totalCountScope: "matched", degraded: true, jobs: [] })).toEqual({ totalCount: null, totalCountScope: "matched" });
+    expect(resolveSearchTotal({ totalCount: null, degraded: true, jobs: [] })).toEqual({ totalCount: null, totalCountScope: "matched" });
+  });
+  it("a genuine empty result still reports its zero honestly", () => {
+    expect(resolveSearchTotal({ totalCount: 0, totalCountScope: "matched", jobs: [] })).toEqual({ totalCount: 0, totalCountScope: "matched" });
+  });
 });
