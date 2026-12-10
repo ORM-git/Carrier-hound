@@ -37,4 +37,18 @@ describe('signup password field enforces the rule its label states', () => {
     expect(validateNewPassword('abc')).not.toBeNull();
     expect(validateNewPassword('abcdefgh')).toBeNull();
   });
+
+  it('the reset-password page carries the same rule, from the same constant', () => {
+    // Same label, same omission before this fix: the reset form said "8+ characters" and enforced nothing.
+    const page = readFileSync(resolve(__dirname, '../../../app/auth/reset-password/page.tsx'), 'utf8');
+    expect(page).toContain('minLength={MIN_PASSWORD_LENGTH}');
+    expect(page).toContain('New password (${MIN_PASSWORD_LENGTH}+ characters)');
+    expect(page).toContain('import { validateNewPassword, friendlyAuthError, MIN_PASSWORD_LENGTH }');
+  });
+
+  it('the sign-in field keeps no length rule, because an existing password may predate it', () => {
+    const page = readFileSync(resolve(__dirname, '../../../app/login/page.tsx'), 'utf8');
+    expect(page).not.toContain('minLength=');
+    expect(page).toContain('autoComplete="current-password"');
+  });
 });
