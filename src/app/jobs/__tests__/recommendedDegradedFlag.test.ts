@@ -15,11 +15,15 @@ describe("recommended path: degraded 200", () => {
     expect(r.isDegraded).toBe(true);
     expect(r.error).toBe("degraded");
   });
-  it("degraded + a short partial list (cannot fill a page) is the retry state, never an end-of-list", async () => {
+  // Reversed on the owner's word, 11 Dec (QA live): a 200 that carries rows renders its rows, degraded or not.
+  // The block is for zero rows. Previously a short degraded page counted as the retry state and painted the
+  // failure UI over real rows, which is what QA screenshotted.
+  it("degraded + a short partial list renders its rows, never the block", async () => {
     for (const n of [1, 13]) {
       const r = await run({ jobs: Array.from({ length: n }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: n, degraded: "pool-timeout" });
-      expect(r.isDegraded).toBe(true);
-      expect(r.error).toBe("degraded");
+      expect(r.jobs).toHaveLength(n);
+      expect(r.isDegraded).toBe(false);
+      expect(r.error).toBeUndefined();
     }
   });
   it("degraded + a full page still renders (isDegraded false, list kept)", async () => {
@@ -77,7 +81,9 @@ describe("recommended path: one retry for a degraded answer that cannot fill a p
     const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(r.jobs).toHaveLength(13);
-    expect(r.isDegraded).toBe(true);
+    // Rows in hand means no block: the same owner rule as above, asserted on the same seam.
+    expect(r.isDegraded).toBe(false);
+    expect(r.error).toBeUndefined();
   });
 
   it("403 is final: no retry", async () => {
