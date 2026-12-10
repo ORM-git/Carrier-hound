@@ -1191,8 +1191,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
     // params as received, whether the service key was present (it decides the table), which query shape ran, and the
     // ids that came back. No PII, no bodies, nothing a caller did not already send.
+    // Declared here so the response below can echo it: the header is what a load reads without anyone needing to tail
+    // logs. Temporary diagnostic surface, gated on the same explicit param, and it goes when the engine question does.
+    let diagHeader: string | null = null;
+
     if (searchParams.get("diag") === "1") {
-      log.info("[jobs/search] feed shape", {
+      const diagFacts = {
         params: {
           q: searchParams.get("q"),
           page,
@@ -1210,7 +1214,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         queryShape,
         rowCount: rows.length,
         ids: rows.map((r: any) => String(r.id)),
-      });
+      };
+      log.info("[jobs/search] feed shape", diagFacts);
+      diagHeader = JSON.stringify(diagFacts);
     }
 
     // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
@@ -1356,7 +1362,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
-    }, sessionOpened || sessionServed !== null ? { headers: { "Cache-Control": "no-store" } } : undefined));
+    }, {
+      headers: {
+        ...(sessionOpened || sessionServed !== null ? { "Cache-Control": "no-store" } : {}),
+        ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
+      },
+    }));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);

@@ -31,6 +31,14 @@ describe("/api/jobs/search diag line", () => {
     }
   });
 
+  it("echoes the same facts as a response header, so a load reads without log access", () => {
+    expect(SRC).toContain('let diagHeader: string | null = null;');
+    expect(SRC).toContain('diagHeader = JSON.stringify(diagFacts);');
+    expect(SRC).toContain('...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),');
+    // the log and the header must be the same object, not two lists that can drift
+    expect(SRC).toContain('log.info("[jobs/search] feed shape", diagFacts);');
+  });
+
   it("tracks all four query shapes, each with its own label", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
