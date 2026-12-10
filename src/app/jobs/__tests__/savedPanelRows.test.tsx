@@ -48,6 +48,19 @@ afterEach(() => {
   window.history.replaceState(null, "", "/jobs");
 });
 
+describe("Current filters panel lists filters that arrive in the URL (#1511)", () => {
+  it("lists min salary and source from the URL instead of 'No filters applied'", async () => {
+    h.user = null;
+    await mount("/jobs?salaryMin=100000&sourceType=ats");
+    const p = panel();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
+    expect(p.getByText("Min salary")).toBeTruthy();
+    expect(p.getByText("$100k+")).toBeTruthy();
+    expect(p.getByText("Source")).toBeTruthy();
+    expect(p.getByText("Direct Portals")).toBeTruthy();
+  });
+});
+
 describe("Current filters panel lists saved preferences", () => {
   it("shows saved country, job type and work model instead of 'No filters applied'", async () => {
     await mount("/jobs");

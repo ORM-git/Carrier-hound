@@ -71,6 +71,7 @@ import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
   JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
   WORK_MODEL_FILTER_LABELS,
   filterValueLabel,
   filterValuesLabel,
@@ -2210,6 +2211,8 @@ function JobsPageInner() {
     ["Job type", filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType)],
     ["Work model", filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : ""))],
     ["Posted", selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : ""],
+    ["Min salary", Number.parseInt(String(selectedSalaryMin), 10) > 0 ? `$${Number.parseInt(String(selectedSalaryMin), 10) / 1000}k+` : ""],
+    ["Source", selectedSourceType && selectedSourceType !== "all" ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : ""],
     ["Company", selectedCompany],
   ].filter((row): row is [string, string] => Boolean(row[1]));
 
