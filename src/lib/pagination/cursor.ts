@@ -15,6 +15,12 @@ export interface KeysetCursorPayload {
    * 2-part cursor (no verified key); `null` is a row whose verified is NULL.
    */
   verified?: boolean | null;
+  /**
+   * Date order for the whole walk. Page 1 of a filtered search is served from a bounded recent window in date order
+   * (src/lib/jobs/pageOneWindow.ts); the cursor carries that so the pages after it do not switch back to verified-first
+   * ordering over a date-ordered page 1, which would repeat and skip rows. Absent on every other cursor.
+   */
+  dateOrder?: boolean;
 }
 
 export interface KeysetPageResult<T> {
@@ -35,13 +41,16 @@ export const POSTED_AT_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9}
  * Keeps exact PostgREST posted_at string format to preserve microsecond database precision.
  * Never re-serializes via new Date().toISOString().
  */
-export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified: boolean | null | undefined }): string {
+export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified?: boolean | null; dateOrder?: boolean }): string {
   let exactPostedAt: string | null = null;
   if (typeof postedAt === "string" && POSTED_AT_REGEX.test(postedAt.trim())) {
     exactPostedAt = postedAt.trim();
   }
   // Only the match ordering carries the leading verified key; other sorts keep the 2-part cursor.
-  const payload = JSON.stringify(opts ? [exactPostedAt, id, opts.verified === true ? true : opts.verified === false ? false : null] : [exactPostedAt, id]);
+  const verifiedKey = opts && !opts.dateOrder ? (opts.verified === true ? true : opts.verified === false ? false : null) : null;
+  const payload = JSON.stringify(
+    opts?.dateOrder ? [exactPostedAt, id, verifiedKey, 1] : opts ? [exactPostedAt, id, verifiedKey] : [exactPostedAt, id]
+  );
 
   if (typeof Buffer !== "undefined") {
     return Buffer.from(payload, "utf-8")
@@ -103,6 +112,11 @@ export function decodeCursor(cursorStr?: string | null): KeysetCursorPayload | n
         return null;
       }
       posted_at = postedAtRaw;
+    }
+
+    // Date-order marker (4th element). A date-ordered cursor has no verified key: ordering is posted_at desc, id desc.
+    if (parsed.length >= 4 && parsed[3] === 1) {
+      return { posted_at, id: idRaw, dateOrder: true };
     }
 
     if (parsed.length >= 3) {

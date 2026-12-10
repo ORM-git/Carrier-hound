@@ -3,6 +3,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
+import { PAGE_ONE_WINDOW_DAYS, pageOneWindowFloor } from "@/lib/jobs/pageOneWindow";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -539,8 +540,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Timeout-only fallback (guest/Free list path): set when the verified-first query hit a statement timeout (57014) and the
     // query is re-issued in plain date order. Never set on a normal search, so normal ordering and cursors are unchanged.
     let verifiedOrderDropped = false;
-    const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
-    const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
+    // Date order with no verified key at all (page-1 window, pageOneWindow.ts). Sticky for the walk: a cursor that
+    // carries it keeps the pages after it in date order, because mixing a date-ordered page 1 with verified-first pages
+    // repeats and skips rows.
+    let dateOrderOnly = Boolean(cursor && cursor.dateOrder);
+    const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped && !dateOrderOnly;
+    const cursorKeyOpts = (r: { verified?: boolean | null }) =>
+      dateOrderOnly ? { verified: undefined, dateOrder: true } : matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined;
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
     const stableEnv = { [STABLE_SEARCH_FLAG]: getRuntimeEnv(STABLE_SEARCH_FLAG, cfEnv), [FEED_SESSION_SECRET_ENV]: getRuntimeEnv(FEED_SESSION_SECRET_ENV, cfEnv) };
     const stableOn = isFlagEnabled(STABLE_SEARCH_FLAG, stableEnv);
@@ -560,7 +566,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeFrom?: number,
       activeLimit?: number,
       selectOverride?: string,
-      titleOnlyOr?: string
+      titleOnlyOr?: string,
+      postedAfter?: string | null
     ) => {
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
@@ -691,6 +698,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
     const postedCutoff = datePostedCutoff(dateParam);
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
+    // Page-1 window floor (pageOneWindow.ts). Only ever set for page 1 with no cursor; every other query is unchanged.
+    if (postedAfter) query = query.gte("posted_at", postedAfter);
 
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
@@ -831,6 +840,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     let hasNextPage = false;
     let nextCursor: string | null = null;
     let appliedEligibility: { countries: string[]; filteredOut: number } | null = null;
+    // Set when page 1 was served from the bounded recent window (pageOneWindow.ts) rather than the full match set.
+    let pageOneWindowServed = false;
     let approximateTotalCount = 0;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
@@ -892,11 +903,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
-        let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        // Page 1 of the eligibility cascade also starts from the bounded recent window (pageOneWindow.ts); later windows
+        // follow the cursor below it, so deeper pages are unchanged.
+        const firstWindowFloor = isFirst && !cursorParam && hasActiveFilter && !cleanQuery && !hasUnindexedFilter ? pageOneWindowFloor(Date.now()) : null;
+        if (firstWindowFloor) dateOrderOnly = true;
+        let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit, undefined, undefined, firstWindowFloor);
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
-          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit, undefined, undefined, firstWindowFloor);
         }
         if (
           isFirst &&
@@ -906,7 +921,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
         ) {
           log.warn("count query timed out (57014); falling back to estimated");
-          queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit);
+          queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, firstWindowFloor);
         }
 
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
@@ -995,16 +1010,42 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
-      const fetchPageRows = async (mode: "exact" | "estimated") => {
-        if (!idFirstPage) return buildSearchQuery(mode);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id");
+      const fetchPageRows = async (mode: "exact" | "estimated", postedAfter?: string | null) => {
+        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
         const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
-      let queryResult = await fetchPageRows(initialCountMode);
+      // Page 1 comes from the bounded recent window in date order (pageOneWindow.ts, owner decision 10 Dec 2026). The
+      // window is the cheap plan; the full-set ranked page 1 is the 12.7s / 29.5s query behind the 503. Cursor pages are
+      // untouched: their keyset already continues by date below the window.
+      const pageOneWindowAt =
+        page === 1 &&
+        !cursorParam &&
+        !cleanQuery &&
+        !isMultiWord &&
+        !excludedSkillKeys.length &&
+        !industryActive &&
+        !hasUnindexedFilter &&
+        hasActiveFilter
+          ? pageOneWindowFloor(Date.now())
+          : null;
+      const dateOrderSaved = dateOrderOnly;
+      // Date order for the windowed query: verified-first over the same window costs 11.9s (planner falls back to the
+      // salary bitmap) against 390ms in date order.
+      if (pageOneWindowAt) dateOrderOnly = true;
+      let queryResult = await fetchPageRows(initialCountMode, pageOneWindowAt);
+      if (pageOneWindowAt && (queryResult.error || !Array.isArray(queryResult.data) || queryResult.data.length <= pageSize)) {
+        // Sparse recent window (fewer than a full page posted inside it): serve today's full-set page instead, so the
+        // window can never shorten page 1. This is the old path, so a heavy filter keeps its old behaviour here.
+        dateOrderOnly = dateOrderSaved;
+        queryResult = await fetchPageRows(initialCountMode);
+      } else if (pageOneWindowAt) {
+        pageOneWindowServed = true;
+      }
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
@@ -1152,12 +1193,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         }
       }
 
-      if (verifiedOrderDropped) {
+      if (verifiedOrderDropped && !dateOrderOnly) {
         // Stable sort: verified first, date order kept inside each group. The cursor above already came from the date-last row.
         rows = [...rows].sort((x: any, y: any) => Number(Boolean(y.verified)) - Number(Boolean(x.verified)));
       }
 
       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (pageOneWindowServed) {
+        // The windowed query counts only the window. Take the full-set total from a planned (estimated) count, so the
+        // number on the page still covers every match; a failure leaves the windowed count in place. Reported as an
+        // estimate either way, because that is what it now is.
+        totalCountScope = "unfiltered_estimate";
+        const fullCount = await buildSearchQuery("estimated", undefined, 0, 1, "id");
+        if (!fullCount.error && typeof (fullCount as any).count === "number") approximateTotalCount = (fullCount as any).count;
+      }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended) approximateTotalCount = rows.length;
     }
@@ -1219,6 +1268,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         isPro: Boolean(isPro),
         targetTable,
         queryShape,
+        pageOneWindowDays: pageOneWindowServed ? PAGE_ONE_WINDOW_DAYS : null,
         rowCount: rows.length,
         ids: rows.map((r: any) => String(r.id)),
       };
@@ -1359,6 +1409,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       queryAndShapeMs: Date.now() - tAfterCache,
       totalMs: Date.now() - tStart,
       countMode: initialCountMode,
+      pageOneWindowDays: pageOneWindowServed ? PAGE_ONE_WINDOW_DAYS : null,
       pageSize,
     });
     return sharedCache.store(NextResponse.json({

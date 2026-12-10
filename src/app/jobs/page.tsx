@@ -550,11 +550,21 @@ function JobsPageInner() {
     }
 
     if (qId) {
+      // This effect re-runs when the plan resolves ([isPro]), so it can fire while a reader is pressing Back. Every other
+      // path that opens a detail takes a gate token; this one did not, so a fetch started from the URL could land after
+      // Back and reopen the detail, leaving the Back button on screen with no id in the URL. That is the Back/Forward
+      // flake in scripts/test-url-state-assertions.ts (main, 10 Dec). Same guard as popstate: the token must still be
+      // current AND the URL must still carry this id when the record arrives.
+      const selectionToken = jobSelectionGateRef.current!.begin();
+      const stillWanted = () =>
+        jobSelectionGateRef.current!.isCurrent(selectionToken) &&
+        (new URLSearchParams(window.location.search).get("id") || new URLSearchParams(window.location.search).get("jobId")) === qId;
       pendingJobIdRef.current = qId;
       setDetailLoading(true);
       setDetailStatus(null);
       getLiveJobById(qId, isPro)
         .then((job) => {
+          if (!stillWanted()) return;
           pendingJobIdRef.current = null;
           setDetailLoading(false);
           if (job) {
@@ -567,6 +577,7 @@ function JobsPageInner() {
           }
         })
         .catch(() => {
+          if (!stillWanted()) return;
           pendingJobIdRef.current = null;
           setDetailLoading(false);
           setDetailStatus("not-found");
