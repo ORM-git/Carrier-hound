@@ -180,6 +180,11 @@ COHORTS: dict[str, Callable[[str], bool]] = {
     "non-workday": lambda source_type: source_type != "workday",
 }
 
+# A board whose terminal error is the source's own rate limiter. It wrote nothing, but it was not a failure of the
+# source or of our code: it asked for space and got a cooldown, so it is deferred rather than counted against the
+# cohort. Real failures keep their own classes and still fail the run.
+RATE_LIMITED_ERROR_CLASS = "rate_limited_429"
+
 
 def plan_sources(config: dict[str, Any]) -> list[dict[str, Any]]:
     """Every source this seed config can schedule, with the filter aliases that select it."""
@@ -536,6 +541,12 @@ async def run_master_ingestion(
 
         # The non-Workday guard is unchanged: any failed non-Workday source withholds every write. A failed
         # Workday board only withholds itself (its rows were never added); completed boards still write.
+        # A throttled Workday board is deferred to its persisted cooldown, not failed. The cohort keeps its result
+        # from the boards it could reach; a run that reached none of them and wrote nothing still exits 3 (noop).
+        all_failed_sources = list(failed_sources)
+        rate_limited_sources = [f for f in failed_sources if f.get("error_class") == RATE_LIMITED_ERROR_CLASS]
+        failed_sources = [f for f in failed_sources if f.get("error_class") != RATE_LIMITED_ERROR_CLASS]
+
         blocking_failures = [f for f in failed_sources if f.get("source_type") != "workday"]
         writes_attempted = credentials is not None and not blocking_failures and bool(all_jobs or not failed_sources)
         if not writes_attempted:
@@ -812,10 +823,14 @@ async def run_master_ingestion(
             guard_block_reason = f"write_withheld: all {len(failed_sources)} attempted Workday board(s) failed; nothing written"
         elif db_stats.get("persistence_failed"):
             guard_block_reason = "persistence_failed: writes stopped and expiry vetoed"
-        elif failed_sources:
+        elif failed_sources or rate_limited_sources:
+            guard_parts = []
+            if failed_sources:
+                guard_parts.append(f"{len(failed_sources)} failed Workday board(s) wrote nothing")
+            if rate_limited_sources:
+                guard_parts.append(f"{len(rate_limited_sources)} rate-limited board(s) deferred to their cooldown")
             guard_block_reason = (
-                f"workday_isolated: {len(failed_sources)} failed Workday board(s) wrote nothing; "
-                "completed boards were written; Workday never expires"
+                "workday_isolated: " + "; ".join(guard_parts) + "; completed boards were written; Workday never expires"
             )
         else:
             guard_block_reason = None
@@ -823,11 +838,15 @@ async def run_master_ingestion(
         # it exits 3 so the job is not green and never refreshes the watchdog's freshness signal.
         noop = cohort == "workday" and not dry_run and not failed_sources and wd_persisted == 0
         if noop:
-            guard_block_reason = (
-                f"noop_deferred: no Workday board was fetched and persisted this run ({len(wd_deferred)} deferred); "
-                "not a successful write"
+            throttled_note = (
+                f"; {len(rate_limited_sources)} rate-limited board(s) deferred to their cooldown"
+                if rate_limited_sources else ""
             )
-        failed_ids = {f["source"] for f in failed_sources}
+            guard_block_reason = (
+                f"noop_deferred: no Workday board was fetched and persisted this run ({len(wd_deferred)} deferred"
+                f"{throttled_note}); not a successful write"
+            )
+        failed_ids = {f["source"] for f in all_failed_sources}
         return {
             "cohort": cohort or ("all" if source_filter == {"all"} else "custom"),
             "git_sha": os.environ.get("GITHUB_SHA") or None,
@@ -843,6 +862,7 @@ async def run_master_ingestion(
                 "attempted": len(workday_reports),
                 "completed": sum(1 for r in workday_reports if r["completed"]),
                 "failed": sum(1 for r in workday_reports if not r["completed"]),
+                "rate_limited": len(rate_limited_sources),
                 "deferred": len(wd_deferred),
                 "persisted": wd_persisted,
                 "request_cap": len(wd_chosen) * wd_lim["max_pages"] * (fetchers_mod.WORKDAY_MAX_RETRIES + 1),  # max_pages/board, bounded retries
@@ -876,6 +896,7 @@ async def run_master_ingestion(
             "expiry_reports": expiry_reports,
             "enrichment_warnings": enrichment_warnings,
             "failed_sources": failed_sources,
+            "rate_limited_sources": rate_limited_sources,
             "sources": source_reports,
             "greenhouse_inspection": greenhouse_inspection,
             "logo_enqueue": (
