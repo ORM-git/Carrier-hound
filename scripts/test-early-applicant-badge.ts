@@ -139,7 +139,9 @@ function enclosingLiteral(src: string, index: number): string {
   return src.slice(open);
 }
 
-const SPREADS_RAW_ROW = /\.\.\.\s*[A-Za-z_$][\w$]*\s*[,}]/;
+// A spread only carries the arrival field when it spreads the raw row itself. Naming the identifiers keeps a spread
+// of some other object (a defaults blob, a headers object) from satisfying the check just because it is a spread.
+const SPREADS_RAW_ROW = /\.\.\.\s*(row|job|j|r|raw|rowData|rawRow)\b/;
 const CARD_PRODUCERS = [
   "src/lib/jobs/service.ts",
   "src/app/api/jobs/search/route.ts",
