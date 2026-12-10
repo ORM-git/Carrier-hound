@@ -25,6 +25,7 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
+import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -294,6 +295,8 @@ async function getHandler(req: Request) {
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
     const dbPaging = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && hasExplicitFilterParams(searchParams);
+    // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
+    const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
@@ -306,12 +309,12 @@ async function getHandler(req: Request) {
     // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
     if (!isPro) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
-      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
     }
     // Required years: needs the jobs min/max_experience_years columns (not on jobs_public): fail rather than broaden.
     const requiredYears = requiredYearsFromParams(searchParams);
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
-      return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+      return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
     }
 
     // The explicit filter-bar choices as one strict set. Row 71 continuation (owner 9 Dec, reading B) relaxes ONE
@@ -328,7 +331,7 @@ async function getHandler(req: Request) {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
-      .select(selectCols, dbPaging && !excludedSkillKeys.length ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      .select(selectCols, dbPaging && !excludedSkillKeys.length && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
     if (hasServiceKey) {
@@ -741,7 +744,7 @@ async function getHandler(req: Request) {
         poolDegraded = true;
         serverTiming.push(`total;dur=${Date.now() - strictStart}`);
         return respond(
-          { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+          { jobs: [], totalCount: null, degraded: "pool-timeout" },
           { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
         );
       }
@@ -752,7 +755,7 @@ async function getHandler(req: Request) {
     if (error) {
       log.error("Failed to query candidate jobs for recommendations", { error: error.message || error });
       return respond(
-        { error: "Database service unavailable", jobs: [], totalCount: 0 },
+        { error: "Database service unavailable", jobs: [], totalCount: null },
         { status: 503 }
       );
     }
@@ -993,7 +996,7 @@ async function getHandler(req: Request) {
       if (detailError) {
         log.error("Failed to load details for recommended jobs", { error: detailError.message || detailError });
         return respond(
-          { error: "Database service unavailable", jobs: [], totalCount: 0 },
+          { error: "Database service unavailable", jobs: [], totalCount: null },
           { status: 503 }
         );
       }
@@ -1018,7 +1021,7 @@ async function getHandler(req: Request) {
           error: groupErr?.message || groupErr,
         });
         return respond(
-          { error: "Database service unavailable", jobs: [], totalCount: 0 },
+          { error: "Database service unavailable", jobs: [], totalCount: null },
           { status: 503 }
         );
       }
@@ -1105,7 +1108,8 @@ async function getHandler(req: Request) {
 
     return respond({
       jobs: formattedJobs,
-      totalCount,
+      // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
+      totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
@@ -1124,7 +1128,7 @@ async function getHandler(req: Request) {
   } catch (err: any) {
     baseLog.error("Unhandled error in /api/jobs/recommended", { error: err?.message || err });
     return respond(
-      { error: "Failed to generate recommended jobs", jobs: [], totalCount: 0 },
+      { error: "Failed to generate recommended jobs", jobs: [], totalCount: null },
       { status: 500 }
     );
   } finally {
