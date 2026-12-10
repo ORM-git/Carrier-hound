@@ -1179,8 +1179,10 @@ class WriteErrorBudgetTests(unittest.TestCase):
         # Crossing stops the remaining writes rather than spending the rest of the source on timeouts.
         self.assertEqual(result["updated"], 0)
 
-    def test_tolerated_failure_does_not_veto_expiry_but_a_crossed_budget_does(self) -> None:
-        """Expiry is gated on ingestion_has_errors: tolerated rows leave expiry running, a crossed budget vetoes it."""
+    def test_engine_report_tolerated_failure_does_not_veto_expiry_but_a_crossed_budget_does(self) -> None:
+        """What the ENGINE report says, not the run gate: a tolerated row leaves ingestion_has_errors false,
+        so the engine does not veto expiry; a crossed budget sets it true. The run-level expiry gate is
+        pinned separately by isFullRunForExpiry in scripts/test-ingest-regressions.ts."""
         tolerated = self._run(self._jobs(3), fail_ids={"id-stripe-0"})
         self.assertFalse(tolerated["persistence_failed"])
         self.assertFalse(ingestion_has_errors({"db": tolerated}), "one tolerated failure must not veto expiry")

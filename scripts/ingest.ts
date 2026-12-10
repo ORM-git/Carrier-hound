@@ -914,6 +914,31 @@ export function recordInsertFailure(
 }
 
 /**
+ * Whether this run may run the unseen/expiry check. Only a source crossing its write-error budget
+ * costs the run its expiry: `totalFailed` also counts the failures the budget deliberately tolerates,
+ * so it must not gate this, or one tolerated row would turn expiry off for every healthy source too.
+ */
+export function isFullRunForExpiry(input: {
+  isSeedRun: boolean;
+  isShardedRun: boolean;
+  sourceFilter: string | null;
+  maxSourcesLimit: number | null;
+  offset: number;
+  maxPerSource: number | null;
+  summary: Pick<IngestionRunSummary, 'writeErrorBudgetExceeded'>;
+}): boolean {
+  return (
+    !input.isSeedRun &&
+    !input.isShardedRun &&
+    !input.sourceFilter &&
+    !input.maxSourcesLimit &&
+    !input.offset &&
+    !input.maxPerSource &&
+    input.summary.writeErrorBudgetExceeded !== true
+  );
+}
+
+/**
  * Failed writes one source may carry before the run counts as failed: 1% of that source's rows
  * in the run, with a floor of one row so a tiny source is not failed by its single bad write.
  * Per source, not per shard: a shard carries several sources and one bad source must not buy
@@ -1768,8 +1793,17 @@ async function main() {
 
   // Cleanup & expiration phase
   if (!isSkipCleanup && supabase) {
-    // Destructive safety: only run unseen-based expiration if this was a complete, full-corpus run with zero source failures
-    const isFullRun = !isSeedRun && !isShardedRun && !sourceFilter && !MAX_SOURCES_LIMIT && !OFFSET && !MAX_PER_SOURCE && summary.totalFailed === 0 && !summary.writeErrorBudgetExceeded;
+    // Destructive safety: unseen-based expiration needs a complete, full-corpus run whose sources did not
+    // cross their write-error budgets. A tolerated failed row does not cost the run its expiry.
+    const isFullRun = isFullRunForExpiry({
+      isSeedRun,
+      isShardedRun,
+      sourceFilter,
+      maxSourcesLimit: MAX_SOURCES_LIMIT,
+      offset: OFFSET,
+      maxPerSource: MAX_PER_SOURCE,
+      summary,
+    });
     const cleanupResult = await runJobCleanup(supabase, {
       dryRun: isDryRun,
       skipUnseenCheck: !isFullRun,
