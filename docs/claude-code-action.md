@@ -4,6 +4,10 @@
 so Claude Code can work on this repository from GitHub instead of someone
 pasting prompts into a terminal.
 
+What Claude may pick up, what it must leave alone, and how its work and ours
+stay apart: [claude-code-scope.md](claude-code-scope.md). Read that before
+asking it for anything.
+
 ## The one thing to set up: a repository secret
 
 1. On your own computer, install Claude Code once:
