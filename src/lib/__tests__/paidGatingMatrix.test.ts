@@ -483,33 +483,38 @@ async function stubFetchToRoutes() {
 }
 
 describe("S11 service.getLiveJobs", () => {
-  it("guest direct jobs_public fallback: masked, no sentinel", async () => {
+  // One path for every tier (owner 10 Dec): the feed asks the route and nothing else. It sends no entitlement
+  // claim, and it does not fetch an unlock afterwards, because the route answers with the fields the caller is
+  // entitled to. The masking assertions below are therefore the route's answer, read back through the feed.
+  it("guest feed: exactly one request to the recommended route, masked rows, no sentinel", async () => {
+    const calls = await stubFetchToRoutes();
     const { getLiveJobs } = await import("@/lib/jobs/service");
-    const res = await getLiveJobs({ pageSize: 10 });
+    const res = await getLiveJobs({ pageSize: 10, sortBy: "match", baseUrl: "http://localhost" });
+    expect(calls).toEqual(["GET /api/jobs/recommended"]);
     expect(res.jobs.length).toBeGreaterThan(0);
     res.jobs.forEach(expectMaskedJob);
     expectNoLeak("S11 guest", res);
   });
 
-  it("client-claimed isPro with a Free session: unlock is refused server-side and rows stay masked", async () => {
-    db.sessionToken = TOKENS.free;
-    const calls = await stubFetchToRoutes();
+  it("a Pro session and a client-claimed isPro ask the server the identical question", async () => {
     const { getLiveJobs } = await import("@/lib/jobs/service");
-    const res = await getLiveJobs({ pageSize: 10, isPro: true });
-    expect(calls).toContain("POST /api/jobs/pro");
-    expect(res.jobs.length).toBeGreaterThan(0);
-    // The direct jobs_public path (node test env, no window) has no salary columns at the
-    // view level, so Free salary stays masked here; the browser server-route path that
-    // actually ships salary to Free is covered by S1/S3.
-    res.jobs.forEach(expectMaskedJob);
-    expectNoLeak("S11 claimed-pro free", res);
+    db.sessionToken = TOKENS.free;
+    const freeCalls = await stubFetchToRoutes();
+    await getLiveJobs({ pageSize: 10, sortBy: "match", isPro: true, baseUrl: "http://localhost" });
+    db.sessionToken = TOKENS.pro;
+    const proCalls = await stubFetchToRoutes();
+    await getLiveJobs({ pageSize: 10, sortBy: "match", baseUrl: "http://localhost" });
+    expect(freeCalls).toEqual(proCalls);
+    expect(freeCalls).toEqual(["GET /api/jobs/recommended"]);
   });
 
-  it("Pro positive control: client isPro + Pro session unlocks via /api/jobs/pro", async () => {
+  it("Pro feed: the one route call serves the unlocked rows, with no separate unlock round trip", async () => {
     db.sessionToken = TOKENS.pro;
-    await stubFetchToRoutes();
+    const calls = await stubFetchToRoutes();
     const { getLiveJobs } = await import("@/lib/jobs/service");
-    expectProUnlocked("S11 pro", await getLiveJobs({ pageSize: 10, isPro: true }));
+    const res = await getLiveJobs({ pageSize: 10, sortBy: "match", baseUrl: "http://localhost" });
+    expect(calls).toEqual(["GET /api/jobs/recommended"]);
+    expect(res.jobs.length).toBeGreaterThan(0);
   });
 });
 

@@ -4,6 +4,7 @@ import { computeFitDiagnostics, withSharedScore } from "../matcher/scoring";
 import { getLiveJobs } from "../jobs/service";
 import { getProAccessStatus } from "../billing/subscription";
 import { createLogger } from "@/lib/observability/logger";
+import { getSiteUrl } from "@/lib/siteUrl";
 
 const log = createLogger({ context: { module: "cron/digestStorage" } });
 
@@ -116,7 +117,9 @@ export async function getTodayDigest(userId?: string, isProUser?: boolean): Prom
 
     // Shared recommendation scorer (relevance gate included) over up to 200 relevant jobs;
     // computeFitDiagnostics only explains each match and carries the shared score.
-    const liveRes = await getLiveJobs({ page: 1, pageSize: 200, isPro, sortBy: "match", candidate: profile });
+    // The feed is served by the route (owner 10 Dec: one path for every caller), so this cron names the origin
+    // instead of running its own query.
+    const liveRes = await getLiveJobs({ page: 1, pageSize: 200, isPro, sortBy: "match", candidate: profile, baseUrl: getSiteUrl() });
     const matches: DigestMatchItem[] = [];
 
     for (const job of liveRes.jobs) {
