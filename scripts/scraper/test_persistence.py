@@ -221,7 +221,13 @@ class WriterTests(unittest.TestCase):
         self.assertFalse(stats["persistence_failed"])
         self.assertNotIn("SECRET", json.dumps(stats))
 
-    def test_update_failures_other_than_400_23514_stop_all_writes(self):
+    def test_update_failures_other_than_400_23514_are_recorded_per_row_until_the_budget_is_crossed(self):
+        """An ambiguous or 5xx update is a failed write for that row only, until the source's budget is crossed.
+
+        Owner decision 10 Dec 2026: the budget is 1% of that source's rows in the run with a floor of
+        one row. Two rows give a budget of one, so the first failure is tolerated and the second stops
+        the source and vetoes expiry.
+        """
         existing = [{**good_row(n), "id": f"ex-{n}", "title": "Old"} for n in (1, 2)]
 
         def timeout(req, _body):
@@ -235,12 +241,26 @@ class WriterTests(unittest.TestCase):
                 rec = Recorder(existing=existing, post=ok_insert, patch_=patch_)
                 stats, writer = run_writer(rec, [good_row(1), good_row(2)])
                 patches = [c for c in rec.calls if c[0] == "PATCH"]
-                self.assertEqual(len(patches), 1, "the first ambiguous/5xx update stops all further writes")
+                self.assertEqual(len(patches), 2, "each failed row is attempted once; the budget then stops the source")
                 self.assertTrue(stats["persistence_failed"])
-                self.assertEqual(stats["failed_writes"], 1)
+                self.assertEqual(stats["failed_writes"], 2)
                 self.assertEqual(stats["updated"], 0)
+                self.assertEqual(len(stats["tolerated_write_errors"]), 1, "the first failure stays inside the budget")
+                self.assertTrue(any("Write error budget exceeded" in error for error in stats["write_errors"]))
                 self.assertEqual(stats["rejected"], [], "only 400 + 23514 is a definitive row rejection")
                 self.assertNotIn("SECRET", json.dumps(stats))
+
+    def test_a_single_failed_row_in_a_one_row_source_does_not_fail_the_run(self):
+        """The floor of one row: a tiny source is not failed by its single bad write."""
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old"}]
+        rec = Recorder(existing=existing, post=ok_insert,
+                       patch_=lambda *_: httpx.Response(500, text="upstream"))
+        stats, writer = run_writer(rec, [good_row(1)])
+        self.assertFalse(stats["persistence_failed"])
+        self.assertEqual(stats["write_errors"], [])
+        self.assertEqual(stats["failed_writes"], 1)
+        self.assertEqual(len(stats["tolerated_write_errors"]), 1)
+        self.assertEqual(stats["write_error_budget_by_source"]["greenhouse:acme"], 1)
 
     def test_23514_batch_rejection_is_isolated_row_by_row(self):
         def post(_req, body):
