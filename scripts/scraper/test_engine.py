@@ -841,6 +841,43 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertTrue(any("Jobs lookup error 503" in error for error in result["write_errors"]))
         self.assertEqual(calls, [("GET", "/rest/v1/jobs"), ("GET", "/rest/v1/jobs")])
 
+    def test_job_lookup_selects_normalization_columns_so_salary_guard_can_carry_them(self) -> None:
+        """The existing-row lookup must request the annual/normalization columns, or the guard sees None."""
+        stored = {"salary_text": "$147,000 - $196,000", "salary_min": 147000, "salary_max": 196000,
+                  "salary_period": "yearly", "currency": "USD", "salary_annual_min": 147000,
+                  "salary_annual_max": 196000, "salary_period_inferred": False,
+                  "salary_conversion_assumed": False}
+        patched: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if request.method == "GET" and "select=salary_annual_min" in url.replace("%2C", ","):
+                return httpx.Response(200, json=[])  # column probe: columns present
+            if request.method == "GET" and request.url.path == "/rest/v1/jobs":
+                select = request.url.params.get("select", "").split(",")
+                row = {"id": "uuid-1", "source_id": "greenhouse:stripe", "source_job_id": "stripe-1",
+                       "source_type": "greenhouse", "source_priority": 1, "company": "Stripe",
+                       "title": "Engineer", "description": "old", **stored}
+                return httpx.Response(200, json=[{k: v for k, v in row.items() if k in select or k == "id"}])
+            if request.method == "PATCH":
+                patched.append(json.loads(request.content))
+            return httpx.Response(200, json=[{"id": "uuid-1"}])
+
+        job = {"source_type": "greenhouse", "source_id": "greenhouse:stripe", "source_job_id": "stripe-1",
+               "source_priority": 1, "company": "Stripe", "company_slug": "stripe", "title": "Engineer",
+               "description": "new description, no pay range"}
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, [job], {})
+
+        asyncio.run(run())
+        job_patches = [p for p in patched if "description" in p]
+        self.assertTrue(job_patches, "expected an update PATCH")
+        for field, value in stored.items():
+            self.assertEqual(job_patches[0].get(field), value, f"{field} was nulled by the writer")
+
     def test_successful_insert_without_confirmed_rows_is_not_reported_as_persisted(self) -> None:
         calls: list[str] = []
 

@@ -770,8 +770,11 @@ class SupabaseSetDiffWriter:
         }
         if years_columns_enabled():
             db_columns.update(YEARS_FIELDS)
+        normalization_select = ""
         if await self.salary_normalization_columns_exist(client):
             db_columns.update(SALARY_NORMALIZATION_FIELDS)
+            # keep_existing_salary can only carry what the lookup returned.
+            normalization_select = "," + ",".join(SALARY_NORMALIZATION_FIELDS)
             for job in jobs:
                 job.update(salary_normalization_columns(job))
 
@@ -787,7 +790,7 @@ class SupabaseSetDiffWriter:
             quoted_sids = ",".join(f'"{sid}"' for sid in sids)
             q_url = (
                 f"{self.base_url}/jobs"
-                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain{YEARS_SELECT if years_columns_enabled() else ''}"
+                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain{normalization_select}{YEARS_SELECT if years_columns_enabled() else ''}"
                 f"&or=(source_job_id.in.({quoted_sids}))"
             )
             try:
