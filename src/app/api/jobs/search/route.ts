@@ -539,6 +539,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Timeout-only fallback (guest/Free list path): set when the verified-first query hit a statement timeout (57014) and the
     // query is re-issued in plain date order. Never set on a normal search, so normal ordering and cursors are unchanged.
     let verifiedOrderDropped = false;
+    // Set when the page query itself failed at some point (timeout ladder, count fallback, past-the-end). A failed page
+    // query must not go on to spend the top-up budget: 2.5s of related titles plus 2.5s of title tokens on a database
+    // that just timed out, or on a page that is legitimately empty, is 5s of nothing.
+    let pageQueryFailed = false;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
@@ -1024,6 +1028,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         )
       ) {
         log.warn("exact count query timed out (57014); falling back to estimated count");
+        pageQueryFailed = true;
         usedCountMode = "estimated";
         queryResult = await fetchPageRows("estimated");
       }
@@ -1032,6 +1037,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
         log.warn("verified-first query timed out (57014); retrying once in posted_at order");
+        pageQueryFailed = true;
         verifiedOrderDropped = true;
         queryResult = await fetchPageRows("estimated");
         usedCountMode = "estimated";
@@ -1039,6 +1045,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // Offset past the end of the result set: PostgREST answers 416 / PGRST103. That is an empty page, not a failure.
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
+        pageQueryFailed = true;
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
       }
       const { data, count, error } = queryResult;
@@ -1057,7 +1064,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // title-only, 2.5s budget), then with the latest title-token matches (stage C) if still empty. Exact rows stay first,
       // rows are deduped by id, and any failure or timeout just leaves the exact result as is (never an error screen).
       // No payload field is added. Page 1 only, no cursor, no excluded-skills RPC.
-      if (cleanQuery && page === 1 && !cursorParam && !excludedSkillKeys.length && !industryActive && rows.length < pageSize) {
+      if (!pageQueryFailed && cleanQuery && page === 1 && !cursorParam && !excludedSkillKeys.length && !industryActive && rows.length < pageSize) {
         const have = new Set(rows.map((r: any) => String(r.id)));
         const topUp = async (clause: string | null, budgetMs: number) => {
           if (!clause) return;
