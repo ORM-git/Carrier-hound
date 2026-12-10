@@ -455,6 +455,9 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // The session read failed twice, so the feed was never requested. Distinct from degraded: the data is
+  // not slow or partial, we simply could not prove who the user is and refused to fetch as a guest.
+  const [sessionError, setSessionError] = useState<boolean>(false);
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
@@ -1142,6 +1145,14 @@ function JobsPageInner() {
     })
       .then((res) => {
         if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+          if (res.error === "session_unavailable") {
+            // Owner P0 9 Dec: a failed session read must surface a retry state, never a guest feed. The list
+            // already on screen is left alone.
+            setSessionError(true);
+            setLoadingJobs(false);
+            return;
+          }
+          setSessionError(false);
           liveJobsRef.current = res.jobs;
           resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
@@ -2695,7 +2706,7 @@ function JobsPageInner() {
                         </div>
                       ))}
                     </div>
-                  ) : showsDegradedFeedState(activeTab, isDegraded) ? (
+                  ) : showsDegradedFeedState(activeTab, isDegraded || sessionError) ? (
                     /* Degraded / HTTP 503 error state */
                     <div data-testid="search-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
@@ -2703,13 +2714,16 @@ function JobsPageInner() {
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load jobs</h3>
                       <p className="text-xs text-[#475569] max-w-sm mx-auto">
-                        We encountered a temporary issue querying the jobs directory. Please try again.
+                        {sessionError
+                          ? "We couldn't confirm your session, so your jobs weren't loaded. Retry, and sign in again if it keeps happening."
+                          : "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
                       <div className="pt-2">
                         <button
                           type="button"
                           onClick={() => {
                             setIsDegraded(false);
+                            setSessionError(false);
                             setLoadingJobs(true);
                             setRetryNonce((n) => n + 1);
                           }}
