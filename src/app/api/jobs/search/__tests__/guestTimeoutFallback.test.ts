@@ -12,19 +12,21 @@ const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
   tables: {} as Record<string, any[]>,
   selects: [] as Array<{ table: string; cols: string }>,
-  queries: [] as Array<{ table: string; orders: string[]; limit: number | null; hasCursor: boolean }>,
+  queries: [] as Array<{ table: string; orders: string[]; limit: number | null; hasCursor: boolean; postedAfter?: string }>,
   failVerifiedOrder: false,
   failAlways: false,
+  failTimes: 0,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
-    const q = { table, orders: [] as string[], limit: null as number | null, hasCursor: false };
+    const q = { table, orders: [] as string[], limit: null as number | null, hasCursor: false } as { table: string; orders: string[]; limit: number | null; hasCursor: boolean; postedAfter?: string };
     let recorded = false;
     const run = () => {
       if (table.startsWith("jobs") && !recorded) { recorded = true; state.queries.push(q); }
-      if (table.startsWith("jobs") && (state.failAlways || (state.failVerifiedOrder && q.orders.includes("verified")))) {
+      if (table.startsWith("jobs") && (state.failTimes > 0 || state.failAlways || (state.failVerifiedOrder && q.orders.includes("verified")))) {
+        if (state.failTimes > 0) state.failTimes -= 1;
         return { data: null, count: null, error: { code: "57014", message: "canceling statement due to statement timeout" } };
       }
       const data = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
@@ -37,6 +39,7 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "order") return (c: string) => (q.orders.push(c), b);
         if (prop === "limit") return (n: number) => ((q.limit = n), b);
         if (prop === "or") return (f: string) => (/posted_at\.lt/.test(f) && (q.hasCursor = true), b);
+        if (prop === "gte") return (c: string, v: unknown) => (/posted_at/.test(c) && (q.postedAfter = String(v)), b);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
         return () => b;
@@ -97,6 +100,7 @@ beforeEach(() => {
   state.queries = [];
   state.failVerifiedOrder = false;
   state.failAlways = false;
+  state.failTimes = 0;
   state.tables = {
     jobs: [mk(1, false), mk(2, true), mk(3, false), mk(4, true), mk(5, false)], subscriptions: [],
     jobs_public: [mk(1, false), mk(2, true), mk(3, false), mk(4, true), mk(5, false)],
@@ -131,10 +135,28 @@ describe("guest list: statement-timeout fallback", () => {
     expect(String(cur.id)).toContain("0004");
     expect(cur.verified).toBeUndefined();
   });
-  it("a second failure still ends in the degraded 503 (no loop)", async () => {
+  it("a persistent timeout ends in the degraded 503 after a bounded three queries (no loop)", async () => {
     state.failAlways = true;
     const res = await get("pageSize=4");
     expect(res.status).toBe(503);
-    expect(state.queries).toHaveLength(2);
+    // verified-first, then the plain posted_at retry, then one windowed rung; never more
+    expect(state.queries).toHaveLength(3);
+    expect(state.queries[2].postedAfter).toBeDefined();
+  });
+  it("57014 twice, then the windowed rung answers: 200 with recent jobs flagged as windowed", async () => {
+    state.failTimes = 2;
+    const res = await get("pageSize=4");
+    expect(res.status).toBe(200);
+    expect(state.queries).toHaveLength(3);
+    const rung = state.queries[2];
+    expect(rung.postedAfter).toBeDefined();
+    const ageDays = (Date.now() - Date.parse(String(rung.postedAfter))) / 86_400_000;
+    expect(ageDays).toBeGreaterThan(29.9);
+    expect(ageDays).toBeLessThan(30.1);
+    expect(res.headers.get("x-cm-windowed")).toBe("30");
+    const body = await res.json();
+    expect(body.windowed).toBe(true);
+    expect(body.windowDays).toBe(30);
+    expect(body.jobs.length).toBeGreaterThan(0);
   });
 });
