@@ -10,6 +10,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // JazzHR keyless XML export, one request per company, descriptions included:
@@ -82,7 +83,7 @@ export class JazzHRAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.type || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 4000),
+        description: cleanAndTruncateDescription(j.description, MAX_DESCRIPTION_CHARS),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,

@@ -10,6 +10,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // DRAFT, flag OFF, no board rows. iCIMS public career-site job search, server-rendered HTML (no JSON API):
@@ -112,7 +113,7 @@ export class IcimsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
-        description: cleanAndTruncateDescription(j.snippet, 4000),
+        description: cleanAndTruncateDescription(j.snippet, MAX_DESCRIPTION_CHARS),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,

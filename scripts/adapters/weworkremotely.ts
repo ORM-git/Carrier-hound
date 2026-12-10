@@ -9,6 +9,7 @@ import {
   detectSeniority,
   normalizeDate,
   parseSalary,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 export class WeWorkRemotelyAdapter implements SourceAdapter {
@@ -58,7 +59,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
           title = cleanText(parts.slice(1).join(':'));
         }
 
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, MAX_DESCRIPTION_CHARS);
         const salary = parseSalary(description, { title, location: 'Remote' });
         const jobType = detectJobType(title);
         const seniority = detectSeniority(title);

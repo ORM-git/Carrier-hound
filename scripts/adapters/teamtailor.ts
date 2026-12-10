@@ -12,6 +12,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 function parseXmlTag(xml: string, tag: string): string {
@@ -72,7 +73,7 @@ export class TeamtailorAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
         const jobType = detectJobType(title);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, MAX_DESCRIPTION_CHARS);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);

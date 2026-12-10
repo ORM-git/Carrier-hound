@@ -11,6 +11,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 interface JoinJob {
@@ -77,7 +78,7 @@ export class JoinAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, j.employmentType),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.description, 1500),
+          description: cleanAndTruncateDescription(j.description, MAX_DESCRIPTION_CHARS),
           apply_url: applyUrl,
           source_url: `https://join.com/companies/${slug}`,
           category: detectCategory(title),

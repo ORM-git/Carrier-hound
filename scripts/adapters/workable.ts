@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 interface WorkableJob {
@@ -59,7 +60,7 @@ export class WorkableAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description, MAX_DESCRIPTION_CHARS);
         const postedAt = normalizeDate(j.publishedOn || j.published);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);

@@ -12,6 +12,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 function parseXmlTag(xml: string, tag: string): string {
@@ -72,7 +73,7 @@ export class PersonioAdapter implements SourceAdapter {
         const location = office ? cleanText(office) : 'Unspecified';
         const remote = detectRemote(title, location);
         const jobType = detectJobType(title, `${schedule} ${employmentType}`);
-        const description = cleanAndTruncateDescription(combinedDesc, 4000);
+        const description = cleanAndTruncateDescription(combinedDesc, MAX_DESCRIPTION_CHARS);
         const postedAt = normalizeDate(createdAt);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);

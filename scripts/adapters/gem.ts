@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // GET https://api.gem.com/job_board/v0/{slug}/job_posts/
@@ -71,7 +72,7 @@ export class GemAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, rawType),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.content || j.content_plain, 4000),
+          description: cleanAndTruncateDescription(j.content || j.content_plain, MAX_DESCRIPTION_CHARS),
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,

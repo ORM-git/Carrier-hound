@@ -10,6 +10,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // Pinpoint public postings feed: GET https://{slug}.pinpointhq.com/postings.json -> { data: [ ...postings ] }
@@ -82,7 +83,7 @@ export class PinpointAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, j.employment_type_text ?? j.employment_type),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.description, 4000),
+          description: cleanAndTruncateDescription(j.description, MAX_DESCRIPTION_CHARS),
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: stated ? j.compensation || null : null,

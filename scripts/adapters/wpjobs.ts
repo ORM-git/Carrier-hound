@@ -13,6 +13,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // Public WordPress REST list of an employer's own job posts (WP Job Openings plugin "awsm_job_openings", WP Job Manager
@@ -87,7 +88,7 @@ export class WpJobsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, typeNames.join(' ')),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 4000),
+        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), MAX_DESCRIPTION_CHARS),
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

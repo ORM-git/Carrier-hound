@@ -1,6 +1,7 @@
 import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   stripHtml,
@@ -15,6 +16,7 @@ import {
   parseSalary,
   formatSalary,
   formatSalaryUnlessUnknown,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 export interface AshbyCompensationComponent {
@@ -63,6 +65,9 @@ export interface AshbyJob {
   isRemote?: boolean;
   isListed?: boolean;
   workplaceType?: string; // 'Remote', 'Hybrid', 'OnSite'
+  employmentType?: string;
+  team?: string;
+  applicationDeadline?: string;
   publishedAt?: string;
   jobUrl?: string;
   applyUrl?: string;
@@ -111,6 +116,19 @@ export class AshbyAdapter implements SourceAdapter {
           }
         }
         const allLocs = [primaryLoc, ...secondaryLocs].filter(Boolean);
+        // Each secondary location carries a structured address; its country is data the string form drops.
+        const secondaryCountries: string[] = [];
+        if (Array.isArray(j.secondaryLocations)) {
+          for (const sec of j.secondaryLocations) {
+            const code = typeof sec === 'object' && sec
+              ? sec.address?.postalAddress?.addressCountry ?? (sec.address as any)?.addressCountry
+              : undefined;
+            if (typeof code === 'string' && /^[A-Za-z]{2}$/.test(code.trim())) {
+              const upper = code.trim().toUpperCase();
+              if (!secondaryCountries.includes(upper)) secondaryCountries.push(upper);
+            }
+          }
+        }
         const location = allLocs.length > 0 ? allLocs.join('; ') : 'Unspecified';
 
         // Distinguish workplaceType (Remote vs Hybrid vs OnSite)
@@ -133,9 +151,9 @@ export class AshbyAdapter implements SourceAdapter {
           remoteScope = remote ? 'remote' : 'onsite';
         }
 
-        const jobType = detectJobType(title);
+        const jobType = sourceEmploymentType(title, j.employmentType) || detectJobType(title);
         const rawDesc = j.descriptionPlain || stripHtml(j.descriptionHtml);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, MAX_DESCRIPTION_CHARS);
 
         // Structured compensation extraction
         let salaryText: string | null = null;
@@ -251,9 +269,11 @@ export class AshbyAdapter implements SourceAdapter {
         }
 
         const postedAt = normalizeDate(j.publishedAt);
-        const category = source.category || detectCategory(title, [j.department || '']);
+        // Ashby states the closing date and the employment type in the same response.
+        const expiresAt = normalizeDate(j.applicationDeadline);
+        const category = source.category || detectCategory(title, [j.department || '', j.team || '']);
         const seniority = detectSeniority(title);
-        const countryCode = detectCountryCode(location);
+        const countryCode = detectCountryCode(location) || secondaryCountries[0] || null;
         const remoteEligibility = detectRemoteEligibility(location, remote);
 
         const applyUrl = j.applyUrl || j.jobUrl || `https://jobs.ashbyhq.com/${slug}/${j.id}`;
@@ -283,6 +303,8 @@ export class AshbyAdapter implements SourceAdapter {
           salary_period: (salaryMin != null || salaryMax != null) ? salaryPeriod : undefined,
           salary_period_stated: (salaryMin != null || salaryMax != null) && salaryPeriodStated,
           category,
+          expires_at: expiresAt,
+          eligible_countries: secondaryCountries.length > 0 ? secondaryCountries : undefined,
           posted_at: postedAt,
           discovered_at: nowIso,
           last_seen_at: nowIso,

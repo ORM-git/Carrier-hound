@@ -2,7 +2,17 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import {
+  cleanText,
+  cleanAndTruncateDescription,
+  detectRemote,
+  detectCategory,
+  detectSeniority,
+  detectCountryCode,
+  detectRemoteEligibility,
+  normalizeDate,
+  MAX_DESCRIPTION_CHARS,
+} from '../utils/sanitizer';
 
 // DRAFT, owner-gated, flag OFF. GET https://{slug}.zohorecruit.com/jobs/Careers (.eu/.in: put the full host in
 // SourceConfig.target, e.g. "acme.zohorecruit.eu"; a bare slug means .com). The roles are entity-encoded JSON in a hidden
@@ -66,7 +76,7 @@ export class ZohoRecruitAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.Job_Type),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.Job_Description, 4000),
+        description: cleanAndTruncateDescription(j.Job_Description, MAX_DESCRIPTION_CHARS),
         apply_url: url,
         source_url: url,
         salary_text: null,
