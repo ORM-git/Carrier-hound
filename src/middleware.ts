@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { isVerifiedAdminUser } from "@/lib/admin/constants";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
-import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
+import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -23,6 +23,19 @@ export const PROTECTED_ROUTES: readonly string[] = [
   "/applications",
   "/onboarding",
 ];
+
+/**
+ * Positive-answer cache for the /jobs onboarding gate (owner call, 10 Dec: the feed requires a
+ * finished profile). /jobs is the hottest page and the check costs an auth verify plus a profile
+ * read, so a finished account is remembered here for a day instead of being re-checked on every
+ * load. Only "completed" is ever cached; an incomplete or unknown answer is never written.
+ */
+export const ONBOARDING_DONE_COOKIE = "cm_onb_done";
+
+/** True when the request carries a Supabase auth cookie at all. Guests carry none, so they skip the gate. */
+function hasSupabaseAuthCookie(request: NextRequest): boolean {
+  return request.cookies.getAll().some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token"));
+}
 
 /**
  * Guest-facing routes that must stay public and return HTTP 200 without redirection.
@@ -651,6 +664,36 @@ async function middlewareImpl(request: NextRequest) {
       }
       if (signedOutNonAllowedUser) {
         return authResponse;
+      }
+    }
+
+    // 4b. The feed requires a finished profile (owner call, 10 Dec). /jobs is a public route, so a
+    // guest must still reach it; an account carrying a session but no finished profile is sent back
+    // to onboarding instead of being shown a feed. "unknown" (a read that failed) falls through and
+    // serves the page: the owner's rule is fail open, never a 503, and a database blip must not
+    // bounce finished accounts to onboarding.
+    if (pathname === "/jobs" && hasSupabaseAuthCookie(request) && request.cookies.get(ONBOARDING_DONE_COOKIE)?.value !== "1") {
+      const { hasValidSession, signedOutNonAllowedUser, response, userId } = await verifyAuthenticatedRequest(request);
+      if (hasValidSession && !signedOutNonAllowedUser && userId) {
+        const adminClient = getAdminSupabaseClient();
+        if (adminClient) {
+          const state = await evaluateAccountOnboarding(adminClient, userId);
+          if (state === "incomplete") {
+            const redirect = NextResponse.redirect(new URL(onboardingRedirectFor(`${pathname}${search}`), request.url));
+            for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+            return redirect;
+          }
+          if (state === "completed") {
+            response.cookies.set(ONBOARDING_DONE_COOKIE, "1", {
+              path: "/",
+              maxAge: 60 * 60 * 24,
+              sameSite: "lax",
+              httpOnly: true,
+              secure: true,
+            });
+          }
+          return response;
+        }
       }
     }
     return NextResponse.next();
