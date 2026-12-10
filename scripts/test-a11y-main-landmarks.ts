@@ -3,6 +3,15 @@
  * by a shell that owns it (LoggedInAppShell renders <main id="main-content">). A per-file literal <main> requirement
  * called the wrapped pages broken, so this resolves the components a page renders and accepts a landmark that comes
  * from one of them, as long as that component is actually used in the page's markup.
+ *
+ * What counts as "rendered": a JSX tag for the imported binding, matched after comments and string literals are
+ * stripped, so a commented-out tag or the text "<Shell" inside a string does not satisfy it.
+ *
+ * Known limits of a source-text check like this one, left in on purpose:
+ * - Conditional renders are not analysed. `<Shell />` inside a branch that never runs still counts.
+ * - Dead code is not analysed. A tag in an unreachable block still counts.
+ * - A component imported with dynamic() has no static import binding, so the import scan cannot see it. A page that
+ *   gets its landmark from a dynamic() shell is reported as having no landmark even though it renders one.
  */
 import fs from "fs";
 import path from "path";
@@ -14,6 +23,52 @@ const TARGET_FILES = [
   "src/app/privacy-policy/page.tsx",
   "src/app/terms-and-conditions/page.tsx",
 ];
+
+/**
+ * Comments and string literals are never rendered, so a `<main>` or a `<Shell` inside one must not count. One pass,
+ * so a `//` or `/*` inside a literal is not taken for a comment and a comment containing a quote is not taken for a
+ * string. Quotes stop at a newline, which keeps an apostrophe in prose from swallowing the rest of a page. With
+ * blankStrings off, literals are kept, which is what the import scan needs to read module specifiers.
+ */
+export function stripCommentsAndStrings(source: string, blankStrings = true): string {
+  let out = "";
+  let i = 0;
+  const n = source.length;
+  const blank = (seg: string) => (blankStrings ? seg.replace(/[^\n]/g, " ") : seg);
+  while (i < n) {
+    const c = source[i];
+    const next = source[i + 1];
+    if (c === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      const stop = end === -1 ? n : end + 2;
+      out += source.slice(i, stop).replace(/[^\n]/g, " ");
+      i = stop;
+      continue;
+    }
+    if (c === "/" && next === "/") {
+      let j = i;
+      while (j < n && source[j] !== "\n") j++;
+      out += " ".repeat(j - i);
+      i = j;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      const quote = c;
+      let j = i + 1;
+      while (j < n && source[j] !== quote && (quote === "`" || source[j] !== "\n")) {
+        if (source[j] === "\\") j++;
+        j++;
+      }
+      if (source[j] === quote) j++;
+      out += blank(source.slice(i, j));
+      i = j;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
 
 const hasMainTag = (content: string) => /<main(\s+[^>]*|>)/.test(content) && /<\/main>/.test(content);
 
@@ -42,11 +97,19 @@ function importedBindings(content: string): Array<{ name: string; specifier: str
   return out;
 }
 
-function resolveSpecifier(specifier: string, root: string): string | null {
+function resolveSpecifier(specifier: string, root: string, fromFile: string): string | null {
   let base: string;
-  if (specifier.startsWith("@/")) base = path.join(root, "src", specifier.slice(2));
-  else if (specifier.startsWith(".")) base = path.resolve(root, "src/app", specifier);
-  else return null;
+  if (specifier.startsWith("@/")) {
+    base = path.join(root, "src", specifier.slice(2));
+  } else if (specifier.startsWith(".")) {
+    // Relative specifiers resolve from the importing file's own directory, the way the bundler resolves them.
+    // Resolving them from src/app reported "no landmark" for a page under src/app/radar importing ./components/x,
+    // whose real target is src/app/radar/components/x.
+    base = path.resolve(path.dirname(path.join(root, fromFile)), specifier);
+  } else {
+    return null;
+  }
+  // Extension order prefers .tsx over .ts, matching the bundler; keep it that way if you touch this list.
   for (const candidate of [base, `${base}.tsx`, `${base}.ts`, path.join(base, "index.tsx")]) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
   }
@@ -64,22 +127,25 @@ export function verifyMainLandmarks(
 
   for (const file of TARGET_FILES) {
     const content = fileContents[file] || "";
-    const own = hasMainTag(content);
+    const code = stripCommentsAndStrings(content);
+    // Module specifiers are string literals, so the import scan reads the source with its strings kept.
+    const imports = stripCommentsAndStrings(content, false);
+    const own = hasMainTag(code);
     const result: LandmarkResult = {
       file,
-      hasMainOpening: /<main(\s+[^>]*|>)/.test(content),
-      hasMainClosing: /<\/main>/.test(content),
+      hasMainOpening: /<main(\s+[^>]*|>)/.test(code),
+      hasMainClosing: /<\/main>/.test(code),
     };
 
     if (!own) {
       // The page may hand its landmark to a component it renders. Only a component that is actually used in the
       // page's JSX counts, and only if that component renders <main> itself.
-      for (const { name, specifier } of importedBindings(content)) {
-        if (!new RegExp(`<${name}[\\s/>]`).test(content)) continue;
-        const abs = resolveSpecifier(specifier, root);
+      for (const { name, specifier } of importedBindings(imports)) {
+        if (!new RegExp(`<${name}[\\s/>]`).test(code)) continue;
+        const abs = resolveSpecifier(specifier, root, file);
         if (!abs) continue;
         const componentSource = readFile(abs);
-        if (componentSource && hasMainTag(componentSource)) {
+        if (componentSource && hasMainTag(stripCommentsAndStrings(componentSource))) {
           result.landmarkOwner = path.relative(root, abs);
           break;
         }
