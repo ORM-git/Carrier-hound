@@ -57,8 +57,9 @@ Two consequences, both expected:
   with `{"ref":"main","inputs":{"prompt":"..."}}`. Dispatching a workflow needs
   write access to the repository.
 - **A comment that mentions `@claude`**, on an issue, a pull request or a review
-  comment. The action checks that the person commenting has write access before
-  it does anything.
+  comment, from an owner, a member or a collaborator. The job's own `if:` checks
+  `author_association` first, so a comment from anyone else never starts a run;
+  the action repeats the write-access check before it does anything.
 
 ## What it may do
 
@@ -79,6 +80,16 @@ Two consequences, both expected:
   first rather than pushing to the same branch underneath it.
 - **A run is capped at 60 minutes** (`timeout-minutes`), so a stuck session
   cannot hold that concurrency slot indefinitely.
+- **The action is pinned to a commit** (`d305b0f`, v1.0.296), not the `v1` tag.
+  This job holds a write token and the long-lived OAuth token, so a retag must not
+  silently change the code that receives them. Bumping it is a deliberate edit
+  that regenerates the config-drift baseline in the same change.
+- **File edits under `.github/` are denied at the tool layer**, with
+  `--disallowedTools "Edit(.github/**)"`. That covers Claude Code's file tools and
+  the file commands it recognises inside Bash (`>` redirects, `tee`, `sed`), which
+  is what makes the CI-configuration rule enforced rather than requested. An
+  arbitrary program run through Bash is not covered by a rule, which is why the
+  job's permissions stay minimal and the fork path stays closed.
 
 ## Config drift
 

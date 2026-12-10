@@ -28,7 +28,11 @@ in this repository too.
   names it.
 - Database migrations, schema, RLS policies, or anything that writes to Supabase.
 - Workflow files under `.github/workflows/`, and anything that changes CI or
-  deploy configuration.
+  deploy configuration. This is the one rule a prompt cannot hold on its own, so
+  it is enforced below the prompt: the workflow passes
+  `--disallowedTools "Edit(.github/**)"` and Claude Code refuses file edits under
+  `.github/` at the tool layer. The sentence here is the explanation; the deny
+  rule is the control.
 - Dependency bumps, lockfile churn, version pins.
 - Secrets, tokens, environment values.
 - The payment path: Razorpay, billing, subscriptions, invoicing, refunds.
