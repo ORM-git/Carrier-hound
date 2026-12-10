@@ -149,7 +149,7 @@ export default function HomePage() {
 </defs></svg>
 <section className="hunt" id="features">
 <div className="wrap">
-<h2 className="h2">The whole hunt, in one place</h2>
+<h2 className="h2">Features worth going bananas for</h2>
 <div className="demos" id="demos"><div className="stage"><i className="bg" /><i className="bg" /><i className="bg" />
 <article className="demo" id="matchDemo" data-in>
 <h3 className="h3">Personalized AI job matches</h3>
