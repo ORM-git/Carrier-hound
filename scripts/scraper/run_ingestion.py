@@ -468,7 +468,12 @@ async def run_master_ingestion(
                 }
             )
             if not rep["completed"] or rep["status"] == "failed":
-                failed_sources.append({"source": bsid, "source_type": st, "error": rep["error"] or "Board incomplete or failed"})
+                failed_sources.append({
+                    "source": bsid,
+                    "source_type": st,
+                    "error": rep["error"] or "Board incomplete or failed",
+                    "error_class": (rep.get("measures") or {}).get("error_class"),
+                })
 
             board_status_map[bsid] = {
                 "source_id": bsid,
