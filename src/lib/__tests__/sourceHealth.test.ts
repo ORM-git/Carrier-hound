@@ -267,6 +267,24 @@ describe("source health classification", () => {
       expect(result.reason).toContain("failing shard(s): 5");
     });
 
+    it("counts only the failures since the newest success: one bad cycle after a good one is one", () => {
+      const pair = (id: string, at: string, status: string) =>
+        [0, 1].map((shard_id) => ({
+          started_at: at,
+          finished_at: at,
+          status,
+          coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+        })) as IngestRunSnapshot[];
+      const runs = [
+        ...pair("cycle-old-fail", "2026-11-06T06:00:00Z", "failed"),
+        ...pair("cycle-middle-ok", "2026-11-06T08:00:00Z", "success"),
+        ...pair("cycle-new-fail", "2026-11-06T10:00:00Z", "failed"),
+      ];
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 4 }, "2026-11-06T10:30:00.000Z");
+      expect(result.status).toBe("degraded");
+      expect(result.consecutiveFailures).toBe(1);
+    });
+
     it("counts consecutive failures, so a recovered pipeline stops being reported as failing", () => {
       const cycle = (id: string, at: string, status: string) =>
         [0, 1].map((shard_id) => ({
