@@ -1,0 +1,101 @@
+name: url-state flake loop
+
+# Proves the Back/Forward flake in scripts/test-url-state-assertions.ts is gone instead of hiding it.
+# One build per side, then the same script N times on each side with that build. main is expected to
+# fail some iterations, because that is the flake; only the fixed branch is allowed to fail the job.
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: "Iterations per side"
+        required: false
+        default: "20"
+  # One-time trigger so this can run from the branch that introduces it, before the file exists on main.
+  # Delete this block once the workflow is on main.
+  push:
+    branches: [cm/url-state-late-detail-race]
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    name: url-state loop (${{ matrix.side }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: main
+            ref: main
+          - side: fix
+            ref: cm/url-state-late-detail-race
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
+      SUPABASE_URL: 'https://placeholder.supabase.co'
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+      SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+      SUPABASE_SERVICE_ROLE_KEY: ''
+      SUPABASE_SERVICE_KEY: ''
+      GROQ_API_KEY: ''
+
+    steps:
+      - name: Checkout ${{ matrix.ref }}
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build once (reused by every iteration)
+        run: npm run build
+
+      - name: Run the url-state test ${{ inputs.iterations || 20 }} times
+        run: |
+          set -uo pipefail
+          N="${{ inputs.iterations || 20 }}"
+          pass=0
+          fail=0
+          fails=""
+          for i in $(seq 1 "$N"); do
+            if npx tsx scripts/test-url-state-assertions.ts > "/tmp/url-state-$i.log" 2>&1; then
+              pass=$((pass+1))
+              echo "iteration $i: pass"
+            else
+              fail=$((fail+1))
+              fails="$fails $i"
+              echo "iteration $i: FAIL"
+              grep -nE "AssertionError|assert|expected|Error:" "/tmp/url-state-$i.log" | tail -8 || true
+            fi
+          done
+          echo "side=${{ matrix.side }} ref=${{ matrix.ref }} iterations=$N pass=$pass fail=$fail"
+          echo "failing iterations:$fails"
+          {
+            echo "### ${{ matrix.side }} (${{ matrix.ref }})"
+            echo ""
+            echo "| iterations | pass | fail |"
+            echo "|---|---|---|"
+            echo "| $N | $pass | $fail |"
+            echo ""
+            if [ -n "$fails" ]; then echo "Failing iterations:$fails"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$fail" -ne 0 ] && [ "${{ matrix.side }}" = "fix" ]; then
+            echo "::error::$fail of $N iterations failed on the fixed branch, so the race is not gone."
+            exit 1
+          fi
+
+      - name: Upload iteration logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: url-state-logs-${{ matrix.side }}
+          path: /tmp/url-state-*.log
+          if-no-files-found: ignore
