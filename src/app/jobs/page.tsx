@@ -47,6 +47,7 @@ import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
 import { jobMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
+import { freeScoreCarriesNoInformation } from "@/lib/matcher/freeScoreSpread";
 // Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
 const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
 import type { User } from "@supabase/supabase-js";
@@ -2244,6 +2245,14 @@ function JobsPageInner() {
   // One score per job + candidate snapshot + scoring version: remember what each card showed, and give the
   // detail the feed score, else that remembered score (reload / job not on this page), else its computed fallback.
   const scoreSnap = matchScoreSnapshot(candidate, preferences?.updatedAt);
+  // Bug 11 (owner call, 10 Dec): a Free-tier score that cannot tell one job from another is a placeholder,
+  // not a score. When a full page of cards carries two values or fewer, the number is hidden for the whole
+  // page and each card offers the score affordance instead. Pro is untouched, and nothing here changes which
+  // rows are shown or in what order.
+  const freeScoresCarryNoInformation = useMemo(() => {
+    if (isPro || !user) return false;
+    return freeScoreCarriesNoInformation(liveJobs.map((job) => getJobMatchScore(job, candidate, isPro, true)));
+  }, [isPro, user, liveJobs, candidate]);
   // A saved-input revision also refreshes an already-open detail. Never replace a different selection.
   useEffect(() => {
     const id = selectedJob?.id;
@@ -2824,7 +2833,7 @@ function JobsPageInner() {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
-                        const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        const matchScore = freeScoresCarryNoInformation ? null : getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
