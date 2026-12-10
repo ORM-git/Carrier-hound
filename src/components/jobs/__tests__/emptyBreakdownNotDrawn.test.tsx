@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+// Owner report, 10 Dec: 50% FAIR MATCH above Role 0, Location 0, Level 0, Job type 0, Recency 0. The 50 is the 9 Dec
+// floor and stays; the five zeros were a fit that found nothing and must not be drawn under it, for Pro and Free
+// alike. The masked tile row for locked viewers is a different block and is left alone.
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import type { LiveJob } from "@/lib/jobs/service";
+import type { CandidateProfile } from "@/lib/resume/types";
+
+vi.mock("@/components/CookieNotice", () => ({ useCookieNoticeHeight: () => 0 }));
+vi.mock("@/components/CompanyLogo", () => ({ default: () => <div aria-hidden="true" /> }));
+
+import JobDetailView from "@/components/jobs/JobDetailView";
+
+const base: LiveJob = {
+  id: "job-zero-1", title: "Senior Data Analyst", company: "Fixture Analytics", location: "Remote UK",
+  date: "", postedAt: "", salary: "", category: "data", remote: true, country: "GB", type: "Full-time",
+  directSource: true, applyUrl: "https://example.com/j/1", skills: [], description: "",
+};
+const zeroJob: LiveJob = {
+  ...base,
+  matchScore: 50,
+  matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0 },
+};
+const realJob: LiveJob = {
+  ...base,
+  matchScore: 99,
+  matchBreakdown: { role: 100, location: 100, level: 100, jobType: 80, recency: 0 },
+};
+const candidate: CandidateProfile = {
+  name: "A", email: "", phone: "", headline: "Data Analyst", summary: "", skills: ["SQL"],
+  experience: [], education: [], certifications: [],
+  confirmedAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z",
+};
+const noop = () => {};
+// The report's Free case: a Free viewer whose resume is not confirmed still gets the preference parts (that is the
+// `!hasConfirmedResume` arm of prefParts), and those were the zeros on screen.
+const unconfirmed: CandidateProfile = { ...candidate, confirmedAt: "" };
+const detail = (job: LiveJob, isPro: boolean, cand: CandidateProfile = candidate) => (
+  <JobDetailView job={job} candidate={cand} user={null} isPro={isPro} isSaved={false} onSave={noop} onApply={noop} onBack={noop} />
+);
+afterEach(cleanup);
+
+describe("an empty breakdown is not drawn", () => {
+  it("Pro: no five-zero bars under the floored total", () => {
+    render(detail(zeroJob, true));
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+  });
+
+  it("Free with an unconfirmed resume: the same, because the zeros are the same measurement", () => {
+    render(detail(zeroJob, false, unconfirmed));
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+  });
+
+  it("a breakdown with real parts still renders", () => {
+    render(detail(realJob, true));
+    expect(screen.queryByTestId("desktop-pref-subscores")).not.toBeNull();
+    expect(screen.getAllByText("Role").length).toBeGreaterThan(0);
+  });
+});
