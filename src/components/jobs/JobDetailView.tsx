@@ -1113,7 +1113,7 @@ export default function JobDetailView({
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
         {scoreState === "ready" ? (
           <>
-          {prefParts ? (
+          {prefParts && prefPartsHaveEvidence ? (
             <PrefMatchScore
               testId="mobile-pref-score"
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"

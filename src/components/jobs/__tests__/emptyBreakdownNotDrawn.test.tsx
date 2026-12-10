@@ -28,6 +28,10 @@ const realJob: LiveJob = {
   matchScore: 99,
   matchBreakdown: { role: 100, location: 100, level: 100, jobType: 80, recency: 0 },
 };
+// A Free viewer only reaches the match card when the row carries the server's non-paid-input score, so the Free case
+// needs a real .f. revision or it asserts nothing: without it scoreState never reaches ready and no card renders.
+const freeZeroJob: LiveJob = { ...zeroJob, scoreRevision: "2026-12-01.f.3" };
+const freeRealJob: LiveJob = { ...realJob, scoreRevision: "2026-12-01.f.3" };
 const candidate: CandidateProfile = {
   name: "A", email: "", phone: "", headline: "Data Analyst", summary: "", skills: ["SQL"],
   experience: [], education: [], certifications: [],
@@ -48,14 +52,28 @@ describe("an empty breakdown is not drawn", () => {
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
   });
 
-  it("Free with an unconfirmed resume: the same, because the zeros are the same measurement", () => {
-    render(detail(zeroJob, false, unconfirmed));
+  it("Free with a real .f. score and an unconfirmed resume: the same, because the zeros are the same measurement", () => {
+    render(detail(freeZeroJob, false, unconfirmed));
+    // The card is on screen at all, so this case exercises the gate rather than asserting on nothing.
+    expect(screen.queryByText("Match Score")).not.toBeNull();
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+    expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
   });
 
-  it("a breakdown with real parts still renders", () => {
+  it("a breakdown with real parts still renders, desktop and mobile", () => {
     render(detail(realJob, true));
     expect(screen.queryByTestId("desktop-pref-subscores")).not.toBeNull();
+    expect(screen.queryByTestId("mobile-pref-score")).not.toBeNull();
     expect(screen.getAllByText("Role").length).toBeGreaterThan(0);
+  });
+
+  it("the mobile tile row is suppressed for Pro too", () => {
+    render(detail(zeroJob, true));
+    expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
+  });
+
+  it("the mobile tile row still renders for Free with real parts", () => {
+    render(detail(freeRealJob, false, unconfirmed));
+    expect(screen.queryByTestId("mobile-pref-score")).not.toBeNull();
   });
 });
