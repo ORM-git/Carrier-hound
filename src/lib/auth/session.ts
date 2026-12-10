@@ -147,77 +147,117 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
   const supabase = clientOverride || createClient();
   if (userId && userId !== "local-user") {
     try {
+      // One read for the common case: the core columns and all four preference slices come back in the
+      // same row, so the four follow-up reads are skipped. A schema missing any slice column rejects the
+      // select as a whole, and the slow path below then runs exactly as it did before this change (core
+      // read, country/deleted_at ladder, one read per slice), so an unmigrated database still degrades one
+      // slice at a time instead of blanking every preference.
       let { data, error } = await supabase
         .from("user_preferences")
-        .select("roles, categories, experience_level, employment_types, locations, remote_preference, work_auth, min_salary, salary_currency, daily_digest_opt_in, onboarding_completed, eligibility_filter, updated_at, country, country_code, deleted_at")
+        .select("roles, categories, experience_level, employment_types, locations, remote_preference, work_auth, min_salary, salary_currency, daily_digest_opt_in, onboarding_completed, eligibility_filter, updated_at, country, country_code, deleted_at, work_models, date_posted, excluded_titles, included_companies, excluded_companies, required_years_min, required_years_max, preferred_skills, excluded_skills, preferred_industries, excluded_industries, preference_exclusions")
         .eq("user_id", userId)
         .is("deleted_at", null)
         .maybeSingle();
 
-      if (error && (isMissingCountryColumnError(error) || isMissingDeletedAtColumnError(error))) {
-        const missingCountry = isMissingCountryColumnError(error);
-        const missingDeletedAt = isMissingDeletedAtColumnError(error);
+      let slices: Array<Partial<UserPreferences>>;
 
-        if (missingCountry && missingDeletedAt) {
-          // Neither column exists (legacy schema before both migrations)
-          ({ data, error } = await supabase
-            .from("user_preferences")
-            .select(PREFS_COLUMNS_WITHOUT_COUNTRY)
-            .eq("user_id", userId)
-            .maybeSingle());
-        } else if (missingDeletedAt) {
-          // Country columns present, deleted_at absent: preserve country!
-          ({ data, error } = await supabase
-            .from("user_preferences")
-            .select(PREFS_COLUMNS_WITH_COUNTRY)
-            .eq("user_id", userId)
-            .maybeSingle());
-        } else if (missingCountry) {
-          // Country absent, deleted_at present: filter deleted_at
-          log.warn("user_preferences country columns missing; reading without them", { migration: COUNTRY_MIGRATION });
-          ({ data, error } = await supabase
-            .from("user_preferences")
-            .select(`${PREFS_COLUMNS_WITHOUT_COUNTRY}, deleted_at`)
-            .eq("user_id", userId)
-            .is("deleted_at", null)
-            .maybeSingle());
-        }
-      }
-
-      if (data && !error) {
-        if (data.deleted_at) return emptyUserPreferences();
-        const prefs: UserPreferences = {
-          roles: data.roles || [],
-          categories: data.categories || [],
-          experienceLevel: data.experience_level || undefined,
-          employmentTypes: data.employment_types || [],
-          locations: data.locations || [],
-          remotePreference: data.remote_preference || "any",
-          workAuth: data.work_auth || undefined,
-          country: data.country || undefined,
-          countryCode: data.country_code || undefined,
-          minSalary: data.min_salary ?? undefined,
-          salaryCurrency: data.salary_currency || undefined,
-          dailyDigestOptIn: data.daily_digest_opt_in ?? false,
-          onboardingCompleted: Boolean(data.onboarding_completed),
-          eligibilityFilter: data.eligibility_filter ?? true,
-          updatedAt: data.updated_at || new Date().toISOString(),
+      if (!error && data) {
+        // Explicit field reads keep this list and the slice mappers in lockstep (see userPreferencesColumns).
+        const sliceRow = {
+          work_models: data.work_models,
+          date_posted: data.date_posted,
+          excluded_titles: data.excluded_titles,
+          included_companies: data.included_companies,
+          excluded_companies: data.excluded_companies,
+          required_years_min: data.required_years_min,
+          required_years_max: data.required_years_max,
+          preferred_skills: data.preferred_skills,
+          excluded_skills: data.excluded_skills,
+          preferred_industries: data.preferred_industries,
+          excluded_industries: data.excluded_industries,
+          preference_exclusions: data.preference_exclusions,
         };
-        Object.assign(prefs, await readFeedConstraintColumns(supabase, userId, prefs.remotePreference));
-        Object.assign(prefs, await readAdvancedColumns(supabase, userId));
-        Object.assign(prefs, await readIndustryColumns(supabase, userId));
-        Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
-        if (typeof window !== "undefined") {
-          localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+        slices = [
+          feedConstraintsFromRow(sliceRow, data.remote_preference || "any"),
+          advancedFromRow(sliceRow),
+          industryFromRow(sliceRow),
+          exclusionsFromRow(sliceRow),
+        ];
+      } else if (!error && !data) {
+        // No row yet: the user has saved nothing, so return blank preferences and write nothing.
+        return emptyUserPreferences();
+      } else {
+        // Slow path, unchanged: core read, then the country/deleted_at ladder, then one read per slice.
+        ({ data, error } = await supabase
+          .from("user_preferences")
+          .select("roles, categories, experience_level, employment_types, locations, remote_preference, work_auth, min_salary, salary_currency, daily_digest_opt_in, onboarding_completed, eligibility_filter, updated_at, country, country_code, deleted_at")
+          .eq("user_id", userId)
+          .is("deleted_at", null)
+          .maybeSingle());
+
+        if (error && (isMissingCountryColumnError(error) || isMissingDeletedAtColumnError(error))) {
+          const missingCountry = isMissingCountryColumnError(error);
+          const missingDeletedAt = isMissingDeletedAtColumnError(error);
+
+          if (missingCountry && missingDeletedAt) {
+            // Neither column exists (legacy schema before both migrations)
+            ({ data, error } = await supabase
+              .from("user_preferences")
+              .select(PREFS_COLUMNS_WITHOUT_COUNTRY)
+              .eq("user_id", userId)
+              .maybeSingle());
+          } else if (missingDeletedAt) {
+            // Country columns present, deleted_at absent: preserve country!
+            ({ data, error } = await supabase
+              .from("user_preferences")
+              .select(PREFS_COLUMNS_WITH_COUNTRY)
+              .eq("user_id", userId)
+              .maybeSingle());
+          } else if (missingCountry) {
+            // Country absent, deleted_at present: filter deleted_at
+            log.warn("user_preferences country columns missing; reading without them", { migration: COUNTRY_MIGRATION });
+            ({ data, error } = await supabase
+              .from("user_preferences")
+              .select(`${PREFS_COLUMNS_WITHOUT_COUNTRY}, deleted_at`)
+              .eq("user_id", userId)
+              .is("deleted_at", null)
+              .maybeSingle());
+          }
         }
-        return prefs;
+
+        if (error || !data) return emptyUserPreferences();
+
+        slices = [
+          await readFeedConstraintColumns(supabase, userId, data.remote_preference || "any"),
+          await readAdvancedColumns(supabase, userId),
+          await readIndustryColumns(supabase, userId),
+          await readPreferenceExclusionColumns(supabase, userId),
+        ];
       }
 
-      // No row yet or a failed read: do not let the shared local cache restore another identity.
-      if (!error && !data) {
-        return emptyUserPreferences();
+      if (data.deleted_at) return emptyUserPreferences();
+      const prefs: UserPreferences = {
+        roles: data.roles || [],
+        categories: data.categories || [],
+        experienceLevel: data.experience_level || undefined,
+        employmentTypes: data.employment_types || [],
+        locations: data.locations || [],
+        remotePreference: data.remote_preference || "any",
+        workAuth: data.work_auth || undefined,
+        country: data.country || undefined,
+        countryCode: data.country_code || undefined,
+        minSalary: data.min_salary ?? undefined,
+        salaryCurrency: data.salary_currency || undefined,
+        dailyDigestOptIn: data.daily_digest_opt_in ?? false,
+        onboardingCompleted: Boolean(data.onboarding_completed),
+        eligibilityFilter: data.eligibility_filter ?? true,
+        updatedAt: data.updated_at || new Date().toISOString(),
+      };
+      for (const slice of slices) Object.assign(prefs, slice);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
       }
-      if (error) return emptyUserPreferences();
+      return prefs;
     } catch (_) {
       // Authenticated reads never use the shared, unscoped cache as an error fallback.
       return emptyUserPreferences();
@@ -252,6 +292,24 @@ function isMissingFeedConstraintColumnError(error: any): boolean {
  * blanking every other preference. NULL columns (legacy rows) read as never saved; work models
  * then come from the legacy single remote_preference.
  */
+function feedConstraintsFromRow(row: any, remotePreference: string): Partial<UserPreferences> {
+  const legacy: Partial<UserPreferences> = { workModels: workModelsFromLegacy(remotePreference) };
+  const c = normalizeFeedConstraints({
+    excludedTitles: row?.excluded_titles,
+    includedCompanies: row?.included_companies,
+    excludedCompanies: row?.excluded_companies,
+    datePosted: row?.date_posted,
+  });
+  return {
+    workModels: Array.isArray(row?.work_models) ? normalizeWorkModels(row.work_models) : legacy.workModels,
+    datePosted: c.datePosted,
+    excludedTitles: c.excludedTitles,
+    includedCompanies: normalizeTextList(row?.included_companies), // stored as saved; conflict settled at query time
+    excludedCompanies: c.excludedCompanies,
+    feedConstraintsAvailable: true,
+  };
+}
+
 async function readFeedConstraintColumns(supabase: any, userId: string, remotePreference: string): Promise<Partial<UserPreferences>> {
   const legacy: Partial<UserPreferences> = { workModels: workModelsFromLegacy(remotePreference) };
   try {
@@ -266,20 +324,7 @@ async function readFeedConstraintColumns(supabase: any, userId: string, remotePr
       }
       return { ...legacy, feedConstraintsAvailable: false };
     }
-    const c = normalizeFeedConstraints({
-      excludedTitles: row?.excluded_titles,
-      includedCompanies: row?.included_companies,
-      excludedCompanies: row?.excluded_companies,
-      datePosted: row?.date_posted,
-    });
-    return {
-      workModels: Array.isArray(row?.work_models) ? normalizeWorkModels(row.work_models) : legacy.workModels,
-      datePosted: c.datePosted,
-      excludedTitles: c.excludedTitles,
-      includedCompanies: normalizeTextList(row?.included_companies), // stored as saved; conflict settled at query time
-      excludedCompanies: c.excludedCompanies,
-      feedConstraintsAvailable: true,
-    };
+    return feedConstraintsFromRow(row, remotePreference);
   } catch {
     return { ...legacy, feedConstraintsAvailable: false };
   }
@@ -298,6 +343,17 @@ function isMissingAdvancedColumnError(error: any): boolean {
  * Separate read, like the feed constraints: an unmigrated schema degrades to "advanced preferences
  * unavailable" and never blanks any other preference. NULL columns read as never saved.
  */
+function advancedFromRow(row: any): Partial<UserPreferences> {
+  const range = normalizeRequiredYearsRange({ min: row?.required_years_min, max: row?.required_years_max });
+  return {
+    requiredYearsMin: range.min,
+    requiredYearsMax: range.max,
+    preferredSkills: normalizeSkillList(row?.preferred_skills),
+    excludedSkills: normalizeSkillList(row?.excluded_skills),
+    advancedPreferencesAvailable: true,
+  };
+}
+
 async function readAdvancedColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
   try {
     const { data: row, error } = await supabase.from("user_preferences").select(ADVANCED_COLUMNS).eq("user_id", userId).maybeSingle();
@@ -307,14 +363,7 @@ async function readAdvancedColumns(supabase: any, userId: string): Promise<Parti
       }
       return { advancedPreferencesAvailable: false };
     }
-    const range = normalizeRequiredYearsRange({ min: row?.required_years_min, max: row?.required_years_max });
-    return {
-      requiredYearsMin: range.min,
-      requiredYearsMax: range.max,
-      preferredSkills: normalizeSkillList(row?.preferred_skills),
-      excludedSkills: normalizeSkillList(row?.excluded_skills),
-      advancedPreferencesAvailable: true,
-    };
+    return advancedFromRow(row);
   } catch {
     return { advancedPreferencesAvailable: false };
   }
@@ -325,14 +374,18 @@ async function readAdvancedColumns(supabase: any, userId: string): Promise<Parti
  * break skills, years or any other preference: missing columns read as "none saved" and a failed write is logged.
  */
 export const INDUSTRY_PREFERENCES_MIGRATION = "20261208a_industry_preferences.sql";
+function industryFromRow(row: any): Partial<UserPreferences> {
+  return {
+    preferredIndustries: normalizeIndustryList(row?.preferred_industries),
+    excludedIndustries: normalizeIndustryList(row?.excluded_industries),
+  };
+}
+
 async function readIndustryColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
   try {
     const { data: row, error } = await supabase.from("user_preferences").select("preferred_industries, excluded_industries").eq("user_id", userId).maybeSingle();
     if (error) return {};
-    return {
-      preferredIndustries: normalizeIndustryList(row?.preferred_industries),
-      excludedIndustries: normalizeIndustryList(row?.excluded_industries),
-    };
+    return industryFromRow(row);
   } catch {
     return {};
   }
@@ -367,11 +420,15 @@ function normalizePreferenceExclusionsValue(v: any): UserPreferences["preference
     excludeStaffingAgencies: v.excludeStaffingAgencies === true,
   };
 }
+function exclusionsFromRow(row: any): Partial<UserPreferences> {
+  return { preferenceExclusions: normalizePreferenceExclusionsValue(row?.preference_exclusions), preferenceExclusionsAvailable: true };
+}
+
 async function readPreferenceExclusionColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
   try {
     const { data: row, error } = await supabase.from("user_preferences").select("preference_exclusions").eq("user_id", userId).maybeSingle();
     if (error) return {}; // unmigrated schema: no keys, same as the industry columns; the sheet treats !== true as unavailable
-    return { preferenceExclusions: normalizePreferenceExclusionsValue(row?.preference_exclusions), preferenceExclusionsAvailable: true };
+    return exclusionsFromRow(row);
   } catch {
     return {};
   }
