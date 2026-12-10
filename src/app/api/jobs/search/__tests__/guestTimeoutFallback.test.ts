@@ -153,6 +153,7 @@ describe("guest list: statement-timeout fallback", () => {
     const ageDays = (Date.now() - Date.parse(String(rung.postedAfter))) / 86_400_000;
     expect(ageDays).toBeGreaterThan(29.9);
     expect(ageDays).toBeLessThan(30.1);
+    expect(res.headers.get("x-cm-windowed")).toBe("30");
     const body = await res.json();
     expect(body.windowed).toBe(true);
     expect(body.windowDays).toBe(30);

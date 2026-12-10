@@ -1414,6 +1414,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       headers: {
         ...(sessionOpened || sessionServed !== null ? { "Cache-Control": "no-store" } : {}),
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
+        // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
+        ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
       },
     }));
   } catch (err: any) {
