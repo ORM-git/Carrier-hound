@@ -191,11 +191,16 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
           WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
-          # Owner-approved Workday scale-up (5 Dec): more tenants per run and up to 5 pages (100 jobs) per tenant.
-          # Per-board cooldown, 60s tenant spacing and the run budget are unchanged.
-          WORKDAY_MAX_BOARDS_PER_RUN: '10'
-          WORKDAY_MAX_PAGES_PER_BOARD: '5'
-          WORKDAY_RUN_BUDGET_SECONDS: '3000'
+          # Workday is refusing the runner's IP: 59 of 68 requests returned 429 on 10 Dec and 9 of 10 boards
+          # burned their 5-request budget. Fewer boards per run, fewer pages per board and the maximum tenant
+          # spacing, so a run asks for a small number of pages slowly instead of retrying into the wall.
+          # Rotation through 74 Workday boards at 3 per run is 25 runs; the cron fires 6 times a day
+          # ('47 2-23/4'), so a full rotation takes about 4 days. Per-board cooldowns still defer a tenant that
+          # answered Retry-After.
+          WORKDAY_MAX_BOARDS_PER_RUN: '3'
+          WORKDAY_MAX_PAGES_PER_BOARD: '2'
+          WORKDAY_TENANT_SPACING_SECONDS: '120'
+          WORKDAY_RUN_BUDGET_SECONDS: '2400'
         run: |
           mkdir -p reports
           case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
@@ -216,6 +221,20 @@ jobs:
           python "${args[@]}" > "reports/python-ingest-$COHORT.json" 2> "reports/python-ingest-$COHORT-stderr.log"
           code=$?
           set -e
+          # A Workday run where every failed board was rate limited (error_class rate_limited_429) is degraded,
+          # not broken: the guard already guarantees those boards wrote nothing, completed boards were written,
+          # and Workday never expires. Exit 0 so the cohort and the overall gate stay green, and keep it loud in
+          # the summary. Any other error class, and any persistence, write, rejected-row or expiry problem, keeps
+          # the run failed.
+          if [ "$code" -eq 1 ] && [ "$COHORT" = "workday" ]; then
+            if reason=$(python -m scripts.scraper.rate_limit_only "reports/python-ingest-$COHORT.json"); then
+              echo "::warning title=Workday degraded (rate limited)::${reason}; the cohort is degraded, not failed"
+              echo "degraded=rate_limited" >> "$GITHUB_OUTPUT"
+              code=0
+            else
+              echo "rate-limit excuse refused: ${reason}"
+            fi
+          fi
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           # stderr carries only the runner's own (redacted) messages / tracebacks
           tail -n 40 "reports/python-ingest-$COHORT-stderr.log"
