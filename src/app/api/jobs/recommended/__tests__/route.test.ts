@@ -2095,3 +2095,33 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     }
   });
 });
+
+describe("6. The salary filter narrows the pool, not just the ranking", () => {
+  const job = (id: string, salaryMin: number) => ({
+    id, title: "Frontend Developer", company: "Fixture Co", company_id: "co_fixture", location: "Remote",
+    category: "engineering", remote: true, is_remote: true, remote_scope: "remote", country_code: "US",
+    job_type: "full-time", verified: true, posted_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    salary_min: salaryMin, salary_max: salaryMin, currency: "USD", salary_period: "year",
+    salary_text: "fixture salary", apply_url: "https://example.com/apply", description: "Frontend developer role",
+    skills: ["React"], status: "active", is_active: true, logo_url: null,
+  });
+
+  it("a minSalary-only caller never reads rows below the threshold out of the database", async () => {
+    // Correctness is not at risk here: the ranker already disqualifies on answers.minSalary, which accepts
+    // minSalary. What is at risk is the work: without a predicate the route reads its whole pool, ranks it and
+    // throws most of it away, which is the shape that times out.
+    state.tables.jobs = [job("low-a", 12000), job("low-b", 12000), job("high-a", 200000)];
+    state.tables.jobs_public = state.tables.jobs;
+    state.queries.length = 0;
+
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?minSalary=100000&salaryCurrency=USD", "tok-user-no-answers")
+    );
+    expect(res.status).toBe(200);
+
+    const reads = state.queries.filter((q) => q.table.startsWith("jobs"));
+    expect(reads.length).toBeGreaterThan(0);
+    const widest = Math.max(...reads.map((q) => q.rows));
+    expect(widest).toBe(1);
+  });
+});
