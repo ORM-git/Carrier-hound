@@ -36,7 +36,16 @@ export async function readPublicPayload<T>(reqUrl: string, name: string): Promis
   return readEdgePayload<T>(edgeCacheKey(reqUrl, name));
 }
 
-export async function writePublicPayload(reqUrl: string, name: string, payload: unknown): Promise<void> {
+/**
+ * `ttlSeconds` lets a caller keep a payload longer than the shared default, for a key whose whole purpose is to
+ * outlive the fresh entry (for example the last known good value a route falls back to when its query fails).
+ */
+export async function writePublicPayload(
+  reqUrl: string,
+  name: string,
+  payload: unknown,
+  ttlSeconds: number = PUBLIC_EDGE_CACHE_TTL_SECONDS,
+): Promise<void> {
   if (!(await publicEdgeCacheEnabledNow())) return;
-  await writeEdgePayload(edgeCacheKey(reqUrl, name), payload, PUBLIC_EDGE_CACHE_TTL_SECONDS);
+  await writeEdgePayload(edgeCacheKey(reqUrl, name), payload, ttlSeconds);
 }

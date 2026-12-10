@@ -22,6 +22,15 @@ import { readStatsCache, writeStatsCache } from "@/lib/cache/statsSharedCache";
 
 const baseLog = createLogger({ context: { route: "/api/stats" } });
 
+/**
+ * The anonymous number is "jobs created today, as of updatedAt", not a live count, so a longer window is what
+ * keeps a cache miss rare instead of letting each miss run the count again. Five minutes fresh; six hours for the
+ * last known good value that stands in for a failed count (so the number a visitor sees is at most that stale).
+ */
+const STATS_PUBLIC_TTL_SECONDS = 300;
+const STATS_LAST_GOOD_TTL_SECONDS = 6 * 60 * 60;
+const STATS_LAST_GOOD_KEY = "stats:public:last-good";
+
 export const runtime = "edge";
 
 function getSupabaseAdmin() {
@@ -152,6 +161,20 @@ async function getHandler(req: Request) {
     const recentErr = !retained.ok;
 
     if (recentErr || typeof recentJobs !== "number" || !Number.isSafeInteger(recentJobs) || recentJobs < 0) {
+      // The count timed out or errored. An anonymous caller gets the last value this route actually computed,
+      // with its own as-of time, instead of a 503: a 503 writes nothing to the cache, so the next poll pays the
+      // same count again and the failure feeds itself. Never an invented number: with no last known good value
+      // this is still a 503. Signed-in callers keep the 503 because their body carries counts this key never held.
+      if (!authHeader) {
+        const lastGood = await readPublicPayload<Record<string, unknown>>(req.url, STATS_LAST_GOOD_KEY);
+        if (lastGood && typeof lastGood.jobsToday === "number") {
+          const staleHeaders = { ...publicHitHeaders, "x-cm-stats": "last-known-good" };
+          const staleEtag = await computeWeakEtag(lastGood);
+          const staleNotModified = notModifiedResponse(req, staleEtag, staleHeaders);
+          if (staleNotModified) return staleNotModified;
+          return NextResponse.json(lastGood, { headers: { ...staleHeaders, ETag: staleEtag } });
+        }
+      }
       return NextResponse.json(
         { error: "Service unavailable" },
         {
@@ -184,7 +207,11 @@ async function getHandler(req: Request) {
           : "public, s-maxage=60, stale-while-revalidate=300",
         Vary: "Authorization",
       };
-      if (!authHeader) await writePublicPayload(req.url, "stats:public:v1", publicStats);
+      if (!authHeader) {
+        await writePublicPayload(req.url, "stats:public:v1", publicStats, STATS_PUBLIC_TTL_SECONDS);
+        // Kept far longer than the fresh entry: this is what a failed count falls back to.
+        await writePublicPayload(req.url, STATS_LAST_GOOD_KEY, publicStats, STATS_LAST_GOOD_TTL_SECONDS);
+      }
       await writeStatsCache("anon", publicStats);
       const etag = await computeWeakEtag(publicStats);
       const notModified = notModifiedResponse(req, etag, publicHeaders);
