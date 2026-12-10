@@ -33,7 +33,8 @@ describe("/api/jobs/search diag line", () => {
 
   it("echoes the same facts as a response header, so a load reads without log access", () => {
     expect(SRC).toContain('let diagHeader: string | null = null;');
-    expect(SRC).toContain('diagHeader = JSON.stringify(diagFacts);');
+    // The header is the same object as the log, URI-encoded for header safety; the round-trip is what it means.
+    expect(SRC).toContain("diagHeader = encodeURIComponent(JSON.stringify(diagFacts));");
     expect(SRC).toContain('...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),');
     // the log and the header must be the same object, not two lists that can drift
     expect(SRC).toContain('log.info("[jobs/search] feed shape", diagFacts);');
