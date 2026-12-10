@@ -97,7 +97,7 @@ function rateLimitedResponse(retryAfter: number): NextResponse {
     {
       ok: false,
       error: "Rate limit exceeded. Please try again shortly.",
-      retryAfter,
+      retryAfter: retryAfter,
     },
     {
       status: 429,
