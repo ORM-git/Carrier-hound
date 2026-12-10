@@ -1198,13 +1198,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (searchParams.get("diag") === "1") {
       const diagFacts = {
         params: {
-          q: searchParams.get("q"),
+          // Aliases included: a caller using search/salary_min/source_type would otherwise report null for a param
+          // the route did resolve, which would mislead whoever reads this line.
+          q: searchParams.get("q") ?? searchParams.get("search"),
           page,
           pageSize,
-          salaryMin: searchParams.get("salaryMin"),
+          salaryMin: searchParams.get("salaryMin") ?? searchParams.get("salary_min"),
           salaryMinCurrency: searchParams.get("salaryMinCurrency"),
           company: searchParams.get("company"),
-          sourceType: searchParams.get("sourceType"),
+          sourceType: searchParams.get("sourceType") ?? searchParams.get("source_type"),
           sort: searchParams.get("sortBy"),
           cursor: Boolean(cursorParam),
         },
@@ -1216,7 +1218,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ids: rows.map((r: any) => String(r.id)),
       };
       log.info("[jobs/search] feed shape", diagFacts);
-      diagHeader = JSON.stringify(diagFacts);
+      // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
+      // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
+      // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
+      // back to the same object.
+      diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
     }
 
     // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).

@@ -39,6 +39,20 @@ describe("/api/jobs/search diag line", () => {
     expect(SRC).toContain('log.info("[jobs/search] feed shape", diagFacts);');
   });
 
+  it("keeps the header ASCII-only, so a non-Latin1 query cannot 500 the instrument", () => {
+    expect(SRC).toContain("diagHeader = encodeURIComponent(JSON.stringify(diagFacts));");
+    const facts = { q: "इंजीनियर", salaryMinCurrency: "INR" };
+    const value = encodeURIComponent(JSON.stringify(facts));
+    expect(/^[\x20-\x7E]*$/.test(value)).toBe(true);
+    expect(JSON.parse(decodeURIComponent(value))).toEqual(facts);
+  });
+
+  it("reports the alias spellings the route also accepts", () => {
+    expect(SRC).toContain('searchParams.get("q") ?? searchParams.get("search")');
+    expect(SRC).toContain('searchParams.get("salaryMin") ?? searchParams.get("salary_min")');
+    expect(SRC).toContain('searchParams.get("sourceType") ?? searchParams.get("source_type")');
+  });
+
   it("tracks all four query shapes, each with its own label", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
