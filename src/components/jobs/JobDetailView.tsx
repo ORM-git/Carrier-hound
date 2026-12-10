@@ -17,6 +17,7 @@ import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
+import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -417,6 +418,12 @@ export default function JobDetailView({
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
   // bars rather than rendering nothing: matchBreakdown only lands with the unlocked row (service.ts:1615), so
   // a Pro viewer with a confirmed resume would otherwise lose the panel until the unlock arrives.
+  // A fit that found nothing must not draw five zero bars under the floored total (owner report, 10 Dec). The total
+  // keeps its 9 Dec floor; only the explanation that explains nothing is dropped. Locked viewers keep the masked
+  // tile row, since their values are not measurements.
+  const barsHaveEvidenceNow = prefParts
+    ? barsHaveEvidence(prefParts.map((p) => p.value))
+    : barsHaveEvidence([expSubScore, skillSubScore, roleSubScore]);
   const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
@@ -1067,7 +1074,7 @@ export default function JobDetailView({
                 {/* Sub-scores: label + % + bar (PC only). Bars read the same diagnostics.breakdown
                     sub-scores as the numbers; locked users keep the masked value and an empty track,
                     so no score leaks through a width. */}
-                {prefParts ? (
+                {isUnlocked && !barsHaveEvidenceNow ? null : prefParts ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
                   </div>
