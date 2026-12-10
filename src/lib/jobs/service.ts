@@ -964,15 +964,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     let data: any[] | null = null;
     let count: number | null = null;
     let moreAfterMatches: boolean | null = null;
+    // Set when the returned list is the unfiltered newest-jobs fallback rather than a match set, so the
+    // total it carries is never presented as a count of matches.
+    let unfilteredTotal = false;
 
     if (isMatchSort && candidate && relevanceTerms.length > 0) {
       // 1. Corpus-wide matching for candidate profile
       const matchClause = relevanceTerms.map((t) => `title.ilike.%${t}%`).join(",");
-      // The shared builder still takes the match filter, exactly as on main: the empty-pool fallback below
-      // re-runs it against this same builder, and that pre-existing behaviour is not this PR's business.
-      query.or(matchClause);
-      // The pool request itself runs on its own builder without an exact count: the matched total is the
-      // ranked pool's own length (count = cappedPool.length below), so that count was paid for and discarded.
+      // The pool request runs on its own builder without an exact count: the matched total is the ranked
+      // pool's own length (count = cappedPool.length below), so that count was paid for and discarded.
       const matchQuery = buildBaseQuery()
         .or(matchClause)
         .order("posted_at", { ascending: false, nullsFirst: false })
@@ -1058,6 +1058,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
 
       if (candidatePool.length === 0) {
+        // No match filter on this builder: the shared one used to take the match clause above, so this
+        // fallback re-ran the same filter and a resume whose titles match nothing could only ever get an
+        // empty list. It now returns the newest visible jobs instead.
         const fallbackRes = await query
           .order("posted_at", { ascending: false, nullsFirst: false })
           .range(from, to);
@@ -1066,6 +1069,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         data = fallbackRes.data;
         count = fallbackRes.count;
+        // That count is every visible active job, not the number of matches, so the result says so and no
+        // surface renders it as a matched total.
+        unfilteredTotal = true;
       } else {
         // Shared recommendation scorer (relevance gate, seniority/location/salary filters, score, order),
         // with the resume's titles, headline and skills added to the saved preferences.
@@ -1144,6 +1150,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           totalCount: count ?? 0,
           nextCursor: null,
           hasNextPage: false,
+          ...(unfilteredTotal ? { totalCountScope: "unfiltered_estimate" as const } : {}),
         };
       }
       // Browser-ranked scores, applied only to rows the server unlocks as Pro (below).
@@ -1323,6 +1330,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         totalCount: count ?? 0,
         nextCursor: null,
         hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+        ...(unfilteredTotal ? { totalCountScope: "unfiltered_estimate" as const } : {}),
       };
     }
   } catch (err) {
