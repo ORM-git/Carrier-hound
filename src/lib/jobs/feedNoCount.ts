@@ -12,7 +12,7 @@
  * Deliberately a code default and not an environment variable. Flipping it is a one-line PR merged after QA has
  * measured the flag-on build, not a dashboard change.
  */
-export const FEED_NO_COUNT_DEFAULT = false;
+export const FEED_NO_COUNT_DEFAULT = true;
 
 let testOverride: boolean | null = null;
 

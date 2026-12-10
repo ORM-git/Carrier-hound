@@ -121,16 +121,20 @@ describe("source policy filter", () => {
 });
 
 describe("/api/jobs/recommended", () => {
-  it("service-key branch (jobs) + Pro hydration: no jobspy row, every jobs read carries the filter", async () => {
+  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
+  it(`service-key branch (jobs) + Pro hydration: no jobspy row, every jobs read carries the filter (${label})`, async () => {
+    // The suite resets modules after each test, so set the flag on the same module instance the route will load.
+    (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(flag);
     const { GET } = await import("@/app/api/jobs/recommended/route");
     const body = await (await GET(req("/api/jobs/recommended?pageSize=10", "tok-pro"))).json();
     expect(body.isPro).toBe(true);
     expect(ids(body)).toEqual([GH, NUL, ARB]);
-    expect(body.totalCount).toBe(3);
+    expect(body.totalCount).toBe(flag === false ? 3 : null);
     const reads = jobReads();
     expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs"]); // candidates + Pro hydration
     expect(reads.every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
+}
 
   it("anon branch (jobs_public, no service key): no jobspy row", async () => {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
