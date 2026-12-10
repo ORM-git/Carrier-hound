@@ -856,10 +856,11 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
           };
         }
 
-        // The payment reference lands here, in the same request as the paid flip the RPC just made: on payment.captured
-        // (and order.paid) the event carries the payment entity, so the id, method and captured amount are recorded
-        // without a second pass. This also covers the replay case, where the row is already paid and the id is missing.
-        // recordProviderPayment only writes onto a paid row with no payment id yet, and never throws.
+        // The payment reference lands here, after the RPC error check and before the success check, so it also runs when
+        // the RPC reports success = false: the already_paid and ORDER_INVALID_STATE replays, where the row is paid and
+        // the id is still missing. What protects it is not this position but the guard inside recordProviderPayment,
+        // which only writes onto a row that is status = 'paid' with no payment id yet, and never throws. Moving this
+        // call is safe for an unpaid row only because of that guard, so do not replace it with an unguarded write.
         const paymentEntity = payload.payload?.payment?.entity;
         await recordProviderPayment(supabaseAdmin, {
           providerOrderId: orderId,

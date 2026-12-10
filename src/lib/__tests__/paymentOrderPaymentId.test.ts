@@ -123,6 +123,35 @@ describe("recordProviderPayment", () => {
     expect(await recordProviderPayment(client, { providerOrderId: "order_ABC", paymentId: "pay_XYZ" })).toBe("skipped");
   });
 
+  it("never throws when the client itself throws, which is what took the webhook down once", async () => {
+    const throwing = {
+      from() {
+        throw new Error("client exploded");
+      },
+    };
+    await expect(
+      recordProviderPayment(throwing as any, { providerOrderId: "order_ABC", paymentId: "pay_XYZ" })
+    ).resolves.toBe("skipped");
+  });
+
+  it("never throws when the query promise rejects instead of returning an error", async () => {
+    const rejecting = {
+      from() {
+        const chain: any = {
+          update: () => chain,
+          select: () => chain,
+          eq: () => chain,
+          is: () => chain,
+          then: (_resolve: any, reject: any) => Promise.reject(new Error("connection dropped")).then(_resolve, reject),
+        };
+        return chain;
+      },
+    };
+    await expect(
+      recordProviderPayment(rejecting as any, { providerOrderId: "order_ABC", paymentId: "pay_XYZ" })
+    ).resolves.toBe("skipped");
+  });
+
   it("does nothing at all without a payment id or an order id", async () => {
     const { client, calls } = fakeClient();
     expect(await recordProviderPayment(client, { providerOrderId: "order_ABC" })).toBe("skipped");

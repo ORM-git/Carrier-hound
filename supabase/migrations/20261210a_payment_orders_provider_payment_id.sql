@@ -1,8 +1,10 @@
 -- Migration: 20261210a_payment_orders_provider_payment_id.sql
 -- Description: records the Razorpay payment that settled an order, so reconciliation, refunds and support can go from
 --   a payment straight to its order. Today the payment id is stored nowhere and everything goes through the order id.
--- Status:      NOT APPLIED - applied by the owner with the service role, then recorded with
---              node scripts/record-migration.cjs 20261210a_payment_orders_provider_payment_id
+-- Status:      APPLIED in production on 2026-12-10 with the service role, and verified there: the three columns and
+--              the partial unique index are live, 28 rows before and after with the same max(created_at), no row
+--              rewritten, and the migration is recorded in schema_migrations. The recorded checksum is re-recorded
+--              after this branch merges, because the comment edits since the apply changed the file hash.
 -- Effect:      payment_orders.provider_payment_id text (nullable), provider_payment_method text (nullable),
 --              provider_amount_paise integer (nullable). One unique index over provider_payment_id, non-null values only.
 -- Safety:      guarded and idempotent; safe to re-run. All three columns are nullable with no default, so the table is
