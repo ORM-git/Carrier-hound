@@ -48,7 +48,13 @@ export class ManatalAdapter implements SourceAdapter {
     if (ctx) {
       ctx.report = { pages, reportedTotal: total !== null && total > 0 ? total : null };
       // The provider said there are more jobs than the page cap allowed us to read. Say it out loud; never infer completeness.
-      if (total !== null && all.length < total) ctx.report.truncated = { fetched: all.length, reportedTotal: total };
+      if (total !== null && all.length < total) {
+        ctx.report.truncated = { fetched: all.length, reportedTotal: total };
+      } else if (total === null && pages.length >= MANATAL_MAX_PAGES) {
+        // No usable count and every page came back full: the board may go on past the cap. An unknown total is not
+        // a complete board, so this fails toward incomplete and the board's unseen jobs are never expired.
+        ctx.report.truncated = { fetched: all.length, reportedTotal: null };
+      }
     }
     if (all.length === 0) return [];
 

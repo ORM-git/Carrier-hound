@@ -1271,7 +1271,9 @@ async function main() {
       const truncated = fetchCtx.report?.truncated ?? null;
       if (truncated) {
         console.warn(
-          `   \u26a0\ufe0f [Capped] ${source.name}: fetched ${truncated.fetched} of ${truncated.reportedTotal} jobs the provider reports (board cap reached).`,
+          truncated.reportedTotal === null
+            ? `   \u26a0\ufe0f [Capped] ${source.name}: fetched ${truncated.fetched} jobs and ran out of pages; the provider reported no total, so the board is treated as incomplete.`
+            : `   \u26a0\ufe0f [Capped] ${source.name}: fetched ${truncated.fetched} of ${truncated.reportedTotal} jobs the provider reports (board cap reached).`,
         );
       }
       if (capture) {
