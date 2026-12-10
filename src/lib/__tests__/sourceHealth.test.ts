@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateSourceHealth, IngestRunSnapshot } from "@/lib/observability/sourceHealth";
+import { buildRunCoverage, evaluateSourceHealth, IngestRunSnapshot } from "@/lib/observability/sourceHealth";
 const policy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
 const now = "2026-11-06T12:00:00.000Z";
 describe("source health classification", () => {
@@ -230,6 +230,81 @@ describe("source health classification", () => {
       const result = evaluateSourceHealth(runs, policy, now);
       expect(result.status).toBe("healthy");
       expect(result.lastSuccessAt).toBe("2026-11-06T11:05:00.000Z");
+    });
+
+    it("a light cycle that declares the two shards it covers is complete, not overdue (the 2026-12-09 shape)", () => {
+      const runs: IngestRunSnapshot[] = [4, 5].map((shard_id) => ({
+        started_at: "2026-12-09T12:47:00Z",
+        finished_at: "2026-12-09T15:10:00Z",
+        status: "warning",
+        coverage: { cycle_id: "48305295799-1", shard_id, expected_shards: 2, covered_shards: [4, 5] },
+      }));
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 12, cycleDeadlineMinutes: 90 }, "2026-12-09T18:08:00.000Z");
+      expect(result.status).toBe("healthy");
+    });
+
+    it("a full run that declares twelve shards and delivers ten is still overdue and incomplete", () => {
+      const all = Array.from({ length: 12 }, (_, i) => i);
+      const runs: IngestRunSnapshot[] = all.slice(0, 10).map((shard_id) => ({
+        started_at: "2026-12-09T20:00:00Z",
+        finished_at: "2026-12-09T21:00:00Z",
+        status: "warning",
+        coverage: { cycle_id: "cycle-full-short", shard_id, expected_shards: 12, covered_shards: all },
+      }));
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 12, cycleDeadlineMinutes: 90 }, "2026-12-09T23:00:00.000Z");
+      expect(result.status).toBe("degraded");
+      expect(result.reason).toContain("expected 12 shards, received 10");
+      expect(result.reason).toContain("missing shard(s): 10, 11");
+    });
+
+    it("a failed shard inside a declared light cycle is still degraded", () => {
+      const runs: IngestRunSnapshot[] = [
+        { finished_at: "2026-12-09T15:10:00Z", status: "warning", coverage: { cycle_id: "c-light-fail", shard_id: 4, expected_shards: 2, covered_shards: [4, 5] } },
+        { finished_at: "2026-12-09T15:11:00Z", status: "failed", coverage: { cycle_id: "c-light-fail", shard_id: 5, expected_shards: 2, covered_shards: [4, 5] } },
+      ];
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 12 }, "2026-12-09T18:08:00.000Z");
+      expect(result.status).toBe("degraded");
+      expect(result.reason).toContain("failing shard(s): 5");
+    });
+
+    it("counts consecutive failures, so a recovered pipeline stops being reported as failing", () => {
+      const cycle = (id: string, at: string, status: string) =>
+        [0, 1].map((shard_id) => ({
+          started_at: at,
+          finished_at: at,
+          status,
+          coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+        })) as IngestRunSnapshot[];
+      const runs = [
+        ...cycle("old-fail-1", "2026-11-06T06:00:00Z", "failed"),
+        ...cycle("old-fail-2", "2026-11-06T08:00:00Z", "failed"),
+        ...cycle("new-ok", "2026-11-06T10:00:00Z", "success"),
+      ];
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 4 }, "2026-11-06T10:30:00.000Z");
+      expect(result.status).toBe("healthy");
+    });
+  });
+});
+
+describe("run coverage a run records about itself", () => {
+  it("keeps the full-run claim when no subset was declared", () => {
+    expect(buildRunCoverage({ cycleId: "c", shardId: 3, totalShards: 12, isScheduledRun: true })).toEqual({
+      cycle_id: "c", shard_id: 3, expected_shards: 12,
+    });
+    expect(buildRunCoverage({ cycleId: "c", shardId: null, totalShards: null, isScheduledRun: false })).toEqual({
+      cycle_id: "c", shard_id: 0, expected_shards: 1,
+    });
+  });
+
+  it("declares the light subset as the cycle's own scope", () => {
+    expect(buildRunCoverage({ cycleId: "c", shardId: 5, totalShards: 12, isScheduledRun: true, coveredShards: [5, 4] })).toEqual({
+      cycle_id: "c", shard_id: 5, expected_shards: 2, covered_shards: [4, 5],
+    });
+  });
+
+  it("drops shard ids outside the total and ignores a fully invalid list", () => {
+    expect(buildRunCoverage({ cycleId: "c", shardId: 0, totalShards: 12, isScheduledRun: true, coveredShards: [12, 99] })).toEqual({
+      cycle_id: "c", shard_id: 0, expected_shards: 12,
     });
   });
 });
