@@ -8,6 +8,13 @@ import { getLiveJobs } from "@/lib/jobs/service";
 const ok = (n = 3) =>
   new Response(JSON.stringify({ jobs: Array.from({ length: n }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: n }), { status: 200 });
 
+// Count requests to the search endpoint, not every fetch in the process. When the search request fails and no
+// retry follows, getLiveJobs falls through to the direct jobs_public query, and the Supabase client issues its
+// own fetch for that. That request is not a second search attempt: counting it made these tests pass on a
+// machine with no Supabase env vars (client construction throws, no request) and fail wherever they are set.
+const searchRequests = (fn: any) =>
+  fn.mock.calls.filter(([url]: [any]) => String(url).includes("/api/jobs/search")).length;
+
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("plain list: one retry on a server error", () => {
@@ -19,7 +26,7 @@ describe("plain list: one retry on a server error", () => {
 
     const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
 
-    expect(fn).toHaveBeenCalledTimes(2);
+    expect(searchRequests(fn)).toBe(2);
     expect(res.jobs).toHaveLength(3);
     expect(res.isDegraded).toBeFalsy();
   });
@@ -30,7 +37,7 @@ describe("plain list: one retry on a server error", () => {
 
     const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
 
-    expect(fn).toHaveBeenCalledTimes(1);
+    expect(searchRequests(fn)).toBe(1);
     expect(res.error).toBe("forbidden");
   });
 
@@ -42,7 +49,7 @@ describe("plain list: one retry on a server error", () => {
 
     const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
 
-    expect(fn).toHaveBeenCalledTimes(2);
+    expect(searchRequests(fn)).toBe(2);
     expect(res.jobs).toHaveLength(1);
   });
 
@@ -54,7 +61,7 @@ describe("plain list: one retry on a server error", () => {
 
     const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
 
-    expect(fn).toHaveBeenCalledTimes(2);
+    expect(searchRequests(fn)).toBe(2);
     expect(res.isDegraded).toBe(true);
   });
 
@@ -66,7 +73,7 @@ describe("plain list: one retry on a server error", () => {
 
     const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
 
-    expect(fn).toHaveBeenCalledTimes(2);
+    expect(searchRequests(fn)).toBe(2);
     expect(res.isDegraded).toBe(true);
   });
 
@@ -76,7 +83,7 @@ describe("plain list: one retry on a server error", () => {
 
     const res = await getLiveJobs({ baseUrl: "http://t", sortBy: "newest" });
 
-    expect(fn).toHaveBeenCalledTimes(1);
+    expect(searchRequests(fn)).toBe(1);
     expect(res.isDegraded).toBe(true);
   });
 
@@ -88,6 +95,6 @@ describe("plain list: one retry on a server error", () => {
 
     await getLiveJobs({ baseUrl: "http://t", sortBy: "newest", signal: ctrl.signal });
 
-    expect(fn).toHaveBeenCalledTimes(1);
+    expect(searchRequests(fn)).toBe(1);
   });
 });
