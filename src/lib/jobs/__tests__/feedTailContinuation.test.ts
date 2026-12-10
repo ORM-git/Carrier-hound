@@ -210,6 +210,34 @@ describe("the feed continues past the matched pool", () => {
     expect(res.jobs[0].id).toBe(c[1050].id);
   });
 
+  it("advances the cursor past the windows the gate allows nothing in, instead of rescanning them", async () => {
+    // With the gate on, a window can return rows and have none the gate allows. Here every corpus row is a
+    // junior title and the candidate is a director, so the seniority filter declines all of them. The page has
+    // nothing to show, and the corpus is long enough that the walk runs into its attempt cap rather than the
+    // end, which is the case that used to rescan the same 60,000 rows on the next request.
+    const director = { roles: ["Backend Engineer"], experienceLevel: "director" } as any;
+    // The first 1000 rows pass the gate, so the composed pool is full and page 41 is the first tail page.
+    // Everything below them is a junior title, which the director candidate's seniority filter declines.
+    const c = [...corpus(1000, 0, "Senior Accountant"), ...corpus(69000, 1000, "Junior Accountant")];
+    const { rankContinuation } = await import("@/lib/jobs/recommendations");
+    expect(rankContinuation(c.slice(1000, 1025), director, Date.now())).toHaveLength(0);
+
+    calls.length = 0;
+    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, c);
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+    const firstTail = Math.floor(POOL_READ / 25) + 1;
+    const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences: director, page: firstTail, pageSize: 25 });
+
+    expect(res.jobs).toHaveLength(0);
+    expect(res.hasNextPage).toBe(true);
+    const cursor = String(res.tailCursor ?? "");
+    expect(cursor.startsWith("t1|")).toBe(true);
+    // The cursor sits at the last row the walk read, deep into the corpus, not at the anchor it started from.
+    const order = new Map(c.map((r, i) => [r.id, i]));
+    const reached = order.get(cursor.split("|")[2]);
+    expect(reached).toBeGreaterThan(50000);
+  });
+
   it("a tail that cannot run degrades the feed instead of rendering an end of list", async () => {
     calls.length = 0;
     (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(1400), { message: "canceling statement due to statement timeout" });
