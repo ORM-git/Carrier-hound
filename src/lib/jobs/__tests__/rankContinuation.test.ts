@@ -17,12 +17,14 @@ describe("rankContinuation (option A)", () => {
     expect(more.sort()).toEqual(["a", "b", "c"]);
   });
 
-  it("keeps a seniority mismatch, ordered after the rows that pass the filter", () => {
-    // Owner 10 Dec: the tail is the visible corpus, not a match set. A row the seniority filter declines is
-    // not dropped from the feed any more; it follows the rows that pass, in the scorer's order.
+  it("still applies the seniority hard filter", () => {
+    // The tail is a continuation of the ranked list, not the whole corpus: a row the seniority filter
+    // declines scores zero under the relaxed answers too, and the same function serves
+    // /api/jobs/recommended's continuation pool, where that gate is the user's own filter. Round 1 of this
+    // PR removed the gate; QA's route tests caught the country, level and seniority leaks it caused.
     const pool = [job("y", "Junior Accountant Intern"), job("x", "Senior Accountant")];
     const more = rankContinuation(pool, { ...answers, experienceLevel: "director" } as unknown as OnboardingAnswers, NOW).map((j) => j.id);
-    expect(more).toEqual(["x", "y"]);
+    expect(more).toEqual(["x"]);
   });
 
   it("returns the pool unchanged when there are no answers", () => {

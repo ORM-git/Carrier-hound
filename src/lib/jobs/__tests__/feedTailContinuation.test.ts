@@ -2,13 +2,26 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // The feed used to end at the last match. Three separate reasons, pinned here:
 //  1. the continuation re-read the same newest window every page, so dedupe appended nothing;
-//  2. rows the scorer declined were dropped, so a pool of 1000 could render as 4 cards;
-//  3. a failed continuation was swallowed and rendered as "end of list".
+//  2. a failed continuation was swallowed and rendered as "end of list";
+//  3. past the composed pool the list simply stopped, because there was nothing to page into.
+//
+// The shape these tests pin: the composed pool is the ranked matches plus the same corpus read without the
+// relevance gate (still gated on seniority, country, location and salary), and past that pool the tail walks
+// the corpus with a keyset on (posted_at, id). The composed pool's own read is bounded at 1000 rows, so a
+// corpus larger than that is where the tail exists.
+
+const POOL_READ = 1000; // CLIENT_MATCH_POOL: how much of the corpus the composed pool reads
+const BUDGET = 200; // CONTINUATION_CARD_BUDGET: cards the tail may serve past the composed pool
 
 const calls: Array<{ ors: string[]; range: number[] | null }> = [];
 
+/**
+ * A PostgREST stand-in that answers the three query shapes this branch makes, in the order a request makes
+ * them: the title-match pool (carries the title `or`), the continuation read (no keyset, once per request),
+ * and the tail (carries the keyset `or`).
+ */
 function fakeClient(poolRows: any[], corpusRows: any[], tailError: any = null) {
-  let call = 0;
+  let continuationDone = false;
   return {
     from(_table: string) {
       const ors: string[] = [];
@@ -29,17 +42,21 @@ function fakeClient(poolRows: any[], corpusRows: any[], tailError: any = null) {
         range(from: number, to: number) { range = [from, to]; return b; },
         limit() { return b; },
         then(res: any, rej: any) {
-          call++;
           calls.push({ ors: [...ors], range });
-          if (call === 1) {
+          const asked = range ? range[1] - range[0] + 1 : 25;
+          const isPool = ors.some((o) => o.includes("title.ilike"));
+          if (isPool) {
             return Promise.resolve({ data: poolRows, error: null, count: poolRows.length }).then(res, rej);
+          }
+          const keyset = ors.find((o) => o.includes("posted_at.lt.")) ?? "";
+          if (!keyset && !continuationDone) {
+            continuationDone = true;
+            return Promise.resolve({ data: corpusRows.slice(0, asked), error: null, count: 0 }).then(res, rej);
           }
           if (tailError) return Promise.resolve({ data: null, error: tailError, count: 0 }).then(res, rej);
           // Apply the keyset the way PostgREST would: rows strictly older than the anchor, in corpus order.
-          const or = ors.find((o) => o.includes("posted_at.lt.")) ?? "";
-          const m = or.match(/id\.lt\.([0-9a-f-]{36})/);
+          const m = keyset.match(/id\.lt\.([0-9a-f-]{36})/);
           const start = m ? corpusRows.findIndex((r) => r.id === m[1]) + 1 : 0;
-          const asked = range ? range[1] - range[0] + 1 : 25;
           return Promise.resolve({ data: corpusRows.slice(start, start + asked), error: null, count: 0 }).then(res, rej);
         },
       };
@@ -72,232 +89,134 @@ function corpus(size: number, from = 0, title = "Warehouse Associate") {
   });
 }
 
+/** One page of the feed with its own client, the way each page is its own server request. */
+async function page(pool: any[], c: any[], pageNo: number, cursor?: string) {
+  calls.length = 0;
+  (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
+  const { getLiveJobs } = await import("@/lib/jobs/service");
+  const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page: pageNo, pageSize: 25, tailCursor: cursor });
+  return { res, tailQueries: Math.max(0, calls.filter((x) => x.ors.some((o) => o.includes("posted_at.lt.")) || !x.ors.some((o) => o.includes("title.ilike"))).length - 1) };
+}
+
+/** Pages from the first tail page onward until the feed ends. */
+async function drainTail(pool: any[], c: any[]) {
+  const firstTailPage = Math.floor(POOL_READ / 25) + 1;
+  const served: string[] = [];
+  const perPage: number[] = [];
+  let cursor: string | undefined;
+  let pages = 0;
+  for (let p = firstTailPage; p <= firstTailPage + 20; p++) {
+    const { res, tailQueries } = await page(pool, c, p, cursor);
+    served.push(...res.jobs.map((j: any) => j.id));
+    perPage.push(tailQueries);
+    cursor = res.tailCursor ?? undefined;
+    pages++;
+    if (!res.hasNextPage) break;
+  }
+  return { served, perPage, pages, ended: pages < 21 };
+}
+
 const matchedPool = corpus(3, 0, "Backend Engineer");
 
 beforeEach(() => { calls.length = 0; });
 afterEach(() => { delete (globalThis as any).__mockSupabaseClient; });
 
 describe("the feed continues past the matched pool", () => {
-  it("fills the rest of the page from the tail and returns a cursor for the next one", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(200));
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-
-    const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 1, pageSize: 25 });
-
+  it("fills the page from the composed pool, and the tail is what hands back a cursor", async () => {
+    const c = corpus(1400);
+    const { res } = await page(matchedPool, c, 1);
     expect(res.jobs.length).toBe(25);
     expect(res.hasNextPage).toBe(true);
     expect(res.totalCount).toBe(3);
-    expect(res.tailCursor!.startsWith("t1|")).toBe(true);
+
+    const firstTail = Math.floor(POOL_READ / 25) + 1;
+    const tail = await page(matchedPool, c, firstTail);
+    expect(tail.res.jobs.length).toBe(25);
+    expect(tail.res.jobs[0].id).toBe(c[POOL_READ].id);
+    expect(tail.res.tailCursor!.startsWith("t1|")).toBe(true);
+    expect(tail.res.hasNextPage).toBe(true);
   });
 
-  it("walks past a composed pool that fills the tail's first windows", async () => {
-    // QA's reproduction: 100 matched rows over a 400-row corpus. The composed block is the newest 100, so
-    // the tail's first windows are entirely duplicates. Exhaustion must not be inferred from that.
-    const pool = corpus(100, 0, "Backend Engineer");
-    (globalThis as any).__mockSupabaseClient = fakeClient(pool, corpus(400));
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-
-    const fifth = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 5, pageSize: 25 });
-    expect(fifth.jobs.length).toBe(25);
-    expect(fifth.hasNextPage).toBe(true);
-    expect(fifth.jobs.map((j: any) => j.id)).toEqual(corpus(400).slice(100, 125).map((r) => r.id));
-  });
-
-  it("serves consecutive tail pages with no gap and no repeat", async () => {
-    const pool = corpus(100, 0, "Backend Engineer");
-    (globalThis as any).__mockSupabaseClient = fakeClient(pool, corpus(400));
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-
-    const seen: string[] = [];
-    let cursor: string | undefined;
-    for (let page = 5; page <= 8; page++) {
-      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
-      seen.push(...res.jobs.map((j: any) => j.id));
-      cursor = res.tailCursor ?? undefined;
-    }
-
-    expect(seen).toEqual(corpus(400).slice(100, 200).map((r) => r.id));
-  });
-
-  it("serves a contiguous run when half the pool is declined by the saved location", async () => {
-    // QA's shape: 400-row corpus, a 100-row pool of which half score and half are declined on location. The
-    // window and the page are the same size, so nothing between the served rows can be skipped.
-    const c = corpus(400);
-    const pool = c.slice(0, 100).map((r, i) =>
-      i % 2 === 0
-        ? { ...r, title: "Backend Engineer", location: "Remote" }
-        : { ...r, title: "Warehouse Associate", location: "Pune, India" }
-    );
-    (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-
-    const seen: string[] = [];
-    let cursor: string | undefined;
-    for (let page = 5; page <= 8; page++) {
-      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
-      seen.push(...res.jobs.map((j: any) => j.id));
-      cursor = res.tailCursor ?? undefined;
-    }
-
-    expect(seen).toEqual(c.slice(100, 200).map((r) => r.id));
-    expect(new Set(seen).size).toBe(seen.length);
-  });
-
-  /**
-   * Pages 5 onward until the feed ends. Each page gets its own client, the way each page is its own server call.
-   * Returns the ids served, in order, and how the walk ended.
-   */
-  async function drainTail(pool: any[], c: any[]) {
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const served: string[] = [];
-    let cursor: string | undefined;
-    let pages = 0;
-    for (let page = 5; page <= 40; page++) {
-      (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
-      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
-      served.push(...res.jobs.map((j: any) => j.id));
-      cursor = res.tailCursor ?? undefined;
-      pages++;
-      if (!res.hasNextPage) break;
-    }
-    return { served, pages };
-  }
-
-  /** The corpus rows the tail should serve, in corpus order: everything the composed pool does not hold. */
-  function expectedTail(pool: any[], c: any[]) {
-    const poolIds = new Set(pool.map((r) => r.id));
-    return c.filter((r) => !poolIds.has(r.id)).map((r) => r.id);
-  }
-
-
-  it("starts at the newest corpus row with ten matches scattered through the first twenty", async () => {
-    // The reverted shortcut anchored the tail below the composed pool, so every base row newer than the pool's
-    // oldest row that was not itself a match was skipped and never shown on any page. Ten matches in the first
-    // twenty rows means the tail must still open on row 1 of the corpus, not row 18.
-    const c = corpus(400);
+  it("walks the composed pool and then the tail with no gap and no repeat", async () => {
+    const c = corpus(1400);
     const pool = c.slice(0, 20).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, title: "Backend Engineer" }));
-    const { served } = await drainTail(pool, c);
+    const { served, perPage } = await drainTail(pool, c);
 
-    expect(served[0]).toBe(c[1].id);
-    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
-    expect(served.length).toBeGreaterThanOrEqual(100);
+    // Every row served is a corpus row, in corpus order, and none twice.
+    const order = new Map(c.map((r, i) => [r.id, i]));
+    const indices = served.map((id) => order.get(id)!);
+    expect(indices.every((n) => n !== undefined)).toBe(true);
+    expect(new Set(served).size).toBe(served.length);
+    expect(indices).toEqual([...indices].sort((a, b) => a - b));
+    // The tail opens at the first corpus row the composed pool never read.
+    expect(indices[0]).toBe(POOL_READ);
+    // ...and runs gap-free from there until the card budget stops it.
+    expect(indices).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
+    expect(served.length).toBe(BUDGET);
+    expect(perPage.every((n) => n <= 3)).toBe(true);
   });
 
-  it("starts at the head of the corpus when the three matches sit at rows 30, 60 and 90", async () => {
-    // QA's counterexample: the pool's oldest row is 90 rows deep, so anchoring below the pool drops 87 live rows.
-    const c = corpus(400);
+  it("opens the tail at the head of what the pool did not read when the three matches sit at rows 30, 60 and 90", async () => {
+    // QA's counterexample: a pool whose oldest row is 90 rows deep. Anchoring the tail below the pool skipped
+    // every row between it and the pool's oldest row. The tail must open on corpus row 1000 instead.
+    const c = corpus(1400);
     const pool = [c[30], c[60], c[90]].map((r) => ({ ...r, title: "Backend Engineer" }));
     const { served } = await drainTail(pool, c);
 
-    expect(served[0]).toBe(c[0].id);
-    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
-    expect(served.length).toBeGreaterThanOrEqual(100);
+    expect(served[0]).toBe(c[POOL_READ].id);
+    const order = new Map(c.map((r, i) => [r.id, i]));
+    expect(served.map((id) => order.get(id))).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
   });
 
-  it("serves a gap-free run from the head when the pool is the newest contiguous block", async () => {
-    const c = corpus(400);
+  it("opens the tail at row 1000 when the pool is the newest contiguous block", async () => {
+    const c = corpus(1400);
     const pool = c.slice(0, 100).map((r) => ({ ...r, title: "Backend Engineer" }));
     const { served } = await drainTail(pool, c);
 
-    expect(served[0]).toBe(c[100].id);
-    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
-    expect(served.length).toBeGreaterThanOrEqual(100);
+    expect(served[0]).toBe(c[POOL_READ].id);
+    expect(new Set(served).size).toBe(served.length);
   });
 
   it("does not pay a round trip per row when the pool is interleaved through the corpus", async () => {
-    // QA's regression: a broad title term interleaves the composed pool at about half density, so every tail
-    // window comes back with roughly as many duplicates as fresh rows. A page that lands a few rows short must
-    // scale its next window by that ratio, not ask for exactly the shortfall and pay a round trip per row.
-    // 200 matched rows interleaved through a 400-row corpus: pages 1-8 are the composed pool, so the tail
-    // starts at page 9.
-    const c = corpus(400);
-    const pool = c.filter((_, i) => i % 2 === 0).map((r) => ({ ...r, title: "Backend Engineer" }));
-    const { getLiveJobs } = await import("@/lib/jobs/service");
+    // QA's regression: a broad title term interleaves the matched rows at about half density. A page that lands
+    // a few rows short must scale its next window by the ratio of rows read to rows usable, not ask for exactly
+    // the shortfall and pay a round trip per row.
+    const c = corpus(1400);
+    const pool = c.slice(0, POOL_READ).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, title: "Backend Engineer" }));
+    const { served, perPage } = await drainTail(pool, c);
 
-    const perPage: number[] = [];
-    const served: string[] = [];
-    let cursor: string | undefined;
-    for (let page = 9; page <= 12; page++) {
-      calls.length = 0;
-      (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
-      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
-      perPage.push(calls.length - 1);
-      served.push(...res.jobs.map((j: any) => j.id));
-      cursor = res.tailCursor ?? undefined;
-      if (!res.hasNextPage) break;
-    }
-
-    // Before the ratio scaling this shape cost about a round trip per row: six or more queries per page.
     expect(perPage.every((n) => n <= 3)).toBe(true);
-    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
+    const order = new Map(c.map((r, i) => [r.id, i]));
+    expect(served.map((id) => order.get(id))).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
   });
 
+  it("stops at the card budget instead of walking the whole corpus", async () => {
+    const c = corpus(1400);
+    const { served, ended } = await drainTail(matchedPool, c);
+
+    expect(served.length).toBe(BUDGET);
+    expect(ended).toBe(true);
+  });
 
   it("continues from the keyset anchor instead of re-reading the newest rows", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60));
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const anchor = corpus(60)[21];
-    const cursor = `t1|${anchor.posted_at}|${anchor.id}`;
+    const c = corpus(1400);
+    const anchor = c[1049];
+    const { res } = await page(matchedPool, c, 42, `t1|${anchor.posted_at}|${anchor.id}`);
 
-    const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 2, pageSize: 25, tailCursor: cursor });
-
-    const tailCall = calls[calls.length - 1];
-    const keyset = tailCall.ors.find((o) => o.includes("posted_at.lt.")) ?? "";
+    const keyset = calls[calls.length - 1].ors.find((o) => o.includes("posted_at.lt.")) ?? "";
     expect(keyset).toContain(anchor.posted_at);
     expect(keyset).toContain(anchor.id);
     expect(res.jobs.length).toBe(25);
+    expect(res.jobs[0].id).toBe(c[1050].id);
   });
 
   it("a tail that cannot run degrades the feed instead of rendering an end of list", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60), { message: "canceling statement due to statement timeout" });
+    calls.length = 0;
+    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(1400), { message: "canceling statement due to statement timeout" });
     const { getLiveJobs } = await import("@/lib/jobs/service");
 
-    const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 1, pageSize: 25 });
+    const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 41, pageSize: 25 });
 
     expect(res.isDegraded).toBe(true);
-  });
-
-  it("the tail stops at the card budget", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(400));
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const spent = `t1|2026-11-01T00:00:00.000Z|${uuid(999)}`;
-
-    const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 10, pageSize: 25, tailCursor: spent });
-
-    expect(res.jobs.length).toBe(0);
-    expect(res.hasNextPage).toBe(false);
-    expect(res.tailCursor).toBeUndefined();
-  });
-});
-
-describe("rows the scorer declined still reach the feed", () => {
-  it("keeps them after the scored rows instead of collapsing a pool of 8 to its 3 matches", async () => {
-    const pool = [
-      ...corpus(3, 0, "Backend Engineer"),
-      ...corpus(5, 10, "Warehouse Associate"),
-    ];
-    (globalThis as any).__mockSupabaseClient = fakeClient(pool, []);
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-
-    const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 1, pageSize: 25 });
-
-    const ids = res.jobs.map((j: any) => j.id);
-    for (const row of pool) expect(ids).toContain(row.id);
-    expect(res.totalCount).toBeLessThan(pool.length);
-  });
-});
-
-describe("rankContinuation orders the tail and never drops from it", () => {
-  it("keeps every row even when the relaxed scorer scores them all zero", async () => {
-    const { rankContinuation } = await import("@/lib/jobs/recommendations");
-    const rows = [
-      { id: "a", title: "Warehouse Associate", posted_at: "2026-12-09T00:00:00+00:00" },
-      { id: "b", title: "Night Auditor", posted_at: "2026-12-08T00:00:00+00:00" },
-      { id: "c", title: "Line Cook", posted_at: "2026-12-07T00:00:00+00:00" },
-    ] as any[];
-
-    const out = rankContinuation(rows, { roles: ["Backend Engineer"], experienceLevel: "mid" } as any);
-
-    expect(out.map((r: any) => r.id).sort()).toEqual(["a", "b", "c"]);
   });
 });

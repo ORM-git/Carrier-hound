@@ -1128,27 +1128,44 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // with the resume's titles, headline and skills added to the saved preferences.
         const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt);
         const cappedPool = capJobsPerCompany(ranked, 3, 30);
-        // Option A: the list does not end at the last match, and a thin match set is not a thin feed.
-        // 1. Rows the scorer declined still carry the resume's titles: they follow the scored rows in
-        //    recency order instead of vanishing, so a pool of 1000 does not render as 4 cards.
-        // 2. Past those, the tail fills from the visible corpus, keyset-paged on (posted_at, id) from the
+        // Option A: the list does not end at the last match.
+        // 1. The same filtered pool without the relevance gate follows the ranked rows, exactly as on main:
+        //    role misses are kept, and a row the scorer zeroes on seniority, country, location or salary stays
+        //    out. That gate is the user's own filter and /api/jobs/recommended shares it.
+        // 2. Past that pool, the tail fills from the visible corpus, keyset-paged on (posted_at, id) from the
         //    last row served, so a later page never re-reads the window an earlier one already returned.
         // 3. A tail that cannot run is a degraded feed, never an end of list.
         const answers = answersFromCandidate(candidate, preferences);
-        // Declined = what the scorer dropped, measured against the ranked set. The cap never drops a row, it
-        // only defers it, so cappedPool still holds every scored row and the two lists cannot overlap.
-        const scoredIds = new Set<string>(ranked.map((j: any) => String(j.id)));
-        const declined = candidatePool.filter((j: any) => !scoredIds.has(String(j.id)));
-        const composedPool = [...cappedPool, ...declined];
+        let continuation: any[] = [];
+        if (to + 1 >= cappedPool.length) {
+          const contRes = await buildBaseQuery()
+            .order("posted_at", { ascending: false, nullsFirst: false })
+            .order("id", { ascending: false })
+            .range(0, CLIENT_MATCH_POOL - 1);
+          if (!contRes.error) {
+            const seenIds = new Set<string>(cappedPool.map((j: any) => String(j.id)));
+            continuation = rankContinuation(
+              (contRes.data || []).filter((j: any) => !seenIds.has(String(j.id))),
+              answers,
+              scoredAt
+            );
+          }
+        }
+        // Same per-company cap over the whole composed list: continuation rows never flood a company.
+        const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
         const matchedSlice = composedPool.slice(from, to + 1);
         const need = Math.max(0, pageSize - matchedSlice.length);
-        // The budget counts every card served past the scored matches, declined rows included.
-        const tailServed = Math.max(0, from - cappedPool.length);
+        // The budget bounds the cards served past the composed pool, so the pool's own length is exactly what
+        // it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
+        const tailServed = Math.max(0, from - composedPool.length);
         const tailRemaining = Math.max(0, CONTINUATION_CARD_BUDGET - tailServed);
         const prevTail = parseFeedTailCursor(tailCursor);
         let tailRows: any[] = [];
         let tailExhausted = false;
         let lastBatchRows = 0;
+        // Rows read for this page but not shown, because the page was already full. They sit below the cursor
+        // and the next page re-reads them, so they are proof the tail is not finished.
+        let tailUnserved = 0;
         if (need > 0 && tailRemaining > 0) {
           const want = Math.min(need, tailRemaining);
           const seen = new Set<string>(composedPool.map((j: any) => String(j.id)));
@@ -1183,26 +1200,34 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             if (rows.length === 0) break;
             const last = rows[rows.length - 1];
             anchor = { at: last.posted_at ?? null, id: String(last.id) };
-            let fresh = 0;
+            // Gate the window exactly as the composed pool is gated: a row the relaxed scorer zeroes on
+            // seniority, country, location or salary is never shown, and the page keeps reading for rows that
+            // do pass instead of coming back empty.
+            const allowed = new Set<string>(
+              rankContinuation(rows, answers, scoredAt).map((j: any) => String(j.id))
+            );
+            const readBefore = read.length;
             for (const row of rows) {
               if (seen.has(String(row.id))) continue;
               seen.add(String(row.id));
+              if (!allowed.has(String(row.id))) continue;
               read.push(row);
-              fresh++;
             }
-            if (fresh === 0) {
+            const survivors = read.length - readBefore;
+            if (survivors === 0) {
               ask = Math.min(ask * 2, CLIENT_MATCH_POOL);
             } else {
-              // Scale the next window by this window's duplicate ratio. Asking for exactly the shortfall costs
-              // a round trip per row when the pool is interleaved through the corpus at half density.
+              // Scale the next window by this window's ratio of rows read to rows usable. Asking for exactly
+              // the shortfall costs a round trip per row when the pool is interleaved through the corpus.
               const remaining = Math.max(1, want - read.length);
-              ask = Math.min(Math.max(remaining, Math.ceil((remaining * rows.length) / fresh)), CLIENT_MATCH_POOL);
+              ask = Math.min(Math.max(remaining, Math.ceil((remaining * rows.length) / survivors)), CLIENT_MATCH_POOL);
             }
           }
           if (read.length > 0) {
             // Take the newest rows the page can show, in corpus order, and anchor on the oldest of those. Any
             // row read below it is older than the anchor, so the next page reads it again rather than losing it.
             const served = read.slice(0, want);
+            tailUnserved = read.length - served.length;
             const boundary = served[served.length - 1];
             tailRows = capJobsPerCompany(rankContinuation(served, answers, scoredAt), 3, 30);
             nextTailCursor = encodeFeedTailCursor({ at: boundary.posted_at ?? null, id: String(boundary.id) });
@@ -1216,8 +1241,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const tailServedAfter = tailServed + tailRows.length;
         // Never report no next page while the budget is unspent and the corpus still returned rows below the
         // anchor: a window of duplicates that ran into the attempt cap is not the end of the corpus.
+        // Exhaustion is not the same as finished: a page that read past what it could show still has rows
+        // waiting below its cursor. Only a spent budget, an empty window or the end of the corpus ends the list.
+        const tailHasMore = tailUnserved > 0 || (!tailExhausted && lastBatchRows > 0);
         const corpusHasMore = need > 0 && tailRows.length === 0 && !tailExhausted && lastBatchRows > 0;
-        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && !tailExhausted) || corpusHasMore;
+        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && tailHasMore) || corpusHasMore;
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
