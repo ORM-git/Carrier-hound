@@ -1051,6 +1051,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: (preferences as any)?.n ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1134,6 +1136,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: (preferences as any)?.n ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1194,6 +1198,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: (preferences as any)?.n ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -1313,6 +1319,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: (preferences as any)?.n ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2315,6 +2323,8 @@ function JobsPageInner() {
     datePosted: selectedDatePosted,
     experience: selectedExperience,
     salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: (preferences as any)?.n ?? null,
     sourceType: selectedSourceType,
     company: selectedCompany,
     excludedTitles: selectedExcludedTitles,
