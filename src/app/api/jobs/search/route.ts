@@ -893,7 +893,25 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
       const scanSize = isEligibilityFilterActive ? Math.max(pageSize, 100) : pageSize; // this branch only runs when eligibility is active; the guard keeps any other caller at pageSize
+      // A total budget for this branch, not a per-query one. The window loop below can stack a first window, an
+      // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
+      // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
+      // and the same degraded body the recommended route already proves in production.
+      const searchBudgetMs = Math.max(
+        500,
+        parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
+      );
+      const searchDeadline = Date.now() + searchBudgetMs;
+      const budgetExpired = () => Date.now() >= searchDeadline;
+
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
+        if (budgetExpired()) {
+          log.warn("search window budget expired; serving the degraded body instead of waiting");
+          return NextResponse.json(
+            { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+            { status: 503 }
+          );
+        }
         windowCount++;
         const isFirst = windowCount === 1;
         const countMode = isFirst ? initialCountMode : null;
@@ -924,6 +942,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // query times out: one narrower window before giving up, flagged in the payload.
         if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
           for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+            if (budgetExpired()) {
+              log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
+              return NextResponse.json(
+                { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+                { status: 503 }
+              );
+            }
             const after = new Date(Date.now() - days * 86_400_000).toISOString();
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
             queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after);
