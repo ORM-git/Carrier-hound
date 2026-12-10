@@ -1060,9 +1060,6 @@ async function getHandler(req: Request) {
       totalCount: poolDegraded ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
-      // A degraded answer that serves no rows cannot promise a next page: the pool it could serve is
-      // exhausted, so an empty page with hasNextPage true would loop the client. Overrides the spread above.
-      ...(poolDegraded && formattedJobs.length === 0 ? { hasNextPage: false } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,
