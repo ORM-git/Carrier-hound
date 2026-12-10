@@ -38,6 +38,7 @@ describe("pricing offer + mobile per-day design", () => {
     mockOpenSubscription.mockReset();
     mockAuth.session = { user: { id: "fixture-user" } }; // no access_token: guest offer flow
     localStorage.clear();
+    sessionStorage.clear();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
     (Element.prototype as any).scrollIntoView = vi.fn();
@@ -108,6 +109,28 @@ describe("pricing offer + mobile per-day design", () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("the choice auto-opens at most once per session", async () => {
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    act(() => root?.unmount());
+    container.remove();
+    document.body.style.overflow = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(document.body.style.overflow).toBe("");
   });
 
@@ -280,6 +303,7 @@ describe("signed-in offer (server API)", () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
     mockAuth.session = { user: { id: "fixture-user" }, access_token: "tok-1" };
     localStorage.clear();
+    sessionStorage.clear();
     mockFetch.mockReset();
     vi.stubGlobal("fetch", mockFetch);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
