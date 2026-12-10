@@ -612,7 +612,7 @@ export default function ResumePage() {
               <button type="button" data-testid="empty-upload-resume-button" onClick={() => fileInputRef.current?.click()} className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold">Upload resume</button>
               <button type="button" onClick={() => router.push("/resume/manual")} className="min-h-[44px] px-5 py-2 rounded-full border border-slate-300 font-semibold">Fill manually</button>
             </div>
-            <p className="text-xs text-slate-500">PDF, DOCX or TXT. Up to 10MB.</p>
+            <p className="text-xs text-slate-500">PDF, DOCX, TXT or MD. Up to 10MB.</p>
           </div>
         )}
 
