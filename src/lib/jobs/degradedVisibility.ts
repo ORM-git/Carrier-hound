@@ -4,16 +4,16 @@ export type JobsTab = "recommended" | "saved" | "liked" | "applied";
 /**
  * Whether a feed answer is a failure the user has to be told about, rather than an empty result.
  *
- * A failed request and a real empty answer both arrive as zero rows, and only one of them may say "no jobs".
- * Rows that came back are never discarded, so a partial answer that still carried data renders the data, and a
- * failure never blanks a list that is already on screen.
+ * Rows decide. A failed request and a real empty answer both arrive as zero rows, and only one of them may say
+ * "no jobs", so the failure test is "nothing to show AND the request went wrong". An answer that carried rows is
+ * a rendered list, degraded notice or not: `isDegraded` stays a notice on top of rows, it never replaces them.
  */
 export function feedAnswerIsFailure(res: {
   error?: string | null;
   isDegraded?: boolean;
   jobs?: unknown[] | null;
 }): boolean {
-  return Boolean(res.isDegraded) || Boolean(res.error && (res.jobs?.length ?? 0) === 0);
+  return (res.jobs?.length ?? 0) === 0 && Boolean(res.error || res.isDegraded);
 }
 
 /**

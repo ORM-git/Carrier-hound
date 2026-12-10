@@ -1184,7 +1184,9 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
-          setIsDegraded(feedFailed);
+          // The notice flag keeps a degraded answer visible as a notice; the block itself is decided at render,
+          // and only when there is nothing to show. A degraded page with rows renders its rows.
+          setIsDegraded(Boolean(res.isDegraded || res.error));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -2732,7 +2734,7 @@ function JobsPageInner() {
                         </div>
                       ))}
                     </div>
-                  ) : showsDegradedFeedState(activeTab, isDegraded) ? (
+                  ) : showsDegradedFeedState(activeTab, isDegraded && displayedJobs.length === 0) ? (
                     /* Degraded / HTTP 503 error state */
                     <div data-testid="search-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">

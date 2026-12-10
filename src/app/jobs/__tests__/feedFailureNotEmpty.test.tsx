@@ -82,4 +82,20 @@ describe("a failed feed is not an empty feed", () => {
     expect(titlesShown()).toEqual(["Fixture Analyst 2"]);
     expect(screen.queryByTestId("search-degraded-state")).toBeNull();
   });
+
+  it("a degraded page that carried rows renders the rows, not the error block", async () => {
+    // The service's real shape: a degraded answer still carries its rows (service.ts sets isDegraded with rows),
+    // and its own comment says a degraded full page renders as a normal list. Rows decide.
+    h.transport = async () => ({
+      jobs: [fixtureJob(1), fixtureJob(2), fixtureJob(3)],
+      totalCount: 3,
+      hasNextPage: false,
+      nextCursor: null,
+      isDegraded: true,
+      error: "degraded",
+    });
+    await mount();
+    expect(titlesShown()).toHaveLength(3);
+    expect(screen.queryByTestId("search-degraded-state")).toBeNull();
+  });
 });
