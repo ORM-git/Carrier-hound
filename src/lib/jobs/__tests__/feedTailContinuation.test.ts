@@ -1,21 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// The feed used to end at the last match: the continuation that was supposed to keep it going could fail
-// silently, its rows were filtered to score > 0, and it re-read the newest 1000 rows on every page. These
-// tests pin the three parts of the fix: a failed tail degrades instead of ending, tail rows are ordered but
-// never dropped, and the tail is keyset-paged under a fixed card budget.
+// The feed used to end at the last match. Three separate reasons, pinned here:
+//  1. the continuation re-read the same newest window every page, so dedupe appended nothing;
+//  2. rows the scorer declined were dropped, so a pool of 1000 could render as 4 cards;
+//  3. a failed continuation was swallowed and rendered as "end of list".
 
-const calls: Array<{ ors: string[]; is: Array<[string, unknown]>; lts: Array<[string, unknown]>; range: number[] | null }> = [];
+const calls: Array<{ ors: string[]; range: number[] | null }> = [];
 
-type Rows = any[];
-
-function fakeClient(poolRows: Rows, tailRows: Rows | (() => Rows), tailError: any = null) {
+function fakeClient(poolRows: any[], corpusRows: any[], tailError: any = null) {
   let call = 0;
   return {
     from(_table: string) {
       const ors: string[] = [];
-      const is: Array<[string, unknown]> = [];
-      const lts: Array<[string, unknown]> = [];
       let range: number[] | null = null;
       const b: any = {
         select() { return b; },
@@ -23,8 +19,8 @@ function fakeClient(poolRows: Rows, tailRows: Rows | (() => Rows), tailError: an
         neq() { return b; },
         in() { return b; },
         or(e: string) { ors.push(e); return b; },
-        is(col: string, v: unknown) { is.push([col, v]); return b; },
-        lt(col: string, v: unknown) { lts.push([col, v]); return b; },
+        is() { return b; },
+        lt() { return b; },
         gt() { return b; },
         not() { return b; },
         gte() { return b; },
@@ -34,11 +30,17 @@ function fakeClient(poolRows: Rows, tailRows: Rows | (() => Rows), tailError: an
         limit() { return b; },
         then(res: any, rej: any) {
           call++;
-          calls.push({ ors: [...ors], is: [...is], lts: [...lts], range });
-          const payload = call === 1
-            ? { data: poolRows, error: null, count: poolRows.length }
-            : { data: tailError ? null : (typeof tailRows === "function" ? tailRows() : tailRows), error: tailError, count: 0 };
-          return Promise.resolve(payload).then(res, rej);
+          calls.push({ ors: [...ors], range });
+          if (call === 1) {
+            return Promise.resolve({ data: poolRows, error: null, count: poolRows.length }).then(res, rej);
+          }
+          if (tailError) return Promise.resolve({ data: null, error: tailError, count: 0 }).then(res, rej);
+          // Apply the keyset the way PostgREST would: rows strictly older than the anchor, in corpus order.
+          const or = ors.find((o) => o.includes("posted_at.lt.")) ?? "";
+          const m = or.match(/id\.lt\.([0-9a-f-]{36})/);
+          const start = m ? corpusRows.findIndex((r) => r.id === m[1]) + 1 : 0;
+          const asked = range ? range[1] - range[0] + 1 : 25;
+          return Promise.resolve({ data: corpusRows.slice(start, start + asked), error: null, count: 0 }).then(res, rej);
         },
       };
       return b;
@@ -55,68 +57,85 @@ const candidate = { headline: "Backend Engineer", skills: ["Node.js"], experienc
 const preferences = { roles: ["Backend Engineer"], experienceLevel: "mid" } as any;
 
 function uuid(n: number) {
-  const tail = String(n).padStart(12, "0");
-  return `00000000-0000-4000-8000-${tail}`;
+  return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 }
 
-function job(n: number, title = "Backend Engineer", day = 10) {
-  return {
-    id: uuid(n),
-    title,
-    company: "Acme",
-    location: "Remote",
-    category: "engineering",
-    posted_at: `2026-12-${String(day).padStart(2, "0")}T00:00:00+00:00`,
-    created_at: `2026-12-${String(day).padStart(2, "0")}T00:00:00+00:00`,
-    is_active: true,
-    status: "active",
-    remote: true,
-    verified: true,
-  };
+/** A corpus in the tail's own order: newest first, ids descending with the posting time. */
+function corpus(size: number, from = 0, title = "Warehouse Associate") {
+  return Array.from({ length: size }, (_, i) => {
+    const n = from + i;
+    const d = new Date(Date.UTC(2026, 10, 1) - n * 3600 * 1000).toISOString();
+    return {
+      id: uuid(n), title, company: `Company ${n}`, location: "Remote", category: "engineering",
+      posted_at: d, created_at: d, is_active: true, status: "active", remote: true, verified: true,
+    };
+  });
 }
 
-const matchedPool = [job(1), job(2), job(3)];
-const tail = Array.from({ length: 60 }, (_, i) => job(100 + i, "Warehouse Associate", 9));
+const matchedPool = corpus(3, 0, "Backend Engineer");
 
-beforeEach(() => {
-  calls.length = 0;
-});
-
-afterEach(() => {
-  delete (globalThis as any).__mockSupabaseClient;
-});
+beforeEach(() => { calls.length = 0; });
+afterEach(() => { delete (globalThis as any).__mockSupabaseClient; });
 
 describe("the feed continues past the matched pool", () => {
   it("fills the rest of the page from the tail and returns a cursor for the next one", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, tail.slice(0, 22));
+    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(200));
     const { getLiveJobs } = await import("@/lib/jobs/service");
 
     const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 1, pageSize: 25 });
 
     expect(res.jobs.length).toBe(25);
     expect(res.hasNextPage).toBe(true);
-    expect(res.totalCount).toBe(3); // the total stays the matched total
-    expect(res.tailCursor).toBeTruthy();
+    expect(res.totalCount).toBe(3);
     expect(res.tailCursor!.startsWith("t1|")).toBe(true);
   });
 
-  it("the next page continues from the keyset anchor instead of re-reading the newest rows", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, tail.slice(22, 44));
+  it("walks past a composed pool that fills the tail's first windows", async () => {
+    // QA's reproduction: 100 matched rows over a 400-row corpus. The composed block is the newest 100, so
+    // the tail's first windows are entirely duplicates. Exhaustion must not be inferred from that.
+    const pool = corpus(100, 0, "Backend Engineer");
+    (globalThis as any).__mockSupabaseClient = fakeClient(pool, corpus(400));
     const { getLiveJobs } = await import("@/lib/jobs/service");
-    const cursor = `t1|2026-12-09T00:00:00+00:00|${uuid(121)}`;
+
+    const fifth = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 5, pageSize: 25 });
+    expect(fifth.jobs.length).toBe(25);
+    expect(fifth.hasNextPage).toBe(true);
+    expect(fifth.jobs.map((j: any) => j.id)).toEqual(corpus(400).slice(100, 125).map((r) => r.id));
+  });
+
+  it("serves consecutive tail pages with no gap and no repeat", async () => {
+    const pool = corpus(100, 0, "Backend Engineer");
+    (globalThis as any).__mockSupabaseClient = fakeClient(pool, corpus(400));
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 5; page <= 8; page++) {
+      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
+      seen.push(...res.jobs.map((j: any) => j.id));
+      cursor = res.tailCursor ?? undefined;
+    }
+
+    expect(seen).toEqual(corpus(400).slice(100, 200).map((r) => r.id));
+  });
+
+  it("continues from the keyset anchor instead of re-reading the newest rows", async () => {
+    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60));
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+    const anchor = corpus(60)[21];
+    const cursor = `t1|${anchor.posted_at}|${anchor.id}`;
 
     const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 2, pageSize: 25, tailCursor: cursor });
 
     const tailCall = calls[calls.length - 1];
     const keyset = tailCall.ors.find((o) => o.includes("posted_at.lt.")) ?? "";
-    expect(keyset).toContain("2026-12-09T00:00:00+00:00");
-    expect(keyset).toContain(uuid(121));
-    expect(res.jobs.length).toBe(22);
-    expect(res.tailCursor!.startsWith("t1|2026-12-")).toBe(true);
+    expect(keyset).toContain(anchor.posted_at);
+    expect(keyset).toContain(anchor.id);
+    expect(res.jobs.length).toBe(25);
   });
 
   it("a tail that cannot run degrades the feed instead of rendering an end of list", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, [], { message: "canceling statement due to statement timeout" });
+    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60), { message: "canceling statement due to statement timeout" });
     const { getLiveJobs } = await import("@/lib/jobs/service");
 
     const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 1, pageSize: 25 });
@@ -125,11 +144,10 @@ describe("the feed continues past the matched pool", () => {
   });
 
   it("the tail stops at the card budget", async () => {
-    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, tail);
+    (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(400));
     const { getLiveJobs } = await import("@/lib/jobs/service");
-    const spent = `t1|2026-12-01T00:00:00+00:00|${uuid(999)}`;
+    const spent = `t1|2026-11-01T00:00:00.000Z|${uuid(999)}`;
 
-    // page 10 starts at row 225: 222 cards past the 3 scored matches, so the 200-card budget is spent.
     const res = await getLiveJobs({ sortBy: "match", candidate, preferences, page: 10, pageSize: 25, tailCursor: spent });
 
     expect(res.jobs.length).toBe(0);
@@ -140,15 +158,9 @@ describe("the feed continues past the matched pool", () => {
 
 describe("rows the scorer declined still reach the feed", () => {
   it("keeps them after the scored rows instead of collapsing a pool of 8 to its 3 matches", async () => {
-    // Five of the eight rows score zero on the reader's profile, the way seniority, country or salary zero
-    // most of a broad pool: they are declined by the scorer, not by the title match that put them in the pool.
     const pool = [
-      job(1), job(2), job(3),
-      job(11, "Warehouse Associate", 9),
-      job(12, "Night Auditor", 8),
-      job(13, "Line Cook", 7),
-      job(14, "Security Guard", 6),
-      job(15, "Store Assistant", 5),
+      ...corpus(3, 0, "Backend Engineer"),
+      ...corpus(5, 10, "Warehouse Associate"),
     ];
     (globalThis as any).__mockSupabaseClient = fakeClient(pool, []);
     const { getLiveJobs } = await import("@/lib/jobs/service");
