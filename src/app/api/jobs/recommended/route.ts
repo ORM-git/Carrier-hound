@@ -50,9 +50,11 @@ export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
 /**
- * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
- * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
- * time the sequential cascade cost.
+ * Owner, 10 Dec: how many tier-continuation queries may be in flight at once.
+ *
+ * The number is a load decision, not a latency one. Eight at once is a load shape nobody has measured against
+ * production; three waves already removes two thirds of the wall time the sequential cascade cost. If pool
+ * queries spike rather than smooth in production, lower this to two - it is the only knob.
  */
 const TIER_QUERY_CONCURRENCY = 3;
 /** Row 73 ranked-list TTL; matches the existing 5-minute in-process pool cache in jobs/service.ts. */
@@ -808,30 +810,28 @@ async function getHandler(req: Request) {
         || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
-      const tierAnswersFor = (relaxation: string) => {
-        const spec = relaxTier[relaxation as Relaxation];
-        return spec.answers ? spec.answers(answers) : answers;
-      };
       // Owner, 10 Dec: the cascade runs at most TIER_QUERY_CONCURRENCY queries at a time instead of one after
       // another. Each tier is an independent query composed afterwards in declared order, so the composed list is
       // identical (tierFanout.ts keeps the sequential contract, and tierFanout.test.ts pins it); the request just
       // stops paying eight round trips end to end.
-      const tierFanout = await runTierFanout<any>({
+      const tierFanout = await runTierFanout<any, OnboardingAnswers>({
         order: declaredOrder,
         concurrency: TIER_QUERY_CONCURRENCY,
         covered: () => pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
         query: async (relaxation) => {
           const spec = relaxTier[relaxation as Relaxation];
-          const tierAnswers = tierAnswersFor(relaxation);
+          const tierAnswers = spec.answers ? spec.answers(answers) : answers;
           const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)));
           if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };
           const { data: tierRows, error: tierError } = tierOutcome.result;
           if (tierError) return { kind: "error" as const, error: tierError };
-          return { kind: "ok" as const, rows: tierRows || [] };
+          // The answer set the query ran against travels with the rows: apply ranks with exactly this object
+          // rather than recomputing it, so a clock read or counter added to a spec later cannot split the two.
+          return { kind: "ok" as const, rows: tierRows || [], meta: tierAnswers };
         },
-        apply: (relaxation, index, tierRows) => {
+        apply: (relaxation, index, tierRows, tierAnswers) => {
           const spec = relaxTier[relaxation as Relaxation];
-          const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
+          const rankedAll = rankPool(tierRows, tierAnswers ?? answers);
           // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
           const ranked = spec.worldwideOnly
             ? rankedAll.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide"))

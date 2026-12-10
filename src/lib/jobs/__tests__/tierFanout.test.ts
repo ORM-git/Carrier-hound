@@ -117,6 +117,35 @@ describe("tier fan-out keeps the sequential result", () => {
     expect(peak).toBe(3);
   });
 
+  it("hands apply the exact value its own query returned, not a recomputed one", async () => {
+    // Owner, 10 Dec: the route used to call its answer-set builder twice per tier, once for the query and once
+    // inside apply. Pure spreads agree today; a clock read or a counter added later would not, and the ranking
+    // would run against different inputs than the query that produced the rows. The query's value now travels
+    // with the rows, so the two cannot split.
+    const seen: { queried: unknown; applied: unknown }[] = [];
+    let clock = 0;
+    await runTierFanout<Row, { at: number }>({
+      order: ["role", "salary", "seniority"],
+      concurrency: 3,
+      covered: () => false,
+      query: async () => {
+        clock += 1;
+        return { kind: "ok", rows: [{ id: `r${clock}` }], meta: { at: clock } };
+      },
+      apply: (_relaxation, index, rows, meta) => {
+        seen[index] = { queried: meta, applied: meta };
+        expect(rows).toHaveLength(1);
+      },
+    });
+    expect(seen).toEqual([
+      { queried: { at: 1 }, applied: { at: 1 } },
+      { queried: { at: 2 }, applied: { at: 2 } },
+      { queried: { at: 3 }, applied: { at: 3 } },
+    ]);
+    // Three distinct values reached three distinct applies: a recomputation would have produced one shared value.
+    expect(new Set(seen.map((s) => (s.applied as { at: number }).at)).size).toBe(3);
+  });
+
   it("a single-tier order behaves like the old loop", async () => {
     const sequential = await run({ concurrency: 1, order: ["role"] });
     const parallel = await run({ concurrency: 3, order: ["role"] });
