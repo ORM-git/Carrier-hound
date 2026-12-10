@@ -706,8 +706,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
-    // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
-    // ignored - filtering by employer would unmask the locked company.
+    // Company filter (server-side). Paid-only (owner, 6 Dec, re-ruled 10 Dec): a non-Pro request that carries the
+    // param is refused above with companyFilterGated, so this predicate only ever runs for Pro. It is not ignored
+    // for guests and Free - it is refused, and the client shows the paywall for that signal.
     if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
