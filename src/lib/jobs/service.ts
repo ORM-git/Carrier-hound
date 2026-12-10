@@ -764,7 +764,24 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
       const sessionToken = sessionTokenFor(params);
-      const res = await fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      // The plain list has no retry of its own: a 500 or a dropped connection fell straight through to the
+      // public-preview fallback, which is a different (and narrower) answer rather than the page the caller
+      // asked for. One retry of the same request first, exactly like the recommended path's, then the
+      // fallback as before. Never after an abort, and never more than once.
+      const fetchSearch = () =>
+        fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      let res: Response;
+      try {
+        res = await fetchSearch();
+        if (res.status >= 500 && res.status !== 503 && !options.signal?.aborted) {
+          log.warn(`Server search responded with status ${res.status}; one retry before the preview fallback.`);
+          res = await fetchSearch();
+        }
+      } catch (searchRetryErr) {
+        if (options.signal?.aborted) throw searchRetryErr;
+        log.warn("Server search failed; one retry before the preview fallback:", { error: searchRetryErr });
+        res = await fetchSearch();
+      }
       if (res.status === 403) {
         return {
           jobs: [],
