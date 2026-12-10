@@ -335,6 +335,9 @@ export function formatSalaryUnlessUnknown(
 }
 
 // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
+// "Total OTE", "OTE:", "on-target earnings": the figure is a total package, not base salary.
+export const OTE_ONLY = /(?:\btotal\s+ote\b|\bote\s*[:\-]|\bon[-\s]target\s+earnings\b)/i;
+
 export const DAILY_PERIOD = /(?:^|\b)(?:per\s+day|\/day|daily|a\s+day)(?:(?<=\w)\b|$|\s)/i;
 export const WEEKLY_PERIOD = /(?:^|\b)(?:per\s+week|\/week|weekly|a\s+week)(?:(?<=\w)\b|$|\s)/i;
 
@@ -485,6 +488,14 @@ export function parseSalary(
   }
 
   const raw = rawSalary.trim();
+
+  // A total-OTE figure is not a base salary: writing it as base understates or overstates pay by the whole
+  // commission split. Blank is the correct answer, the same as for "Competitive". Only the OTE wording is
+  // rejected here; "Offers Commission" and "Offers Equity" describe what sits on top of the stated base range
+  // and are stripped by the number extraction, so those keep their numbers.
+  if (OTE_ONLY.test(raw)) {
+    return nullResult;
+  }
 
   // Extract relevant snippet (avoids full-description false positives)
   const snippet = extractSalarySnippet(raw);
