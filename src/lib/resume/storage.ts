@@ -1,6 +1,7 @@
 import { CandidateProfile } from "./types";
 import { ALLOWED_RESUME_EXTENSIONS, MAX_RESUME_UPLOAD_BYTES } from "./parser";
 import { createClient } from "../supabase/client";
+import { resolveSessionIdentity } from "../auth/sessionIdentity";
 import type { TailoredJobResumeResult } from "./atsScorer";
 import {
   type TailoredCoverLetterResult,
@@ -118,16 +119,10 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
     // Resolve active session user if userId was not provided
     try {
       if (!resolvedUserId) {
-        const supabase = getSupabase();
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) {
-          resolvedUserId = session.user.id;
-          userEmail = session.user.email;
-        } else {
-          const { data: { user } } = await supabase.auth.getUser();
-          resolvedUserId = user?.id;
-          userEmail = user?.email;
-        }
+        // Shared with the other boot loaders: one resolution per cold load, not one per loader.
+        const identity = await resolveSessionIdentity(clientOverride);
+        resolvedUserId = identity.userId ?? undefined;
+        userEmail = identity.email ?? undefined;
       }
     } catch {
       // Unauthenticated or test context

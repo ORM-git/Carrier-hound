@@ -6,6 +6,7 @@ import {
 } from "./types";
 import { withJitter } from "../reliability/jitter";
 import { normalizePlanCode, PLAN_DEFINITIONS, PlanCode } from "./quota";
+import { resolveSessionIdentity } from "../auth/sessionIdentity";
 
 import { createLogger } from "@/lib/observability/logger";
 
@@ -128,13 +129,9 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
     let resolvedUserId = userId;
 
     if (!resolvedUserId) {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        resolvedUserId = session.user.id;
-      } else {
-        const { data: { user } } = await supabase.auth.getUser();
-        resolvedUserId = user?.id;
-      }
+      // Shared with the other boot loaders: one resolution per cold load, not one per loader.
+      const identity = await resolveSessionIdentity();
+      resolvedUserId = identity.userId ?? undefined;
     }
 
     if (!resolvedUserId) {
