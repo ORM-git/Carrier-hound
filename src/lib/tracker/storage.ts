@@ -211,7 +211,11 @@ export async function getTrackedApplicationsWithStatus(userId?: string | null): 
         return { apps: [], degraded: false };
       }
 
-      cachedApplications = { data: localApps, degraded, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
+      // A degraded answer is not remembered: caching it with a fresh timestamp would keep every read (the Retry
+      // button included) reporting degraded for the whole TTL, long after the server is back.
+      cachedApplications = degraded
+        ? null
+        : { data: localApps, degraded: false, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
       return { apps: localApps, degraded };
     } finally {
       if (inFlightApplicationsPromise?.token === currentToken) {
