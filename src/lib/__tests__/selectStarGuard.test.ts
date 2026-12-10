@@ -29,7 +29,7 @@ const ALLOWLIST = new Set([
   "src/lib/account/exportHandler.ts:177",
   "src/lib/account/deleteHandler.ts:418",
   "src/lib/resume/storage.ts:155",
-  "src/lib/tracker/storage.ts:133",
+  "src/lib/tracker/storage.ts:152",
   "src/lib/cron/digestStorage.ts:61",
   "src/lib/events/failedEvents.ts:670",
 ]);
