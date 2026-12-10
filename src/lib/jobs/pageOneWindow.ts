@@ -1,5 +1,6 @@
 /**
- * Page-1 window (owner decision, 10 Dec 2026).
+ * Page-1 window (operator decision, taken 10 Dec 2026 to fix the page-1 timeout). This is a call made by the agent
+ * operator running the fix, not by the site owner; do not attribute it to him.
  *
  * Page 1 of a filtered search is served from jobs posted inside this window, in date order, and the pages its keyset
  * cursor reaches keep following it by date. Deeper pages keep the cursor behaviour they had.

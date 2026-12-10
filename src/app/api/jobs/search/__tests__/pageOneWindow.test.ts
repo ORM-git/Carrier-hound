@@ -2,7 +2,7 @@ import { decodeCursor } from "@/lib/pagination/cursor";
 import { PAGE_ONE_WINDOW_DAYS, pageOneWindowFloor } from "@/lib/jobs/pageOneWindow";
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
-// Page-1 window (pageOneWindow.ts, owner decision 10 Dec 2026): page 1 of a filtered search is served from jobs posted
+// Page-1 window (pageOneWindow.ts; operator decision taken to fix the page-1 timeout): page 1 of a filtered search is served from jobs posted
 // inside PAGE_ONE_WINDOW_DAYS, in date order, and the cursor continues by date below it. Deeper pages are unchanged.
 // (harness copied from guestTimeoutFallback.test.ts)
 

@@ -1019,7 +1019,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
-      // Page 1 comes from the bounded recent window in date order (pageOneWindow.ts, owner decision 10 Dec 2026). The
+      // Page 1 comes from the bounded recent window in date order (pageOneWindow.ts; operator decision taken to fix the
       // window is the cheap plan; the full-set ranked page 1 is the 12.7s / 29.5s query behind the 503. Cursor pages are
       // untouched: their keyset already continues by date below the window.
       const pageOneWindowAt =
