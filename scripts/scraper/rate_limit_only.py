@@ -1,8 +1,13 @@
 """Decide whether a Workday cohort run that exited 1 was only rate limited.
 
-Exit 0 when every failed Workday board failed with error_class == "rate_limited_429" and
-nothing else went wrong: no persistence failure, no write errors, no rejected rows, no
-expiry failure. Any other error class, and any persistence problem, keeps the run failed.
+Exit 0 when every failed source in the run report failed with error_class == "rate_limited_429" and
+nothing else went wrong: no persistence failure, no write errors, no rejected rows, no expiry failure.
+Any other error class, and any persistence problem, keeps the run failed.
+
+The report is reports/python-ingest-<cohort>.json as scripts/scraper/run_ingestion.py writes it. Its
+"workday" block holds counts only (state_status, selected, attempted, completed, failed, deferred,
+persisted, request_cap, limits), so the error class comes from each entry of "failed_sources", which
+run_ingestion.py fills with source, source_type, error and error_class.
 
 Usage: python -m scripts.scraper.rate_limit_only <report.json>
 """
@@ -16,50 +21,45 @@ from typing import Any
 RATE_LIMITED = "rate_limited_429"
 
 
-def _workday_block(report: dict[str, Any]) -> dict[str, Any]:
-    workday = report.get("workday")
-    return workday if isinstance(workday, dict) else {}
+def _failed_entries(report: dict[str, Any]) -> list[dict[str, Any]]:
+    failed = report.get("failed_sources")
+    if not isinstance(failed, list):
+        return []
+    return [entry for entry in failed if isinstance(entry, dict)]
 
 
 def rate_limited_only(report: dict[str, Any]) -> tuple[bool, str]:
-    if report.get("cohort") not in (None, "workday"):
-        return False, "cohort is not workday"
+    cohort = report.get("cohort")
+    if cohort not in (None, "workday"):
+        return False, f"cohort is {cohort!r}, not workday"
 
     db = report.get("db") if isinstance(report.get("db"), dict) else {}
-    if db.get("persistence_failed") or db.get("write_errors") or db.get("rejected"):
-        return False, "persistence or write errors present"
-    if report.get("rejected") or report.get("errors"):
-        return False, "rejected rows or runner errors present"
-    expiry_reports = report.get("expiry_reports") if isinstance(report.get("expiry_reports"), list) else []
-    if any(item.get("status") == "failed" for item in expiry_reports if isinstance(item, dict)):
-        return False, "an expiry report failed"
+    if db.get("persistence_failed"):
+        return False, "persistence failed"
+    write_errors = db.get("write_errors") or []
+    if write_errors:
+        return False, f"{len(write_errors)} write error(s) present"
+    rejected_count = report.get("rejected_count")
+    if rejected_count is None:
+        rejected = report.get("rejected") or db.get("rejected") or []
+        rejected_count = len(rejected) if isinstance(rejected, list) else 0
+    if rejected_count:
+        return False, f"{rejected_count} rejected row(s) present"
 
-    failed_sources = report.get("failed_sources") or []
-    if not failed_sources:
+    expiry_reports = report.get("expiry_reports") if isinstance(report.get("expiry_reports"), list) else []
+    failed_expiry = [e for e in expiry_reports if isinstance(e, dict) and e.get("status") == "failed"]
+    if failed_expiry:
+        return False, f"{len(failed_expiry)} expiry report(s) failed"
+
+    failed = _failed_entries(report)
+    if not failed:
         return False, "no failed sources to excuse"
 
-    workday = _workday_block(report)
-    boards = workday.get("boards") if isinstance(workday.get("boards"), list) else []
-    by_source = {
-        str(b.get("source")): str(b.get("error_class") or "")
-        for b in boards
-        if isinstance(b, dict) and b.get("source")
-    }
-    if not by_source:
-        classes = workday.get("boards_by_error_class") if isinstance(workday.get("boards_by_error_class"), dict) else {}
-        if set(classes) == {RATE_LIMITED}:
-            return True, f"{sum(classes.values())} board(s) rate limited, nothing else failed"
-        return False, "no per-board error classes to check"
-
-    other = {
-        str(name): by_source.get(str(name), "unknown")
-        for name in failed_sources
-        if by_source.get(str(name)) != RATE_LIMITED
-    }
+    classes = {str(entry.get("error_class") or "unknown") for entry in failed}
+    other = sorted(name for name in classes if name != RATE_LIMITED)
     if other:
-        sample = ", ".join(f"{k}={v}" for k, v in sorted(other.items())[:3])
-        return False, f"{len(other)} failed board(s) not rate limited: {sample}"
-    return True, f"{len(failed_sources)} board(s) rate limited, nothing else failed"
+        return False, f"{len(failed)} failed source(s), error classes: {', '.join(other[:3])}"
+    return True, f"{len(failed)} failed source(s), all rate limited"
 
 
 def main(argv: list[str]) -> int:
@@ -71,6 +71,9 @@ def main(argv: list[str]) -> int:
             report = json.load(handle)
     except (OSError, json.JSONDecodeError) as exc:
         print(f"cannot read report: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(report, dict):
+        print("cannot read report: not a JSON object", file=sys.stderr)
         return 2
     ok, reason = rate_limited_only(report)
     print(reason)
