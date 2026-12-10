@@ -76,3 +76,9 @@ jobs:
           # for every event that names it. This is already the default; stated
           # here so nobody has to look it up.
           allow_fork_prs: "false"
+          # This repository's rules for this action only, so they reach Claude on
+          # every run. The detail lives in docs/claude-code-scope.md and this makes
+          # sure it gets read. Deliberately not a root CLAUDE.md, which would also
+          # steer the other coding agents working in this repository.
+          claude_args: |
+            --append-system-prompt "Read docs/claude-code-scope.md before you start and follow it. Two things never happen without a human: never push to main, and never touch database migrations, the payment path, or CI and workflow configuration. Work on your own branch and open a pull request."
