@@ -276,47 +276,34 @@ export function getJobAgeInHours(dateStr?: string): number | null {
 }
 
 /**
- * Evaluates whether a job qualifies for the "Early applicant" badge.
- * Criteria:
- * - When applicant count is known: posted within the last 24 hours AND applicant count is low (<= 25).
- * - When no applicant-count data exists: posted under 6 hours old.
+ * How fresh a row's arrival has to be to earn the "early applicant" pill.
+ *
+ * Arrival only, on first_seen_at: the same clock the card's own age label shows, and the one the owner ruled
+ * trustworthy on 9 Dec. posted_at is not consulted, and the two are deliberately not combined with an "older of the
+ * two" rule either.
+ *
+ * Why: the feed pulls 1000 rows ordered posted_at desc, so its first page is almost entirely rows posted in the last
+ * few hours. A window measured on posted_at therefore badges nearly every card it can see, which is why the old 6-hour
+ * rule fired on 43 of 75 cards. Greenhouse also re-dates posted_at on re-crawl, so an old row can carry a fresh
+ * posting date and get badged on a clock the card never shows. On arrival, 48,849 of 610,376 active rows are older
+ * than 7 days, so the pill stays rare and keeps meaning something.
+ *
+ * 24 hours is the honest reading of "early applicant" for a board that re-crawls: it covers a day's arrivals without
+ * reaching back into a backlog. The 6-hour variant only existed because a dead applicant-count branch was supposed to
+ * be the other half of the rule.
  */
+export const EARLY_APPLICANT_ARRIVAL_HOURS = 24;
+
 export function isEarlyApplicant(job: {
-  postedAt?: string;
-  date?: string;
-  applicantCount?: number | null;
-  applicant_count?: number | null;
-  applicantsCount?: number | null;
-  applicants_count?: number | null;
-  applicants?: number | null;
+  firstSeenAt?: string | null;
+  first_seen_at?: string | null;
   [key: string]: any;
 }): boolean {
   if (!job) return false;
-  const dateStr = job.postedAt || job.date;
-  const ageHours = getJobAgeInHours(dateStr);
+  const arrival = job.firstSeenAt ?? job.first_seen_at ?? null;
+  const ageHours = getJobAgeInHours(arrival || undefined);
   if (ageHours === null || ageHours < 0) return false;
-
-  const rawCount =
-    job.applicantCount ??
-    job.applicant_count ??
-    job.applicantsCount ??
-    job.applicants_count ??
-    job.applicants;
-
-  const hasApplicantData =
-    rawCount !== undefined && rawCount !== null && (rawCount as any) !== "";
-
-  if (hasApplicantData) {
-    const num = typeof rawCount === "number" ? rawCount : parseInt(String(rawCount), 10);
-    const isLow = !isNaN(num)
-      ? num <= 25 && num >= 0
-      : String(rawCount).toLowerCase() === "low" || String(rawCount).toLowerCase() === "few";
-
-    return ageHours < 24 && isLow;
-  }
-
-  // If no applicant-count data exists, show it only for posts under 6 hours old
-  return ageHours < 6;
+  return ageHours < EARLY_APPLICANT_ARRIVAL_HOURS;
 }
 
 export function isGenuineInternshipJob(title: string, jobType?: string): boolean {
