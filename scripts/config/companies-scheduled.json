@@ -120965,5 +120965,5038 @@
     "type": "weworkremotely",
     "target": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
     "enabled": true
+  },
+  {
+    "id": "oracle-fa-eycl-saasfaeuraprod1-fa-ocs-oraclecloud-com-cx-4025",
+    "name": "Sana",
+    "type": "oracle",
+    "target": "fa-eycl-saasfaeuraprod1.fa.ocs.oraclecloud.com:CX_4025",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evdi-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Warby Parker",
+    "type": "oracle",
+    "target": "fa-evdi-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etnv-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "HealthPartners",
+    "type": "oracle",
+    "target": "fa-etnv-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eimy-fa-us6-oraclecloud-com-cx-1",
+    "name": "UW Health",
+    "type": "oracle",
+    "target": "eimy.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaziqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Uber",
+    "type": "oracle",
+    "target": "iaziqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdkk-fa-us6-oraclecloud-com-cx-2001",
+    "name": "Cedars-Sinai",
+    "type": "oracle",
+    "target": "hdkk.fa.us6.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-equm-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Omega PH",
+    "type": "oracle",
+    "target": "fa-equm-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eqtm-fa-us2-oraclecloud-com-cx-3001",
+    "name": "FMOL Health",
+    "type": "oracle",
+    "target": "eqtm.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edbz-fa-us2-oraclecloud-com-cx",
+    "name": "Texas Instruments",
+    "type": "oracle",
+    "target": "edbz.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efds-fa-em5-oraclecloud-com-cx-1",
+    "name": "Ford Global",
+    "type": "oracle",
+    "target": "efds.fa.em5.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exty-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Howmet Aerospace",
+    "type": "oracle",
+    "target": "fa-exty-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evlf-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Hertz",
+    "type": "oracle",
+    "target": "fa-evlf-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elfw-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Guthrie",
+    "type": "oracle",
+    "target": "elfw.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewgu-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Chubb",
+    "type": "oracle",
+    "target": "fa-ewgu-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esgu-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Mortenson",
+    "type": "oracle",
+    "target": "fa-esgu-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eklm-fa-us2-oraclecloud-com-cx",
+    "name": "Wesco",
+    "type": "oracle",
+    "target": "eklm.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efuf-fa-em2-oraclecloud-com-cx-1",
+    "name": "Amplifon",
+    "type": "oracle",
+    "target": "efuf.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evzu-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "WellSpan Health",
+    "type": "oracle",
+    "target": "fa-evzu-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evfm-saasfaprod1-fa-ocs-oraclecloud-com-cx-1029",
+    "name": "Zachry Group",
+    "type": "oracle",
+    "target": "fa-evfm-saasfaprod1.fa.ocs.oraclecloud.com:CX_1029",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdiy-fa-us2-oraclecloud-com-cx",
+    "name": "At Home",
+    "type": "oracle",
+    "target": "hdiy.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efhi-fa-em3-oraclecloud-com-cx-1",
+    "name": "LANDMARK GROUP",
+    "type": "oracle",
+    "target": "efhi.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iawmqy-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Dell",
+    "type": "oracle",
+    "target": "iawmqy.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ertr-fa-us2-oraclecloud-com-cx-3001",
+    "name": "INTEGRIS Health",
+    "type": "oracle",
+    "target": "ertr.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewji-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "eClerx",
+    "type": "oracle",
+    "target": "fa-ewji-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evmr-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Nokia",
+    "type": "oracle",
+    "target": "fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esfc-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Co-op",
+    "type": "oracle",
+    "target": "fa-esfc-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejgk-fa-em2-oraclecloud-com-cx-3",
+    "name": "KPMG Global Services",
+    "type": "oracle",
+    "target": "ejgk.fa.em2.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eicg-fa-em2-oraclecloud-com-cx-1",
+    "name": "Morrisons",
+    "type": "oracle",
+    "target": "eicg.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekeq-fa-em2-oraclecloud-com-cx-3001",
+    "name": "Next",
+    "type": "oracle",
+    "target": "ekeq.fa.em2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egua-fa-us2-oraclecloud-com-cx-1",
+    "name": "Conduent",
+    "type": "oracle",
+    "target": "egua.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exfs-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Downer",
+    "type": "oracle",
+    "target": "fa-exfs-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-euxc-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "The Citco Group Limited",
+    "type": "oracle",
+    "target": "fa-euxc-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evly-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "TriHealth",
+    "type": "oracle",
+    "target": "fa-evly-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibywjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "AtlantiCare",
+    "type": "oracle",
+    "target": "ibywjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehpv-fa-em2-oraclecloud-com-cx-1",
+    "name": "DP World",
+    "type": "oracle",
+    "target": "ehpv.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eswt-fa-us6-oraclecloud-com-cx-1001",
+    "name": "UC Health",
+    "type": "oracle",
+    "target": "eswt.fa.us6.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eexs-fa-us2-oraclecloud-com-cx-11009",
+    "name": "All Community",
+    "type": "oracle",
+    "target": "eexs.fa.us2.oraclecloud.com:CX_11009",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exvn-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Grupo Mateus",
+    "type": "oracle",
+    "target": "fa-exvn-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eohh-fa-us2-oraclecloud-com-cx",
+    "name": "Texas Children's",
+    "type": "oracle",
+    "target": "eohh.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egln-fa-us2-oraclecloud-com-cx",
+    "name": "Loma Linda",
+    "type": "oracle",
+    "target": "egln.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exrr-dev2-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "STO Building Group",
+    "type": "oracle",
+    "target": "fa-exrr-dev2-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehkn-fa-ca2-oraclecloud-com-cx-1001",
+    "name": "Barrick Mining Corporation",
+    "type": "oracle",
+    "target": "ehkn.fa.ca2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iazbqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "IP Global",
+    "type": "oracle",
+    "target": "iazbqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edsv-fa-us2-oraclecloud-com-cx-1",
+    "name": "McDermott",
+    "type": "oracle",
+    "target": "edsv.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewlq-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "University of Tennessee",
+    "type": "oracle",
+    "target": "fa-ewlq-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exew-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "RBGlobal",
+    "type": "oracle",
+    "target": "fa-exew-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exxm-saasfaprod1-fa-ocs-oraclecloud-com-cx-4",
+    "name": "Summit Fire & Security",
+    "type": "oracle",
+    "target": "fa-exxm-saasfaprod1.fa.ocs.oraclecloud.com:CX_4",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eups-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "UL Solutions",
+    "type": "oracle",
+    "target": "fa-eups-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exuf-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Stanford",
+    "type": "oracle",
+    "target": "fa-exuf-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibqhjb-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Metro Nashville Public Schools",
+    "type": "oracle",
+    "target": "ibqhjb.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eeih-fa-us2-oraclecloud-com-cx-6",
+    "name": "The Hackett Group",
+    "type": "oracle",
+    "target": "eeih.fa.us2.oraclecloud.com:CX_6",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekxm-fa-ap1-oraclecloud-com-cx",
+    "name": "COTTON ON",
+    "type": "oracle",
+    "target": "ekxm.fa.ap1.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejox-fa-ap1-oraclecloud-com-cx-5",
+    "name": "PT Bank CIMB Niaga",
+    "type": "oracle",
+    "target": "ejox.fa.ap1.oraclecloud.com:CX_5",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eyip-saasfaprod1-fa-ocs-oraclecloud-com-cx-4001",
+    "name": "St. Joseph's Health",
+    "type": "oracle",
+    "target": "fa-eyip-saasfaprod1.fa.ocs.oraclecloud.com:CX_4001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eewl-fa-us6-oraclecloud-com-cx",
+    "name": "Sundt",
+    "type": "oracle",
+    "target": "eewl.fa.us6.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eljs-fa-us2-oraclecloud-com-cx",
+    "name": "Tiffany",
+    "type": "oracle",
+    "target": "eljs.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibcjqy-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Mosaic Health System",
+    "type": "oracle",
+    "target": "ibcjqy.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eoje-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Black Box",
+    "type": "oracle",
+    "target": "eoje.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcxs-fa-us2-oraclecloud-com-cx-1",
+    "name": "Kroll",
+    "type": "oracle",
+    "target": "hcxs.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ernh-fa-us2-oraclecloud-com-cx-1",
+    "name": "Inspira Health",
+    "type": "oracle",
+    "target": "ernh.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etjd-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "FirstEnergy",
+    "type": "oracle",
+    "target": "fa-etjd-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ecwr-fa-us2-oraclecloud-com-cx-1",
+    "name": "Estes Express Lines",
+    "type": "oracle",
+    "target": "ecwr.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibtcjb-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Cherokee Federal",
+    "type": "oracle",
+    "target": "ibtcjb.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-icbojb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Suburban Propane",
+    "type": "oracle",
+    "target": "icbojb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibwujb-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Ralliant",
+    "type": "oracle",
+    "target": "ibwujb.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-cbct-fa-em2-oraclecloud-com-cx-1",
+    "name": "Galliford Try",
+    "type": "oracle",
+    "target": "cbct.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-wearememorial-ibrkjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Memorial Hospital at Gulfport",
+    "type": "oracle",
+    "target": "wearememorial-ibrkjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcwx-fa-us2-oraclecloud-com-cx-6",
+    "name": "Tremco CPG Inc.",
+    "type": "oracle",
+    "target": "hcwx.fa.us2.oraclecloud.com:CX_6",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elyb-fa-us2-oraclecloud-com-cx-1001",
+    "name": "CentraCare",
+    "type": "oracle",
+    "target": "elyb.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-extu-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Akamai",
+    "type": "oracle",
+    "target": "fa-extu-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hccz-fa-em3-oraclecloud-com-cx-2",
+    "name": "Pearson",
+    "type": "oracle",
+    "target": "hccz.fa.em3.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaxmqy-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Wingstop Restaurant",
+    "type": "oracle",
+    "target": "iaxmqy.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etqo-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "HEXAWARE",
+    "type": "oracle",
+    "target": "fa-etqo-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejta-fa-us6-oraclecloud-com-cx-2001",
+    "name": "Fortive",
+    "type": "oracle",
+    "target": "ejta.fa.us6.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exmi-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Weatherford",
+    "type": "oracle",
+    "target": "fa-exmi-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcld-fa-em2-oraclecloud-com-cx-1",
+    "name": "Mashreq",
+    "type": "oracle",
+    "target": "hcld.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-wam-iabkey-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Wynn Al Marjan Island",
+    "type": "oracle",
+    "target": "wam-iabkey.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekgz-fa-us6-oraclecloud-com-cx-1",
+    "name": "Darling Ingredients",
+    "type": "oracle",
+    "target": "ekgz.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etrr-saasfaprod1-fa-ocs-oraclecloud-com-cx-8005",
+    "name": "Baptist Health Care",
+    "type": "oracle",
+    "target": "fa-etrr-saasfaprod1.fa.ocs.oraclecloud.com:CX_8005",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebxs-fa-us2-oraclecloud-com-cx-2",
+    "name": "Michael Baker International",
+    "type": "oracle",
+    "target": "ebxs.fa.us2.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-cva-fa-us1-oraclecloud-com-cx-3",
+    "name": "StandardAero",
+    "type": "oracle",
+    "target": "cva.fa.us1.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebwv-fa-us2-oraclecloud-com-cx-1",
+    "name": "SHANER",
+    "type": "oracle",
+    "target": "ebwv.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebfr-fa-us2-oraclecloud-com-cx-3001",
+    "name": "Oceaneering",
+    "type": "oracle",
+    "target": "ebfr.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcwp-fa-us2-oraclecloud-com-cx-1",
+    "name": "Coherent Corp. US",
+    "type": "oracle",
+    "target": "hcwp.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-cbha-fa-us2-oraclecloud-com-cx-1",
+    "name": "Ricoh",
+    "type": "oracle",
+    "target": "cbha.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejlu-fa-us2-oraclecloud-com-cx",
+    "name": "Hilltop Holdings",
+    "type": "oracle",
+    "target": "ejlu.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eobs-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Gaston County Schools",
+    "type": "oracle",
+    "target": "eobs.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejfh-fa-us6-oraclecloud-com-cx-18001",
+    "name": "Station Casinos",
+    "type": "oracle",
+    "target": "ejfh.fa.us6.oraclecloud.com:CX_18001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evav-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Connecticut Children's",
+    "type": "oracle",
+    "target": "fa-evav-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eicl-fa-em5-oraclecloud-com-cx-4001",
+    "name": "Carnival Corporation",
+    "type": "oracle",
+    "target": "eicl.fa.em5.oraclecloud.com:CX_4001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcbo-fa-us2-oraclecloud-com-cx-1",
+    "name": "Cohu",
+    "type": "oracle",
+    "target": "hcbo.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eoct-fa-em2-oraclecloud-com-cx-2005",
+    "name": "Savencia",
+    "type": "oracle",
+    "target": "eoct.fa.em2.oraclecloud.com:CX_2005",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekkh-fa-us2-oraclecloud-com-cx-2002",
+    "name": "Hormel Foods Family of Companies",
+    "type": "oracle",
+    "target": "ekkh.fa.us2.oraclecloud.com:CX_2002",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-euyb-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Tao Group Hospitality",
+    "type": "oracle",
+    "target": "fa-euyb-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebwb-fa-us2-oraclecloud-com-cx",
+    "name": "Hologic",
+    "type": "oracle",
+    "target": "ebwb.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewkd-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "University of South Florida",
+    "type": "oracle",
+    "target": "fa-ewkd-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-houstonisd-ibffqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Houston ISD",
+    "type": "oracle",
+    "target": "houstonisd-ibffqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eshb-saasfaprod1-fa-ocs-oraclecloud-com-cx-1003",
+    "name": "Soprema Group",
+    "type": "oracle",
+    "target": "fa-eshb-saasfaprod1.fa.ocs.oraclecloud.com:CX_1003",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibqujb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "SUNY Downstate",
+    "type": "oracle",
+    "target": "ibqujb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewbu-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Olathe Public Schools",
+    "type": "oracle",
+    "target": "fa-ewbu-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqzh-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Avient",
+    "type": "oracle",
+    "target": "fa-eqzh-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-mnh-ibosjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Mount Nittany Health",
+    "type": "oracle",
+    "target": "mnh-ibosjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdpn-fa-us6-oraclecloud-com-cx-1",
+    "name": "Mauser Packaging Solutions",
+    "type": "oracle",
+    "target": "hdpn.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eckb-fa-us2-oraclecloud-com-cx-1001",
+    "name": "The Fedcap Group",
+    "type": "oracle",
+    "target": "eckb.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-elhu-saasfaprod1-fa-ocs-oraclecloud-com-cx",
+    "name": "Mapei",
+    "type": "oracle",
+    "target": "fa-elhu-saasfaprod1.fa.ocs.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdow-fa-us6-oraclecloud-com-cx-1001",
+    "name": "Newmark",
+    "type": "oracle",
+    "target": "hdow.fa.us6.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evvx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "The Redpath Group",
+    "type": "oracle",
+    "target": "fa-evvx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ekwr-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Dalmia Bharat Group",
+    "type": "oracle",
+    "target": "fa-ekwr-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcjy-fa-us2-oraclecloud-com-cx-1",
+    "name": "CooperCompanies",
+    "type": "oracle",
+    "target": "hcjy.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaeegs-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Napco",
+    "type": "oracle",
+    "target": "iaeegs.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdid-fa-us2-oraclecloud-com-cx-1",
+    "name": "Jefferies",
+    "type": "oracle",
+    "target": "hdid.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etvc-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Dallas County",
+    "type": "oracle",
+    "target": "fa-etvc-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etxx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Aldar Education",
+    "type": "oracle",
+    "target": "fa-etxx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iahime-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Costain Group",
+    "type": "oracle",
+    "target": "iahime.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-tulane-ibqejb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Tulane",
+    "type": "oracle",
+    "target": "tulane-ibqejb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eord-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Adena Health",
+    "type": "oracle",
+    "target": "eord.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eugp-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Synlab Global",
+    "type": "oracle",
+    "target": "fa-eugp-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcas-fa-us1-oraclecloud-com-cx-1001",
+    "name": "Overhead Door",
+    "type": "oracle",
+    "target": "hcas.fa.us1.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eeug-fa-us6-oraclecloud-com-cx",
+    "name": "Diebold Nixdorf",
+    "type": "oracle",
+    "target": "eeug.fa.us6.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdep-fa-us2-oraclecloud-com-cx",
+    "name": "Digital Realty Global",
+    "type": "oracle",
+    "target": "hdep.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewwt-saasfaprod1-fa-ocs-oraclecloud-com-cx-6001",
+    "name": "Americold Global",
+    "type": "oracle",
+    "target": "fa-ewwt-saasfaprod1.fa.ocs.oraclecloud.com:CX_6001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewqy-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Kingman Regional Medical Center",
+    "type": "oracle",
+    "target": "fa-ewqy-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eveq-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Catawba",
+    "type": "oracle",
+    "target": "fa-eveq-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdnn-fa-us6-oraclecloud-com-cx",
+    "name": "Arconic",
+    "type": "oracle",
+    "target": "hdnn.fa.us6.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdde-fa-us2-oraclecloud-com-cx",
+    "name": "Rheem",
+    "type": "oracle",
+    "target": "hdde.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-osumc-iborjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "OSU Medical Center",
+    "type": "oracle",
+    "target": "osumc-iborjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdbg-fa-us2-oraclecloud-com-cx-1",
+    "name": "Glens Falls Hospital",
+    "type": "oracle",
+    "target": "hdbg.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebuu-fa-ap1-oraclecloud-com-cx",
+    "name": "Westpac Group",
+    "type": "oracle",
+    "target": "ebuu.fa.ap1.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egmk-fa-us6-oraclecloud-com-cx",
+    "name": "Calderys",
+    "type": "oracle",
+    "target": "egmk.fa.us6.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eonj-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Brembo",
+    "type": "oracle",
+    "target": "fa-eonj-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hbbq-fa-us2-oraclecloud-com-cx-1",
+    "name": "American Bureau of Shipping",
+    "type": "oracle",
+    "target": "hbbq.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaghme-fa-ocs-oraclecloud-com-cx-1",
+    "name": "The City of Edinburgh Council",
+    "type": "oracle",
+    "target": "iaghme.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eehb-fa-us2-oraclecloud-com-cx-3001",
+    "name": "Rockland Trust",
+    "type": "oracle",
+    "target": "eehb.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eify-fa-us6-oraclecloud-com-cx-1004",
+    "name": "Springfield Clinic",
+    "type": "oracle",
+    "target": "eify.fa.us6.oraclecloud.com:CX_1004",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcfa-fa-us2-oraclecloud-com-cx",
+    "name": "Amneal",
+    "type": "oracle",
+    "target": "hcfa.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fda-fa-us1-oraclecloud-com-cx-1",
+    "name": "Manitowoc",
+    "type": "oracle",
+    "target": "fda.fa.us1.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ecsr-fa-us2-oraclecloud-com-cx-1",
+    "name": "Vanderbilt University",
+    "type": "oracle",
+    "target": "ecsr.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iayzqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Shelby County",
+    "type": "oracle",
+    "target": "iayzqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eglz-fa-us2-oraclecloud-com-cx",
+    "name": "Cottage Health",
+    "type": "oracle",
+    "target": "eglz.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etbx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Navy Federal Credit Union",
+    "type": "oracle",
+    "target": "fa-etbx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaucqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Hoag",
+    "type": "oracle",
+    "target": "iaucqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ecqf-fa-em2-oraclecloud-com-cx-2001",
+    "name": "Ipsos",
+    "type": "oracle",
+    "target": "ecqf.fa.em2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eneh-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Harper College",
+    "type": "oracle",
+    "target": "fa-eneh-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etuy-saasfaeuraprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Hapag-Lloyd",
+    "type": "oracle",
+    "target": "fa-etuy-saasfaeuraprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egnx-fa-us2-oraclecloud-com-cx",
+    "name": "Children's",
+    "type": "oracle",
+    "target": "egnx.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ialmme-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Ciklum",
+    "type": "oracle",
+    "target": "ialmme.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-etud-fa-us8-oraclecloud-com-cx-2008",
+    "name": "LifeView Group",
+    "type": "oracle",
+    "target": "etud.fa.us8.oraclecloud.com:CX_2008",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaagiz-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Bristlecone",
+    "type": "oracle",
+    "target": "iaagiz.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egoh-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Choctaw Nation of Oklahoma",
+    "type": "oracle",
+    "target": "egoh.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-expf-saasfaeuraprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Falck",
+    "type": "oracle",
+    "target": "fa-expf-saasfaeuraprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibmljb-fa-ocs-oraclecloud-com-cx-1005",
+    "name": "Syracuse City School District",
+    "type": "oracle",
+    "target": "ibmljb.fa.ocs.oraclecloud.com:CX_1005",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efjm-fa-ca2-oraclecloud-com-cx-1001",
+    "name": "TForce Freight",
+    "type": "oracle",
+    "target": "efjm.fa.ca2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elvk-fa-ca3-oraclecloud-com-cx-1001",
+    "name": "Great Canadian Entertainment",
+    "type": "oracle",
+    "target": "elvk.fa.ca3.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exvu-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "GM Financial United States",
+    "type": "oracle",
+    "target": "fa-exvu-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibzdjb-fa-ocs-oraclecloud-com-cx-3001",
+    "name": "Solstice Advanced Materials",
+    "type": "oracle",
+    "target": "ibzdjb.fa.ocs.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebgj-fa-us2-oraclecloud-com-cx-1",
+    "name": "Pella Windows & Doors",
+    "type": "oracle",
+    "target": "ebgj.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdat-fa-us2-oraclecloud-com-cx",
+    "name": "Hub Group",
+    "type": "oracle",
+    "target": "hdat.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egue-dev12-fa-us2-oraclecloud-com-cx-1002",
+    "name": "Vision Technology",
+    "type": "oracle",
+    "target": "egue-dev12.fa.us2.oraclecloud.com:CX_1002",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehxr-fa-us2-oraclecloud-com-cx-1",
+    "name": "City Of Atlanta",
+    "type": "oracle",
+    "target": "ehxr.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejqe-fa-em2-oraclecloud-com-cx-1",
+    "name": "Canon",
+    "type": "oracle",
+    "target": "ejqe.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-erou-fa-us2-oraclecloud-com-cx-1",
+    "name": "Northbay",
+    "type": "oracle",
+    "target": "erou.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaejup-fa-ocs-oraclecloud-com-cx-1",
+    "name": "University of Alberta",
+    "type": "oracle",
+    "target": "iaejup.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eduu-fa-us2-oraclecloud-com-cx-1",
+    "name": "ICU Med",
+    "type": "oracle",
+    "target": "eduu.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etyi-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Mr Price Group",
+    "type": "oracle",
+    "target": "fa-etyi-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-euru-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "East Sussex County Council",
+    "type": "oracle",
+    "target": "fa-euru-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibmqjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Compass International Holdings",
+    "type": "oracle",
+    "target": "ibmqjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-enmv-fa-us2-oraclecloud-com-cx-2001",
+    "name": "Cherry Creek",
+    "type": "oracle",
+    "target": "enmv.fa.us2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-don-fa-em2-oraclecloud-com-cx-1003",
+    "name": "Euroclear",
+    "type": "oracle",
+    "target": "don.fa.em2.oraclecloud.com:CX_1003",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eyau-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Argano",
+    "type": "oracle",
+    "target": "fa-eyau-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-exzj-fa-us8-oraclecloud-com-cx-2001",
+    "name": "Frontgrade",
+    "type": "oracle",
+    "target": "exzj.fa.us8.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewxl-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Savola",
+    "type": "oracle",
+    "target": "fa-ewxl-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eabw-fa-us2-oraclecloud-com-cx-1",
+    "name": "Mouser",
+    "type": "oracle",
+    "target": "eabw.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejvp-fa-us2-oraclecloud-com-cx-4001",
+    "name": "Cherokee Nation Businesses",
+    "type": "oracle",
+    "target": "ejvp.fa.us2.oraclecloud.com:CX_4001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evdq-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Computershare",
+    "type": "oracle",
+    "target": "fa-evdq-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esfy-saasfaprod1-fa-ocs-oraclecloud-com-cx-3001",
+    "name": "Dexa Group",
+    "type": "oracle",
+    "target": "fa-esfy-saasfaprod1.fa.ocs.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esyi-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Civeo",
+    "type": "oracle",
+    "target": "fa-esyi-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejnv-fa-em2-oraclecloud-com-cx-1",
+    "name": "HUS Urasivusto",
+    "type": "oracle",
+    "target": "ejnv.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eour-fa-us2-oraclecloud-com-cx",
+    "name": "Sensient",
+    "type": "oracle",
+    "target": "eour.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-euzi-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Novotech Global",
+    "type": "oracle",
+    "target": "fa-euzi-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcjq-fa-ap1-oraclecloud-com-cx-45",
+    "name": "FUJIFILM Business Innovation Taiwan",
+    "type": "oracle",
+    "target": "hcjq.fa.ap1.oraclecloud.com:CX_45",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-enlf-saasfaprod1-fa-ocs-oraclecloud-com-cx",
+    "name": "Bank of Hawaii",
+    "type": "oracle",
+    "target": "fa-enlf-saasfaprod1.fa.ocs.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evlp-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Southwest Mississippi Regional Medical Center",
+    "type": "oracle",
+    "target": "fa-evlp-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaaras-fa-ocs-oraclecloud-com-cx-4",
+    "name": "ELCA Global",
+    "type": "oracle",
+    "target": "iaaras.fa.ocs.oraclecloud.com:CX_4",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iadyup-fa-ocs-oraclecloud-com-cx-4001",
+    "name": "Trillium Health Partners",
+    "type": "oracle",
+    "target": "iadyup.fa.ocs.oraclecloud.com:CX_4001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iamjgs-fa-ocs-oraclecloud-com-cx-3",
+    "name": "Neuwerk",
+    "type": "oracle",
+    "target": "iamjgs.fa.ocs.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eugx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "AMMEGA",
+    "type": "oracle",
+    "target": "fa-eugx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdjm-fa-ca2-oraclecloud-com-cx-5",
+    "name": "URUS Group",
+    "type": "oracle",
+    "target": "hdjm.fa.ca2.oraclecloud.com:CX_5",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehth-fa-em2-oraclecloud-com-cx-2001",
+    "name": "Garrett Advancing Motion",
+    "type": "oracle",
+    "target": "ehth.fa.em2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efpv-fa-us6-oraclecloud-com-cx-1",
+    "name": "Infoblox",
+    "type": "oracle",
+    "target": "efpv.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etum-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "GuideWell",
+    "type": "oracle",
+    "target": "fa-etum-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exna-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Henry County Schools",
+    "type": "oracle",
+    "target": "fa-exna-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eygo-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Worthington Enterprises",
+    "type": "oracle",
+    "target": "fa-eygo-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-emvo-fa-us2-oraclecloud-com-cx-3002",
+    "name": "Carrington",
+    "type": "oracle",
+    "target": "emvo.fa.us2.oraclecloud.com:CX_3002",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcsb-fa-us2-oraclecloud-com-cx-1",
+    "name": "Wells Enterprises",
+    "type": "oracle",
+    "target": "hcsb.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdbj-fa-em2-oraclecloud-com-cx-1",
+    "name": "Gruppo Hera",
+    "type": "oracle",
+    "target": "hdbj.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iahbme-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Ocado logistics",
+    "type": "oracle",
+    "target": "iahbme.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hbap-fa-us1-oraclecloud-com-cx-1",
+    "name": "Alkermes",
+    "type": "oracle",
+    "target": "hbap.fa.us1.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaoxqy-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "United Regional",
+    "type": "oracle",
+    "target": "iaoxqy.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-emje-fa-us6-oraclecloud-com-cx-1001",
+    "name": "Southern Company",
+    "type": "oracle",
+    "target": "emje.fa.us6.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-utulsa-ibvjjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "University of Tulsa",
+    "type": "oracle",
+    "target": "utulsa-ibvjjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exhj-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Virtuos",
+    "type": "oracle",
+    "target": "fa-exhj-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hchx-fa-em2-oraclecloud-com-cx-1",
+    "name": "Al Tayer Group",
+    "type": "oracle",
+    "target": "hchx.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdga-fa-em3-oraclecloud-com-cx-17",
+    "name": "Lucy Electric",
+    "type": "oracle",
+    "target": "hdga.fa.em3.oraclecloud.com:CX_17",
+    "enabled": true
+  },
+  {
+    "id": "oracle-omicron-iadzgs-fa-ocs-oraclecloud-com-cx-1",
+    "name": "OMICRON",
+    "type": "oracle",
+    "target": "omicron-iadzgs.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejcu-fa-us6-oraclecloud-com-cx-1035",
+    "name": "ConEd",
+    "type": "oracle",
+    "target": "ejcu.fa.us6.oraclecloud.com:CX_1035",
+    "enabled": true
+  },
+  {
+    "id": "oracle-epgr-fa-us6-oraclecloud-com-cx-1002",
+    "name": "Harrah's Cherokee Casino Resort",
+    "type": "oracle",
+    "target": "epgr.fa.us6.oraclecloud.com:CX_1002",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewwx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Nexi",
+    "type": "oracle",
+    "target": "fa-ewwx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibphjb-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Gwinnett County",
+    "type": "oracle",
+    "target": "ibphjb.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elvp-fa-us2-oraclecloud-com-cx-1001",
+    "name": "City of Greeley",
+    "type": "oracle",
+    "target": "elvp.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eomj-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Tru Cooperative Bank",
+    "type": "oracle",
+    "target": "fa-eomj-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewdg-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Cyncly",
+    "type": "oracle",
+    "target": "fa-ewdg-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaaxey-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Al Ghurair",
+    "type": "oracle",
+    "target": "iaaxey.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eeof-fa-us6-oraclecloud-com-cx-1",
+    "name": "King Ranch",
+    "type": "oracle",
+    "target": "eeof.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-einj-fa-us6-oraclecloud-com-cx-1001",
+    "name": "Allegheny Intermediate Unit",
+    "type": "oracle",
+    "target": "einj.fa.us6.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-elwc-saasfaprod1-fa-ocs-oraclecloud-com-cx",
+    "name": "TPI Composites Holdings, LLC",
+    "type": "oracle",
+    "target": "fa-elwc-saasfaprod1.fa.ocs.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esta-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Hoya Global",
+    "type": "oracle",
+    "target": "fa-esta-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edix-fa-us2-oraclecloud-com-cx-1",
+    "name": "CORSAIR",
+    "type": "oracle",
+    "target": "edix.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edyo-fa-us2-oraclecloud-com-cx-1",
+    "name": "Burfords",
+    "type": "oracle",
+    "target": "edyo.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elgl-fa-ap1-oraclecloud-com-cx-2004",
+    "name": "Sedgman",
+    "type": "oracle",
+    "target": "elgl.fa.ap1.oraclecloud.com:CX_2004",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqgp-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "The Great Eagle Group of Companies",
+    "type": "oracle",
+    "target": "fa-eqgp-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-gka-fa-us1-oraclecloud-com-cx",
+    "name": "Eastern Bank",
+    "type": "oracle",
+    "target": "gka.fa.us1.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-erhk-fa-us2-oraclecloud-com-cx-1",
+    "name": "R+L Carriers",
+    "type": "oracle",
+    "target": "erhk.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejuu-fa-em2-oraclecloud-com-cx-1",
+    "name": "Ooba",
+    "type": "oracle",
+    "target": "ejuu.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-emlm-saasfaprod1-fa-ocs-oraclecloud-com-cx",
+    "name": "Bank Street College of Education",
+    "type": "oracle",
+    "target": "fa-emlm-saasfaprod1.fa.ocs.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-euuc-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "South Lanarkshire Council",
+    "type": "oracle",
+    "target": "fa-euuc-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdks-fa-ca2-oraclecloud-com-cx-1",
+    "name": "Definity",
+    "type": "oracle",
+    "target": "hdks.fa.ca2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elxw-fa-em3-oraclecloud-com-cx-1001",
+    "name": "University of Edinburgh",
+    "type": "oracle",
+    "target": "elxw.fa.em3.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcun-fa-us2-oraclecloud-com-cx-1",
+    "name": "Metalsa",
+    "type": "oracle",
+    "target": "hcun.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcyc-fa-us2-oraclecloud-com-cx-1",
+    "name": "Foundation Medicine",
+    "type": "oracle",
+    "target": "hcyc.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eolj-fa-us2-oraclecloud-com-cx-2001",
+    "name": "County of Berks",
+    "type": "oracle",
+    "target": "eolj.fa.us2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hckz-fa-us2-oraclecloud-com-cx-1",
+    "name": "Seaspan",
+    "type": "oracle",
+    "target": "hckz.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eidg-fa-us6-oraclecloud-com-cx-2",
+    "name": "Mattson",
+    "type": "oracle",
+    "target": "eidg.fa.us6.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-epvs-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "American Hospital",
+    "type": "oracle",
+    "target": "fa-epvs-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcor-fa-us2-oraclecloud-com-cx-1",
+    "name": "Midmark Corporation",
+    "type": "oracle",
+    "target": "hcor.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcps-fa-us2-oraclecloud-com-cx-1",
+    "name": "Creighton University",
+    "type": "oracle",
+    "target": "hcps.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-emoz-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Day & Ross",
+    "type": "oracle",
+    "target": "fa-emoz-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evew-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Suncorp",
+    "type": "oracle",
+    "target": "fa-evew-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejpi-fa-em2-oraclecloud-com-cx-5001",
+    "name": "Riyadh Schools",
+    "type": "oracle",
+    "target": "ejpi.fa.em2.oraclecloud.com:CX_5001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eism-fa-em2-oraclecloud-com-cx-1",
+    "name": "Nottingham City Council",
+    "type": "oracle",
+    "target": "eism.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-esbe-fa-em8-oraclecloud-com-cx-1001",
+    "name": "Dubai Holding",
+    "type": "oracle",
+    "target": "esbe.fa.em8.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehtl-fa-us6-oraclecloud-com-cx",
+    "name": "Resideo",
+    "type": "oracle",
+    "target": "ehtl.fa.us6.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqvg-saasfaprod1-fa-ocs-oraclecloud-com-cx-4001",
+    "name": "Outwood",
+    "type": "oracle",
+    "target": "fa-eqvg-saasfaprod1.fa.ocs.oraclecloud.com:CX_4001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-estm-fa-em2-oraclecloud-com-cx-1001",
+    "name": "UN Women",
+    "type": "oracle",
+    "target": "estm.fa.em2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exxd-saasfaprod1-fa-ocs-oraclecloud-com-cx-3",
+    "name": "Atruvia",
+    "type": "oracle",
+    "target": "fa-exxd-saasfaprod1.fa.ocs.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hktdc-iabptj-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Hong Kong Trade Development Council",
+    "type": "oracle",
+    "target": "hktdc-iabptj.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaantz-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Tamaki Health",
+    "type": "oracle",
+    "target": "iaantz.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaayou-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Green Climate Fund",
+    "type": "oracle",
+    "target": "iaayou.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqie-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Norfolk County Council",
+    "type": "oracle",
+    "target": "fa-eqie-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdex-fa-em3-oraclecloud-com-cx-1",
+    "name": "ARaymond",
+    "type": "oracle",
+    "target": "hdex.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejnh-fa-em2-oraclecloud-com-cx-1",
+    "name": "Oxford Nanopore Technologies",
+    "type": "oracle",
+    "target": "ejnh.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaotqy-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Ursinus College",
+    "type": "oracle",
+    "target": "iaotqy.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eukq-saasfaprod1-fa-ocs-oraclecloud-com-cx-3",
+    "name": "Wheaton",
+    "type": "oracle",
+    "target": "fa-eukq-saasfaprod1.fa.ocs.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcal-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Subaru",
+    "type": "oracle",
+    "target": "hcal.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-enpf-fa-ap1-oraclecloud-com-cx",
+    "name": "UEM Edgenta",
+    "type": "oracle",
+    "target": "enpf.fa.ap1.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewfm-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Klépierre",
+    "type": "oracle",
+    "target": "fa-ewfm-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaasbk-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Hayat Healthcare",
+    "type": "oracle",
+    "target": "iaasbk.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaaviz-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Icertis",
+    "type": "oracle",
+    "target": "iaaviz.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-cbdt-fa-us2-oraclecloud-com-cx-3001",
+    "name": "Worthington Steel",
+    "type": "oracle",
+    "target": "cbdt.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebza-fa-em2-oraclecloud-com-cx-1001",
+    "name": "Telenet",
+    "type": "oracle",
+    "target": "ebza.fa.em2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejep-fa-us2-oraclecloud-com-cx-1",
+    "name": "Delta Dental",
+    "type": "oracle",
+    "target": "ejep.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-epdj-fa-ap1-oraclecloud-com-cx",
+    "name": "Nova Systems",
+    "type": "oracle",
+    "target": "epdj.fa.ap1.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-emqz-fa-us2-oraclecloud-com-cx-1",
+    "name": "Wayne County",
+    "type": "oracle",
+    "target": "emqz.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekum-fa-em2-oraclecloud-com-cx-2019",
+    "name": "NRC NORCAP",
+    "type": "oracle",
+    "target": "ekum.fa.em2.oraclecloud.com:CX_2019",
+    "enabled": true
+  },
+  {
+    "id": "oracle-miron-ibamqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Miron Construction",
+    "type": "oracle",
+    "target": "miron-ibamqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-messiah-ibvrjb-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Messiah University",
+    "type": "oracle",
+    "target": "messiah-ibvrjb.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ecwz-fa-em3-oraclecloud-com-cx-1",
+    "name": "West Midlands Police",
+    "type": "oracle",
+    "target": "ecwz.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iabcbn-fa-ocs-oraclecloud-com-cx-1",
+    "name": "DLL Group",
+    "type": "oracle",
+    "target": "iabcbn.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekug-fa-us6-oraclecloud-com-cx-1001",
+    "name": "KLDiscovery",
+    "type": "oracle",
+    "target": "ekug.fa.us6.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqnr-saasfaprod1-fa-ocs-oraclecloud-com-cx-1020",
+    "name": "Guardian Group",
+    "type": "oracle",
+    "target": "fa-eqnr-saasfaprod1.fa.ocs.oraclecloud.com:CX_1020",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcre-fa-us2-oraclecloud-com-cx-1",
+    "name": "Trail King",
+    "type": "oracle",
+    "target": "hcre.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-medusind-ibzajb-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Medusind",
+    "type": "oracle",
+    "target": "medusind-ibzajb.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejjl-fa-ap1-oraclecloud-com-cx-1",
+    "name": "AustralianSuper",
+    "type": "oracle",
+    "target": "ejjl.fa.ap1.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eoin-fa-em3-oraclecloud-com-cx-3001",
+    "name": "KCB Group",
+    "type": "oracle",
+    "target": "eoin.fa.em3.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exkk-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Arlington County VA",
+    "type": "oracle",
+    "target": "fa-exkk-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdsn-fa-us6-oraclecloud-com-cx-1",
+    "name": "American Tower Global",
+    "type": "oracle",
+    "target": "hdsn.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iblyjb-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Cytel",
+    "type": "oracle",
+    "target": "iblyjb.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eodq-fa-us6-oraclecloud-com-cx",
+    "name": "Skidmore",
+    "type": "oracle",
+    "target": "eodq.fa.us6.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eubm-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "AMANA.",
+    "type": "oracle",
+    "target": "fa-eubm-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eutm-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Saint Mary's College",
+    "type": "oracle",
+    "target": "fa-eutm-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iabzbn-fa-ocs-oraclecloud-com-cx-1",
+    "name": "eThekwini",
+    "type": "oracle",
+    "target": "iabzbn.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-epuc-fa-ap1-oraclecloud-com-cx-1",
+    "name": "PETRONAS",
+    "type": "oracle",
+    "target": "epuc.fa.ap1.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-dfa-fa-us1-oraclecloud-com-cx-1001",
+    "name": "Proskauer",
+    "type": "oracle",
+    "target": "dfa.fa.us1.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eifn-fa-us6-oraclecloud-com-cx-3001",
+    "name": "Datavail",
+    "type": "oracle",
+    "target": "eifn.fa.us6.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eupt-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Emids",
+    "type": "oracle",
+    "target": "fa-eupt-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evxv-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "APCO Global",
+    "type": "oracle",
+    "target": "fa-evxv-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efan-fa-em3-oraclecloud-com-cx-1",
+    "name": "Nahdi",
+    "type": "oracle",
+    "target": "efan.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elxb-fa-us2-oraclecloud-com-cx",
+    "name": "DC Water",
+    "type": "oracle",
+    "target": "elxb.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewub-saasfaprod1-fa-ocs-oraclecloud-com-cx-26",
+    "name": "Duracell",
+    "type": "oracle",
+    "target": "fa-ewub-saasfaprod1.fa.ocs.oraclecloud.com:CX_26",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hccg-fa-us2-oraclecloud-com-cx",
+    "name": "SI Group",
+    "type": "oracle",
+    "target": "hccg.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekqz-fa-em2-oraclecloud-com-cx-1001",
+    "name": "Tarshid",
+    "type": "oracle",
+    "target": "ekqz.fa.em2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etrw-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Stirling Council",
+    "type": "oracle",
+    "target": "fa-etrw-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-alleghenycollege-ibwwjb-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Allegheny College",
+    "type": "oracle",
+    "target": "alleghenycollege-ibwwjb.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eeim-fa-us2-oraclecloud-com-cx",
+    "name": "City of Memphis",
+    "type": "oracle",
+    "target": "eeim.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efcs-fa-em3-oraclecloud-com-cx-1",
+    "name": "Galadari Brothers",
+    "type": "oracle",
+    "target": "efcs.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-erjt-saasfaprod1-fa-ocs-oraclecloud-com-cx-3001",
+    "name": "Minto",
+    "type": "oracle",
+    "target": "fa-erjt-saasfaprod1.fa.ocs.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eswr-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Hôpital Fribourgeois",
+    "type": "oracle",
+    "target": "fa-eswr-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eujk-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "CapMetro Corporate",
+    "type": "oracle",
+    "target": "fa-eujk-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcog-fa-em2-oraclecloud-com-cx-2",
+    "name": "Intertek Canada",
+    "type": "oracle",
+    "target": "hcog.fa.em2.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibmxjb-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Dordt University",
+    "type": "oracle",
+    "target": "ibmxjb.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekzl-fa-us2-oraclecloud-com-cx-2001",
+    "name": "Brazos County",
+    "type": "oracle",
+    "target": "ekzl.fa.us2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eoqj-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Juilliard",
+    "type": "oracle",
+    "target": "fa-eoqj-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewcy-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Pulama Lanai",
+    "type": "oracle",
+    "target": "fa-ewcy-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exbd-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Tri-State Generation and Transmission Association, Inc.",
+    "type": "oracle",
+    "target": "fa-exbd-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ecge-fa-us2-oraclecloud-com-cx-6001",
+    "name": "Stellarus",
+    "type": "oracle",
+    "target": "ecge.fa.us2.oraclecloud.com:CX_6001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-enpk-fa-em8-oraclecloud-com-cx-4001",
+    "name": "Miral Experiences",
+    "type": "oracle",
+    "target": "enpk.fa.em8.oraclecloud.com:CX_4001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqnk-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Bolttech",
+    "type": "oracle",
+    "target": "fa-eqnk-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evem-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Posten og Bring",
+    "type": "oracle",
+    "target": "fa-evem-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewlx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "TPG Telecom",
+    "type": "oracle",
+    "target": "fa-ewlx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibedqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "ONE Gas",
+    "type": "oracle",
+    "target": "ibedqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejye-fa-ap1-oraclecloud-com-cx-1",
+    "name": "Te Herenga Waka—Victoria University of Wellington",
+    "type": "oracle",
+    "target": "ejye.fa.ap1.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elyq-fa-em3-oraclecloud-com-cx",
+    "name": "Newham",
+    "type": "oracle",
+    "target": "elyq.fa.em3.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqto-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "City Of Chattanooga",
+    "type": "oracle",
+    "target": "fa-eqto-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evge-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Zayed University",
+    "type": "oracle",
+    "target": "fa-evge-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ialime-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Tata Steel UK",
+    "type": "oracle",
+    "target": "ialime.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eipb-fa-em2-oraclecloud-com-cx-5",
+    "name": "Aspetar",
+    "type": "oracle",
+    "target": "eipb.fa.em2.oraclecloud.com:CX_5",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejti-fa-em3-oraclecloud-com-cx-1",
+    "name": "Walsall Council",
+    "type": "oracle",
+    "target": "ejti.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-epgv-fa-em3-oraclecloud-com-cx-2001",
+    "name": "ADES Global",
+    "type": "oracle",
+    "target": "epgv.fa.em3.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewmx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Euroports",
+    "type": "oracle",
+    "target": "fa-ewmx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iabigs-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Kirey",
+    "type": "oracle",
+    "target": "iabigs.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaings-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Sinch",
+    "type": "oracle",
+    "target": "iaings.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-effb-fa-em3-oraclecloud-com-cx-1",
+    "name": "King's College",
+    "type": "oracle",
+    "target": "effb.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-rose-state-iccljb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Rose State College",
+    "type": "oracle",
+    "target": "rose-state-iccljb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elfy-fa-em3-oraclecloud-com-cx",
+    "name": "Havering",
+    "type": "oracle",
+    "target": "elfy.fa.em3.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iapiqy-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Massachusetts Port Authority",
+    "type": "oracle",
+    "target": "iapiqy.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejof-fa-us2-oraclecloud-com-cx",
+    "name": "Baylor",
+    "type": "oracle",
+    "target": "ejof.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-epzg-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "London Borough of Brent",
+    "type": "oracle",
+    "target": "fa-epzg-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esbv-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "First Solar India",
+    "type": "oracle",
+    "target": "fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-euxy-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Guardian",
+    "type": "oracle",
+    "target": "fa-euxy-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evlb-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "HPMS - THC",
+    "type": "oracle",
+    "target": "fa-evlb-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewic-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Batten University",
+    "type": "oracle",
+    "target": "fa-ewic-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewzx-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "AD Ports Group",
+    "type": "oracle",
+    "target": "fa-ewzx-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-emmr-fa-us2-oraclecloud-com-cx",
+    "name": "City of Hendersonville",
+    "type": "oracle",
+    "target": "emmr.fa.us2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-emqm-fa-us6-oraclecloud-com-cx-2001",
+    "name": "Arcor Global",
+    "type": "oracle",
+    "target": "emqm.fa.us6.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-enzj-fa-em3-oraclecloud-com-cx",
+    "name": "Heriot-Watt University",
+    "type": "oracle",
+    "target": "enzj.fa.em3.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eron-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "AirAsia India",
+    "type": "oracle",
+    "target": "fa-eron-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eugn-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "UniSuper",
+    "type": "oracle",
+    "target": "fa-eugn-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eufa-saasfaprod1-fa-ocs-oraclecloud-com-cx-3001",
+    "name": "AGS Health - Philippines",
+    "type": "oracle",
+    "target": "fa-eufa-saasfaprod1.fa.ocs.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evra-saasfaprod1-fa-ocs-oraclecloud-com-cx-1002",
+    "name": "South African Reserve Bank",
+    "type": "oracle",
+    "target": "fa-evra-saasfaprod1.fa.ocs.oraclecloud.com:CX_1002",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-enor-saasfaprod1-fa-ocs-oraclecloud-com-cx",
+    "name": "Standard Life",
+    "type": "oracle",
+    "target": "fa-enor-saasfaprod1.fa.ocs.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcex-fa-us2-oraclecloud-com-cx-3",
+    "name": "Telamon",
+    "type": "oracle",
+    "target": "hcex.fa.us2.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaazkf-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Saudi Pro League",
+    "type": "oracle",
+    "target": "iaazkf.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-erey-fa-em3-oraclecloud-com-cx-1",
+    "name": "Airtel Africa",
+    "type": "oracle",
+    "target": "erey.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibqcjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Graceland University Main",
+    "type": "oracle",
+    "target": "ibqcjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibtsjb-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Moravian University",
+    "type": "oracle",
+    "target": "ibtsjb.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-trincore-ibvxjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Trinity College",
+    "type": "oracle",
+    "target": "trincore-ibvxjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-setonhill-ibtwjb-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Seton Hill University",
+    "type": "oracle",
+    "target": "setonhill-ibtwjb.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egst-fa-em3-oraclecloud-com-cx",
+    "name": "Thurrock Council",
+    "type": "oracle",
+    "target": "egst.fa.em3.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejqa-fa-em2-oraclecloud-com-cx-4",
+    "name": "Milaha",
+    "type": "oracle",
+    "target": "ejqa.fa.em2.oraclecloud.com:CX_4",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eknh-fa-em2-oraclecloud-com-cx-6001",
+    "name": "Al-Othman Holding Company",
+    "type": "oracle",
+    "target": "eknh.fa.em2.oraclecloud.com:CX_6001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eslq-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Australian Country Choice",
+    "type": "oracle",
+    "target": "fa-eslq-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exrr-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Abbott",
+    "type": "oracle",
+    "target": "fa-exrr-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iabqiz-fa-ocs-oraclecloud-com-cx-3001",
+    "name": "VSL Repower",
+    "type": "oracle",
+    "target": "iabqiz.fa.ocs.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ercy-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Victoria University",
+    "type": "oracle",
+    "target": "fa-ercy-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eyjj-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "The City of Red Deer",
+    "type": "oracle",
+    "target": "fa-eyjj-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaaemj-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Kerakoll",
+    "type": "oracle",
+    "target": "iaaemj.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iabuas-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Jungbunzlauer",
+    "type": "oracle",
+    "target": "iabuas.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibwsjb-fa-ocs-oraclecloud-com-cx-1004",
+    "name": "EHC Puerto Rico",
+    "type": "oracle",
+    "target": "ibwsjb.fa.ocs.oraclecloud.com:CX_1004",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efuy-fa-em3-oraclecloud-com-cx-1",
+    "name": "Lewisham",
+    "type": "oracle",
+    "target": "efuy.fa.em3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exnq-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "GRUPPO BCC ICCREA",
+    "type": "oracle",
+    "target": "fa-exnq-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hcjm-fa-us2-oraclecloud-com-cx-1",
+    "name": "Equity Residential",
+    "type": "oracle",
+    "target": "hcjm.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eiox-fa-em2-oraclecloud-com-cx-1",
+    "name": "Sumitomo SHI FW",
+    "type": "oracle",
+    "target": "eiox.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ejgl-fa-ap1-oraclecloud-com-cx-1",
+    "name": "University of Wollongong",
+    "type": "oracle",
+    "target": "ejgl.fa.ap1.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-epxn-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Sidra",
+    "type": "oracle",
+    "target": "fa-epxn-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqhn-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
+    "name": "SKYGEN",
+    "type": "oracle",
+    "target": "fa-eqhn-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-efqq-fa-us6-oraclecloud-com-cx-1008",
+    "name": "Valaris",
+    "type": "oracle",
+    "target": "efqq.fa.us6.oraclecloud.com:CX_1008",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egjd-fa-us6-oraclecloud-com-cx-1",
+    "name": "Safaricom Telecommunications Ethiopia PLC",
+    "type": "oracle",
+    "target": "egjd.fa.us6.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eocd-fa-em2-oraclecloud-com-cx-1001",
+    "name": "Groupama",
+    "type": "oracle",
+    "target": "eocd.fa.em2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eurk-saasfaprod1-fa-ocs-oraclecloud-com-cx-8",
+    "name": "Schenck",
+    "type": "oracle",
+    "target": "fa-eurk-saasfaprod1.fa.ocs.oraclecloud.com:CX_8",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-evwo-saasfaprod1-fa-ocs-oraclecloud-com-cx-3",
+    "name": "Modern Machinery",
+    "type": "oracle",
+    "target": "fa-evwo-saasfaprod1.fa.ocs.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iablgs-fa-ocs-oraclecloud-com-cx-1",
+    "name": "INSEAD",
+    "type": "oracle",
+    "target": "iablgs.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-champlain-ibumjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Champlain College",
+    "type": "oracle",
+    "target": "champlain-ibumjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edfl-fa-em2-oraclecloud-com-cx-1001",
+    "name": "Namos Solutions",
+    "type": "oracle",
+    "target": "edfl.fa.em2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eozc-saasfaprod1-fa-ocs-oraclecloud-com-cx-2007",
+    "name": "D.B. Group",
+    "type": "oracle",
+    "target": "fa-eozc-saasfaprod1.fa.ocs.oraclecloud.com:CX_2007",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esjf-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Chicago Park District",
+    "type": "oracle",
+    "target": "fa-esjf-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-etsa-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Thurston County",
+    "type": "oracle",
+    "target": "fa-etsa-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-expo-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Emarat",
+    "type": "oracle",
+    "target": "fa-expo-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-egpy-fa-us2-oraclecloud-com-cx-3001",
+    "name": "Abt Global",
+    "type": "oracle",
+    "target": "egpy.fa.us2.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elat-fa-em2-oraclecloud-com-cx",
+    "name": "Vodafone Qatar",
+    "type": "oracle",
+    "target": "elat.fa.em2.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-emrb-fa-em3-oraclecloud-com-cx-2001",
+    "name": "Asharq",
+    "type": "oracle",
+    "target": "emrb.fa.em3.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eney-fa-us2-oraclecloud-com-cx-1001",
+    "name": "Envision Healthcare",
+    "type": "oracle",
+    "target": "eney.fa.us2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewur-saasfaprod1-fa-ocs-oraclecloud-com-cx-3",
+    "name": "St. Olaf",
+    "type": "oracle",
+    "target": "fa-ewur-saasfaprod1.fa.ocs.oraclecloud.com:CX_3",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exql-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "LogixHealth",
+    "type": "oracle",
+    "target": "fa-exql-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exru-saasfaukgovprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "South Yorkshire Police",
+    "type": "oracle",
+    "target": "fa-exru-saasfaukgovprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iagxme-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Port of Dover",
+    "type": "oracle",
+    "target": "iagxme.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibrojb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Louisville Water",
+    "type": "oracle",
+    "target": "ibrojb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibsjjb-fa-ocs-oraclecloud-com-cx-1",
+    "name": "City of Key West",
+    "type": "oracle",
+    "target": "ibsjjb.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehff-fa-em2-oraclecloud-com-cx-2001",
+    "name": "MBC Group",
+    "type": "oracle",
+    "target": "ehff.fa.em2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eoiv-fa-ap1-oraclecloud-com-cx-2001",
+    "name": "First Sentier Group",
+    "type": "oracle",
+    "target": "eoiv.fa.ap1.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eozb-saasfaprod1-fa-ocs-oraclecloud-com-cx-1001",
+    "name": "Metanet Global",
+    "type": "oracle",
+    "target": "fa-eozb-saasfaprod1.fa.ocs.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eudi-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Metropolitan St Louis Sewer District",
+    "type": "oracle",
+    "target": "fa-eudi-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaaley-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Intermass",
+    "type": "oracle",
+    "target": "iaaley.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaavas-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Umniah",
+    "type": "oracle",
+    "target": "iaavas.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iahgme-fa-ocs-oraclecloud-com-cx-3001",
+    "name": "University of Salford",
+    "type": "oracle",
+    "target": "iahgme.fa.ocs.oraclecloud.com:CX_3001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-elhs-fa-ap1-oraclecloud-com-cx",
+    "name": "University of Waikato",
+    "type": "oracle",
+    "target": "elhs.fa.ap1.oraclecloud.com:CX",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-elxu-saasfaprod1-fa-ocs-oraclecloud-com-cx-6001",
+    "name": "SVKM's Mukeshbhai R. Patel Military School & Junior College, Shirpur",
+    "type": "oracle",
+    "target": "fa-elxu-saasfaprod1.fa.ocs.oraclecloud.com:CX_6001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdbs-fa-em2-oraclecloud-com-cx-1001",
+    "name": "Illy Selezione",
+    "type": "oracle",
+    "target": "hdbs.fa.em2.oraclecloud.com:CX_1001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iajmgs-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Air Mauritius",
+    "type": "oracle",
+    "target": "iajmgs.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ibbyqy-fa-ocs-oraclecloud-com-cx-4",
+    "name": "COK General Govt Employee",
+    "type": "oracle",
+    "target": "ibbyqy.fa.ocs.oraclecloud.com:CX_4",
+    "enabled": true
+  },
+  {
+    "id": "oracle-bun-fa-em2-oraclecloud-com-cx-2001",
+    "name": "Dubai World Trade Centre",
+    "type": "oracle",
+    "target": "bun.fa.em2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ebhz-fa-us2-oraclecloud-com-cx-3003",
+    "name": "Onity",
+    "type": "oracle",
+    "target": "ebhz.fa.us2.oraclecloud.com:CX_3003",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehkp-fa-em2-oraclecloud-com-cx-2001",
+    "name": "Cenomi",
+    "type": "oracle",
+    "target": "ehkp.fa.em2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eozs-fa-us6-oraclecloud-com-cx-8",
+    "name": "Plains Land Bank, FLCA",
+    "type": "oracle",
+    "target": "eozs.fa.us6.oraclecloud.com:CX_8",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqhm-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Bahri",
+    "type": "oracle",
+    "target": "fa-eqhm-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-eqva-saasfaprod1-fa-ocs-oraclecloud-com-cx-11003",
+    "name": "Fidelity",
+    "type": "oracle",
+    "target": "fa-eqva-saasfaprod1.fa.ocs.oraclecloud.com:CX_11003",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-erjf-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Strathcona County",
+    "type": "oracle",
+    "target": "fa-erjf-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exdl-saasfaprod1-fa-ocs-oraclecloud-com-cx-2",
+    "name": "Veikkaus Oy",
+    "type": "oracle",
+    "target": "fa-exdl-saasfaprod1.fa.ocs.oraclecloud.com:CX_2",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-exwc-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Fluidmaster",
+    "type": "oracle",
+    "target": "fa-exwc-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fusion-iaeikf-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Saudi Cement",
+    "type": "oracle",
+    "target": "fusion-iaeikf.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-hdrc-fa-ca3-oraclecloud-com-cx-1",
+    "name": "Acadia Broadcasting",
+    "type": "oracle",
+    "target": "hdrc.fa.ca3.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaetme-fa-ocs-oraclecloud-com-cx-1002",
+    "name": "London Metropolitan University",
+    "type": "oracle",
+    "target": "iaetme.fa.ocs.oraclecloud.com:CX_1002",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edte-fa-em2-oraclecloud-com-cx-1",
+    "name": "Benoy",
+    "type": "oracle",
+    "target": "edte.fa.em2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-edyy-fa-us2-oraclecloud-com-cx-13015",
+    "name": "Digital Remedy",
+    "type": "oracle",
+    "target": "edyy.fa.us2.oraclecloud.com:CX_13015",
+    "enabled": true
+  },
+  {
+    "id": "oracle-eeab-fa-us2-oraclecloud-com-cx-1",
+    "name": "Citizens",
+    "type": "oracle",
+    "target": "eeab.fa.us2.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ehnn-fa-us2-oraclecloud-com-cx-2001",
+    "name": "RenewableWorks",
+    "type": "oracle",
+    "target": "ehnn.fa.us2.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-ekkz-fa-em2-oraclecloud-com-cx-5001",
+    "name": "Imdaad",
+    "type": "oracle",
+    "target": "ekkz.fa.em2.oraclecloud.com:CX_5001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-epiw-fa-la1-oraclecloud-com-cx-2001",
+    "name": "Braskem Europe",
+    "type": "oracle",
+    "target": "epiw.fa.la1.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-emfh-saasfaprod1-fa-ocs-oraclecloud-com-cx-2001",
+    "name": "Uninet",
+    "type": "oracle",
+    "target": "fa-emfh-saasfaprod1.fa.ocs.oraclecloud.com:CX_2001",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esth-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Banglalink",
+    "type": "oracle",
+    "target": "fa-esth-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-esvb-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "The Alternative Parcels Company Limited",
+    "type": "oracle",
+    "target": "fa-esvb-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-fa-ewzu-saasfaprod1-fa-ocs-oraclecloud-com-cx-1",
+    "name": "Grupo Moura",
+    "type": "oracle",
+    "target": "fa-ewzu-saasfaprod1.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iaaxzv-fa-ocs-oraclecloud-com-cx-1",
+    "name": "BC Energy Regulator",
+    "type": "oracle",
+    "target": "iaaxzv.fa.ocs.oraclecloud.com:CX_1",
+    "enabled": true
+  },
+  {
+    "id": "oracle-iabdgs-fa-ocs-oraclecloud-com-cx-1002",
+    "name": "KPMG Finland",
+    "type": "oracle",
+    "target": "iabdgs.fa.ocs.oraclecloud.com:CX_1002",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-1-800-water-damage-careers",
+    "name": "1-800-Water Damage",
+    "type": "careerplug",
+    "target": "1-800-water-damage-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-a-e-plumbing-heating-air",
+    "name": "A&E Plumbing, Heating & Air",
+    "type": "careerplug",
+    "target": "a-e-plumbing-heating-air",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-above-all-else-llc",
+    "name": "Above All Else",
+    "type": "careerplug",
+    "target": "above-all-else-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-absolute-recomp",
+    "name": "Absolute Recomp",
+    "type": "careerplug",
+    "target": "absolute-recomp",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-afc-urgent-care-san-diego",
+    "name": "AFC Urgent Care San Diego",
+    "type": "careerplug",
+    "target": "afc-urgent-care-san-diego",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-alvies",
+    "name": "Alvies",
+    "type": "careerplug",
+    "target": "alvies",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-amato-automotive",
+    "name": "Amato Automotive Group",
+    "type": "careerplug",
+    "target": "amato-automotive",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-american-swim-academy",
+    "name": "American Swim Academy",
+    "type": "careerplug",
+    "target": "american-swim-academy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-amerispec-usa-careers",
+    "name": "AmeriSpec USA",
+    "type": "careerplug",
+    "target": "amerispec-usa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ampera-inc",
+    "name": "AMPERA INC",
+    "type": "careerplug",
+    "target": "ampera-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-animal-health-care-center",
+    "name": "Animal Health Care Center",
+    "type": "careerplug",
+    "target": "animal-health-care-center",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-anatomy-fitness",
+    "name": "Anatomy",
+    "type": "careerplug",
+    "target": "anatomy-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-annettes-corral-llc-dba-golden-corral",
+    "name": "Annette's Corral, LLC dba Golden Corral",
+    "type": "careerplug",
+    "target": "annettes-corral-llc-dba-golden-corral",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-anylabtestnowcareers",
+    "name": "Any Lab Test Now",
+    "type": "careerplug",
+    "target": "anylabtestnowcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-archadeck-careers",
+    "name": "Archadeck",
+    "type": "careerplug",
+    "target": "archadeck-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-arizona-sunrays",
+    "name": "Arizona Sunrays",
+    "type": "careerplug",
+    "target": "arizona-sunrays",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-atlanta-swim-academy",
+    "name": "Atlanta Swim Academy",
+    "type": "careerplug",
+    "target": "atlanta-swim-academy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-art-of-drawers-careers",
+    "name": "Art of Drawers",
+    "type": "careerplug",
+    "target": "art-of-drawers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ayscareers",
+    "name": "At Your Side",
+    "type": "careerplug",
+    "target": "ayscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-barron-swim-school",
+    "name": "Barron Sports",
+    "type": "careerplug",
+    "target": "barron-swim-school",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bath-tune-up-careers",
+    "name": "Bath Tune-Up",
+    "type": "careerplug",
+    "target": "bath-tune-up-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bearsfit",
+    "name": "Bears Fit",
+    "type": "careerplug",
+    "target": "bearsfit",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-behnke-inc",
+    "name": "Behnke",
+    "type": "careerplug",
+    "target": "behnke-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-beef-o-bradys-careers",
+    "name": "Beef 'O' Brady's",
+    "type": "careerplug",
+    "target": "beef-o-bradys-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-benjamin-franklin-plumbing-careers",
+    "name": "Benjamin Franklin Plumbing",
+    "type": "careerplug",
+    "target": "benjamin-franklin-plumbing-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bemobile",
+    "name": "BeMobile",
+    "type": "careerplug",
+    "target": "bemobile",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bestinclasseducationcareers",
+    "name": "Best in Class Education",
+    "type": "careerplug",
+    "target": "bestinclasseducationcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bestpack",
+    "name": "BestPack",
+    "type": "careerplug",
+    "target": "bestpack",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-birds-barbershop",
+    "name": "Birds Barbershop",
+    "type": "careerplug",
+    "target": "birds-barbershop",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bison-restoration-services",
+    "name": "BISON Restoration Services",
+    "type": "careerplug",
+    "target": "bison-restoration-services",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-blue-kangaroo-packoutz-careers",
+    "name": "Blue Kangaroo Packoutz",
+    "type": "careerplug",
+    "target": "blue-kangaroo-packoutz-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-body20-careers",
+    "name": "BODY20",
+    "type": "careerplug",
+    "target": "body20-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bodyrok-careers",
+    "name": "BODYROK",
+    "type": "careerplug",
+    "target": "bodyrok-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bluefrog-careers",
+    "name": "bluefrog Plumbing + Drain",
+    "type": "careerplug",
+    "target": "bluefrog-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-boomzeal",
+    "name": "BoomZeal Enterprises",
+    "type": "careerplug",
+    "target": "boomzeal",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bosco-s-automotive-inc",
+    "name": "Bosco's Automotive",
+    "type": "careerplug",
+    "target": "bosco-s-automotive-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bretkoenig",
+    "name": "Bret Koenig - State Farm Agent",
+    "type": "careerplug",
+    "target": "bretkoenig",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-brothersgutterscareers",
+    "name": "Brothers That Just Do Gutters",
+    "type": "careerplug",
+    "target": "brothersgutterscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-brownsfit",
+    "name": "Browns Fit",
+    "type": "careerplug",
+    "target": "brownsfit",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-brownsville-preparatory-institute",
+    "name": "Brownsville Preparatory Institute",
+    "type": "careerplug",
+    "target": "brownsville-preparatory-institute",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-bundlebee-insurance-agency",
+    "name": "BundleBee Insurance Agency",
+    "type": "careerplug",
+    "target": "bundlebee-insurance-agency",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cambri-ventures",
+    "name": "Cambri Ventures",
+    "type": "careerplug",
+    "target": "cambri-ventures",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cabo-bobs-llc",
+    "name": "Cabo Bob's",
+    "type": "careerplug",
+    "target": "cabo-bobs-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-capriottis-careers",
+    "name": "Capriotti's Sandwich Shop",
+    "type": "careerplug",
+    "target": "capriottis-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-capriottis-corp-shops",
+    "name": "Capriotti's Corp Shops",
+    "type": "careerplug",
+    "target": "capriottis-corp-shops",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-carshay-llc",
+    "name": "Carshay",
+    "type": "careerplug",
+    "target": "carshay-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-carver-enterprises",
+    "name": "Carver Enterprises",
+    "type": "careerplug",
+    "target": "carver-enterprises",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-carter-hospitality-group",
+    "name": "Carter Hospitality Group",
+    "type": "careerplug",
+    "target": "carter-hospitality-group",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cataloochee-ski-area",
+    "name": "Cataloochee Ski Area",
+    "type": "careerplug",
+    "target": "cataloochee-ski-area",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cci-careers",
+    "name": "Creative Colors International",
+    "type": "careerplug",
+    "target": "cci-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chads-coalition-for-mental-health",
+    "name": "CHADS COALITION FOR MENTAL HEALTH",
+    "type": "careerplug",
+    "target": "chads-coalition-for-mental-health",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chem-dry-careers",
+    "name": "Chem-Dry",
+    "type": "careerplug",
+    "target": "chem-dry-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chhj-corporate",
+    "name": "College Hunks Hauling Junk and Moving - Corp Office",
+    "type": "careerplug",
+    "target": "chhj-corporate",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chick-fil-a-terrell",
+    "name": "Chick-fil-A Terrell",
+    "type": "careerplug",
+    "target": "chick-fil-a-terrell",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chick-fil-a-woodbury",
+    "name": "Chick-fil-A Woodbury",
+    "type": "careerplug",
+    "target": "chick-fil-a-woodbury",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chick-fil-a-yoder-plaza",
+    "name": "Chick-fil-A Yoder Plaza",
+    "type": "careerplug",
+    "target": "chick-fil-a-yoder-plaza",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chiquita",
+    "name": "Chiquita Brands",
+    "type": "careerplug",
+    "target": "chiquita",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-chiefsfit",
+    "name": "Chiefs Fit",
+    "type": "careerplug",
+    "target": "chiefsfit",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-clean-windows-of-north-texas-inc",
+    "name": "Clean Windows of North Texas",
+    "type": "careerplug",
+    "target": "clean-windows-of-north-texas-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-code-ninjas-careers",
+    "name": "Code Ninjas",
+    "type": "careerplug",
+    "target": "code-ninjas-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-comforcarecareers",
+    "name": "ComForCare",
+    "type": "careerplug",
+    "target": "comforcarecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-comforcare-careerdays",
+    "name": "ComForCare Career Days",
+    "type": "careerplug",
+    "target": "comforcare-careerdays",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-cortavo",
+    "name": "Cortavo",
+    "type": "careerplug",
+    "target": "cortavo",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-creative-beginnings",
+    "name": "Creative Beginnings Child Development Center",
+    "type": "careerplug",
+    "target": "creative-beginnings",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-crunch-fitness-corporate",
+    "name": "Crunch Fitness Corporate",
+    "type": "careerplug",
+    "target": "crunch-fitness-corporate",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-6tx",
+    "name": "Culligan 6TX",
+    "type": "careerplug",
+    "target": "culligan-6tx",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-83ia",
+    "name": "Culligan 83IA",
+    "type": "careerplug",
+    "target": "culligan-83ia",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-careers",
+    "name": "Culligan",
+    "type": "careerplug",
+    "target": "culligan-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-culligan-of-canada",
+    "name": "Culligan of Canada",
+    "type": "careerplug",
+    "target": "culligan-of-canada",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-daisy-co-careers",
+    "name": "Daisy Co.",
+    "type": "careerplug",
+    "target": "daisy-co-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-disaster-kleenup-specialists-inc",
+    "name": "Disaster Kleenup Specialists",
+    "type": "careerplug",
+    "target": "disaster-kleenup-specialists-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-diesel-barbershop-careers",
+    "name": "Diesel Barbershop",
+    "type": "careerplug",
+    "target": "diesel-barbershop-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-dreaming-out-loud-inc",
+    "name": "DREAMING OUT LOUD INC",
+    "type": "careerplug",
+    "target": "dreaming-out-loud-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-dryer-vent-superheroes-careers",
+    "name": "Dryer Vent Superheroes",
+    "type": "careerplug",
+    "target": "dryer-vent-superheroes-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-drymedic-bloomfield-hills-mi",
+    "name": "DRYmedic Bloomfield Hills, MI",
+    "type": "careerplug",
+    "target": "drymedic-bloomfield-hills-mi",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-drymedic-careers",
+    "name": "DRYmedic Restoration Services",
+    "type": "careerplug",
+    "target": "drymedic-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-dynamic-fitness",
+    "name": "Dynamic Fitness",
+    "type": "careerplug",
+    "target": "dynamic-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-efkcareers",
+    "name": "Engineering for Kids",
+    "type": "careerplug",
+    "target": "efkcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-elevate-fitness",
+    "name": "Elevate Fitness",
+    "type": "careerplug",
+    "target": "elevate-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-elite-spectrum-care-llc",
+    "name": "Elite Spectrum Care",
+    "type": "careerplug",
+    "target": "elite-spectrum-care-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-emagine-entertainment",
+    "name": "Emagine Entertainment",
+    "type": "careerplug",
+    "target": "emagine-entertainment",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-energy-fitness",
+    "name": "Energy Fitness",
+    "type": "careerplug",
+    "target": "energy-fitness",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-exact-solar",
+    "name": "Exact Solar",
+    "type": "careerplug",
+    "target": "exact-solar",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-f45-training-cp006803",
+    "name": "F45 Training CP006803",
+    "type": "careerplug",
+    "target": "f45-training-cp006803",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastest-labs-careers",
+    "name": "Fastest Labs",
+    "type": "careerplug",
+    "target": "fastest-labs-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-10606",
+    "name": "FASTSIGNS #10606",
+    "type": "careerplug",
+    "target": "fastsigns-10606",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-11401",
+    "name": "FASTSIGNS #11401",
+    "type": "careerplug",
+    "target": "fastsigns-11401",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-15101",
+    "name": "FASTSIGNS #15101",
+    "type": "careerplug",
+    "target": "fastsigns-15101",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-131101",
+    "name": "FASTSIGNS #131101",
+    "type": "careerplug",
+    "target": "fastsigns-131101",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-280301",
+    "name": "FASTSIGNS #280301",
+    "type": "careerplug",
+    "target": "fastsigns-280301",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-321301",
+    "name": "FASTSIGNS #321301",
+    "type": "careerplug",
+    "target": "fastsigns-321301",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-480101",
+    "name": "FASTSIGNS #480101",
+    "type": "careerplug",
+    "target": "fastsigns-480101",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-65001",
+    "name": "FASTSIGNS #65001",
+    "type": "careerplug",
+    "target": "fastsigns-65001",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-finboa-inc",
+    "name": "FINBOA",
+    "type": "careerplug",
+    "target": "finboa-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-first-montgomery-group",
+    "name": "First Montgomery Group",
+    "type": "careerplug",
+    "target": "first-montgomery-group",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fitness-formula-clubs-ffc",
+    "name": "Fitness Formula Clubs (FFC)",
+    "type": "careerplug",
+    "target": "fitness-formula-clubs-ffc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-floor-coverings-international-careers",
+    "name": "Floor Coverings International",
+    "type": "careerplug",
+    "target": "floor-coverings-international-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-foster-plumbing-and-heating-inc",
+    "name": "Foster Plumbing & Heating",
+    "type": "careerplug",
+    "target": "foster-plumbing-and-heating-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-freedom-motors-usa",
+    "name": "Freedom Motors USA",
+    "type": "careerplug",
+    "target": "freedom-motors-usa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-freight-wizards-llc",
+    "name": "Freight Wizards",
+    "type": "careerplug",
+    "target": "freight-wizards-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-frsteam-restoration-careers",
+    "name": "FRSTeam Restoration",
+    "type": "careerplug",
+    "target": "frsteam-restoration-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fuel-fitness-holdings-llc",
+    "name": "Fuel Fitness Holdings",
+    "type": "careerplug",
+    "target": "fuel-fitness-holdings-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-furniture-medic-usa-careers",
+    "name": "Furniture Medic USA",
+    "type": "careerplug",
+    "target": "furniture-medic-usa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-furry-land-careers",
+    "name": "Furry Land",
+    "type": "careerplug",
+    "target": "furry-land-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gambuzzas-barber-shop",
+    "name": "Gambuzza's Barbershop",
+    "type": "careerplug",
+    "target": "gambuzzas-barber-shop",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-garage-kings-careers",
+    "name": "Garage Kings",
+    "type": "careerplug",
+    "target": "garage-kings-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-golden-heart-walnut-creek",
+    "name": "Golden Heart Walnut Creek",
+    "type": "careerplug",
+    "target": "golden-heart-walnut-creek",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-goldfish-careers",
+    "name": "Goldfish",
+    "type": "careerplug",
+    "target": "goldfish-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-good-feet-store-careers",
+    "name": "The Good Feet Store",
+    "type": "careerplug",
+    "target": "good-feet-store-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-grand-canyon-resort-corp",
+    "name": "Grand Canyon Resort Corporation",
+    "type": "careerplug",
+    "target": "grand-canyon-resort-corp",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-granite-garage-floors-careers",
+    "name": "Granite Garage Floors",
+    "type": "careerplug",
+    "target": "granite-garage-floors-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-grout-medic-careers",
+    "name": "The Grout Medic",
+    "type": "careerplug",
+    "target": "grout-medic-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gym-guyz-nw-washington",
+    "name": "GYMGUYZ NW Washington",
+    "type": "careerplug",
+    "target": "gym-guyz-nw-washington",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gymguyz-suncoast",
+    "name": "GYMGUYZ Suncoast",
+    "type": "careerplug",
+    "target": "gymguyz-suncoast",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-haitian-centers-council-inc",
+    "name": "Haitian Centers Council",
+    "type": "careerplug",
+    "target": "haitian-centers-council-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-hallpass",
+    "name": "HallPass",
+    "type": "careerplug",
+    "target": "hallpass",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-happydaycatering",
+    "name": "Happy Day Catering",
+    "type": "careerplug",
+    "target": "happydaycatering",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-harbors-home-health-hospice",
+    "name": "Harbors Home Health & Hospice",
+    "type": "careerplug",
+    "target": "harbors-home-health-hospice",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-healthsource-chiropractic-careers",
+    "name": "HealthSource Chiropractic",
+    "type": "careerplug",
+    "target": "healthsource-chiropractic-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-heating-air-paramedics-careers",
+    "name": "Heating + Air Paramedics",
+    "type": "careerplug",
+    "target": "heating-air-paramedics-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-hhau-careers",
+    "name": "HHAU",
+    "type": "careerplug",
+    "target": "hhau-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-home-helpers-san-mateo-county",
+    "name": "Home Helpers of San Mateo County",
+    "type": "careerplug",
+    "target": "home-helpers-san-mateo-county",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-hole-in-the-wall-careers",
+    "name": "Hole in the Wall",
+    "type": "careerplug",
+    "target": "hole-in-the-wall-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-horizon-sign-company",
+    "name": "Horizon Sign Company",
+    "type": "careerplug",
+    "target": "horizon-sign-company",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-housemaster-careers",
+    "name": "HouseMaster",
+    "type": "careerplug",
+    "target": "housemaster-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-huddle-house-careers",
+    "name": "Huddle House",
+    "type": "careerplug",
+    "target": "huddle-house-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-iicrc-careers",
+    "name": "IICRC",
+    "type": "careerplug",
+    "target": "iicrc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-jewish-federation-of-middlesex-monmouth",
+    "name": "JEWISH FEDERATION OF MIDDLESEX & MONMOUTH",
+    "type": "careerplug",
+    "target": "jewish-federation-of-middlesex-monmouth",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-john-neill-painting-and-decorating",
+    "name": "John Neill Painting and Decorating",
+    "type": "careerplug",
+    "target": "john-neill-painting-and-decorating",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-k-sports-complex",
+    "name": "K Sports Complex",
+    "type": "careerplug",
+    "target": "k-sports-complex",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kaskaid-careers",
+    "name": "Kaskaid Hospitality",
+    "type": "careerplug",
+    "target": "kaskaid-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kelli-swart-insurance-agency-inc",
+    "name": "KELLI SWART INSURANCE AGENCY INC",
+    "type": "careerplug",
+    "target": "kelli-swart-insurance-agency-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kidstrong-kleinburg",
+    "name": "KidStrong Kleinburg",
+    "type": "careerplug",
+    "target": "kidstrong-kleinburg",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kidtokidcareers",
+    "name": "Kid-to-Kid",
+    "type": "careerplug",
+    "target": "kidtokidcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kind-senior-care",
+    "name": "Kind Senior Care",
+    "type": "careerplug",
+    "target": "kind-senior-care",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kitchen-solvers-careers",
+    "name": "Kitchen Solvers",
+    "type": "careerplug",
+    "target": "kitchen-solvers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-kitchentuneupcareers",
+    "name": "Kitchen Tune-Up",
+    "type": "careerplug",
+    "target": "kitchentuneupcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ladybirdtaco",
+    "name": "Ladybird Taco",
+    "type": "careerplug",
+    "target": "ladybirdtaco",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-landers-appliance",
+    "name": "Landers Appliance",
+    "type": "careerplug",
+    "target": "landers-appliance",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lash-lounge-careers",
+    "name": "The Lash Lounge",
+    "type": "careerplug",
+    "target": "lash-lounge-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-layes-tire-service",
+    "name": "Laye's Tire Service",
+    "type": "careerplug",
+    "target": "layes-tire-service",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-learning-my-way-montessori",
+    "name": "Learning My Way Montessori",
+    "type": "careerplug",
+    "target": "learning-my-way-montessori",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-levco-technologies",
+    "name": "LevCo Technologies",
+    "type": "careerplug",
+    "target": "levco-technologies",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-levi-s-building-components",
+    "name": "Levi's Building Components",
+    "type": "careerplug",
+    "target": "levi-s-building-components",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lil-kickers-cleveland",
+    "name": "Lost Nation Sports Park East",
+    "type": "careerplug",
+    "target": "lil-kickers-cleveland",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-livesayismyagent",
+    "name": "Mike Livesay - State Farm Agent",
+    "type": "careerplug",
+    "target": "livesayismyagent",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lowellmanagement",
+    "name": "Gold's Gym - Lowell Group",
+    "type": "careerplug",
+    "target": "lowellmanagement",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-massnaela-careers",
+    "name": "MassNAELA",
+    "type": "careerplug",
+    "target": "massnaela-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mega-group-careers",
+    "name": "Mega Group",
+    "type": "careerplug",
+    "target": "mega-group-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-meineke-careers",
+    "name": "Meineke",
+    "type": "careerplug",
+    "target": "meineke-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mathnasium-careers",
+    "name": "Mathnasium",
+    "type": "careerplug",
+    "target": "mathnasium-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mental-health-resource-center",
+    "name": "Mental Health Resource Center",
+    "type": "careerplug",
+    "target": "mental-health-resource-center",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mid-state-sales",
+    "name": "Mid-State Sales",
+    "type": "careerplug",
+    "target": "mid-state-sales",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-millicare-careers",
+    "name": "milliCare",
+    "type": "careerplug",
+    "target": "millicare-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-modern-do-it-best-hardware",
+    "name": "Modern Do it Best Hardware",
+    "type": "careerplug",
+    "target": "modern-do-it-best-hardware",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mosquitohunterscareers",
+    "name": "Mosquito Hunters Careers V2",
+    "type": "careerplug",
+    "target": "mosquitohunterscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mosquitonix-careers",
+    "name": "MosquitoNix",
+    "type": "careerplug",
+    "target": "mosquitonix-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-national-radon-defense",
+    "name": "Radon Defense Midwest",
+    "type": "careerplug",
+    "target": "national-radon-defense",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-napaa-careers",
+    "name": "NAPAA",
+    "type": "careerplug",
+    "target": "napaa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-nerdstogo-careers",
+    "name": "NerdsToGo",
+    "type": "careerplug",
+    "target": "nerdstogo-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-nino-salvaggio",
+    "name": "Nino Salvaggio International Marketplace",
+    "type": "careerplug",
+    "target": "nino-salvaggio",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-octaviussmith",
+    "name": "Octavius Smith - State Farm Agent",
+    "type": "careerplug",
+    "target": "octaviussmith",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-one-love-agency",
+    "name": "One Love Agency",
+    "type": "careerplug",
+    "target": "one-love-agency",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-one-you-love-careers",
+    "name": "One You Love Homecare",
+    "type": "careerplug",
+    "target": "one-you-love-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-orangetheory-franchise-0279",
+    "name": "Orangetheory - Franchise #0279",
+    "type": "careerplug",
+    "target": "orangetheory-franchise-0279",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-outdoor-lighting-perspectives-careers",
+    "name": "Outdoor Lighting Perspectives",
+    "type": "careerplug",
+    "target": "outdoor-lighting-perspectives-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pa-foot-and-ankle-associates",
+    "name": "PA Foot and Ankle Associates",
+    "type": "careerplug",
+    "target": "pa-foot-and-ankle-associates",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-p-terry-s-burger-stand",
+    "name": "P. Terry's Burger Stand",
+    "type": "careerplug",
+    "target": "p-terry-s-burger-stand",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-paymax-holdings-llc",
+    "name": "Three Creeks Kitchen + Cocktails",
+    "type": "careerplug",
+    "target": "paymax-holdings-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-penrose-associates-physical-therapy",
+    "name": "Penrose & Associates Physical Therapy",
+    "type": "careerplug",
+    "target": "penrose-associates-physical-therapy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pestmaster-careers",
+    "name": "Pestmaster",
+    "type": "careerplug",
+    "target": "pestmaster-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pf-pfmanagementgroup",
+    "name": "PF Management Group",
+    "type": "careerplug",
+    "target": "pf-pfmanagementgroup",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pfloveland",
+    "name": "Rocky Mountain Planet Fitness",
+    "type": "careerplug",
+    "target": "pfloveland",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pip-careers",
+    "name": "PIP",
+    "type": "careerplug",
+    "target": "pip-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pirtek-careers",
+    "name": "Pirtek",
+    "type": "careerplug",
+    "target": "pirtek-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pizzainncareers",
+    "name": "Pizza Inn",
+    "type": "careerplug",
+    "target": "pizzainncareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-postnet-careers",
+    "name": "PostNet",
+    "type": "careerplug",
+    "target": "postnet-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-premier-academy-walnut-inc",
+    "name": "PREMIER ACADEMY WALNUT INC",
+    "type": "careerplug",
+    "target": "premier-academy-walnut-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-premier-rental-purchase-careers",
+    "name": "Premier Rental-Purchase",
+    "type": "careerplug",
+    "target": "premier-rental-purchase-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-prime-car-wash-careers",
+    "name": "Prime Car Wash",
+    "type": "careerplug",
+    "target": "prime-car-wash-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-primrose-school-corporate",
+    "name": "Primrose School Franchising Company",
+    "type": "careerplug",
+    "target": "primrose-school-corporate",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pure-barre-careers",
+    "name": "Pure Barre",
+    "type": "careerplug",
+    "target": "pure-barre-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-puroclean",
+    "name": "PuroClean",
+    "type": "careerplug",
+    "target": "puroclean",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-rancatores-ice-cream-inc",
+    "name": "RANCATORES ICE CREAM INC",
+    "type": "careerplug",
+    "target": "rancatores-ice-cream-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-restoration-specialties-careers",
+    "name": "Restoration Specialties",
+    "type": "careerplug",
+    "target": "restoration-specialties-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-retrofitnesscareers",
+    "name": "Retro Fitness",
+    "type": "careerplug",
+    "target": "retrofitnesscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-rpmcareers",
+    "name": "Real Property Management",
+    "type": "careerplug",
+    "target": "rpmcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-safesplash-south-plainfield",
+    "name": "SafeSplash South Plainfield",
+    "type": "careerplug",
+    "target": "safesplash-south-plainfield",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-safesplash-careers",
+    "name": "SafeSplash Swim School",
+    "type": "careerplug",
+    "target": "safesplash-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-saullopez-1",
+    "name": "Saul Lopez - State Farm Agent",
+    "type": "careerplug",
+    "target": "saullopez-1",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sbzoo",
+    "name": "Santa Barbara Zoo",
+    "type": "careerplug",
+    "target": "sbzoo",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-school-is-easy-careers",
+    "name": "School is Easy Tutoring",
+    "type": "careerplug",
+    "target": "school-is-easy-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-screenmobilecareers",
+    "name": "Screenmobile",
+    "type": "careerplug",
+    "target": "screenmobilecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-service-master-building-services",
+    "name": "Service Master Building Services",
+    "type": "careerplug",
+    "target": "service-master-building-services",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster--premier-restoration-services-5422",
+    "name": "ServiceMaster Premier Restoration Services 5422",
+    "type": "careerplug",
+    "target": "servicemaster--premier-restoration-services-5422",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-bldg-maint-of-swan-island",
+    "name": "ServiceMaster Bldg. Maint. of Swan Island",
+    "type": "careerplug",
+    "target": "servicemaster-bldg-maint-of-swan-island",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-building-maintenance-service-by-weeks",
+    "name": "ServiceMaster Building Maintenance by Weeks",
+    "type": "careerplug",
+    "target": "servicemaster-building-maintenance-service-by-weeks",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-chesapeake",
+    "name": "ServiceMaster Chesapeake",
+    "type": "careerplug",
+    "target": "servicemaster-chesapeake",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-clean-careers",
+    "name": "ServiceMaster Clean",
+    "type": "careerplug",
+    "target": "servicemaster-clean-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-commercial-cleaning-by-j-and-e-spears",
+    "name": "ServiceMaster Cleaning Pros",
+    "type": "careerplug",
+    "target": "servicemaster-commercial-cleaning-by-j-and-e-spears",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-prof-bldg-maint-co-by-gibson",
+    "name": "ServiceMaster Prof. Bldg. Maint. Co. by Gibson",
+    "type": "careerplug",
+    "target": "servicemaster-prof-bldg-maint-co-by-gibson",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-professional-building-maintenance-makadia",
+    "name": "ServiceMaster Professional Building Maintenance by Makadia",
+    "type": "careerplug",
+    "target": "servicemaster-professional-building-maintenance-makadia",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-twin-cities",
+    "name": "ServiceMaster Twin Cities",
+    "type": "careerplug",
+    "target": "servicemaster-twin-cities",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicenet",
+    "name": "ServiceNet",
+    "type": "careerplug",
+    "target": "servicenet",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-twins-2996",
+    "name": "ServiceMaster by Twins 2996",
+    "type": "careerplug",
+    "target": "servicemaster-twins-2996",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servpro-corpus-christi-east-11323",
+    "name": "SERVPRO Corpus Christi East - 11323",
+    "type": "careerplug",
+    "target": "servpro-corpus-christi-east-11323",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-shinecareers",
+    "name": "Shine",
+    "type": "careerplug",
+    "target": "shinecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sir-grout-careers",
+    "name": "Sir Grout",
+    "type": "careerplug",
+    "target": "sir-grout-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sir-speedy-careers",
+    "name": "Sir Speedy",
+    "type": "careerplug",
+    "target": "sir-speedy-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-snapfitnesscareers",
+    "name": "Snap Fitness",
+    "type": "careerplug",
+    "target": "snapfitnesscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-softroc-careers",
+    "name": "Softroc",
+    "type": "careerplug",
+    "target": "softroc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sparkle-squad-of--miami",
+    "name": "Sparkle Squad of Miami",
+    "type": "careerplug",
+    "target": "sparkle-squad-of--miami",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-speedee-oil-change-careers",
+    "name": "SpeeDee Oil Change",
+    "type": "careerplug",
+    "target": "speedee-oil-change-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-stand-strong-fencing-careers",
+    "name": "Stand Strong Fencing",
+    "type": "careerplug",
+    "target": "stand-strong-fencing-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-statefarm-kyle-tx",
+    "name": "Cory Pack - State Farm Agent",
+    "type": "careerplug",
+    "target": "statefarm-kyle-tx",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-stem-coding-lab",
+    "name": "Stem Coding Lab",
+    "type": "careerplug",
+    "target": "stem-coding-lab",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-steri-clean-careers",
+    "name": "Steri-Clean",
+    "type": "careerplug",
+    "target": "steri-clean-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sugaringla-careers",
+    "name": "sugaringLA",
+    "type": "careerplug",
+    "target": "sugaringla-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-storm-guard-careers",
+    "name": "Storm Guard",
+    "type": "careerplug",
+    "target": "storm-guard-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sullys-steamers-careers",
+    "name": "Sully's Steamers",
+    "type": "careerplug",
+    "target": "sullys-steamers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-surface-experts-careers",
+    "name": "Surface Experts",
+    "type": "careerplug",
+    "target": "surface-experts-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-sushi-tokyo-inc",
+    "name": "Sushi Tokyo",
+    "type": "careerplug",
+    "target": "sushi-tokyo-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-team-tutor",
+    "name": "TEAM TUTOR",
+    "type": "careerplug",
+    "target": "team-tutor",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-teamlogic-it-careers",
+    "name": "TeamLogic IT",
+    "type": "careerplug",
+    "target": "teamlogic-it-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-texas-multispecialty-group",
+    "name": "Texas Multi-Specialty Group",
+    "type": "careerplug",
+    "target": "texas-multispecialty-group",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-the-brass-tap-careers",
+    "name": "The Brass Tap",
+    "type": "careerplug",
+    "target": "the-brass-tap-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-the-washington-house-bucks-county",
+    "name": "The Washington House",
+    "type": "careerplug",
+    "target": "the-washington-house-bucks-county",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-theglassgurucoloradosprings",
+    "name": "The Glass Guru of Colorado Springs",
+    "type": "careerplug",
+    "target": "theglassgurucoloradosprings",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-themysticcafe",
+    "name": "Mystic Cafe",
+    "type": "careerplug",
+    "target": "themysticcafe",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-thrive-health-systems",
+    "name": "Thrive Health Systems",
+    "type": "careerplug",
+    "target": "thrive-health-systems",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-thrifty-white-pharmacy",
+    "name": "Thrifty White Pharmacy",
+    "type": "careerplug",
+    "target": "thrifty-white-pharmacy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tld-it-and-av-solutions-provider",
+    "name": "TLD - IT & AV Solutions Provider",
+    "type": "careerplug",
+    "target": "tld-it-and-av-solutions-provider",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-thunderzone-llc",
+    "name": "THUNDERZONE",
+    "type": "careerplug",
+    "target": "thunderzone-llc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tribeca-physical-therapy",
+    "name": "Tribeca Physical Therapy",
+    "type": "careerplug",
+    "target": "tribeca-physical-therapy",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tropical-smoothie-cafe",
+    "name": "Tropical Smoothie Cafe",
+    "type": "careerplug",
+    "target": "tropical-smoothie-cafe",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tuffy-careers",
+    "name": "Tuffy Auto Centers",
+    "type": "careerplug",
+    "target": "tuffy-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tuffy-tire-auto-10013",
+    "name": "Tuffy Tire & Auto 10013",
+    "type": "careerplug",
+    "target": "tuffy-tire-auto-10013",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-vista-valencia-golf-course",
+    "name": "Vista Valencia Golf Course",
+    "type": "careerplug",
+    "target": "vista-valencia-golf-course",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-vitalitybowlscareers",
+    "name": "Vitality Bowls",
+    "type": "careerplug",
+    "target": "vitalitybowlscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-vondohlen-enterprises-inc",
+    "name": "VonDohlen Enterprises",
+    "type": "careerplug",
+    "target": "vondohlen-enterprises-inc",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-voda-careers",
+    "name": "Voda Cleaning & Restoration",
+    "type": "careerplug",
+    "target": "voda-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-woodhousecareers",
+    "name": "Woodhouse Day Spa Careers - Updated",
+    "type": "careerplug",
+    "target": "woodhousecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-young-ninjas-usa",
+    "name": "Young Ninjas USA",
+    "type": "careerplug",
+    "target": "young-ninjas-usa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-zanys",
+    "name": "Zany's",
+    "type": "careerplug",
+    "target": "zanys",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-zero-impact-solutions",
+    "name": "Zero Impact Solutions",
+    "type": "careerplug",
+    "target": "zero-impact-solutions",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-zmc-careers",
+    "name": "ZMC Hotels",
+    "type": "careerplug",
+    "target": "zmc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-360clean-careers",
+    "name": "360clean",
+    "type": "careerplug",
+    "target": "360clean-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-serotonin-careers",
+    "name": "Serotonin Centers",
+    "type": "careerplug",
+    "target": "serotonin-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-alphagraphics-careers",
+    "name": "AlphaGraphics",
+    "type": "careerplug",
+    "target": "alphagraphics-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-american-family-care-careers",
+    "name": "American Family Care",
+    "type": "careerplug",
+    "target": "american-family-care-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-aspcareers",
+    "name": "America's Swimming Pool",
+    "type": "careerplug",
+    "target": "aspcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-batonrougeneworleansslidellwoodhousespas",
+    "name": "The Woodhouse Day Spa - Baton Rouge, New Orleans & Slidell",
+    "type": "careerplug",
+    "target": "batonrougeneworleansslidellwoodhousespas",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-big-i-south-carolina-careers",
+    "name": "Big I South Carolina",
+    "type": "careerplug",
+    "target": "big-i-south-carolina-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-britishswimschool-careers",
+    "name": "British Swim School",
+    "type": "careerplug",
+    "target": "britishswimschool-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-oklahoma-city",
+    "name": "ComForCare Home Care - Oklahoma City",
+    "type": "careerplug",
+    "target": "oklahoma-city",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-d1-training-careers",
+    "name": "D1 Training",
+    "type": "careerplug",
+    "target": "d1-training-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ellie-mental-health-041",
+    "name": "Ellie Mental Health - 041",
+    "type": "careerplug",
+    "target": "ellie-mental-health-041",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fastsigns-careers",
+    "name": "FASTSIGNS",
+    "type": "careerplug",
+    "target": "fastsigns-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-firehousefranchiseejobs",
+    "name": "Firehouse Subs",
+    "type": "careerplug",
+    "target": "firehousefranchiseejobs",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fishwindowcleaningcareers",
+    "name": "Fish Window Cleaning",
+    "type": "careerplug",
+    "target": "fishwindowcleaningcareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-fitness-gurus",
+    "name": "Crunch - Fitness Gurus",
+    "type": "careerplug",
+    "target": "fitness-gurus",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-generator-supercenter-careers",
+    "name": "Generator Supercenter",
+    "type": "careerplug",
+    "target": "generator-supercenter-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ghscareers",
+    "name": "Green Home Solutions",
+    "type": "careerplug",
+    "target": "ghscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-goldfish-swim-school",
+    "name": "Goldfish Swim School",
+    "type": "careerplug",
+    "target": "goldfish-swim-school",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-gymguyz-careers",
+    "name": "GYMGUYZ",
+    "type": "careerplug",
+    "target": "gymguyz-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-handandstonecareers",
+    "name": "Hand & Stone",
+    "type": "careerplug",
+    "target": "handandstonecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-heyday-skincare-careers",
+    "name": "Heyday Skincare",
+    "type": "careerplug",
+    "target": "heyday-skincare-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-i9-sports-careers",
+    "name": "i9 Sports",
+    "type": "careerplug",
+    "target": "i9-sports-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-jackson-hewitt-1766",
+    "name": "Jackson Hewitt - 1766",
+    "type": "careerplug",
+    "target": "jackson-hewitt-1766",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-lil-kickers-careers",
+    "name": "Lil' Kickers",
+    "type": "careerplug",
+    "target": "lil-kickers-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-little-gym-careers",
+    "name": "The Little Gym",
+    "type": "careerplug",
+    "target": "little-gym-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-maid-brigade-careers",
+    "name": "Maid Brigade",
+    "type": "careerplug",
+    "target": "maid-brigade-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-massageheightscareers",
+    "name": "Massage Heights",
+    "type": "careerplug",
+    "target": "massageheightscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-mathnasium-2700307",
+    "name": "Mathnasium (ID: 2700307)",
+    "type": "careerplug",
+    "target": "mathnasium-2700307",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-office-pride-careers",
+    "name": "Office Pride",
+    "type": "careerplug",
+    "target": "office-pride-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-merrymaidscareers",
+    "name": "Merry Maids",
+    "type": "careerplug",
+    "target": "merrymaidscareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-miracle-method-careers",
+    "name": "Miracle Method",
+    "type": "careerplug",
+    "target": "miracle-method-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-nbc-careers",
+    "name": "Nothing Bundt Cakes Careers - Corporate Owned Locations",
+    "type": "careerplug",
+    "target": "nbc-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-otrecruitca-careers",
+    "name": "Orangetheory Fitness Canada",
+    "type": "careerplug",
+    "target": "otrecruitca-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pauldavismn",
+    "name": "Paul Davis Restoration of Greater MSP and the Northland",
+    "type": "careerplug",
+    "target": "pauldavismn",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-perkins-careers",
+    "name": "Perkins",
+    "type": "careerplug",
+    "target": "perkins-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-perkins-restaurant-bakery-cyhawk-hospitality",
+    "name": "Perkins Restaurant & Bakery - CyHawk Hospitality",
+    "type": "careerplug",
+    "target": "perkins-restaurant-bakery-cyhawk-hospitality",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-pf-austin-dfw-tulsa-nwa",
+    "name": "Planet Fitness - Excel Fitness",
+    "type": "careerplug",
+    "target": "pf-austin-dfw-tulsa-nwa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-puroclean-howell",
+    "name": "PuroClean of Howell",
+    "type": "careerplug",
+    "target": "puroclean-howell",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-restore-hyper-wellness-careers",
+    "name": "Restore Hyper Wellness",
+    "type": "careerplug",
+    "target": "restore-hyper-wellness-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-commercial-cleaning-of-jackson",
+    "name": "ServiceMaster Commercial Cleaning of Jackson",
+    "type": "careerplug",
+    "target": "servicemaster-commercial-cleaning-of-jackson",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-restoration-dsi-3419",
+    "name": "ServiceMaster Restoration by DSI 3419",
+    "type": "careerplug",
+    "target": "servicemaster-restoration-dsi-3419",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servicemaster-restore-usa-careers",
+    "name": "ServiceMaster Restore USA",
+    "type": "careerplug",
+    "target": "servicemaster-restore-usa-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servpro-bear-new-castle-upper-darby",
+    "name": "SERVPRO of Bear/New Castle/Upper Darby",
+    "type": "careerplug",
+    "target": "servpro-bear-new-castle-upper-darby",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-servpro-friermuth",
+    "name": "SERVPRO Team Friermuth",
+    "type": "careerplug",
+    "target": "servpro-friermuth",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-soccershots-southeastpa",
+    "name": "Soccer Shots - Southeast PA",
+    "type": "careerplug",
+    "target": "soccershots-southeastpa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-the-goddard-school-of-doylestown-farm-lane-pa",
+    "name": "The Goddard School of Doylestown (Farm Lane), PA",
+    "type": "careerplug",
+    "target": "the-goddard-school-of-doylestown-farm-lane-pa",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-tle-careers",
+    "name": "The Learning Experience",
+    "type": "careerplug",
+    "target": "tle-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-uptowncheapskatecareers",
+    "name": "Uptown Cheapskate",
+    "type": "careerplug",
+    "target": "uptowncheapskatecareers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-ufc-gym-careers",
+    "name": "UFC Gym",
+    "type": "careerplug",
+    "target": "ufc-gym-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-usa-insulation-careers",
+    "name": "USA Insulation",
+    "type": "careerplug",
+    "target": "usa-insulation-careers",
+    "enabled": true
+  },
+  {
+    "id": "careerplug-visiting-angels-myrtle-beach",
+    "name": "Visiting Angels of Myrtle Beach",
+    "type": "careerplug",
+    "target": "visiting-angels-myrtle-beach",
+    "enabled": true
   }
 ]

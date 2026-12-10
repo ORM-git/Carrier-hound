@@ -15,6 +15,8 @@ export type Transport = (opts: any) => Promise<GetJobsResult>;
 export const h = {
   user: null as null | { id: string; email: string },
   isPro: false,
+  /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
+  proDefinitive: true,
   apps: [] as any[],
   prefs: null as any,
   transport: (async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null })) as Transport,
@@ -27,6 +29,7 @@ export const h = {
 export function resetHarness() {
   h.user = null;
   h.isPro = false;
+  h.proDefinitive = true;
   h.apps = [];
   h.prefs = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
@@ -55,7 +58,7 @@ export const sessionMock = async () => {
   return { ...actual, getAuthUser: async () => h.user, getUserPreferences: async () => (await h.prefs) ?? null };
 };
 export const billingMock = () => ({
-  getProAccessStatus: async () => ({ isPro: h.isPro, isDefinitive: true }),
+  getProAccessStatus: async () => ({ isPro: h.isPro, isDefinitive: h.proDefinitive }),
 });
 export const trackerMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/tracker/storage")>("@/lib/tracker/storage");

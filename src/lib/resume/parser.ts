@@ -246,6 +246,143 @@ async function extractTextFromPdf(file: File): Promise<string> {
  * Parses raw resume text into structured CandidateProfile and ExtractedFact[]
  * NEVER invents facts: ambiguities are marked as "needs_review".
  */
+/** A resume section as the splitter sees it. "other" covers text before the first heading. */
+type ResumeSection = "experience" | "education" | "skills" | "certifications" | "projects" | "summary" | "other";
+
+const SECTION_HEADINGS: Array<{ section: ResumeSection; re: RegExp }> = [
+  { section: "experience", re: /^(?:work\s+|professional\s+|relevant\s+)?experience|^employment(?:\s+history)?|^work\s+history|^career\s+history/i },
+  { section: "education", re: /^education|^academic|^qualifications/i },
+  { section: "skills", re: /^(?:technical\s+|core\s+|key\s+)?skills|^competenc|^technologies|^tools/i },
+  { section: "certifications", re: /^certifications?|^licenses?|^courses|^credentials/i },
+  { section: "projects", re: /^projects?|^publications?/i },
+  { section: "summary", re: /^summary|^profile|^objective|^about(?:\s+me)?/i },
+];
+
+/** A line that is only a section heading (short, no data), or null. */
+function headingSection(line: string): ResumeSection | null {
+  const clean = line.replace(/[:•\-–—|]+\s*$/g, "").trim();
+  if (!clean || clean.length > 40) return null;
+  if (clean.split(/\s+/).length > 4) return null;
+  if (/\d{3,}/.test(clean)) return null;
+  for (const { section, re } of SECTION_HEADINGS) if (re.test(clean)) return section;
+  return null;
+}
+
+/** A degree subject, used to tell "BE Computer Science" from the verb "be". */
+const DEGREE_SUBJECT = /\b(?:engineering|technology|science|sciences|commerce|arts|computer|computers|electronics|electrical|mechanical|civil|information|business|administration|management|accounting|economics|mathematics|physics|chemistry|statistics|biotechnology|pharmacy|nursing|law)\b/i;
+
+/**
+ * A line that names a degree. Such a line is education, never a job, heading or no heading.
+ *
+ * QA2 (9 Dec) on the first version of this guard: a bare `master` matched "Scrum Master, Acme Corp"
+ * and a bare `be` matched "Support Engineer (be part of a 24x7 rota)", so real positions were deleted
+ * from resumes that do have headings. Deleting a job is worse than mis-reading an education block, so
+ * the word forms now need a degree context and the two-letter forms are case-sensitive.
+ */
+/**
+ * Role words: if a line carries one of these, it is a position, whatever degree token it also contains.
+ *
+ * The degree guard exists for exactly one purpose: to stop a degree LINE from being read as a position.
+ * Three rounds of QA2 (9 Dec) taught the same lesson at each token size ("master", "be", "ME", "BA",
+ * "MSc Chemistry Tutor", "Lab Assistant (BSc)"), so the rule is inverted rather than patched again: a
+ * line with a role word is a position, full stop. One place, so a future change cannot split it.
+ */
+const ROLE_WORDS = /\b(?:tutor|teacher|assistant|analyst|engineer|manager|coordinator|executive|officer|specialist|consultant|developer|designer|recruiter|lead|intern|architect|administrator|accountant|auditor|supervisor|technician|operator|writer|editor|scientist|researcher|professor|lecturer|trainer|advisor|adviser|director|head|clerk|receptionist|nurse|teller|agent|representative|programmer|tester|strategist|planner|buyer|merchandiser|paralegal|therapist|pharmacist|dentist|physician|instructor|incharge|in-charge|chemist|associate|trainee|demonstrator|keeper|attendant|helper|surveyor|foreman|salesman|counsellor|counselor|dietician|microbiologist|inspector|technologist|superintendent|facilitator|dean|principal|apprentice|faculty|resident|educator|expert|volunteer|fellow)\b/i;
+
+/**
+ * A segment that looks like an organisation: "Acme Corp", "Aakash Institute", "Apollo Hospital".
+ * Used to tell a degree line from a line that only mentions a degree.
+ */
+const ORGANISATION_RE = /\b(?:ltd|limited|pvt|private|inc|llc|llp|corp|corporation|company|group|institute|university|college|school|academy|hospital|labs?|laborator(?:y|ies)|services|technologies|solutions|systems|industries|bank|clinic|cent(?:re|er)|consulting|consultancy|foundation|trust|society|council|board|authority|enterprises|associates|press|media|studio|works|motors|pharma|infotech|software)\b/i;
+
+function hasOrganisationSegment(line: string): boolean {
+  const segments = line.split(/[,|\u2022\u00b7;]+/).map((s) => s.trim()).filter(Boolean);
+  // The first segment is the role or the degree itself; an organisation is named in a later segment.
+  return segments.slice(1).some((s) => ORGANISATION_RE.test(s));
+}
+
+function hasRoleWord(line: string): boolean {
+  return ROLE_WORDS.test(line);
+}
+
+function isDegreeLine(line: string): boolean {
+  if (!line) return false;
+  // Dotted abbreviations are unambiguous: B.Tech, B.E., B.Sc, B.Com, B.A., M.Tech, M.E., M.Sc, M.A., Ph.D.
+  if (/\b(?:B|M)\.(?:Tech|E|Sc|Com|A|S|Ed)\.?\b/.test(line)) return true;
+  if (/\bPh\.?\s?D\.?\b/.test(line)) return true;
+  // Case-sensitive acronyms: "MBA" is a degree, "mba" in a sentence is not.
+  if (/\b(?:MBA|MCA|BBA|BCA|PGDM|PGDBA)\b/.test(line)) return true;
+  // Bare short forms: only three or more letters, and only next to a degree subject or punctuation.
+  // Two-letter forms (BE, ME, BA, MA) are NOT degrees on their own: QA2 (9 Dec) showed "Mechanical
+  // Engineer (ME), Acme Corp", "Business Analyst (BA)", "BA, Acme Corp" and "Marketing Associate (MA)"
+  // were all deleted as positions. Parenthesised and comma-abbreviated designations are ordinary, and a
+  // dropped job is worse than a mis-read education block, so those forms are out. Inside an Education
+  // section the section path still collects them.
+  const bare = line.match(/\b(?:BSc|BTech|BCom|MSc|MTech|MCom)\b/);
+  if (bare) {
+    const after = line.slice((bare.index ?? 0) + bare[0].length);
+    if (DEGREE_SUBJECT.test(after.slice(0, 60))) return true;
+    if (/^\s*[,|\u2022\u00b7;)\u2013\u2014-]/.test(after) || after.trim() === "") return true;
+  }
+  // Word forms need an explicit degree context: "Bachelor of Engineering", "Master's degree", "degree in".
+  if (/\b(?:bachelor|master|doctorate|diploma|associate)(?:'s)?\s+(?:of|in)\b/i.test(line)) return true;
+  if (/\b(?:bachelor|master|doctorate|diploma|associate)(?:'s)?\s+degree\b/i.test(line)) return true;
+  if (/\bdegree\s+in\b/i.test(line)) return true;
+  return false;
+}
+
+/** An institution name, used to split "degree, major, institution, dates" lines. */
+const INSTITUTION_RE = /\b(university|college|institute|school|academy|iit|nit|iiit|vit|bits|srm|manipal)\b/i;
+
+const MONTH_RE = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
+
+const EDU_DATE_RANGE = new RegExp(
+  `((?:${MONTH_RE}\s+(?:19|20)\\d{2})|(?:(?:19|20)\\d{2}))\\s*(?:-|–|—|to)\\s*((?:${MONTH_RE}\\s+(?:19|20)\\d{2})|(?:(?:19|20)\\d{2})|present|current)`,
+  "i"
+);
+
+/**
+ * Splits one education line into degree, institution and year.
+ *
+ * Owner report 9 Dec: "B.Tech, Computer Science and Engineering, VIT Vellore, 2014 - 2018. CGPA 8.6/10"
+ * used to give degree = the whole line with the years cut out (leaving ", - ."), institution = the NEXT
+ * line, year = the START year. Here the institution is the comma segment that names one, the degree is
+ * everything before it, and the year is the END of the range.
+ */
+export function splitEducationLine(line: string): { degree: string; institution: string; year: string } {
+  const range = line.match(EDU_DATE_RANGE);
+  const rangeYears = range ? (range[0].match(/(?:19|20)\d{2}/g) || []) : [];
+  const singleYear = line.match(/\b(?:19|20)\d{2}\b/);
+  const year = rangeYears.length ? rangeYears[rangeYears.length - 1] : (singleYear ? singleYear[0] : "");
+
+  const withoutRange = line
+    .replace(EDU_DATE_RANGE, " ")
+    .replace(/\b(?:cgpa|gpa|percentage|percent)\b[^,|]*/gi, " ")
+    .replace(/\s*[-–—]\s*(?=[,.;]|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const segments = withoutRange
+    .split(/[,|•·;]+/)
+    .map((part) => part.replace(/^[\s.,;:-]+|[\s.,;:-]+$/g, "").trim())
+    .filter(Boolean);
+
+  if (!segments.length) return { degree: "", institution: "", year };
+
+  const institutionIndex = segments.findIndex((part) => INSTITUTION_RE.test(part));
+  if (institutionIndex > 0) {
+    return {
+      degree: segments.slice(0, institutionIndex).join(", "),
+      institution: segments[institutionIndex],
+      year,
+    };
+  }
+  if (institutionIndex === 0) {
+    return { degree: segments[1] || "", institution: segments[0], year };
+  }
+  return { degree: segments[0], institution: "", year };
+}
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
   if (!rawText || rawText.trim().length < 15) {
@@ -256,6 +393,19 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+
+  // Which section each line belongs to. A resume with no recognised headings keeps the old
+  // line-agnostic behaviour ("other" everywhere); one with headings is respected.
+  const lineSections: ResumeSection[] = [];
+  {
+    let current: ResumeSection = "other";
+    for (const line of lines) {
+      const heading = headingSection(line);
+      if (heading) current = heading;
+      lineSections.push(current);
+    }
+  }
+  const hasSectionStructure = lineSections.some((section) => section !== "other");
 
   const facts: ExtractedFact[] = [];
   let unclearCount = 0;
@@ -387,6 +537,21 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    // Owner report 9 Dec: this loop used to accept a date range on ANY line, so a degree line
+    // ("B.Tech, Computer Science and Engineering, VIT Vellore, 2014 - 2018") became a job at the
+    // university. A degree line is never a job, and once the resume has headings only the experience
+    // section (or text before the first heading) can hold one.
+    // Owner report 9 Dec, QA2 round 5 (120 title words, 70 of 240 lines lost on this branch, 0 on main):
+    // a closed list of titles can never cover what people write, so the failure mode changes here rather
+    // than the list growing again. The experience loop must never SILENTLY drop a line. A degree-only line
+    // (matches the degree guard, no role word, no organisation segment, no date range) is not a position.
+    // An ambiguous one, a degree line that also names an organisation or carries dates, stays a position
+    // with the review flag set, because a phantom position is visible and correctable while a vanished job
+    // leaves nothing to notice.
+    const degreeish = isDegreeLine(line);
+    const degreeAmbiguous = degreeish && (hasRoleWord(line) || hasOrganisationSegment(line) || dateRangeRegex.test(line));
+    if (degreeish && !degreeAmbiguous) continue;
+    if (hasSectionStructure && lineSections[i] !== "experience" && lineSections[i] !== "other") continue;
     const match = line.match(dateRangeRegex);
     if (match) {
       const startDate = match[1];
@@ -406,7 +571,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         }
       }
 
-      if (!companyCandidate && i > 0 && lines[i - 1].length < 70) {
+      if (!companyCandidate && i > 0 && lines[i - 1].length < 70 && !headingSection(lines[i - 1]) && !isDegreeLine(lines[i - 1])) {
         companyCandidate = lines[i - 1];
       }
 
@@ -433,16 +598,17 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         startDate,
         endDate,
         bullets: bullets, // ZERO FABRICATION: do not invent fake achievements
-        needsReview: isUnclear,
+        needsReview: isUnclear || degreeAmbiguous,
       };
 
       experience.push(expItem);
+      const confidence = isUnclear || degreeAmbiguous ? "needs_review" : "high";
       facts.push({
         id: expItem.id,
         category: "experience",
         label: `${expItem.role} at ${expItem.company}`,
         value: `${startDate} - ${endDate}`,
-        confidence: isUnclear ? "needs_review" : "high",
+        confidence,
         details: expItem,
       });
     }
@@ -450,11 +616,9 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
 
   // 5. Education Extraction (Section-aware & strict word boundary matches)
   const education: EducationItem[] = [];
-  const degreeRegexes = [
-    /\b(bachelor(?:'s)?(?:\s+of\s+[a-zA-Z\s]+)?|b\.?s\.?|b\.?a\.?|b\.?tech|b\.?e\.?)\b/i,
-    /\b(master(?:'s)?(?:\s+of\s+[a-zA-Z\s]+)?|m\.?s\.?|m\.?tech|m\.?e\.?|mca|\bmba\b)\b/i,
-    /\b(ph\.?d|doctorate|associate(?:'s)?\s+degree)\b/i,
-  ];
+  // One degree matcher for the whole parser (isDegreeLine). The loose regexes that used to live here
+  // matched a bare "master" or "be" and turned real job lines into education entries (QA2, 9 Dec).
+  const matchesDegree = (value: string): boolean => isDegreeLine(value);
 
   let inEducationSection = false;
   for (let i = 0; i < lines.length; i++) {
@@ -468,7 +632,11 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       continue;
     }
 
-    const matchedRegex = degreeRegexes.find((rx) => rx.test(line));
+    const matchedRegex = matchesDegree(line) && !hasRoleWord(line);
+    // Same guard as the experience loop, mirrored (QA2, 9 Dec): with a section structure, a line that
+    // belongs to the Experience section can never become an education entry. "Owned the vendor master"
+    // under Experience is a bullet, not a degree.
+    if (hasSectionStructure && lineSections[i] && lineSections[i] !== "education" && lineSections[i] !== "other") continue;
     // Guard: ignore common city names that happen to contain substring letters
     const isCityOnly = /^(mumbai|delhi|bangalore|pune|hyderabad|new york|san francisco|london|chicago|austin)\b/i.test(line.trim());
 
@@ -476,17 +644,20 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       if (matchedRegex || (inEducationSection && line.length > 5 && line.length < 80)) {
         if (/^(education|degrees|academics)$/i.test(line.trim())) continue;
 
-        const yearMatch = line.match(/\b(19\d{2}|20\d{2})\b/);
-        const year = yearMatch ? yearMatch[0] : "";
-        const nextLine = i + 1 < lines.length && !degreeRegexes.some((rx) => rx.test(lines[i + 1])) ? lines[i + 1] : "";
-        const isNextLineInstitution = nextLine && !nextLine.match(/^(experience|skills|projects)/i) && nextLine.length < 80;
+        const split = splitEducationLine(line);
+        const nextLine = i + 1 < lines.length && !matchesDegree(lines[i + 1]) ? lines[i + 1] : "";
+        const isNextLineInstitution = Boolean(
+          nextLine && !split.institution && !headingSection(nextLine) && !nextLine.match(/^(experience|skills|projects)/i) && nextLine.length < 80 && INSTITUTION_RE.test(nextLine)
+        );
+        const year = split.year;
+        const institution = split.institution || (isNextLineInstitution ? nextLine.trim() : (inEducationSection ? "University / College" : ""));
 
         const eduItem: EducationItem = {
           id: `edu-${education.length + 1}`,
-          degree: line.replace(/\b(19\d{2}|20\d{2})\b/g, "").trim(),
-          institution: isNextLineInstitution ? nextLine.trim() : (inEducationSection ? "University / College" : ""),
+          degree: split.degree || line.trim(),
+          institution,
           year: year || "",
-          needsReview: !year,
+          needsReview: !year || !split.institution,
         };
 
         if (eduItem.degree) {

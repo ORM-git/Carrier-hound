@@ -450,7 +450,8 @@ function JobsPageInner() {
   useEffect(() => {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
-  const [totalCount, setTotalCount] = useState<number>(0);
+  // null = unknown (a degraded answer reported no total). Never a row count in place of it.
+  const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
@@ -965,6 +966,9 @@ function JobsPageInner() {
   const pageLoaderRef = useRef(createNextPageLoader<GetJobsResult>());
   const loadedPageRef = useRef(1);
   const cursorRef = useRef<string | null>(null);
+  // Keyset anchor for the feed tail (the cards served past the matched pool): page N+1 continues where N
+  // stopped instead of re-reading the newest rows. Cleared with the cursor whenever the query changes.
+  const tailCursorRef = useRef<string | null>(null);
   const hasNextPageRef = useRef(false);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
@@ -1023,10 +1027,10 @@ function JobsPageInner() {
       setLoadingJobs(true);
       return;
     }
-    if (user && !isPro && !isProDefinitive) {
-      setLoadingJobs(true);
-      return;
-    }
+    // Owner P0 9 Dec: the feed used to wait here while the billing answer was unknown, so a signed-in
+    // user whose subscription read failed never had a request issued at all and the stall guard turned
+    // that into the error card. The server decides masking from the subscription and the bearer token,
+    // so the feed does not need the client's billing answer in order to be issued.
 
     const isRecommended = activeTab === "recommended";
     const effectiveSortBy = sortBy;
@@ -1075,6 +1079,7 @@ function JobsPageInner() {
       refillTargetRef.current = restored.loadedPage;
       hasNextPageRef.current = restored.hasNextPage;
       cursorRef.current = null;
+      tailCursorRef.current = null;
       seenCursorsRef.current = new Set();
       seenJobIdsRef.current = new Set();
       scrollAnchorRef.current = null;
@@ -1112,6 +1117,7 @@ function JobsPageInner() {
     setPage(1);
     loadedPageRef.current = 1;
     cursorRef.current = null;
+    tailCursorRef.current = null;
     hasNextPageRef.current = false;
 
     getLiveJobs({
@@ -1149,8 +1155,14 @@ function JobsPageInner() {
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
           cursorRef.current = res.nextCursor ?? null;
+          tailCursorRef.current = res.tailCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           hasNextPageRef.current = Boolean(res.hasNextPage);
+          // The server's own isPro is authoritative for what it sent us. While the client's billing answer
+          // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
+          // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
+          // overridden here.
+          if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
@@ -1203,6 +1215,7 @@ function JobsPageInner() {
                 setTotalCountScope(res.totalCountScope ?? "matched");
                 setHasNextPage(Boolean(res.hasNextPage));
                 cursorRef.current = res.nextCursor ?? null;
+                tailCursorRef.current = res.tailCursor ?? null;
                 if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
                 hasNextPageRef.current = Boolean(res.hasNextPage);
                 setAppliedEligibility(res.appliedEligibility || null);
@@ -1288,6 +1301,7 @@ function JobsPageInner() {
             page: nextPage,
             pageSize: FEED_PAGE_SIZE,
             cursor: sentCursor ?? undefined,
+            tailCursor: tailCursorRef.current ?? undefined,
             category: selectedCategory,
             search: debouncedSearch,
             remoteOnly,
@@ -1331,6 +1345,7 @@ function JobsPageInner() {
           setPage(nextPage);
           loadedPageRef.current = nextPage;
           cursorRef.current = res.nextCursor ?? null;
+          tailCursorRef.current = res.tailCursor ?? null;
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
           if (res.totalCountScope) setTotalCountScope(res.totalCountScope);

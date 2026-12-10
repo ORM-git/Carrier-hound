@@ -62,19 +62,30 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
   return new Date(t).toISOString();
 }
 
+/**
+ * The card's experience fact, or null when the job does not say.
+ *
+ * Owner report 9 Dec: the feed payload carries no experience bounds, so the card printed the literal
+ * "0+ years exp" on every job while the detail printed "5 years exp" for the same role, derived from
+ * the description text. A job with unknown experience says nothing, the same way an unknown salary says
+ * "Unlisted" instead of a made-up number.
+ */
+export function cardExperienceFact(job: { min_experience_years?: unknown; max_experience_years?: unknown } | null | undefined): string | null {
+  const lo = typeof job?.min_experience_years === "number" ? job.min_experience_years : null;
+  const hi = typeof job?.max_experience_years === "number" ? job.max_experience_years : null;
+  if (lo != null && hi != null && hi !== lo) return `${lo}-${hi} years exp`;
+  if (lo != null && hi != null) return `${lo} years exp`;
+  if (lo != null) return `${lo}+ years exp`;
+  if (hi != null) return `up to ${hi} years exp`;
+  return null;
+}
+
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
 export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   const mode = workModelLabel(job);
-  // Card facts (owner 9 Dec): experience from the job's years bounds, "0+ years exp" when unlisted.
-  const experienceFact = (() => {
-    const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
-    const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
-    if (lo != null && hi != null && hi !== lo) return `${lo}-${hi} years exp`;
-    if (lo != null && hi != null) return `${lo} years exp`;
-    if (lo != null) return `${lo}+ years exp`;
-    if (hi != null) return `up to ${hi} years exp`;
-    return "0+ years exp";
-  })();
+  // Card facts (owner 9 Dec): experience from the job's years bounds. Unknown renders nothing:
+  // a card that omits data is honest, a card that prints "0+" for a five-year role invents it.
+  const experienceFact = cardExperienceFact(job);
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
@@ -229,11 +240,13 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     ) : null}
                                   </div>
 
-                                  {/* Row 2, Col 3: Experience (owner 9 Dec card facts; "0+ years exp" when unlisted) */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
-                                    <Clock className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{experienceFact}</span>
-                                  </div>
+                                  {/* Row 2, Col 3: Experience (owner 9 Dec card facts). Unknown renders nothing. */}
+                                  {experienceFact ? (
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
+                                      <Clock className="w-4 h-4 text-[#475569] shrink-0" />
+                                      <span className="truncate">{experienceFact}</span>
+                                    </div>
+                                  ) : null}
                                 </div>
 
                                 {/* Horizontal divider 2: thin 1px light gray line */}
@@ -484,10 +497,12 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 <span data-testid="mobile-card-level" className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {jobLevel ? (<><TrendingUp className="w-3 h-3 text-[#475569] shrink-0" /><span className="truncate">{jobLevel}</span></>) : null}
                                 </span>
-                                <span data-testid="mobile-card-experience" className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  <Clock className="w-3 h-3 text-[#475569] shrink-0" />
-                                  <span className="truncate">{experienceFact}</span>
-                                </span>
+                                {experienceFact ? (
+                                  <span data-testid="mobile-card-experience" className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                    <Clock className="w-3 h-3 text-[#475569] shrink-0" />
+                                    <span className="truncate">{experienceFact}</span>
+                                  </span>
+                                ) : null}
                               </div>
                               {isRecent && (
                                 <span data-mobile-early="true" className="mt-1.5 self-start h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center">
