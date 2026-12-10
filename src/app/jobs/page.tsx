@@ -45,6 +45,7 @@ import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 const MAX_AUTO_HIDDEN_FETCHES = 3;
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
+import { jobMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 // Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
 const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
@@ -233,22 +234,13 @@ function getCompanyTagPills(category?: string | null): string[] {
 }
 
 // Card score: the same displayMatchScore contract as the detail header and Match Insights.
+/**
+ * The card's gates live in jobMatchScore (src/lib/matcher/displayScore.ts), shared with the tracker badge so the two
+ * surfaces cannot print different numbers for the same job. The card is the surface that may compute a local fit
+ * fallback, because it holds the full row; that is the only difference, and it is the flag below.
+ */
 function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPro: boolean, signedIn = true): number | null {
-  // Free (owner, 28 Nov 09:12-09:13): only the server's non-paid-input score (revision tag ".f."), never a browser-computed
-  // fit score and never a stale Pro score. Guests get null from the server, so they show none.
-  if (!isPro) {
-    if (!signedIn) return null;
-    return typeof job.matchScore === "number" && !isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
-      ? displayMatchScore(job, null)
-      : null;
-  }
-  if (typeof job.matchScore === "number" && !isNaN(job.matchScore)) return displayMatchScore(job, null);
-  if (!candidate || !candidate.confirmedAt) return null;
-  try {
-    return displayMatchScore(job, computeFitDiagnostics(candidate, toFitInput(job)));
-  } catch {
-    return null;
-  }
+  return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: true });
 }
 
 function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): FitDiagnosticsResult | null {
@@ -1051,6 +1043,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1134,6 +1128,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1194,6 +1190,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+            salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -1313,6 +1311,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+            salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2315,6 +2315,8 @@ function JobsPageInner() {
     datePosted: selectedDatePosted,
     experience: selectedExperience,
     salaryMin: selectedSalaryMin,
+    // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+    salaryCurrency: preferences?.salaryCurrency ?? null,
     sourceType: selectedSourceType,
     company: selectedCompany,
     excludedTitles: selectedExcludedTitles,
@@ -2792,7 +2794,10 @@ function JobsPageInner() {
                     <div className="space-y-3">
                       {appliedEligibility && appliedEligibility.countries && appliedEligibility.countries.length > 0 && (
                         <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="eligibility-banner">
-                          Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote) - {appliedEligibility.filteredOut} hidden
+                          {/* No number: appliedEligibility.filteredOut is a page or scan drop, not a corpus count
+                              (the search route sets it from the served page and from the scanned candidates), so a
+                              "N hidden" here claimed a corpus total it never had. The sentence alone is true. */}
+                          Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
                       {displayedJobs.map((job, index) => {

@@ -4,6 +4,49 @@ export interface IngestRunCoverage {
   cycle_id?: string | null;
   shard_id?: number | null;
   expected_shards?: number | null;
+  /** Shard ids this cycle claims to cover. A light run covers a rotating pair of the twelve shards,
+   *  so its cycle is complete with two rows. Absent means the cycle claims every id in
+   *  0..expected_shards-1 (a full run). */
+  covered_shards?: number[] | null;
+}
+
+/** Sanitize a declared shard set: whole numbers >= 0, deduplicated, ascending. */
+export function normalizeShardIds(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = raw
+    .map((v) => (typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN))
+    .filter((v) => Number.isSafeInteger(v) && v >= 0) as number[];
+  return Array.from(new Set(ids)).sort((a, b) => a - b);
+}
+
+export interface RunCoverageInput {
+  cycleId: string;
+  shardId: number | null;
+  totalShards: number | null;
+  isScheduledRun: boolean;
+  /** Shards this run actually covers; empty/absent keeps the full-run claim. */
+  coveredShards?: readonly number[] | null;
+}
+
+/** Build the coverage a run records about itself. A run that was asked to cover a subset (a light
+ *  run) declares that subset, so the cycle is judged complete against what it set out to do rather
+ *  than against the whole shard count it never claimed. */
+export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
+  const total = typeof input.totalShards === "number" && input.totalShards > 0 ? input.totalShards : null;
+  const declared = normalizeShardIds(input.coveredShards).filter((id) => total === null || id < total);
+  if (declared.length === 0) {
+    return {
+      cycle_id: input.cycleId,
+      shard_id: input.shardId ?? 0,
+      expected_shards: total ?? (input.isScheduledRun ? 12 : 1),
+    };
+  }
+  return {
+    cycle_id: input.cycleId,
+    shard_id: input.shardId ?? declared[0],
+    expected_shards: declared.length,
+    covered_shards: declared,
+  };
 }
 
 export interface IngestRunSnapshot {
@@ -45,6 +88,8 @@ export function extractRunCoverage(run: IngestRunSnapshot): IngestRunCoverage | 
 interface CycleInfo {
   cycleId: string;
   expectedShards: number;
+  /** Explicit shard ids the cycle claimed, when a run declared them. Null: 0..expectedShards-1. */
+  expectedShardIds: Set<number> | null;
   shards: Map<number, IngestRunSnapshot>;
   latestFinishedAt: number;
   earliestStartedAt: number;
@@ -71,8 +116,11 @@ export function evaluateCycleHealth(
   now: number,
   cycleDeadlineMinutes: number
 ): CycleEvaluation {
+  const expectedShardIds = c.expectedShardIds
+    ? Array.from(c.expectedShardIds).sort((a, b) => a - b)
+    : Array.from({ length: c.expectedShards }, (_, i) => i);
   const missingShards: number[] = [];
-  for (let s = 0; s < c.expectedShards; s++) {
+  for (const s of expectedShardIds) {
     if (!c.shards.has(s)) {
       missingShards.push(s);
     }
@@ -138,7 +186,7 @@ export function evaluateCycleHealth(
       isHealthy: false,
       missingShards,
       failedShards: [],
-      reason: `Cycle ${c.cycleId} is overdue (${Math.round(elapsedMinutes)}m > ${cycleDeadlineMinutes}m) and incomplete: expected ${c.expectedShards} shards, received ${c.shards.size} (missing shard(s): ${missingShards.join(", ")}).`,
+      reason: `Cycle ${c.cycleId} is overdue (${Math.round(elapsedMinutes)}m > ${cycleDeadlineMinutes}m) and incomplete: expected ${expectedShardIds.length} shards, received ${c.shards.size} (missing shard(s): ${missingShards.join(", ")}).`,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
@@ -212,11 +260,14 @@ export function evaluateSourceHealth(
         ? cov.expected_shards
         : 1;
 
+    const declaredShards = normalizeShardIds(cov?.covered_shards);
+
     let group = cyclesMap.get(cycleId);
     if (!group) {
       group = {
         cycleId,
         expectedShards,
+        expectedShardIds: declaredShards.length > 0 ? new Set(declaredShards) : null,
         shards: new Map(),
         latestFinishedAt: stamp,
         earliestStartedAt: effectiveStart,
@@ -225,6 +276,13 @@ export function evaluateSourceHealth(
     } else {
       if (expectedShards > group.expectedShards) {
         group.expectedShards = expectedShards;
+      }
+      // A cycle's claimed shard set is the union of what its rows declared: two light shards are a
+      // complete two-shard cycle, and a full run still needs all twelve.
+      if (declaredShards.length > 0) {
+        const merged = new Set<number>(group.expectedShardIds ? Array.from(group.expectedShardIds) : []);
+        for (const id of declaredShards) merged.add(id);
+        group.expectedShardIds = merged;
       }
       group.latestFinishedAt = Math.max(group.latestFinishedAt, stamp);
       group.earliestStartedAt = Math.min(group.earliestStartedAt, effectiveStart);
@@ -261,8 +319,14 @@ export function evaluateSourceHealth(
       if (!lastSuccessCycle) lastSuccessCycle = c;
     } else {
       if (!lastFailureCycle) lastFailureCycle = c;
-      failureCount++;
     }
+  }
+  // Consecutive, as the name and the report say: the run of unhealthy cycles since the newest
+  // healthy complete one. Counting every unhealthy cycle in the seven-day window kept a pipeline
+  // reported as failing long after it had recovered.
+  for (const c of completedCycles) {
+    if (c.isHealthy && c.isComplete) break;
+    failureCount++;
   }
 
   const latestCycle = evaluatedCycles[0];
