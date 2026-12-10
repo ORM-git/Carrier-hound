@@ -112,16 +112,18 @@ async function querySubscriptionWithRetry(
  * every caller open. Same 5s bound getAuthUser already puts on its own getUser fallback.
  */
 export const AUTH_READ_TIMEOUT_MS = 5000;
-function withAuthTimeout<T>(p: Promise<T>, fallback: T): Promise<T> {
+async function withAuthTimeout<T>(p: Promise<T>, fallback: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    Promise.resolve(p).catch(() => fallback),
-    new Promise<T>((resolve) => {
-      timer = setTimeout(() => resolve(fallback), AUTH_READ_TIMEOUT_MS);
-    }),
-  ]).finally(() => {
-    if (timer !== undefined) clearTimeout(timer);
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), AUTH_READ_TIMEOUT_MS);
   });
+  // try/finally rather than a promise chain: the timer is cleared on the settled path as well as the timed-out
+  // one, so a read that answers early leaves nothing pending behind it.
+  try {
+    return await Promise.race([Promise.resolve(p).catch(() => fallback), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /**
