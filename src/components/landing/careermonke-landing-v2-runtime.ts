@@ -28,6 +28,49 @@ export function initCareerMonkeLandingV2(): () => void {
   const D = document;
   const root = D.documentElement;
   root.classList.add("js");
+  /* The hero reveal must not depend on the rest of this function finishing. `loaded` used to be the very
+     last thing init did, so one throw anywhere below, or a rAF that never landed because the tab was in the
+     background, left the headline, the subtitle and the whole job-card deck at opacity 0 until a reload: an
+     empty blue block above the "We have a job for you" numbers. Owner report, 11 Dec. This fallback reveals
+     the hero (and puts any counter still showing its zeroed placeholder back to its real value) if the
+     honest path has not run; start() below sets `revealed` first, so the honest path always wins. */
+  let revealed = false;
+  const fallbackReveal = () => {
+    if (revealed) return;
+    revealed = true;
+    root.classList.add("loaded");
+    (Array.from(D.querySelectorAll("[data-to]")) as HTMLElement[]).forEach((el) => {
+      const suf = el.dataset.suf || "";
+      if (el.textContent === "0" + suf) el.textContent = (el.dataset.to || "0") + suf;
+    });
+  };
+  window.setTimeout(fallbackReveal, 1500);
+  const revealCatchUp = () => {
+    if (D.visibilityState === "visible") fallbackReveal();
+  };
+  D.addEventListener("visibilitychange", revealCatchUp);
+  window.addEventListener("pageshow", fallbackReveal);
+  /* Nothing below may take the whole page down with it: a failure inside the runtime reveals the hero and
+     leaves the rest of the page as the server sent it, instead of an effect that throws on mount. */
+  let cleanup: (() => void) | null = null;
+  try {
+    cleanup = runLanding(() => { revealed = true; });
+  } catch (err) {
+    console.warn("landing init failed part-way; revealing the hero instead of leaving it blank", err);
+  }
+  if (cleanup) return cleanup;
+  return () => {
+    D.removeEventListener("visibilitychange", revealCatchUp);
+    window.removeEventListener("pageshow", fallbackReveal);
+    root.classList.remove("js", "loaded");
+  };
+}
+
+/** The owner's landing script. Split out of initCareerMonkeLandingV2 so one throw cannot escape it. */
+function runLanding(markRevealed: () => void): () => void {
+  const D = document;
+  const root = D.documentElement;
+  root.classList.add("js");
   /* jsdom-safe: browser-only APIs degrade to no-ops outside real browsers (behavior identical in Chrome/Safari) */
   const mm = typeof matchMedia === "function" ? matchMedia : null;
   const reduce = mm ? mm("(prefers-reduced-motion: reduce)").matches : false;
@@ -905,6 +948,7 @@ export function initCareerMonkeLandingV2(): () => void {
 
   /* load moment */
   const start = () => {
+    markRevealed();
     root.classList.add("loaded");
     statEls.forEach(countUp);
   };

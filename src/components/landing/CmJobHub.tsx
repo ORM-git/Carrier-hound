@@ -13,13 +13,17 @@ export default function CmJobHub() {
     if (!els.length || typeof IntersectionObserver === "undefined") return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const frames = new Set<number>();
-    els.forEach((el) => { el.textContent = "0"; });
+    // No blanket zeroing at mount: a counter that is never animated (section never reaches 60% visibility,
+    // a restored scroll position, an observer that never fires) used to sit at 0 forever. Zero it at the
+    // moment its count-up starts, and leave the real number in place otherwise.
     const io = new IntersectionObserver((entries) => {
       entries.forEach((e) => {
         if (!e.isIntersecting) return;
         io.unobserve(e.target);
         const el = e.target as HTMLElement;
         const to = Number(el.getAttribute("data-count"));
+        if (!Number.isFinite(to)) return;
+        el.textContent = "0";
         let t0: number | null = null;
         const step = (t: number) => {
           if (t0 === null) t0 = t;
