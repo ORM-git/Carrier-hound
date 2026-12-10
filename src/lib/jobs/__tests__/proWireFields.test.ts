@@ -2,6 +2,7 @@
 // every drift the two copies had: an HTML salary_display, an empty posted_at with a first_seen_at, and a
 // javascript: apply_url. Editing the shared mapper in a way that drops a strip or the sanitizer fails here.
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { proWireFields } from "../proWireFields";
 import { formatPostedDate } from "../formatPostedDate";
 
@@ -45,6 +46,27 @@ describe("pro payload camelCase keys match the feed", () => {
       "applyUrl", "companyDomain", "companyId", "companyLogoUrl", "date", "firstSeenAt", "logoUrl",
       "postedAt", "remote", "remoteEligibility", "remoteScope", "salary", "type",
     ]);
+  });
+
+  it("falls back to created_at when the row has neither posted_at nor first_seen_at", () => {
+    const w = proWireFields({ ...row, first_seen_at: null, created_at: "2026-11-20T09:00:00Z" }, {});
+    expect(w.postedAt).toBe("2026-11-20T09:00:00Z");
+    expect(w.date).toBe(formatPostedDate("2026-11-20T09:00:00Z"));
+  });
+
+  it("every wire site spreads the mapper instead of re-inlining the expressions", () => {
+    // The drift this guards: a call site goes back to its own copy and the two shapes diverge a third time.
+    const sites = ["src/app/api/jobs/pro/route.ts", "src/app/api/jobs/recommended/route.ts", "src/lib/jobs/service.ts"];
+    for (const rel of sites) {
+      const src = readFileSync(new URL(`../../../../${rel}`, import.meta.url), "utf8");
+      expect(src, rel).toContain("proWireFields(");
+    }
+    const pro = readFileSync(new URL("../../../../src/app/api/jobs/pro/route.ts", import.meta.url), "utf8");
+    expect(pro).not.toContain("date: formatPostedDate(row.posted_at");
+    // Exactly one spread in the feed: the Pro branch. The masked branch keeps its own zeros (no apply URL, no
+    // salary for a guest), so spreading the unlocked mapper there would leak paid fields.
+    const feed = readFileSync(new URL("../../../../src/app/api/jobs/recommended/route.ts", import.meta.url), "utf8");
+    expect(feed.match(/proWireFields\(/g)?.length).toBe(1);
   });
 
   it("a closed job carries no apply URL at all", () => {
