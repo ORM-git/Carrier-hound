@@ -23,12 +23,12 @@ describe("shouldShowUpgradeOnTap", () => {
     expect(shouldShowUpgradeOnTap({ contextReady: false, isPro: false, isProDefinitive: false, signedIn: true })).toBe(false);
   });
 
-  it("non-Pro tap shows the same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec)", () => {
+  it("non-Pro tap shows the same lock screen as the Radar/Tracker nav tap (owner, 5 Dec; one component, 10 Dec)", () => {
     const page = fs.readFileSync("src/app/jobs/page.tsx", "utf8");
     expect(page).toContain("shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })");
     expect(page).toContain("setJobTapUpgradeOpen(true)");
     expect(page).toContain('data-testid="job-tap-upgrade-screen"');
-    expect(page).toContain("<ProUpgradeScreen");
+    expect(page).toContain('<ProLockScreen kind="jobs" onBack={handleUpgradeBackToList} />');
     expect(page).not.toContain("NON_PRO_TAP_TARGET");
     expect(page).not.toContain('router.push("/pricing")');
     expect(page).toContain("setAccessContextReady(true)");

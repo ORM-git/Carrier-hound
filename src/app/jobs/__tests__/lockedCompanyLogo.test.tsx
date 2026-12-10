@@ -18,8 +18,12 @@ vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).sup
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 // The non-Pro tap now mounts the upgrade screen (owner, 5 Dec); stub it like radar/access.test.tsx
 // does so this suite stays about identity leaks, not upgrade-screen rendering.
-vi.mock("@/components/billing/ProUpgradeScreen", () => ({
-  default: () => <div data-testid="upgrade" />,
+vi.mock("@/components/billing/ProLockScreen", () => ({
+  default: ({ onBack }: { onBack?: () => void }) => (
+    <div data-testid="upgrade">
+      <button type="button" onClick={onBack}>Back to all jobs</button>
+    </div>
+  ),
 }));
 
 import JobsPage from "@/app/jobs/page";

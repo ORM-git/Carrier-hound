@@ -17,9 +17,14 @@ vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigatio
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
-// Stubbed like radar/access.test.tsx so this suite stays about the back/restore flow.
-vi.mock("@/components/billing/ProUpgradeScreen", () => ({
-  default: () => <div data-testid="upgrade" />,
+// Stubbed like radar/access.test.tsx so this suite stays about the back/restore flow. The stub keeps
+// the in-card back control (ProLockScreen's onBack) because returning to the list is what is under test.
+vi.mock("@/components/billing/ProLockScreen", () => ({
+  default: ({ onBack }: { onBack?: () => void }) => (
+    <div data-testid="upgrade">
+      <button type="button" onClick={onBack}>Back to all jobs</button>
+    </div>
+  ),
 }));
 
 import JobsPage from "@/app/jobs/page";

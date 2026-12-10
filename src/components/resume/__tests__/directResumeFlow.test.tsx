@@ -6,7 +6,6 @@ import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
 const h=vi.hoisted(()=>({profile:null as any,push:vi.fn(),replace:vi.fn(),pro:true,user:{id:'u'} as any,extract:vi.fn(),parse:vi.fn(),save:vi.fn()}));
 vi.mock('next/navigation',()=>{const router={push:h.push,replace:h.replace};return {useRouter:()=>router};});
 vi.mock('next/link',()=>({default:({href,children,prefetch,...p}:any)=><a href={href} {...p}>{children}</a>}));
-vi.mock('@/components/billing/ProUpgradeScreen',()=>({default:({subtitle}:any)=><p>{subtitle}</p>}));
 vi.mock('@/components/shell/LoggedInAppShell',()=>({default:({children}:any)=><div>{children}</div>}));
 vi.mock('@/lib/ai/groq',()=>({getGroqApiKey:()=>null,extractResumeFactsWithGroq:vi.fn()}));
 vi.mock('@/lib/auth/session',()=>({getAuthUser:async()=>h.user}));
