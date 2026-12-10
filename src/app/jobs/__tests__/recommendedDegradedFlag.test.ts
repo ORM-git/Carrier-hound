@@ -87,4 +87,12 @@ describe("recommended path: one retry for a degraded answer that cannot fill a p
     expect(fn).toHaveBeenCalledTimes(1);
     expect(r.error).toBe("forbidden");
   });
+
+  it("429 is final: no retry, and its own state", async () => {
+    const fn = vi.fn(async () => new Response(JSON.stringify({ error: "rate limited" }), { status: 429 }));
+    vi.stubGlobal("fetch", fn);
+    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(r.error).toBe("rate_limited");
+  });
 });

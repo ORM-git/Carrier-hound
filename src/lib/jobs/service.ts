@@ -759,6 +759,16 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               result: { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "forbidden" },
             };
           }
+          // A rate limit is final, like 403. Retrying a 429 inside the same load adds load to a
+          // server that just asked us to stop, and the second answer is as likely to be a 429.
+          // Its own state so the two are distinguishable in logs and tests.
+          if (recRes.status === 429) {
+            log.warn("Recommended endpoint rate-limited; not retrying");
+            return {
+              retryable: false,
+              result: { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "rate_limited" },
+            };
+          }
           if (!recRes.ok) {
             log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
             return { retryable: true };

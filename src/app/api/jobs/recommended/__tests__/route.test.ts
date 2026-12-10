@@ -1270,7 +1270,7 @@ describe("6. Non-success HTTP from /api/jobs/recommended is a retryable error, n
     delete (globalThis as any).__mockSupabaseClient;
   });
 
-  for (const status of [500, 502, 503, 429]) {
+  for (const status of [500, 502, 503]) {
     it(`HTTP ${status} -> isDegraded + error "degraded" (UI shows Retry)`, async () => {
       respond(status);
       const res = await call();
@@ -1279,6 +1279,18 @@ describe("6. Non-success HTTP from /api/jobs/recommended is a retryable error, n
       expect(res.jobs).toEqual([]);
     });
   }
+
+  // Changed assertion (owner 9 Dec, #1413): 429 was pinned in the loop above with the retryable statuses,
+  // which is exactly how the old contract survived a change that contradicted it. A rate limit is final:
+  // retrying immediately adds load to a server that just asked us to stop, so the client reports
+  // rate_limited and does NOT set the degraded/Retry state.
+  it('HTTP 429 -> final, error "rate_limited", never the degraded Retry state', async () => {
+    respond(429);
+    const res = await call();
+    expect(res.isDegraded).toBeUndefined(); // no degraded/Retry state is set at all
+    expect(res.error).toBe("rate_limited");
+    expect(res.jobs).toEqual([]);
+  });
 
   it("network failure (fetch throws) -> isDegraded, never a fallback unpersonalized feed", async () => {
     failRecommended(async () => {
