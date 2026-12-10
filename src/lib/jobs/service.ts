@@ -185,6 +185,15 @@ export function resolveSearchTotal(json: { totalCount?: number | null; totalCoun
   return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
 }
 
+/**
+ * A page is requested with one row of lookahead, so "is there more" comes from the rows that came back rather
+ * than from a count. An exact count on the broad public set was measured at 15.9s and a 57014 statement timeout.
+ */
+export function splitPage<T>(rows: T[] | null | undefined, pageSize: number): { page: T[]; hasMore: boolean } {
+  const all = rows ?? [];
+  return { page: all.slice(0, pageSize), hasMore: all.length > pageSize };
+}
+
 export interface GetJobsResult {
   jobs: LiveJob[];
   /** null means unknown (a degraded answer reported no total); never substitute a row count for it. */
@@ -480,9 +489,10 @@ export function extractCandidateRelevanceTerms(
 }
 
 const PUBLIC_SELECT_COLUMNS =
-  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at";
+  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at";
 
 import { capJobsPerCompany } from "./capping";
+import { hasServerApplicableFilter, shouldUseServerPath } from "./serverPath";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
@@ -672,8 +682,34 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
-  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
+  // Every filter the server route can apply forces the server path, so the same URL runs the same query
+  // whatever the tier. The list constraints that are not plain strings stay here.
+  const hasServerFilter = Boolean(
+    hasServerApplicableFilter({
+      category,
+      countryCode,
+      location,
+      level: effectiveLevel,
+      jobType,
+      workModel,
+      remoteOnly,
+      experience,
+      datePosted: effectiveDatePosted,
+      salaryMin,
+      sourceType,
+      company,
+      search,
+      cursor,
+    }) ||
+      hasFeedConstraints(feedConstraints) ||
+      isRequiredYearsRangeActive(requiredYears) ||
+      excludedSkills.length > 0 ||
+      industriesActive ||
+      preferenceExclusionsActive(prefExclusions ?? {})
+  );
+  const shouldUseServer =
+    (typeof window !== "undefined" || Boolean(baseUrl)) &&
+    shouldUseServerPath({ hasServerFilter, candidate: Boolean(candidate), relevanceTerms });
   if (shouldUseServer) {
     try {
       let token: string | undefined;
@@ -904,7 +940,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const buildBaseQuery = () => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      // No count. An exact count over the broad public set does not finish: the unfiltered active query was
+      // measured at 15.9s and a 57014 statement timeout, which reached the caller as DEGRADED_JOBS_RESULT.
+      // A page plus one row answers "is there more" from the data itself, so nothing here needs a total.
+      .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -1038,6 +1077,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     let data: any[] | null = null;
     let count: number | null = null;
+    // Set by the page reads below: the row past the page came back, so there is another page.
+    let hasMoreFromRows: boolean | null = null;
     let moreAfterMatches: boolean | null = null;
     let nextTailCursor: string | null = null;
 
@@ -1054,12 +1095,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         return DEGRADED_JOBS_RESULT;
       }
       let candidatePool = res.data || [];
-      count = res.count;
 
-      if (candidatePool.length === 0 && preferences?.categories?.length) {
+      // A browse category in the URL is answered by the base query below, which already encodes it (aliases
+      // included). Answering it with the account's saved categories returns rows the client's category filter
+      // then drops, which is the same blank page by a second route.
+      const browseCategoryActive = Boolean((category ?? "").trim()) && (category ?? "").trim().toLowerCase() !== "all";
+      if (candidatePool.length === 0 && !browseCategoryActive && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
           .eq("is_active", true)
           .eq("status", "active")
           .in("category", preferences.categories);
@@ -1126,18 +1170,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           return DEGRADED_JOBS_RESULT;
         }
         candidatePool = catRes.data || [];
-        count = catRes.count;
       }
 
       if (candidatePool.length === 0) {
         const fallbackRes = await query
           .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(from, to);
+          .range(from, to + 1);
         if (fallbackRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
         }
-        data = fallbackRes.data;
-        count = fallbackRes.count;
+        const fallbackPage = splitPage<any>(fallbackRes.data, pageSize);
+        data = fallbackPage.page;
+        hasMoreFromRows = fallbackPage.hasMore;
       } else {
         // Shared recommendation scorer (relevance gate, seniority/location/salary filters, score, order),
         // with the resume's titles, headline and skills added to the saved preferences.
@@ -1290,23 +1334,25 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const res = await query
           .order("verified", { ascending: false })
           .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(from, to);
+          .range(from, to + 1);
         if (res.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
         }
-        data = capJobsPerCompany(res.data || [], 3, 30);
-        count = res.count;
+        const verifiedPage = splitPage<any>(res.data, pageSize);
+        data = capJobsPerCompany(verifiedPage.page, 3, 30);
+        hasMoreFromRows = verifiedPage.hasMore;
       }
     } else {
       // Default newest first
       const res = await query
         .order("posted_at", { ascending: false, nullsFirst: false })
-        .range(from, to);
+        .range(from, to + 1);
       if (res.error && !isLegacyBehavior) {
         return DEGRADED_JOBS_RESULT;
       }
-      data = res.data;
-      count = res.count;
+      const newestPage = splitPage<any>(res.data, pageSize);
+      data = newestPage.page;
+      hasMoreFromRows = newestPage.hasMore;
     }
 
     if (!data && !isLegacyBehavior) {
@@ -1320,7 +1366,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // feed stopping on an empty page and rescanning the same rows on the next load.
         return {
           jobs: [],
-          totalCount: count ?? 0,
+          totalCount: count,
           nextCursor: null,
           ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
           hasNextPage: moreAfterMatches ?? false,
@@ -1500,10 +1546,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       return {
         jobs: filteredJobs,
-        totalCount: count ?? 0,
+        // The database total is gone from this path: a count here was the query that timed out. null means
+        // unknown, and the page already claims no number for an unknown total.
+        totalCount: count,
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
-        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+        hasNextPage: moreAfterMatches ?? hasMoreFromRows ?? false,
       };
     }
   } catch (err) {
