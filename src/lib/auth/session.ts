@@ -143,7 +143,35 @@ const PREFS_COLUMNS_WITH_COUNTRY = `${PREFS_COLUMNS_WITHOUT_COUNTRY}, country, c
  * A missing row means the user has saved nothing yet: return blank preferences
  * and write NOTHING (no seeded roles, experience level, salary or work auth).
  */
+/**
+ * Preferences read with a deadline, for callers inside a bounded gate (the jobs feed context gate). A deadline is
+ * the wrong default for everyone else: on the deadline this returns blank preferences, exactly as a failed read
+ * does, and a caller that renders a form from blank preferences shows the user settings they do not have. The
+ * feed only needs an answer in time; the settings, onboarding and preferences-sheet forms need the real one.
+ */
+export async function getUserPreferencesWithDeadline(userId?: string, clientOverride?: any): Promise<UserPreferences> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<UserPreferences>((resolve) => {
+    timer = setTimeout(() => {
+      log.warn("user_preferences read exceeded its deadline; using empty preferences", { timeoutMs: PREFS_READ_TIMEOUT_MS });
+      resolve(emptyUserPreferences());
+    }, PREFS_READ_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([getUserPreferencesUnbounded(userId, clientOverride), deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** The unbounded read every form uses. Returns blank preferences only when the user has saved nothing. */
 export async function getUserPreferences(userId?: string, clientOverride?: any): Promise<UserPreferences> {
+  return getUserPreferencesUnbounded(userId, clientOverride);
+}
+
+const PREFS_READ_TIMEOUT_MS = 4000;
+
+async function getUserPreferencesUnbounded(userId?: string, clientOverride?: any): Promise<UserPreferences> {
   const supabase = clientOverride || createClient();
   if (userId && userId !== "local-user") {
     try {

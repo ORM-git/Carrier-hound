@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
-import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
+import { getAuthUser, getUserPreferences, getUserPreferencesWithDeadline, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { CandidateProfile } from "@/lib/resume/types";
@@ -82,6 +82,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { feedPreferencesChanged, loadFeedContext } from "@/lib/jobs/feedContext";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -828,41 +829,53 @@ function JobsPageInner() {
       }
       contextLoading = true;
       try {
-        // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
-        // On a cold hard navigation the cookie session restore is the slowest read here, and one
-        // rejection used to drop every setState below it (permanent guest render until remount).
-        const [authResult, proResult, candidateResult] = await Promise.allSettled([
-          getAuthUser(),
-          getProAccessStatus(),
-          getCandidateProfile(),
-        ]);
+        // One deadline around the whole account context (lib/jobs/feedContext). Each read inside it is
+        // individually bounded, but their sum was not: the subscription read alone can take 10s, and while the
+        // gate waited the feed effect issued no request at all, so the page showed skeletons with nothing in
+        // flight. On the deadline the load resolves ready with whatever had arrived, and the feed goes out.
+        const { context, timedOut, lateApplications, latePreferences } = await loadFeedContext({
+          getAuthUser,
+          getProAccessStatus,
+          getCandidateProfile,
+          getTrackedApplications,
+          getUserPreferencesWithDeadline,
+        });
         if (cancelled) return;
-        const u = authResult.status === "fulfilled" ? authResult.value : null;
-        const proRes = proResult.status === "fulfilled" ? proResult.value : null;
-        const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
+        const u = context.user;
         hasUser = Boolean(u);
 
-        // Preferences load beside the tracker and land in the same render as the account, so the feed
-        // query key changes once (one page-1 request) instead of again when preferences arrive later.
-        const [apps, prefs]: [TrackedApplication[], UserPreferences | null] = u
-          ? await Promise.all([getTrackedApplications(u.id), getUserPreferences(u.id).catch(() => null)])
-          : [[], null];
-        if (cancelled) return;
+        const applyTracked = (list: TrackedApplication[]) => {
+          setTrackedApplications(list);
+          setSavedJobIds(list.filter((a) => a.stage === "saved").map((a) => a.jobId || "").filter(Boolean));
+          const appliedIds = list.filter((a) => a.stage === "applied").map((a) => a.jobId || "").filter(Boolean);
+          setAppliedJobIds(appliedIds);
+          setAppliedCount(appliedIds.length);
+        };
 
         setUser(u);
-        setIsPro(Boolean(proRes?.isPro));
-        setIsProDefinitive(Boolean(proRes?.isDefinitive));
+        setIsPro(context.isPro);
+        setIsProDefinitive(context.isProDefinitive);
         setAccessContextReady(true);
-        setCandidate(cp && cp.confirmedAt ? cp : null);
-        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
-        setTrackedApplications(apps);
-        const savedApps = apps.filter((a) => a.stage === "saved");
-        setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
-        const appliedApps = apps.filter((a) => a.stage === "applied");
-        const appliedIds = appliedApps.map((a) => a.jobId || "").filter(Boolean);
-        setAppliedJobIds(appliedIds);
-        setAppliedCount(appliedApps.length);
-        if (u) setPreferences(prefs);
+        setCandidate(context.candidate);
+        setResumeState(context.resumeState);
+        applyTracked(context.applications);
+        if (u && context.preferences) setPreferences(context.preferences);
+        if (timedOut) {
+          // The tracker read missed the deadline. Its rows land here when they arrive instead of being lost;
+          // tracker state is not part of the feed query key, so this cannot fire a second page-1 request.
+          void lateApplications.then((apps) => {
+            if (cancelled || !apps) return;
+            applyTracked(apps);
+          });
+          // Preferences that missed the deadline: apply them only when they differ from what this feed already
+          // used. A differing value costs one more page-1 request, and that is the right trade - the feed is
+          // otherwise showing jobs that are not the user's search. An identical value changes no key and fires
+          // nothing, so the common case stays a single request.
+          void latePreferences.then((prefs) => {
+            if (cancelled || !prefs) return;
+            if (feedPreferencesChanged(context.preferences, prefs)) setPreferences(prefs);
+          });
+        }
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
         if (!cancelled) setResumeState("none");
