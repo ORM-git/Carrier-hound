@@ -217,13 +217,6 @@
     "enabled": true
   },
   {
-    "id": "cursor",
-    "name": "Cursor",
-    "type": "ashby",
-    "target": "cursor",
-    "enabled": true
-  },
-  {
     "id": "vanta",
     "name": "Vanta",
     "type": "ashby",
@@ -763,13 +756,6 @@
     "enabled": true
   },
   {
-    "id": "udemy",
-    "name": "Udemy",
-    "type": "greenhouse",
-    "target": "udemy",
-    "enabled": true
-  },
-  {
     "id": "twitch",
     "name": "Twitch",
     "type": "greenhouse",
@@ -968,7 +954,7 @@
   {
     "id": "axiom",
     "name": "Axiom",
-    "type": "ashby",
+    "type": "greenhouse",
     "target": "axiom",
     "enabled": true
   },
@@ -998,13 +984,6 @@
     "name": "Axonius",
     "type": "greenhouse",
     "target": "axonius",
-    "enabled": true
-  },
-  {
-    "id": "abnormalsecurity",
-    "name": "Abnormal Security",
-    "type": "greenhouse",
-    "target": "abnormalsecurity",
     "enabled": true
   },
   {
@@ -1400,13 +1379,6 @@
     "enabled": true
   },
   {
-    "id": "doctolib",
-    "name": "Doctolib",
-    "type": "greenhouse",
-    "target": "doctolib",
-    "enabled": true
-  },
-  {
     "id": "emarketer",
     "name": "eMarketer",
     "type": "greenhouse",
@@ -1701,13 +1673,6 @@
     "enabled": true
   },
   {
-    "id": "noyo",
-    "name": "Noyo",
-    "type": "ashby",
-    "target": "noyo",
-    "enabled": true
-  },
-  {
     "id": "nubank",
     "name": "Nubank",
     "type": "ashby",
@@ -1862,13 +1827,6 @@
     "enabled": true
   },
   {
-    "id": "sixt",
-    "name": "Sixt",
-    "type": "greenhouse",
-    "target": "sixt",
-    "enabled": true
-  },
-  {
     "id": "signoz",
     "name": "SigNoz",
     "type": "ashby",
@@ -1943,13 +1901,6 @@
     "name": "Tes",
     "type": "recruitee",
     "target": "tes",
-    "enabled": true
-  },
-  {
-    "id": "thoughtworks",
-    "name": "ThoughtWorks",
-    "type": "greenhouse",
-    "target": "thoughtworks",
     "enabled": true
   },
   {
@@ -2207,7 +2158,7 @@
   {
     "id": "comet",
     "name": "Comet",
-    "type": "greenhouse",
+    "type": "ashby",
     "target": "comet",
     "enabled": true
   },
