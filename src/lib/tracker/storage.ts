@@ -36,8 +36,8 @@ function isValidUUID(str?: string | null): boolean {
 // In-memory state tracking active owner, generation tokens, and caches
 let activeTrackerOwnerId: string | null = null;
 let activeTrackerGenToken = 0;
-let cachedApplications: { data: TrackedApplication[]; timestamp: number; ownerId: string | null; token: number } | null = null;
-let inFlightApplicationsPromise: { promise: Promise<TrackedApplication[]>; ownerId: string | null; token: number } | null = null;
+let cachedApplications: { data: TrackedApplication[]; degraded?: boolean; timestamp: number; ownerId: string | null; token: number } | null = null;
+let inFlightApplicationsPromise: { promise: Promise<TrackedApplicationsRead>; ownerId: string | null; token: number } | null = null;
 
 const APPS_CACHE_TTL_MS = 30000; // 30 seconds memoization to prevent duplicate queries
 
@@ -62,7 +62,23 @@ export function invalidateTrackedApplicationsCache(): void {
  * Memoized and deduplicated by active user to prevent cross-account contamination.
  * Unowned legacy applications lists are strictly isolated and never read, merged, or uploaded.
  */
+/**
+ * The tracker read's result. `degraded` means the authoritative (server) read did not answer - it timed out or
+ * threw - and what came back is the local cache alone. A caller must not render a degraded read as an empty
+ * tracker: on a device with no local cache that is exactly what it looks like, and "No applied jobs" is then a
+ * statement about the network, not about the user's applications.
+ */
+export interface TrackedApplicationsRead {
+  apps: TrackedApplication[];
+  degraded: boolean;
+}
+
+/** The apps only, for callers that do not need to distinguish a failed read from an empty one. */
 export async function getTrackedApplications(userId?: string | null): Promise<TrackedApplication[]> {
+  return (await getTrackedApplicationsWithStatus(userId)).apps;
+}
+
+export async function getTrackedApplicationsWithStatus(userId?: string | null): Promise<TrackedApplicationsRead> {
   let resolvedUserId = userId;
   if (resolvedUserId === undefined && typeof window !== "undefined") {
     try {
@@ -98,7 +114,7 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
     cachedApplications.token === currentToken &&
     now - cachedApplications.timestamp < APPS_CACHE_TTL_MS
   ) {
-    return cachedApplications.data;
+    return { apps: cachedApplications.data, degraded: Boolean(cachedApplications.degraded) };
   }
 
   if (
@@ -109,7 +125,10 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
     return inFlightApplicationsPromise.promise;
   }
 
-  const fetchPromise = (async () => {
+  const fetchPromise = (async (): Promise<TrackedApplicationsRead> => {
+    // Set when the server read fails or times out. The local cache still answers, but the caller must be able
+    // to tell that answer apart from a real "no applications".
+    let degraded = false;
     try {
       let localApps: TrackedApplication[] = [];
       const storageKey = getScopedTrackerStorageKey(currentOwnerId);
@@ -142,8 +161,10 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
 
           // Stale check: if user switched while query was in-flight, discard immediately!
           if (activeTrackerGenToken !== currentToken || activeTrackerOwnerId !== currentOwnerId) {
-            return [];
+            return { apps: [], degraded: false };
           }
+
+          if (error) degraded = true;
 
           if (!error && data && data.length > 0) {
             const remoteApps: TrackedApplication[] = data.map((row: any) => ({
@@ -176,21 +197,26 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
 
             const finalApps = Array.from(mergedMap.values());
             saveToLocalStorage(finalApps, currentOwnerId);
-            cachedApplications = { data: finalApps, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
-            return finalApps;
+            cachedApplications = { data: finalApps, degraded: false, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
+            return { apps: finalApps, degraded: false };
           }
         } catch (err) {
-          // Offline or error
+          // Offline or error: the local cache answers, and the caller is told the server did not.
+          degraded = true;
         }
       }
 
       // Stale check before returning local apps
       if (activeTrackerGenToken !== currentToken || activeTrackerOwnerId !== currentOwnerId) {
-        return [];
+        return { apps: [], degraded: false };
       }
 
-      cachedApplications = { data: localApps, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
-      return localApps;
+      // A degraded answer is not remembered: caching it with a fresh timestamp would keep every read (the Retry
+      // button included) reporting degraded for the whole TTL, long after the server is back.
+      cachedApplications = degraded
+        ? null
+        : { data: localApps, degraded: false, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
+      return { apps: localApps, degraded };
     } finally {
       if (inFlightApplicationsPromise?.token === currentToken) {
         inFlightApplicationsPromise = null;

@@ -16,6 +16,7 @@ import { TrackedApplication } from "@/lib/tracker/types";
 import {
   addApplicationToTracker,
   getTrackedApplications,
+  getTrackedApplicationsWithStatus,
   removeApplicationFromTracker,
   updateApplicationStage,
   quickTrackJob,
@@ -82,6 +83,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { showsTrackerDegradedState, trackerTabCount } from "@/lib/tracker/degradedTracker";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -420,6 +422,8 @@ function JobsPageInner() {
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
+  // The server read timed out or failed: the tabs hold the local cache, not the user's applications.
+  const [trackerDegraded, setTrackerDegraded] = useState<boolean>(false);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
   const [_appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
@@ -854,9 +858,10 @@ function JobsPageInner() {
 
         // Preferences load beside the tracker and land in the same render as the account, so the feed
         // query key changes once (one page-1 request) instead of again when preferences arrive later.
-        const [apps, prefs]: [TrackedApplication[], UserPreferences | null] = u
-          ? await Promise.all([getTrackedApplications(u.id), getUserPreferences(u.id).catch(() => null)])
-          : [[], null];
+        const [trackerRead, prefs]: [{ apps: TrackedApplication[]; degraded: boolean }, UserPreferences | null] = u
+          ? await Promise.all([getTrackedApplicationsWithStatus(u.id), getUserPreferences(u.id).catch(() => null)])
+          : [{ apps: [], degraded: false }, null];
+        const apps = trackerRead.apps;
         if (cancelled) return;
 
         setUser(u);
@@ -866,6 +871,7 @@ function JobsPageInner() {
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
         setTrackedApplications(apps);
+        setTrackerDegraded(trackerRead.degraded);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
         const appliedApps = apps.filter((a) => a.stage === "applied");
@@ -929,8 +935,9 @@ function JobsPageInner() {
     };
 
     const handleTrackerUpdate = () => {
-      getTrackedApplications(user?.id).then((apps) => {
+      getTrackedApplicationsWithStatus(user?.id).then(({ apps, degraded }) => {
         if (!cancelled) {
+          setTrackerDegraded(degraded);
           setTrackedApplications(apps);
           const savedApps = apps.filter((a) => a.stage === "saved");
           setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -2460,7 +2467,7 @@ function JobsPageInner() {
     {
       id: "saved",
       label: "Saved",
-      count: savedCount,
+      count: trackerTabCount(trackerDegraded, savedCount) ?? undefined,
       active: activeTab === "saved" || activeTab === "liked",
       onClick: () => {
         setActiveTab("saved");
@@ -2470,7 +2477,7 @@ function JobsPageInner() {
     {
       id: "applied",
       label: "Applied",
-      count: appliedCount,
+      count: trackerTabCount(trackerDegraded, appliedCount) ?? undefined,
       active: activeTab === "applied",
       onClick: () => {
         setActiveTab("applied");
@@ -2478,6 +2485,20 @@ function JobsPageInner() {
       },
     },
   ];
+
+  // Retry for the tracker-degraded block: the tracker read is not part of the feed query key, so nothing else
+  // re-runs it. This is the same read and the same state updates as the initial context gate.
+  const reloadTracker = () => {
+    getTrackedApplicationsWithStatus(user?.id).then(({ apps, degraded }) => {
+      setTrackerDegraded(degraded);
+      setTrackedApplications(apps);
+      const nextSaved = apps.filter((a) => a.stage === "saved");
+      setSavedJobIds(nextSaved.map((a) => a.jobId || "").filter(Boolean));
+      const nextApplied = apps.filter((a) => a.stage === "applied");
+      setAppliedJobIds(nextApplied.map((a) => a.jobId || "").filter(Boolean));
+      setAppliedCount(nextApplied.length);
+    });
+  };
 
   return (
     <div className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
@@ -2756,6 +2777,28 @@ function JobsPageInner() {
                             setLoadingJobs(true);
                             setRetryNonce((n) => n + 1);
                           }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px]"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Retry</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : showsTrackerDegradedState(activeTab, trackerDegraded, activeTab === "applied" ? appliedCount : savedCount) ? (
+                    /* The tracker read did not answer: this tab holds the local cache, not the user's applications.
+                       Saying "no applied jobs" here would be a statement about the network, not about the user. */
+                    <div data-testid="tracker-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
+                      <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                        <AlertCircle className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load your applications</h3>
+                      <p className="text-xs text-[#475569] max-w-sm mx-auto">
+                        Your saved and applied jobs did not load just now. Nothing has been lost. Try again.
+                      </p>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={reloadTracker}
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px]"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
