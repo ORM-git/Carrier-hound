@@ -2,6 +2,21 @@
 export type JobsTab = "recommended" | "saved" | "liked" | "applied";
 
 /**
+ * Whether a feed answer is a failure the user has to be told about, rather than an empty result.
+ *
+ * A failed request and a real empty answer both arrive as zero rows, and only one of them may say "no jobs".
+ * Rows that came back are never discarded, so a partial answer that still carried data renders the data, and a
+ * failure never blanks a list that is already on screen.
+ */
+export function feedAnswerIsFailure(res: {
+  error?: string | null;
+  isDegraded?: boolean;
+  jobs?: unknown[] | null;
+}): boolean {
+  return Boolean(res.isDegraded) || Boolean(res.error && (res.jobs?.length ?? 0) === 0);
+}
+
+/**
  * Whether the feed-degraded block ("Couldn't load jobs" + Retry) replaces the list.
  *
  * The saved, liked and applied tabs build their cards from the tracker and the resolved-jobs map, not

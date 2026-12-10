@@ -81,7 +81,7 @@ import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREF
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
-import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { showsDegradedFeedState, feedAnswerIsFailure } from "@/lib/jobs/degradedVisibility";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -1164,22 +1164,27 @@ function JobsPageInner() {
     })
       .then((res) => {
         if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
-          liveJobsRef.current = res.jobs;
-          resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
-          setLiveJobs(res.jobs);
-          setTotalCount(res.totalCount);
-          setTotalCountScope(res.totalCountScope ?? "matched");
-          setHasNextPage(Boolean(res.hasNextPage));
-          cursorRef.current = res.nextCursor ?? null;
-          tailCursorRef.current = res.tailCursor ?? null;
-          if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
-          hasNextPageRef.current = Boolean(res.hasNextPage);
+          // A failure is not an empty result: keep whatever is already on screen, and let the degraded block
+          // rather than "no positions found" tell the user the feed could not be read.
+          const feedFailed = feedAnswerIsFailure(res);
+          if (!feedFailed) {
+            liveJobsRef.current = res.jobs;
+            resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
+            setLiveJobs(res.jobs);
+            setTotalCount(res.totalCount);
+            setTotalCountScope(res.totalCountScope ?? "matched");
+            setHasNextPage(Boolean(res.hasNextPage));
+            cursorRef.current = res.nextCursor ?? null;
+            tailCursorRef.current = res.tailCursor ?? null;
+            if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+            hasNextPageRef.current = Boolean(res.hasNextPage);
+          }
           // The server's own isPro is authoritative for what it sent us. While the client's billing answer
           // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
-          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
+          setIsDegraded(feedFailed);
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -1225,7 +1230,7 @@ function JobsPageInner() {
             signal: firstPage.signal,
           })
             .then((res) => {
-              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted && !res.error && !res.isDegraded) {
+              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted && !feedAnswerIsFailure(res)) {
                 liveJobsRef.current = res.jobs;
                 resetUnresolvedLogos();
                 setLiveJobs(res.jobs);
