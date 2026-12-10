@@ -486,8 +486,9 @@ async function getHandler(req: Request) {
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): for guests
-    // and Free the param is ignored - filtering by employer would unmask the locked company.
+    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec, re-ruled 10 Dec): a non-Pro
+    // request that carries the param is refused above with companyFilterGated, so this predicate only ever runs for
+    // Pro. It is not ignored for guests and Free - it is refused, and the client shows the paywall for that signal.
     if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
@@ -685,6 +686,14 @@ async function getHandler(req: Request) {
     };
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
+    // Owner, 10 Dec: the company filter is a paywall for non-Pro requests, not an ignored parameter. A request that
+    // carries ?company without Pro is refused with companyFilterGated, and the client renders the Pro lock for it
+    // instead of an empty feed. The empty set stays, because returning the whole corpus would read as a working
+    // filter and unmask employers; the flag is what tells the client this is a paywall rather than a zero-match.
+    if (!isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+      return respond({ jobs: [], totalCount: 0, totalCountScope: "matched", hasNextPage: false, degraded: false, isPro: false, companyFilterGated: true });
+    }
+
     const strictStart = Date.now();
     let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {

@@ -448,6 +448,9 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // Owner, 10 Dec: a company filter from a non-Pro request is a paywall, not a zero-match. The server says so with
+  // companyFilterGated, and the feed renders the Pro lock instead of the empty state.
+  const [companyFilterGated, setCompanyFilterGated] = useState<boolean>(false);
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
@@ -1190,7 +1193,11 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          // A degraded answer is the transient-failure state: the stall retry and the pool-timeout retry are both
+          // spent, and a 503 from the search route lands here too. It keeps its Retry block whatever filters are set,
+          // because telling the reader "no matches" during an outage is a worse lie than a retry that may work.
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
+          setCompanyFilterGated(Boolean(res.companyFilterGated));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -2764,6 +2771,15 @@ function JobsPageInner() {
                           <span>Retry</span>
                         </button>
                       </div>
+                    </div>
+                  ) : displayedJobs.length === 0 && companyFilterGated ? (
+                    /* Owner, 10 Dec: filtering by company is a Pro feature. The server refuses the request for a
+                       non-Pro caller and says so, so this is a paywall, not "no positions match". */
+                    <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="company-filter-paywall">
+                      <ProUpgradeScreen
+                        title="Filter jobs by company with Pro"
+                        subtitle="Filtering the feed to one employer is a Career Monke Pro feature. Upgrade to search a single company, then narrow it with the filters you already use."
+                      />
                     </div>
                   ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused || logoHidAny)) ? (
                     /* With zero cards but a running, failed or paused continuation, the list branch below renders
