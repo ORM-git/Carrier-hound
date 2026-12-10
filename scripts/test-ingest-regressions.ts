@@ -550,6 +550,78 @@ async function runRegressionTests() {
   assert(capped.length === 500 && capped[0].discovered_at === T_NEW, 'maxJobs bound is respected (500 newest jobs)');
 
   // ---------------------------------------------------------------------------
+  // TEST 10: Salary preservation on update (the writer must not null salary it never set)
+  // ---------------------------------------------------------------------------
+  console.log('\n--- TEST 10: Salary Preservation On Job Update ---');
+  {
+    const captured: Array<Record<string, unknown>> = [];
+    const fakeSupabase = {
+      from: () => ({
+        update: (payload: Record<string, unknown>) => ({
+          eq: async () => {
+            captured.push(payload);
+            return { error: null };
+          },
+        }),
+      }),
+    };
+    const stats: any = { sourceName: 'probe', inserted: 0, updated: 0, failed: 0 };
+
+    // (a) A fetch that stated no salary, with a genuinely changed description.
+    await updateExistingJobs(
+      fakeSupabase,
+      [{
+        id: 'job-1',
+        item: {
+          title: 'Registered Nurse',
+          description: 'Changed description',
+          salary_text: null,
+          salary_min: null,
+          salary_max: null,
+          salary_period: null,
+          currency: 'USD',
+          salary_annual_min: null,
+          salary_annual_max: null,
+          salary_period_inferred: null,
+          salary_conversion_assumed: null,
+        },
+        original: { description: 'Old description' } as any,
+      }],
+      stats,
+      false,
+      0
+    );
+    const noSalaryPayload = captured[0] || {};
+    assert(
+      !('salary_min' in noSalaryPayload) && !('salary_text' in noSalaryPayload) &&
+        !('salary_annual_min' in noSalaryPayload) && !('salary_period' in noSalaryPayload),
+      'A null-salary update sends no salary columns, so existing salary survives',
+      JSON.stringify(Object.keys(noSalaryPayload))
+    );
+    assert(noSalaryPayload.description === 'Changed description', 'A real content change still updates');
+
+    // (b) A fetch that does state a salary still overwrites.
+    captured.length = 0;
+    await updateExistingJobs(
+      fakeSupabase,
+      [{
+        id: 'job-2',
+        item: { title: 'Registered Nurse', salary_text: '$62.00 - $70.00 /hr', salary_min: 62, salary_max: 70, salary_period: 'hourly' },
+        original: {} as any,
+      }],
+      stats,
+      false,
+      0
+    );
+    const salaryPayload = captured[0] || {};
+    assert(
+      salaryPayload.salary_min === 62 && salaryPayload.salary_max === 70 && salaryPayload.salary_text === '$62.00 - $70.00 /hr',
+      'An incoming salary still overwrites (salary is not write-once)',
+      JSON.stringify(salaryPayload)
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // SUMMARY
   // ---------------------------------------------------------------------------
   console.log('\n======================================================');

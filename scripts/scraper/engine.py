@@ -189,6 +189,11 @@ def apply_required_years(jobs: list[dict[str, Any]]) -> None:
         job["experience_years_source"] = REQUIRED_YEARS_SOURCE_DESCRIPTION
 
 
+# Salary columns the writer patches. A fetch that stated no salary must not clear them.
+SALARY_AMOUNT_FIELDS = ("salary_text", "salary_min", "salary_max")
+SALARY_FIELDS = (*SALARY_AMOUNT_FIELDS, "salary_period", "currency", *SALARY_NORMALIZATION_FIELDS)
+
+
 def keep_existing_years(job: dict[str, Any], existing: dict[str, Any]) -> None:
     """Never replace a bound with nothing, and never replace a bound another source verified (any source other
     than 'description') with one parsed from text."""
@@ -199,6 +204,26 @@ def keep_existing_years(job: dict[str, Any], existing: dict[str, Any]) -> None:
     if verified or (job.get("min_experience_years") is None and job.get("max_experience_years") is None):
         for f in YEARS_FIELDS:
             job[f] = existing.get(f)
+
+
+def keep_existing_salary(job: dict[str, Any], existing: dict[str, Any]) -> None:
+    """A re-upsert from a fetch that stated no salary must not null the salary columns.
+
+    The writer patches every db_column it is handed, so an incoming row with salary_min/salary_max/
+    salary_text None used to clear a value an earlier run (or the TS adapter's description parse) had
+    written. Salary is written by whichever source stated one: a fetch that stated none carries the
+    existing values through instead of erasing them. A fetch that DID state a salary always wins, so
+    a real salary and a real salary change still update.
+    """
+    if any(job.get(f) not in (None, "") for f in SALARY_AMOUNT_FIELDS):
+        return
+    if not any(existing.get(f) not in (None, "") for f in SALARY_AMOUNT_FIELDS):
+        return
+    # Includes the annual/normalization columns: the writer recomputes those from the incoming row earlier in
+    # sync_jobs_set_diff, so an unstated salary leaves them None here and they would be sent as null too.
+    for f in SALARY_FIELDS:
+        if existing.get(f) is not None:
+            job[f] = existing[f]
 
 
 def compute_content_fingerprint(row: dict[str, Any]) -> str:
@@ -318,6 +343,9 @@ def partition_set_diff(
             job["posted_at"] = existing["posted_at"]
         if years_columns_enabled():
             keep_existing_years(job, existing)
+        # Before the fingerprint compare: an incoming fetch with no salary carries the existing salary,
+        # so a null-salary re-upsert is neither a content change nor a wipe.
+        keep_existing_salary(job, existing)
         ex_priority = int(existing.get("source_priority") or 2)
         in_priority = int(job.get("source_priority") or 2)
 
