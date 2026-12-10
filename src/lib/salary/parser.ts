@@ -161,6 +161,25 @@ export function formatSalary(
 /**
  * Extracts a candidate salary snippet from full text if given a long job description.
  */
+/**
+ * Retirement-plan mentions must never be read as a salary. A bare "401K" next to a currency symbol or a range
+ * separator is a salary band ("$401K", "$300K - $401K"); a 401(k) reference is written with parentheses or
+ * followed by a plan word. Salary-shaped occurrences are protected first, then everything left is a plan.
+ */
+export function stripRetirementMentions(text: string): string {
+  const SALARY_SHAPED =
+    /(?:(?:\$|€|£|₹|\b(?:USD|EUR|GBP|CAD|AUD|INR)\b)\s*401\s*k\b|\b401\s*k\b\s*[-–—]\s*(?:\$|€|£|₹)?\s*\d|\d[\d,.]*\s*[-–—]\s*(?:\$|€|£|₹)?\s*401\s*k\b)/gi;
+  const kept: string[] = [];
+  let out = text.replace(SALARY_SHAPED, (m) => {
+    kept.push(m);
+    return `\u0000${kept.length - 1}\u0000`;
+  });
+  out = out
+    .replace(/\b401\s*\(\s*k\s*\)/gi, 'retirement_plan')
+    .replace(/\b401\s*k\b/gi, 'retirement_plan');
+  return out.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => kept[Number(i)]);
+}
+
 function extractSalarySnippet(rawText: string): string | null {
   if (rawText.length <= 300) {
     return rawText;
@@ -173,13 +192,16 @@ function extractSalarySnippet(rawText: string): string | null {
     .replace(/&amp;/g, '&');
 
   // Strip 401(k) mentions to avoid false positives
-  const noRetirement = clean.replace(/401\s*\(?\s*k\s*\)?/gi, 'retirement_plan');
+  const noRetirement = stripRetirementMentions(clean);
 
   // 1. Look for explicit salary/compensation labeled sections
   const labelPatterns = [
     /\b(?:base\s+salary|annual\s+base|salary\s+range|compensation\s+range|pay\s+range|base\s+pay|annual\s+salary|hourly\s+rate|compensation|salary|pay)\s*(?:is|of|:|-|–|—)?\s*([^\n\r;.]{5,140})/i,
     /\b(?:OTE|on-target\s+earnings)\s*(?:is|of|:|-|–|—)?\s*([^\n\r;.]{5,100})/i,
     /\b(?:expected\s+salary|remuneration)\s*(?:is|of|:|-|–|—)?\s*([^\n\r;.]{5,100})/i,
+    // Non-English salary labels (DE, NL, ES, FR, IT, PL, FI). A dot inside a number ("32.000 EUR") must not end
+    // the capture, so this one allows a dot that is followed by a digit.
+    /\b(?:gehalt(?:sband)?|gehälter|vergütung|salaris|salario|salaire|stipendio|wynagrodzenie|palkka|retribución)\b\s*((?:[^\n\r;.]|\.(?=\d)){5,140})/i,
   ];
 
   for (const regex of labelPatterns) {
@@ -199,6 +221,14 @@ function extractSalarySnippet(rawText: string): string | null {
   const rangeMatch = currencyRangePattern.exec(noRetirement);
   if (rangeMatch) {
     return rangeMatch[0].trim();
+  }
+
+  // 2b. Currency code AFTER the amounts (Amazon's pay line: "168,100.00 - 227,400.00 USD annually").
+  const trailingCurrencyPattern =
+    /\d{1,3}(?:[.,]\d{3})*(?:\.\d+)?\s*(?:k)?\s*(?:[-–—]|to)\s*\d{1,3}(?:[.,]\d{3})*(?:\.\d+)?\s*(?:k)?\s*(?:USD|EUR|GBP|CAD|AUD|INR|CHF|SGD|NZD|SEK|NOK|DKK|PLN)\b(?:\s*(?:annually|per\s+year|\/yr|a\s+year|hourly|per\s+hour|\/hr|per\s+month|monthly))?/i;
+  const trailingMatch = trailingCurrencyPattern.exec(noRetirement);
+  if (trailingMatch) {
+    return trailingMatch[0].trim();
   }
 
   // 3. Look for explicit LPA / Lakhs pattern (e.g. "15 - 25 LPA")
@@ -354,8 +384,8 @@ function parseNumericAmounts(text: string, currency: string): number[] {
 
   // Normalize range separators and commas
   // First, strip isolated 401(k) and year-like keywords
-  let clean = text
-    .replace(/401\s*\(?\s*k\s*\)?/gi, '')
+  let clean = stripRetirementMentions(text)
+    .replace(/\u0000\d+\u0000/g, '')
     .replace(/\b(?:since|founded\s+in|class\s+of|expected\s+graduation)\s*20\d\d\b/gi, '');
 
   const amounts: number[] = [];
@@ -502,7 +532,7 @@ export function parseSalary(
   }
 
   // Detect pay period (defaults to yearly unless hourly/monthly detected)
-  const explicitPeriod = detectPayPeriod(snippet);
+  const explicitPeriod = detectStatedPayPeriod(snippet) ?? detectPayPeriod(snippet);
   // A stated daily/weekly rate must never be relabelled hourly/yearly by the scale check below.
   if (!explicitPeriod && (DAILY_PERIOD.test(snippet) || WEEKLY_PERIOD.test(snippet))) {
     return nullResult;
