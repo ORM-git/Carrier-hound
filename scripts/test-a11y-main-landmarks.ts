@@ -8,8 +8,10 @@
  * stripped, so a commented-out tag or the text "<Shell" inside a string does not satisfy it.
  *
  * A quote is treated as a literal only from an expression position (= ( [ { , : ; ! & | ? + - * / % < >), because
- * JSX prose such as Don't or a URL like https://x is not a string. The trade-off: a literal that follows a keyword
- * such as return or case is read as code, which could only ever make this guard greener, never redder.
+ * JSX prose such as Don't or a URL like https://x is not a string. Two consequences, accepted rather than fixed:
+ * a literal that follows a keyword such as return or case is read as code, which can only make this guard greener;
+ * and a regex literal containing a quote, /['"]/, is read as a string start at that quote, which blanks the rest of
+ * its line, so a landmark or shell tag later on that same line would be missed and that page reported red.
  *
  * Known limits of a source-text check like this one, left in on purpose:
  * - Conditional renders are not analysed. `<Shell />` inside a branch that never runs still counts.
