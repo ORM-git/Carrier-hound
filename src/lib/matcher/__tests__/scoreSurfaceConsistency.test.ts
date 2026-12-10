@@ -66,13 +66,18 @@ describe("rows 12/43: card, detail and AI panel show one number and one label", 
   });
 
   it("card and detail both go through displayMatchScore (no second formatter)", () => {
-    expect(src("src/app/jobs/page.tsx")).toContain("return displayMatchScore(job, computeFitDiagnostics(candidate, toFitInput(job)));");
+    // The card's gates moved into one shared function (src/lib/matcher/displayScore.ts), used by the card and the
+    // tracker badge alike; the fallback still resolves through displayMatchScore rather than a second formatter.
+    expect(src("src/lib/matcher/displayScore.ts")).toContain("return displayMatchScore(job, computeFitDiagnostics(candidate, toFitInput(job)));");
+    expect(src("src/app/jobs/page.tsx")).toContain("return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: true });");
     expect(src("src/components/jobs/JobDetailView.tsx")).toContain("const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;");
   });
 
   it("Free card and Free detail accept only the server's '.f.' score (same rule on both)", () => {
     const rule = `typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")`;
-    expect(src("src/app/jobs/page.tsx")).toContain(rule);
+    // One copy of the rule, in the shared gate function; the card and the tracker badge both call it.
+    expect(src("src/lib/matcher/displayScore.ts")).toContain(rule);
+    expect(src("src/components/matcher/TrackerMatchBadge.tsx")).toContain("jobMatchScore(row, null, isPro, signedIn, { allowLocalFit: false })");
     expect(src("src/components/jobs/JobDetailView.tsx")).toContain(rule);
   });
 });
