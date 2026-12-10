@@ -177,15 +177,22 @@ export interface GetJobsOptions {
   currency?: string;
 }
 
-/** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
-export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+/**
+ * Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept).
+ * Owner 10 Dec: a body that says null means the server does not know the total (a degraded answer), so it stays
+ * null and the page shows no count. Turning it back into a number, rows.length included, is the same false
+ * zero the API stopped sending.
+ */
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number | null; totalCountScope: "matched" | "unfiltered_estimate" } {
   if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
+  if (json.totalCount === null) return { totalCount: null, totalCountScope: "matched" };
   return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
 }
 
 export interface GetJobsResult {
   jobs: LiveJob[];
-  totalCount: number;
+  /** null means unknown (a degraded answer reported no total); never substitute a row count for it. */
+  totalCount: number | null;
   /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
   totalCountScope?: "matched" | "unfiltered_estimate";
   nextCursor?: string | null;

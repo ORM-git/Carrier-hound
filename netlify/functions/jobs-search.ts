@@ -306,7 +306,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         return {
           statusCode: 503,
           headers,
-          body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+          body: JSON.stringify({ degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }),
         };
       }
 
@@ -331,7 +331,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
           return {
           statusCode: 503,
           headers,
-          body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+          body: JSON.stringify({ degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }),
         };
         }
       }
@@ -698,7 +698,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
             return {
               statusCode: 503,
               headers,
-              body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+              body: JSON.stringify({ degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }),
             };
           }
           break;
@@ -797,7 +797,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         return {
           statusCode: 503,
           headers,
-          body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+          body: JSON.stringify({ degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }),
         };
       }
 
@@ -881,7 +881,7 @@ export function createHandler(deps: JobsSearchDeps = {}) {
         return {
           statusCode: 503,
           headers,
-          body: JSON.stringify({ degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }),
+          body: JSON.stringify({ degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null }),
         };
       }
     }
