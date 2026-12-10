@@ -686,13 +686,24 @@ async function getHandler(req: Request) {
       const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
-      const query = Promise.resolve(q);
+      // The timer aborts the request itself, not just the wait, so an expired budget stops costing the
+      // database. Without this the query keeps running after the response is sent and every retry adds
+      // another one on top - the busiest minute is the one where each request leaks a query.
+      const controller = new AbortController();
+      let bounded: any = q;
+      if (typeof q?.abortSignal === "function") bounded = q.abortSignal(controller.signal);
+      const query = Promise.resolve(bounded);
       query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
           query.then((result: any) => ({ kind: "ok" as const, result })),
-          new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), budget); }),
+          new Promise<{ kind: "timeout" }>((resolve) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              resolve({ kind: "timeout" });
+            }, budget);
+          }),
         ]);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
@@ -741,7 +752,9 @@ async function getHandler(req: Request) {
         poolDegraded = true;
         serverTiming.push(`total;dur=${Date.now() - strictStart}`);
         return respond(
-          { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+          // totalCount null, never 0: the search did not finish, so the total is unknown. A 0 here reads as
+          // "no jobs match" and hides the fact that we never got an answer.
+          { jobs: [], totalCount: null, degraded: "pool-timeout" },
           { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
         );
       }
