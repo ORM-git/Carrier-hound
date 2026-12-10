@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
@@ -8,6 +8,18 @@ import BrandIcon from "@/components/BrandIcon";
 import { NAV_ITEMS } from "./AppIconRail";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
+
+/** Runs before paint on the client, does nothing during the server render. */
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/**
+ * True when a Supabase auth cookie is present. The cookie is readable synchronously on the first render,
+ * so a visitor without one is certainly a guest and can be shown the real controls straight away; only
+ * someone who might be signed in waits behind the neutral placeholder. Pass a cookie string in tests.
+ */
+export function hasSupabaseAuthCookie(cookie = typeof document !== "undefined" ? document.cookie : ""): boolean {
+  return /(?:^|;\s*)sb-[^=;\s]+-auth-token/.test(cookie);
+}
 
 export interface TopBarTab {
   id: string;
@@ -50,6 +62,13 @@ export default function AppTopBar({
 }: AppTopBarProps) {
   // Elements replaced by the compact mobile tab row are hidden below sm.
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
+  // Read after mount, before paint, so the server HTML and the first client render agree (guest controls)
+  // and a signed-in visitor still never sees them.
+  const [authCookiePresent, setAuthCookiePresent] = useState(false);
+  useIsomorphicLayoutEffect(() => {
+    setAuthCookiePresent(hasSupabaseAuthCookie());
+  }, []);
+  const showAuthPlaceholder = authPending && !user && authCookiePresent;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
@@ -324,7 +343,7 @@ export default function AppTopBar({
           {/* =================================================================== */}
           {/* FAR RIGHT: Avatar & Menu (User) OR Log In & Get Started (Guest)    */}
           {/* =================================================================== */}
-          {authPending && !user ? (
+          {showAuthPlaceholder ? (
             <div
               data-testid="app-top-bar-auth-pending"
               aria-hidden="true"
@@ -592,7 +611,7 @@ export default function AppTopBar({
 
         {/* Drawer Footer: User Profile & Sign Out (User) OR Log In & Get Started (Guest) */}
         <div className="pt-3 border-t border-[#E2E8F0] space-y-2 shrink-0">
-          {authPending && !user ? (
+          {showAuthPlaceholder ? (
             <div data-testid="drawer-auth-pending" aria-hidden="true" className="space-y-2">
               <span className="block w-full h-11 rounded-full bg-[#F1F5F9] animate-pulse" />
               <span className="block w-full h-11 rounded-full bg-[#F1F5F9] animate-pulse" />

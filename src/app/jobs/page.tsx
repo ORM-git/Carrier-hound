@@ -888,6 +888,16 @@ function JobsPageInner() {
 
     loadInitialContext();
 
+    // Watchdog: the neutral header is bounded by the allSettled above, but not every promise under it is.
+    // getAuthUser has a 5s timeout; getProAccessStatus (session, then user, then a subscription query
+    // retried on a 10s per-attempt cap) and getCandidateProfile have none, so a hung one leaves
+    // accessContextReady false for good: the header stays neutral and the feed stays gated on it at the
+    // !accessContextReady return below. After 10s the context counts as settled whatever has arrived, and
+    // the auth listener above can still upgrade a late session.
+    const accessWatchdog = window.setTimeout(() => {
+      if (!cancelled) setAccessContextReady(true);
+    }, 10_000);
+
     // Cold-boot recovery: on a hard navigation the mount read above can settle before the client
     // finishes restoring the session from cookies (refresh contention, slow network, or the 5s
     // auth timeout). Re-run the load once a session appears so a signed-in user never stays on
@@ -945,6 +955,7 @@ function JobsPageInner() {
     window.addEventListener("careermonke_tracker_updated", handleTrackerUpdate);
     return () => {
       cancelled = true;
+      window.clearTimeout(accessWatchdog);
       authListener.subscription.unsubscribe();
       window.removeEventListener("careermonke_pro_updated", handleSubUpdate);
       window.removeEventListener("careermonke_auth_updated", handleSubUpdate);
