@@ -99,7 +99,6 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/admin/layout.tsx` | 43 | Admin auth error fallback hard redirect to `/` | `window.location.replace("/")` | Compliant (`replace`) |
 | `src/app/jobs/detail/page.tsx` | 8 | Legacy `/jobs/detail` route redirect shim -> `/jobs` | ``window.location.replace(`/jobs${...}`)`` | Compliant (`replace`) |
 | `src/components/JobRadarGlobe.tsx` | 498 | 401 session check inside drawer Pro unlock -> `/login` | `window.location.assign(...)` | Compliant (`assign` / auth boundary) |
-| `src/components/billing/ProUpgradeScreen.tsx` | 33 | Sign out on Pro upgrade wall -> `/` | `window.location.href = "/"` | Full reload to reset session state |
 | `src/components/jobs/JobAiToolsPanel.tsx` | 99 | User clicks Tailor without resume -> `/resume` | `window.location.href = decision.destination \|\| "/resume"` | View transition |
 
 ---
