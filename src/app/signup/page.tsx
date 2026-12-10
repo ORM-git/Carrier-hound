@@ -10,7 +10,7 @@ import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/on
 import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { TERMS_ACK_STORAGE_KEY, TERMS_VERSION } from "@/lib/auth/terms";
-import { validateEmail, validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
+import { validateEmail, validateNewPassword, friendlyAuthError, MIN_PASSWORD_LENGTH } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
 import "@/styles/sora-local.css";
 import "@/styles/auth-sheet.css";
@@ -458,7 +458,8 @@ export default function SignupPage() {
                       if (error) setError("");
                     }}
                     autoComplete="new-password"
-                    placeholder="Password (8+ characters)"
+                    placeholder={`Password (${MIN_PASSWORD_LENGTH}+ characters)`}
+                    minLength={MIN_PASSWORD_LENGTH}
                     invalid={Boolean(error)}
                     describedBy={error ? "signup-error-msg" : undefined}
                   />
