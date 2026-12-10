@@ -919,7 +919,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (budgetExpired()) {
           log.warn("search window budget expired; serving the degraded body instead of waiting");
           return NextResponse.json(
-            { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+            { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
             { status: 503 }
           );
         }
@@ -956,7 +956,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             if (budgetExpired()) {
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
               return NextResponse.json(
-                { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+                { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
                 { status: 503 }
               );
             }
