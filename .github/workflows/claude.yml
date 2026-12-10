@@ -86,9 +86,11 @@ jobs:
           # sure it gets read. Deliberately not a root CLAUDE.md, which would also
           # steer the other coding agents working in this repository.
           #
-          # The deny rule is the enforcement for the one rule a prompt cannot hold:
-          # Claude Code refuses file edits under .github/ at the tool layer, so a
-          # steered run cannot rewrite this workflow or ci.yml.
+          # Deny rules are the enforcement for what a prompt cannot hold. The first
+          # stops file edits under .github/, so a steered run cannot rewrite this
+          # workflow. The second stops the documented merge command; it is a speed
+          # bump, not a boundary, because Bash can run any program (docs/claude-code-action.md
+          # records what actually holds).
           claude_args: |
             --append-system-prompt "Read docs/claude-code-scope.md before you start and follow it. Two things never happen without a human: never push to main, and never touch database migrations, the payment path, or CI and workflow configuration. Work on your own branch and open a pull request."
-            --disallowedTools "Edit(.github/**)"
+            --disallowedTools "Edit(.github/**)" "Bash(gh pr merge:*)"
