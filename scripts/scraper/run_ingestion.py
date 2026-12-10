@@ -548,7 +548,10 @@ async def run_master_ingestion(
         failed_sources = [f for f in failed_sources if f.get("error_class") != RATE_LIMITED_ERROR_CLASS]
 
         blocking_failures = [f for f in failed_sources if f.get("source_type") != "workday"]
-        writes_attempted = credentials is not None and not blocking_failures and bool(all_jobs or not failed_sources)
+        # A cohort where every attempted board was throttled has nothing to sync or expire: no writer is built.
+        deferred_only = bool(rate_limited_sources) and not all_jobs
+        writes_attempted = (credentials is not None and not blocking_failures and not deferred_only
+                            and bool(all_jobs or not failed_sources))
         if not writes_attempted:
             db_stats.update({"inserted": 0, "updated": 0, "skipped_unchanged": 0})
         else:
@@ -812,6 +815,19 @@ async def run_master_ingestion(
             ],
         }
 
+        # A board that answers with zero postings still counts as a completed board, which is correct: an empty
+        # board is a real answer. It must not read as a productive run, so a run that wrote no job at all says so
+        # in the guard reason and names the boards. The exit code is untouched by this.
+        workday_zero_job_boards = sorted(
+            src["source"] for src in source_reports
+            if src.get("source_type") == "workday" and src.get("completed")
+            and not (src.get("inserted") or src.get("updated"))
+        )
+        workday_jobs_written = sum(
+            int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+            for src in source_reports if src.get("source_type") == "workday"
+        )
+
         if dry_run:
             guard_block_reason = "dry_run: projections only, nothing was written or expired"
         elif blocking_failures:
@@ -834,6 +850,11 @@ async def run_master_ingestion(
             )
         else:
             guard_block_reason = None
+        if guard_block_reason is None and workday_jobs_written == 0 and workday_zero_job_boards:
+            guard_block_reason = (
+                f"workday_zero_jobs: {len(workday_zero_job_boards)} completed board(s) wrote zero jobs; "
+                "the boards answered and nothing was inserted or updated"
+            )
         # A Workday write run where no board was confirmed persisted (all deferred) is not a successful write:
         # it exits 3 so the job is not green and never refreshes the watchdog's freshness signal.
         noop = cohort == "workday" and not dry_run and not failed_sources and wd_persisted == 0
@@ -863,6 +884,8 @@ async def run_master_ingestion(
                 "completed": sum(1 for r in workday_reports if r["completed"]),
                 "failed": sum(1 for r in workday_reports if not r["completed"]),
                 "rate_limited": len(rate_limited_sources),
+                "zero_job_boards": workday_zero_job_boards,
+                "jobs_written": workday_jobs_written,
                 "deferred": len(wd_deferred),
                 "persisted": wd_persisted,
                 "request_cap": len(wd_chosen) * wd_lim["max_pages"] * (fetchers_mod.WORKDAY_MAX_RETRIES + 1),  # max_pages/board, bounded retries

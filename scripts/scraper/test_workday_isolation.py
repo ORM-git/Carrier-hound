@@ -143,7 +143,7 @@ class IsolationTests(Base):
         self.assertEqual([f["source"] for f in report["rate_limited_sources"]], [f"workday:{s}" for s in BOARDS])
         self.assertEqual(report["failed_sources"], [])
         self.assertEqual(report["deferred_sources"], [])
-        self.assertEqual(writer.sync_jobs_set_diff.await_args.args[1], [], "nothing to write")
+        writer.assert_not_called()  # nothing was fetched, so no writer is built and no database call is made
         self.assertIn("rate-limited board(s) deferred", report["guard_block_reason"])
         # Nothing was written, so the run is a no-op, never green: that is what keeps a fully throttled run red.
         self.assertEqual(report["outcome"], "noop_deferred")
