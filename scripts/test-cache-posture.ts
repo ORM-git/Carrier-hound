@@ -472,9 +472,11 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     filePath: "src/app/api/jobs/pro/route.ts",
     authRequirement: "Pro User (Bearer)",
     classification: "private/no-store",
-    hasCacheControl: false,
-    directiveProvidesNoStore: false,
-    needsRemediation: true,
+    // Every GET/POST response is wrapped: no-store plus Vary: Authorization.
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippets: ["no-store", "Authorization"],
+    needsRemediation: false,
   },
   "src/app/api/jobs/recommended/route.ts": {
     filePath: "src/app/api/jobs/recommended/route.ts",
@@ -685,9 +687,11 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     filePath: "netlify/functions/jobs-pro.ts",
     authRequirement: "Pro User (Bearer)",
     classification: "private/no-store",
-    hasCacheControl: false,
-    directiveProvidesNoStore: false,
-    needsRemediation: true,
+    // One shared headers map: no-store plus Vary: Origin, Authorization on every return.
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippets: ["no-store", "Authorization"],
+    needsRemediation: false,
   },
   "netlify/functions/jobs-search.ts": {
     filePath: "netlify/functions/jobs-search.ts",
@@ -712,13 +716,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     classification: "public cacheable",
     authenticatedClassification: "private/no-store",
     hasCacheControl: true,
-    // Auth 200 branch currently inherits public, max-age=300 without no-store or Vary: Authorization.
-    directiveProvidesNoStore: false,
+    // Auth 200 branch builds its own headers: Cache-Control no-store plus Vary: Origin, Authorization.
+    // The anonymous branch keeps its public caching untouched.
+    directiveProvidesNoStore: true,
     expectedHeaderSnippets: [
       "public, max-age=300, s-maxage=300, stale-while-revalidate=600",
       '"no-store"',
+      "Authorization",
     ],
-    needsRemediation: true,
+    needsRemediation: false,
   },
   "netlify/functions/ticker.ts": {
     filePath: "netlify/functions/ticker.ts",
@@ -893,8 +899,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
 check("catalog contains 78 total files (75 endpoints + 3 helpers)", entries.length === 78 && routableEndpoints.length === 75);
-check("catalog records exact header presence counts (43 with Cache-Control, 32 none set)", sendingCacheControl.length === 43 && sendingNoneSet.length === 32);
-check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
+check("catalog records exact header presence counts (45 with Cache-Control, 30 none set)", sendingCacheControl.length === 45 && sendingNoneSet.length === 30);
+check("catalog flags 21 single-mode private/no-store routes omitting Cache-Control and 25 total needing remediation", singleModePrivateMissing.length === 21 && remediationCount === 25);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
 for (const searchPath of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/recommended/route.ts", "netlify/functions/jobs-search.ts"]) {
@@ -929,13 +935,26 @@ for (const top10Path of ["src/app/api/jobs/top10/route.ts", "netlify/functions/j
   );
 }
 
-// Verify netlify/functions/stats.ts flags unhedged authenticated branch while Next route is compliant
+// Both stats routes now send no-store on the authenticated branch: Next since the baseline, Netlify with this fix.
 check(
-  "stats routes distinguish Next no-store auth branch vs Netlify public-cached auth branch",
+  "both stats routes send no-store on the authenticated branch and keep the anonymous branch cacheable",
   BASELINE_CACHE_CATALOG["src/app/api/stats/route.ts"].needsRemediation === false &&
-    BASELINE_CACHE_CATALOG["netlify/functions/stats.ts"].needsRemediation === true &&
-    BASELINE_CACHE_CATALOG["netlify/functions/stats.ts"].directiveProvidesNoStore === false
+    BASELINE_CACHE_CATALOG["netlify/functions/stats.ts"].needsRemediation === false &&
+    BASELINE_CACHE_CATALOG["netlify/functions/stats.ts"].directiveProvidesNoStore === true &&
+    BASELINE_CACHE_CATALOG["netlify/functions/stats.ts"].classification === "public cacheable" &&
+    BASELINE_CACHE_CATALOG["netlify/functions/stats.ts"].authenticatedClassification === "private/no-store"
 );
+
+// The Pro feed is per-user: no-store with Vary: Authorization on every response, not a partial fix.
+// Both the Next route and its serverless twin are held to it.
+for (const proPath of ["src/app/api/jobs/pro/route.ts", "netlify/functions/jobs-pro.ts"]) {
+  check(
+    `${proPath} sends no-store with Vary: Authorization and needs no remediation`,
+    BASELINE_CACHE_CATALOG[proPath].hasCacheControl === true &&
+      BASELINE_CACHE_CATALOG[proPath].directiveProvidesNoStore === true &&
+      BASELINE_CACHE_CATALOG[proPath].needsRemediation === false
+  );
+}
 
 // -----------------------------------------------------------------------------
 // 6. Negative Control Self-Verification

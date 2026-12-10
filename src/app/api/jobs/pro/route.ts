@@ -183,8 +183,20 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 
 
 // GET: Unlocks a single job by id or returns filtered jobs for a verified Pro subscriber
+/**
+ * The Pro feed is per-user: the payload is unlocked for one subscriber only. Every response therefore carries
+ * no-store, and Vary: Authorization so a shared cache can never hand one subscriber's unlock to another.
+ */
+function noStore(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", "no-store");
+  const vary = headers.get("Vary");
+  headers.set("Vary", vary && !/authorization/i.test(vary) ? `${vary}, Authorization` : vary || "Authorization");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 export async function GET(req: Request) {
-  return withRouteSpan("/api/jobs/pro", req, async () => {
+  return noStore(await withRouteSpan("/api/jobs/pro", req, async () => {
     const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
     try {
     const authCheck = await verifyProUser(req);
@@ -334,12 +346,12 @@ export async function GET(req: Request) {
     reportRequestErrorToSentry(req, err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
-  });
+  }));
 }
 
 // POST: Unlocks a list of jobs by IDs for a verified Pro subscriber
 export async function POST(req: Request) {
-  return withRouteSpan("/api/jobs/pro", req, async () => {
+  return noStore(await withRouteSpan("/api/jobs/pro", req, async () => {
     const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
     try {
     const authCheck = await verifyProUser(req);
@@ -439,5 +451,5 @@ export async function POST(req: Request) {
     reportRequestErrorToSentry(req, err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
-  });
+  }));
 }

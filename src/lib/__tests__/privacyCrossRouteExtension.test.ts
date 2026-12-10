@@ -10,7 +10,9 @@
  *                                 companies/companiesScanned; any Authorization header
  *                                 keeps the response no-store (no shared-cache poisoning).
  *                                 Authenticated caller gets aggregates (positive control).
- *   X2  netlify/functions/stats   mirror of X1: anonymous body is exactly {jobsToday, updatedAt}.
+ *   X2  netlify/functions/stats   mirror of X1: anonymous body is exactly {jobsToday, updatedAt}, keeps its
+ *                                 public caching and does not vary on Authorization; the authenticated
+ *                                 response is no-store with Vary: Origin, Authorization.
  *   X3  GET /api/radar            reads job data ONLY through the jobs_public masked view:
  *                                 the raw jobs table is never queried, and a sentinel real
  *                                 company planted in raw jobs never appears in the response.
@@ -176,6 +178,50 @@ describe("X1/X2 stats aggregate gating", () => {
     const body = JSON.parse(res.body);
     expect(Object.keys(body).sort()).toEqual(["jobsToday", "updatedAt"]);
     for (const k of AGGREGATE_KEYS) expect(body).not.toHaveProperty(k);
+  });
+
+  it("netlify stats mirror: the authenticated response is no-store and varies on Authorization", async () => {
+    // Same aggregates as /api/stats, but served straight from a shared-cacheable handler: the header must
+    // stop a cache from storing it or from handing one caller's answer to another.
+    h.goodTokens.add("good-token");
+    const res = await netlifyStatsHandler({ httpMethod: "GET", headers: { authorization: "Bearer good-token" } });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.totalJobs).toBe(1); // positive control: this really is the authenticated branch
+    expect(res.headers["Cache-Control"]).toBe("no-store");
+    expect(res.headers.Vary).toContain("Authorization");
+    expect(res.headers.Vary).toContain("Origin"); // CORS still varies on Origin
+  });
+
+  it("netlify stats mirror: a configuration-error 500 is no-store, not publicly cacheable", async () => {
+    // getSupabaseAdmin throws the missingVariable JSON when the URL or the service key is absent. That path is
+    // reachable in production, so its 500 must not sit in a shared cache for 300s with SWR 600.
+    const savedUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const savedUrlAlt = process.env.SUPABASE_URL;
+    const savedKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const savedKeyAlt = process.env.SUPABASE_SERVICE_KEY;
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SERVICE_KEY;
+    try {
+      const res = await netlifyStatsHandler({ httpMethod: "GET", headers: {} });
+      expect(res.statusCode).toBe(500);
+      expect(JSON.parse(res.body).missingVariable).toBeTruthy();
+      expect(res.headers["Cache-Control"]).toBe("no-store");
+    } finally {
+      if (savedUrl !== undefined) process.env.NEXT_PUBLIC_SUPABASE_URL = savedUrl;
+      if (savedUrlAlt !== undefined) process.env.SUPABASE_URL = savedUrlAlt;
+      if (savedKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = savedKey;
+      if (savedKeyAlt !== undefined) process.env.SUPABASE_SERVICE_KEY = savedKeyAlt;
+    }
+  });
+
+  it("netlify stats mirror: the anonymous response keeps its public caching and does not vary on Authorization", async () => {
+    const res = await netlifyStatsHandler({ httpMethod: "GET", headers: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["Cache-Control"]).toBe("public, max-age=300, s-maxage=300, stale-while-revalidate=600");
+    expect(res.headers.Vary || "").not.toContain("Authorization");
   });
 });
 

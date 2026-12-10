@@ -141,9 +141,18 @@ export async function handler(event?: any) {
       };
     }
 
+    // These counts are exactly what the anonymous branch above withholds, so this response must never be
+    // stored by a shared cache and must never be served to a request whose Authorization differs. Origin
+    // stays in Vary because the CORS helper put it there.
+    const authenticatedHeaders = {
+      ...headers,
+      "Cache-Control": "no-store",
+      Vary: [(headers as any).Vary, "Authorization"].filter(Boolean).join(", "),
+    };
+
     return {
       statusCode: 200,
-      headers,
+      headers: authenticatedHeaders,
       body: JSON.stringify({
         activeJobs: totalActive ?? 0,
         companies: companyCount ?? 0,
@@ -158,9 +167,13 @@ export async function handler(event?: any) {
     try {
       const parsed = JSON.parse(err?.message);
       if (parsed.missingVariable) {
+        // A configuration error is still a response from this handler: no-store, like every other error here.
         return {
           statusCode: 500,
-          headers,
+          headers: {
+            ...headers,
+            "Cache-Control": "no-store",
+          },
           body: JSON.stringify(parsed),
         };
       }
