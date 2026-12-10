@@ -452,7 +452,7 @@ export async function getOrCreateCompany(
   slug: string,
   atsType: string,
   _sampleApplyUrl?: string, // kept for callers; logo resolution moved to the repair worker
-  opts?: { boardTarget?: string }
+  opts?: { boardTarget?: string; slugIndex?: Map<string, string> }
 ): Promise<string | null> {
   if (!hasCompaniesTable || !slug) return null;
 
@@ -474,6 +474,18 @@ export async function getOrCreateCompany(
   // one board's target is another board's name-derived slug.
   const cached = companyCache.get(lookupSlugs[0]);
   if (cached) return cached;
+
+  // The shard prefetches every board's company in a handful of queries, so the common case needs no
+  // round trip here at all. Misses fall through to the exact lookups below.
+  if (opts?.slugIndex) {
+    for (const candidate of lookupSlugs) {
+      const known = opts.slugIndex.get(candidate);
+      if (known) {
+        companyCache.set(candidate, known);
+        return known;
+      }
+    }
+  }
 
   try {
     for (const candidate of lookupSlugs) {
@@ -507,6 +519,7 @@ export async function getOrCreateCompany(
 
     if (inserted?.id) {
       companyCache.set(slug, inserted.id);
+      opts?.slugIndex?.set(slug, inserted.id);
       logoRepairQueue.add(inserted.id);
       return inserted.id;
     }
@@ -514,6 +527,276 @@ export async function getOrCreateCompany(
     // Ignore error
   }
   return null;
+}
+
+/**
+ * Batched ingest bookkeeping.
+ *
+ * Every ATS board needs three things per run: its company row, a board health write, and a scan for
+ * jobs that disappeared from the board. Issued per source that is four to five database round trips
+ * per board, which is what made shards exceed the 75-minute job timeout once 9,094 boards became
+ * employer ATS sources. These helpers do the same work in a bounded number of statements, and keep
+ * every destructive guard exactly as it was.
+ */
+
+/** Rows per statement for the batched reads and writes. */
+export const INGEST_DB_CHUNK = 200;
+
+export type CompanyPrefetch = {
+  /** company slug -> company id */
+  slugIndex: Map<string, string>;
+  /** `${ats_type}|${slug}` -> the board row as stored, for boards that have one */
+  boardRows: Map<string, { last_job_count: number | null }>;
+};
+
+export type BoardHealth = {
+  atsType: string;
+  target: string;
+  companyId: string | null;
+  jobCount: number;
+};
+
+export type DisappearanceCheck = {
+  sourceId: string | null;
+  atsType: string;
+  target: string;
+  companyName: string;
+  companyId: string | null;
+  returned: Set<string>;
+  skipReason: 'empty' | 'incomplete' | null;
+};
+
+/** One read for the shard's companies and one for its board rows, instead of one per board. */
+export async function prefetchCompanyState(
+  supabase: SupabaseClient,
+  sources: { name: string; type: string; target: string }[]
+): Promise<CompanyPrefetch> {
+  const state: CompanyPrefetch = { slugIndex: new Map(), boardRows: new Map() };
+  const companySlugs = new Set<string>();
+  const boardSlugs = new Set<string>();
+
+  for (const source of sources) {
+    if (!isEmployerAtsSourceType(source.type)) continue;
+    const target = (source.target || '').trim();
+    if (!target) continue;
+    boardSlugs.add(target);
+    companySlugs.add(target);
+    const derived = boardCompanySlug(target, stripBoardTypeSuffix(source.name));
+    if (derived) companySlugs.add(derived);
+  }
+
+  const companies = Array.from(companySlugs);
+  for (let i = 0; i < companies.length; i += INGEST_DB_CHUNK) {
+    const { data, error } = await supabase
+      .from('companies')
+      .select('id, slug')
+      .in('slug', companies.slice(i, i + INGEST_DB_CHUNK));
+    if (error) throw new Error(error.message);
+    for (const row of (data || []) as { id?: string; slug?: string }[]) {
+      if (!row?.id || !row?.slug) continue;
+      state.slugIndex.set(row.slug, row.id);
+    }
+  }
+
+  const boards = Array.from(boardSlugs);
+  for (let i = 0; i < boards.length; i += INGEST_DB_CHUNK) {
+    const { data, error } = await supabase
+      .from('company_boards')
+      .select('ats_type, slug, last_job_count')
+      .in('slug', boards.slice(i, i + INGEST_DB_CHUNK));
+    if (error) throw new Error(error.message);
+    for (const row of (data || []) as { ats_type?: string; slug?: string; last_job_count?: number | null }[]) {
+      if (!row?.ats_type || !row?.slug) continue;
+      state.boardRows.set(`${row.ats_type}|${row.slug}`, { last_job_count: row.last_job_count ?? null });
+    }
+  }
+
+  return state;
+}
+
+/**
+ * Board success tracking for a batch of boards.
+ *
+ * Every field written here is a column value the board's own row owns, so a keyed upsert carries the
+ * whole batch in one statement: `company_boards` keys on the (ats_type, slug) pair discovery already
+ * upserts on, and `companies` keys on the primary key. Rows are only included when the prefetch saw
+ * them, so the upsert can update an existing row and never introduces one. Per-board job counts ride
+ * along in the same statement, which is what removes the row-by-row writes this used to do.
+ *
+ * A failed upsert falls back to the chunked constant-field update: board health still lands, and the
+ * job counts are skipped for that batch rather than retried row by row.
+ */
+export async function flushBoardHealth(
+  supabase: SupabaseClient,
+  entries: BoardHealth[],
+  state: CompanyPrefetch
+): Promise<void> {
+  if (entries.length === 0) return;
+  const now = new Date().toISOString();
+
+  // One row per company. When several boards share an employer the last one wins, which is what the
+  // previous per-board writes settled on.
+  const companyCounts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.companyId) companyCounts.set(entry.companyId, entry.jobCount);
+  }
+  const companyRows = Array.from(companyCounts.entries()).map(([id, jobCount]) => ({
+    id,
+    failure_count: 0,
+    enabled: true,
+    last_success_at: now,
+    last_job_count: jobCount,
+  }));
+  for (let i = 0; i < companyRows.length; i += INGEST_DB_CHUNK) {
+    const chunk = companyRows.slice(i, i + INGEST_DB_CHUNK);
+    const { error } = await supabase.from('companies').upsert(chunk, { onConflict: 'id' });
+    if (error) {
+      console.warn(`   \u26a0\ufe0f Company success update fell back to a plain update: ${error.message}`);
+      await supabase
+        .from('companies')
+        .update({ failure_count: 0, enabled: true, last_success_at: now })
+        .in('id', chunk.map((row) => row.id));
+    }
+  }
+
+  // One row per board that has a board row of its own; a board discovery never recorded is left alone.
+  const boardRows = new Map<string, { ats_type: string; slug: string; jobCount: number }>();
+  for (const entry of entries) {
+    const key = `${entry.atsType}|${entry.target}`;
+    if (!state.boardRows.has(key)) continue;
+    boardRows.set(key, { ats_type: entry.atsType, slug: entry.target, jobCount: entry.jobCount });
+  }
+  const boardPayload = Array.from(boardRows.values()).map((row) => ({
+    ats_type: row.ats_type,
+    slug: row.slug,
+    failure_count: 0,
+    enabled: true,
+    last_success_at: now,
+    last_job_count: row.jobCount,
+  }));
+  for (let i = 0; i < boardPayload.length; i += INGEST_DB_CHUNK) {
+    const chunk = boardPayload.slice(i, i + INGEST_DB_CHUNK);
+    const { error } = await supabase.from('company_boards').upsert(chunk, { onConflict: 'ats_type,slug' });
+    if (error) {
+      console.warn(`   \u26a0\ufe0f Board success update fell back to a plain update: ${error.message}`);
+      const byType = new Map<string, string[]>();
+      for (const row of chunk) {
+        const list = byType.get(row.ats_type) || [];
+        list.push(row.slug);
+        byType.set(row.ats_type, list);
+      }
+      for (const [atsType, slugs] of Array.from(byType.entries())) {
+        await supabase
+          .from('company_boards')
+          .update({ failure_count: 0, enabled: true, last_success_at: now })
+          .eq('ats_type', atsType)
+          .in('slug', slugs);
+      }
+    }
+  }
+}
+
+export async function expireDisappeared(
+  supabase: SupabaseClient,
+  checks: DisappearanceCheck[]
+): Promise<{ expired: number; boards: number }> {
+  const live = checks.filter((check) => !check.skipReason && check.sourceId);
+  if (live.length === 0) return { expired: 0, boards: 0 };
+
+  const bySource = new Map<string, DisappearanceCheck>();
+  for (const check of live) bySource.set(check.sourceId as string, check);
+
+  const sourceIds = Array.from(bySource.keys());
+  const activeBySource = new Map<string, { id: string; source_job_id: string | null }[]>();
+  for (let i = 0; i < sourceIds.length; i += INGEST_DB_CHUNK) {
+    const { data, error } = await supabase
+      .from('jobs')
+      .select('id, source_id, source_job_id')
+      .eq('is_active', true)
+      .in('source_id', sourceIds.slice(i, i + INGEST_DB_CHUNK));
+    if (error) throw new Error(error.message);
+    for (const row of (data || []) as { id: string; source_id: string | null; source_job_id: string | null }[]) {
+      if (!row?.source_id) continue;
+      const list = activeBySource.get(row.source_id) || [];
+      list.push({ id: row.id, source_job_id: row.source_job_id });
+      activeBySource.set(row.source_id, list);
+    }
+  }
+
+  const toExpire: string[] = [];
+  let boards = 0;
+  for (const [sourceId, check] of Array.from(bySource.entries())) {
+    const dbActive = activeBySource.get(sourceId) || [];
+    if (dbActive.length === 0) continue;
+    // Destructive safety guard: a drop of more than half on a board with more than 5 active jobs is
+    // a partial or paginated outage, never proof that the roles were removed.
+    if (dbActive.length > 5 && check.returned.size < dbActive.length * 0.5) {
+      console.warn(
+        `   \u26a0\ufe0f [Destructive Safety] Anomaly detected: returned ${check.returned.size} jobs vs ${dbActive.length} active in DB (>50% drop) for ${check.atsType}/${check.target}. Preserving active jobs.`
+      );
+      continue;
+    }
+    const gone = dbActive.filter((job) => !check.returned.has(job.source_job_id || '')).map((job) => job.id);
+    if (gone.length > 0) {
+      toExpire.push(...gone);
+      boards += 1;
+    }
+  }
+  if (toExpire.length === 0) return { expired: 0, boards: 0 };
+
+  const now = new Date().toISOString();
+  let expired = 0;
+  for (let i = 0; i < toExpire.length; i += INGEST_DB_CHUNK) {
+    const chunk = toExpire.slice(i, i + INGEST_DB_CHUNK);
+    const { error } = await supabase
+      .from('jobs')
+      .update({ is_active: false, status: 'expired', expires_at: now })
+      .in('id', chunk);
+    if (!error) expired += chunk.length;
+  }
+  if (expired > 0) {
+    console.log(`   \ud83d\udc89 Disappearance Detection: Expired ${expired} obsolete jobs across ${boards} ATS board(s) verified removed from the source.`);
+  }
+  return { expired, boards };
+}
+
+/**
+ * Fallback for a schema without jobs.source_id: the previous per-board queries, unchanged in
+ * behaviour. Not used once the column exists.
+ */
+export async function expireDisappearedLegacy(
+  supabase: SupabaseClient,
+  checks: DisappearanceCheck[]
+): Promise<number> {
+  let expired = 0;
+  for (const check of checks) {
+    if (check.skipReason) continue;
+    try {
+      const query = supabase.from('jobs').select('id, source_job_id').eq('source', check.atsType).eq('is_active', true);
+      if (check.companyId) query.eq('company_id', check.companyId);
+      else query.ilike('company', check.companyName);
+      const { data: dbActiveJobs } = await query;
+      if (!dbActiveJobs || dbActiveJobs.length === 0) continue;
+      if (dbActiveJobs.length > 5 && check.returned.size < dbActiveJobs.length * 0.5) {
+        console.warn(
+          `   \u26a0\ufe0f [Destructive Safety] Anomaly detected: returned ${check.returned.size} jobs vs ${dbActiveJobs.length} active in DB (>50% drop). Preserving active jobs.`
+        );
+        continue;
+      }
+      const disappeared = (dbActiveJobs as { id: string; source_job_id: string | null }[])
+        .filter((job) => !check.returned.has(job.source_job_id || ''))
+        .map((job) => job.id);
+      if (disappeared.length === 0) continue;
+      const { error } = await supabase
+        .from('jobs')
+        .update({ is_active: false, status: 'expired', expires_at: new Date().toISOString() })
+        .in('id', disappeared);
+      if (!error) expired += disappeared.length;
+    } catch (err: any) {
+      console.warn(`   \u26a0\ufe0f Board closure warning: ${err.message}`);
+    }
+  }
+  return expired;
 }
 
 // Load source configuration
@@ -808,6 +1091,68 @@ async function main() {
 
   console.log(`Found ${sources.length} active sources to process.\n`);
 
+  // Batched bookkeeping for ATS boards. Doing the company lookup, board health write and
+  // disappearance scan per source cost four to five database round trips for every board; once
+  // 9,094 boards became employer ATS sources that queueing pushed shards past the 75-minute job
+  // timeout. These are queued and flushed in batches instead, with the guards unchanged.
+  const INGEST_FLUSH_EVERY = 200;
+  const healthQueue: BoardHealth[] = [];
+  const detectQueue: DisappearanceCheck[] = [];
+  let companyState: CompanyPrefetch = { slugIndex: new Map(), boardRows: new Map() };
+  if (supabase && !isDryRun) {
+    try {
+      companyState = await prefetchCompanyState(supabase, sources);
+    } catch (err: any) {
+      // A transient companies/company_boards error must cost the index, not the shard. Everything below
+      // tolerates an empty index: rows are only written for boards the prefetch saw, so the bookkeeping is
+      // skipped for this shard and the next one fills it in. This used to sit inside a per-board try/catch
+      // returning null, where the same error cost one board; throwing here would abort before a job is written.
+      console.warn(`   \u26a0\ufe0f Company prefetch warning: ${err.message}`);
+    }
+  }
+  let flushInFlight: Promise<void> | null = null;
+
+  async function flushIngestBookkeeping(): Promise<void> {
+    if (!supabase || isDryRun) return;
+    const health = healthQueue.splice(0, healthQueue.length);
+    const checks = detectQueue.splice(0, detectQueue.length);
+    if (health.length === 0 && checks.length === 0) return;
+    try {
+      if (health.length > 0) await flushBoardHealth(supabase, health, companyState);
+    } catch (err: any) {
+      console.warn(`   \u26a0\ufe0f Board tracking warning: ${err.message}`);
+    }
+    for (const c of checks) {
+      if (c.skipReason === 'empty') {
+        console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] Source returned 0 jobs. Skipping disappearance detection to preserve active jobs.`);
+      } else if (c.skipReason === 'incomplete') {
+        console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] Incomplete or capped fetch detected. Skipping disappearance detection.`);
+      }
+    }
+    try {
+      const expired = hasSourceIdColumn
+        ? (await expireDisappeared(supabase, checks)).expired
+        : await expireDisappearedLegacy(supabase, checks);
+      summary.cleanup.markedExpired += expired;
+    } catch (err: any) {
+      console.warn(`   \u26a0\ufe0f Board closure warning: ${err.message}`);
+    }
+  }
+
+  async function maybeFlushBookkeeping(force = false): Promise<void> {
+    if (!supabase || isDryRun) return;
+    if (!force && healthQueue.length + detectQueue.length < INGEST_FLUSH_EVERY) return;
+    if (flushInFlight) {
+      await flushInFlight;
+      return;
+    }
+    flushInFlight = flushIngestBookkeeping().finally(() => {
+      flushInFlight = null;
+    });
+    await flushInFlight;
+  }
+
+
   // Per-board self-healing (BOARD_SELF_HEAL_ENABLED, default OFF). With the flag off none of this runs.
   const SELF_HEAL_ON = selfHealEnabled(process.env[BOARD_SELF_HEAL_FLAG]);
   const selfHealCfg = loadSelfHealConfig(process.env);
@@ -1017,6 +1362,7 @@ async function main() {
               // The raw target is the key discovery stored the company under, so resolve that first
               // even when the insert slug has to come from the name.
               boardTarget: source.target,
+              slugIndex: companyState.slugIndex,
             });
           }
 
@@ -1270,102 +1616,24 @@ async function main() {
           }
           console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated).`);
 
-          // Board success tracking & Job Disappearance Detection for ATS boards
+          // Board success tracking & Job Disappearance Detection for ATS boards are queued here and
+          // written in batches by flushIngestBookkeeping. The decisions are unchanged; only the
+          // writes moved out of the per-source path.
           if (isAts && supabase && !isDryRun) {
-            try {
-              await supabase
-                .from('company_boards')
-                .update({
-                  failure_count: 0,
-                  enabled: true,
-                  last_success_at: new Date().toISOString(),
-                  last_job_count: validJobs.length,
-                })
-                .eq('ats_type', source.type)
-                .eq('slug', source.target);
-
-              if (companyId) {
-                await supabase
-                  .from('companies')
-                  .update({
-                    failure_count: 0,
-                    enabled: true,
-                    last_success_at: new Date().toISOString(),
-                    last_job_count: validJobs.length,
-                  })
-                  .eq('id', companyId);
-              }
-
-              // DESTRUCTIVE SAFETY: A source fetch returning empty or error must NEVER be treated as proof
-              // that all jobs disappeared. Board cleanup must not expire jobs based on failed/incomplete fetches.
-              const isCappedOrIncomplete = Boolean(
-                MAX_PER_SOURCE ||
-                totalAccumulatedJobs >= MAX_RUN_JOBS ||
-                stats.failed > 0 ||
-                validJobs.length === 0
-              );
-
-              if (isCappedOrIncomplete) {
-                if (validJobs.length === 0) {
-                  console.log(`   🛡️ [Destructive Safety] Source returned 0 jobs. Skipping disappearance detection to preserve active jobs.`);
-                } else {
-                  console.log(`   🛡️ [Destructive Safety] Incomplete or capped fetch detected. Skipping disappearance detection.`);
-                }
-              } else {
-                const cleanCompName = stripBoardTypeSuffix(source.name);
-                const activeQuery = supabase
-                  .from('jobs')
-                  .select('id, source_job_id')
-                  .eq('source', source.type)
-                  .eq('is_active', true);
-
-                // Scope expiry to this board, not the whole company: one employer can run several
-                // boards (two Oracle sites, for example), and a board must never expire another
-                // board's jobs. Jobs written before source_id existed carry null and are left to
-                // the global cleanup, which is the non-destructive direction.
-                const boardSourceId = hasSourceIdColumn ? buildSourceId(source.type, source.target) : null;
-                if (boardSourceId) {
-                  activeQuery.eq('source_id', boardSourceId);
-                } else if (companyId) {
-                  activeQuery.eq('company_id', companyId);
-                } else {
-                  activeQuery.ilike('company', cleanCompName);
-                }
-
-                const { data: dbActiveJobs } = await activeQuery;
-                if (dbActiveJobs && dbActiveJobs.length > 0) {
-                  // Destructive safety guard: if returned count drops by >50% on boards with >5 active jobs,
-                  // do not mass-expire in a single sync (protect against partial/paginated API outages)
-                  const isSuspiciousDrop = dbActiveJobs.length > 5 && validJobs.length < dbActiveJobs.length * 0.5;
-                  if (isSuspiciousDrop) {
-                    console.warn(`   ⚠️ [Destructive Safety] Anomaly detected: returned ${validJobs.length} jobs vs ${dbActiveJobs.length} active in DB (>50% drop). Preserving active jobs.`);
-                  } else {
-                    const returnedIds = new Set(validJobs.map((j) => j.source_job_id));
-                    const disappearedIds = dbActiveJobs
-                      .filter((j) => !returnedIds.has(j.source_job_id))
-                      .map((j) => j.id);
-
-                    if (disappearedIds.length > 0) {
-                      const { error: expErr } = await supabase
-                        .from('jobs')
-                        .update({
-                          is_active: false,
-                          status: 'expired',
-                          expires_at: new Date().toISOString(),
-                        })
-                        .in('id', disappearedIds);
-
-                      if (!expErr) {
-                        console.log(`   📉 Disappearance Detection: Expired ${disappearedIds.length} obsolete jobs verified removed from ATS board.`);
-                        summary.cleanup.markedExpired += disappearedIds.length;
-                      }
-                    }
-                  }
-                }
-              }
-            } catch (err: any) {
-              console.warn(`   ⚠️ Board tracking/closure warning: ${err.message}`);
-            }
+            healthQueue.push({ atsType: source.type, target: source.target, companyId, jobCount: validJobs.length });
+            detectQueue.push({
+              sourceId: hasSourceIdColumn ? buildSourceId(source.type, source.target) : null,
+              atsType: source.type,
+              target: source.target,
+              companyName: stripBoardTypeSuffix(source.name),
+              companyId,
+              returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
+              skipReason: validJobs.length === 0
+                ? 'empty'
+                : (MAX_PER_SOURCE || totalAccumulatedJobs >= MAX_RUN_JOBS || stats.failed > 0)
+                  ? 'incomplete'
+                  : null,
+            });
           }
         }
       }
@@ -1380,6 +1648,7 @@ async function main() {
         });
       }
       console.warn(`   ⚠️ [Source Warning] Failed/timed out processing ${source.name}: ${err.message}`);
+
 
       // Track consecutive board failures
       if (isAtsSource(source.type) && supabase && !isDryRun) {
@@ -1418,6 +1687,7 @@ async function main() {
       );
     }
 
+    await maybeFlushBookkeeping();
     summary.sources.push(stats);
     summary.totalInserted += stats.inserted;
     summary.totalUpdated += stats.updated;
@@ -1441,6 +1711,9 @@ async function main() {
   console.log(`Starting worker pool with ${poolSize} concurrent workers...`);
   const workers = Array.from({ length: poolSize }, () => worker());
   await Promise.all(workers);
+
+  // Flush whatever the last batch left, even when the shard is about to be cut by the timeout.
+  await maybeFlushBookkeeping(true);
 
   // Cleanup & expiration phase
   if (!isSkipCleanup && supabase) {
