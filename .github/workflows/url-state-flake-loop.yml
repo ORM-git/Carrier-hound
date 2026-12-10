@@ -10,10 +10,6 @@ on:
         description: "Iterations per side"
         required: false
         default: "20"
-  # One-time trigger so this can run from the branch that introduces it, before the file exists on main.
-  # Delete this block once the workflow is on main.
-  push:
-    branches: [cm/url-state-late-detail-race]
 
 permissions:
   contents: read
