@@ -6,6 +6,7 @@ import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import {
   afterLoadAndIdle,
   initPostHog,
+  internalTrafficProperties,
   phCapture,
   phIdentify,
   phReset,
@@ -84,7 +85,9 @@ function PostHogProviderInner() {
       const { data } = supabase.auth.onAuthStateChange((event: string, session: any) => {
         try {
           if (event === "SIGNED_IN" && session?.user?.id) {
-            phIdentify(session.user.id);
+            // Owner, 10 Dec: mark our own accounts at identify, so PostHog can exclude internal traffic.
+            // The address is judged here and never sent; only the boolean property goes.
+            phIdentify(session.user.id, internalTrafficProperties(session.user.email));
             // supabase-js re-fires SIGNED_IN on refocus/session recovery: record each sign-in once, and
             // a signup only for a genuinely new account's first sign-in.
             const kind = claimSignIn("posthog", session.user);

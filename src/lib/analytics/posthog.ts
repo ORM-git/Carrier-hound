@@ -25,7 +25,7 @@ const PRE_INIT_QUEUE_LIMIT = 20;
 type QueuedEvent = { event: string; properties?: Record<string, unknown> };
 let preInitQueue: QueuedEvent[] = [];
 // Latest identify before init; applied on init so queued and later events land on the person.
-let pendingIdentify: string | null = null;
+let pendingIdentify: { userId: string; properties?: Record<string, unknown> } | null = null;
 
 /**
  * Single switch for session replay (owner, 2 Dec). false = recording fully off at init.
@@ -125,9 +125,9 @@ export async function initPostHog(): Promise<PostHog | null> {
       if (ph) {
         client = ph;
         if (pendingIdentify) {
-          const id = pendingIdentify;
+          const pending = pendingIdentify;
           pendingIdentify = null;
-          phIdentify(id);
+          phIdentify(pending.userId, pending.properties);
         }
         const queued = preInitQueue;
         preInitQueue = [];
@@ -173,18 +173,44 @@ export function phCapture(event: string, properties?: Record<string, unknown>): 
   }
 }
 
-/** Identify the signed-in user by Supabase user id only (no email/PII). */
-export function phIdentify(userId: string): void {
+/**
+ * Identify the signed-in user by Supabase user id only (no email/PII). `properties` are person properties
+ * decided in the browser (see internalTrafficProperties); they are never the address itself.
+ */
+export function phIdentify(userId: string, properties?: Record<string, unknown>): void {
   try {
     if (!userId || !readCookieConsent()) return;
     if (!canCapture()) {
-      if (initPromise) pendingIdentify = userId;
+      if (initPromise) pendingIdentify = { userId, properties };
       return;
     }
-    client!.identify(userId);
+    if (properties && Object.keys(properties).length > 0) client!.identify(userId, properties);
+    else client!.identify(userId);
   } catch {
     // fail-open
   }
+}
+
+/**
+ * PostHog's own internal-traffic marker, set as a person property at identify for accounts that are ours
+ * rather than customers.
+ *
+ * Owner, 10 Dec: internal traffic is excluded on the PostHog side through a cohort, but this app identifies by
+ * Supabase user id only, so no person carries an email and a cohort cannot match one. The decision therefore
+ * has to happen at identify, in the browser. The address itself never leaves the app: only the boolean does.
+ */
+const INTERNAL_EMAIL_DOMAINS = ["careermonke.com"];
+const INTERNAL_EMAILS = ["xbsuryakant@gmail.com"];
+
+export function internalTrafficProperties(email: string | null | undefined): Record<string, boolean> {
+  const value = (email || "").trim().toLowerCase();
+  const at = value.lastIndexOf("@");
+  if (at <= 0 || at === value.length - 1) return {};
+  const domain = value.slice(at + 1);
+  const internal =
+    INTERNAL_EMAILS.includes(value) ||
+    INTERNAL_EMAIL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+  return internal ? { $internal_or_test_user: true } : {};
 }
 
 /** Reset the anonymous identity on logout. */
