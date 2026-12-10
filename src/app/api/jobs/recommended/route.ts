@@ -1112,11 +1112,13 @@ async function getHandler(req: Request) {
       isPro,
       page,
       pageSize,
-      ...(poolDegraded ? { degraded: fallbackWindowDays ? "pool-window" : "pool-timeout" } : {}),
-      ...(fallbackWindowDays ? { windowDays: fallbackWindowDays } : {}),
+      // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
+      ...(poolDegraded ? { degraded: "pool-timeout" } : {}),
+      ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
       "X-CM-Guest-Cache": guestCacheOutcome,
-      ...(poolDegraded ? { "x-cm-degraded": fallbackWindowDays ? "pool-window" : "pool-timeout" } : {}),
+      ...(poolDegraded ? { "x-cm-degraded": "pool-timeout" } : {}),
+      ...(fallbackWindowDays ? { "x-cm-windowed": String(fallbackWindowDays) } : {}),
       "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
     } });
   } catch (err: any) {

@@ -618,9 +618,12 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
         );
         expect(res.status).toBe(200);
-        expect(res.headers.get("x-cm-degraded")).toBe("pool-window");
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("x-cm-windowed")).toBe("14");
         const body = await res.json();
-        expect(body.degraded).toBe("pool-window");
+        // Same flag shape the search route emits when it serves a windowed page (#1571).
+        expect(body.degraded).toBe("pool-timeout");
+        expect(body.windowed).toBe(true);
         expect(body.windowDays).toBe(14);
         expect(body.jobs.length).toBeGreaterThan(0);
         // Every row served came from inside the window: the floor was applied, this is not the whole-table pool.
