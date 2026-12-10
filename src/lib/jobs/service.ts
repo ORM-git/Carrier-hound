@@ -801,10 +801,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           ...(json.degraded ? { error: "degraded" } : {}),
         };
       } else {
-        log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
+        log.warn(`Server search responded with status ${res.status}; the feed is degraded, there is no second query implementation.`);
       }
     } catch (searchErr) {
-      log.warn("Server search failed, falling back to public preview query:", { error: searchErr });
+      log.warn("Server search failed; the feed is degraded, there is no second query implementation:", { error: searchErr });
     }
   }
 

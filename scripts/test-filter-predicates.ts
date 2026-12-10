@@ -183,44 +183,55 @@ async function run() {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Service Direct jobs_public Predicates in src/lib/jobs/service.ts
+  // 3. The predicates live in the route, and the page re-implements none of them
   // ---------------------------------------------------------------------------
-  console.log("\nTEST 3: Verifying direct jobs_public query predicates in service.ts...");
+  // One feed path (owner 10 Dec): the page used to run its own jobs_public query with its own copy of these
+  // predicates, and the two disagreed. The route now owns every predicate, so this test keeps the same three
+  // properties by asserting they are present in the route and absent from service.ts, instead of asserting a copy
+  // inside service.ts that no longer exists.
+  console.log("\nTEST 3: Verifying the route owns the predicates and the page keeps no second copy...");
 
   const servicePath = path.resolve(process.cwd(), "src/lib/jobs/service.ts");
   if (!fs.existsSync(servicePath)) {
     failures.push("Service file src/lib/jobs/service.ts not found!");
   } else {
     const serviceCode = fs.readFileSync(servicePath, "utf-8");
+    const routeCode = fs.readFileSync(routePath, "utf-8");
 
-    // 3a. Direct query applies country_code mirroring route.ts lines 137-141
-    const hasDirectCountry = usesCountryRule(serviceCode);
-    if (!hasDirectCountry) {
-      failures.push("service.ts: direct jobs_public query does not apply the countryFilter()/.eq('country_code', countryClause.code) predicate!");
+    // 3a. Country rule: present in the route, absent from the page
+    const routeHasCountry = usesCountryRule(routeCode);
+    const pageHasCountry = serviceCode.includes("countryFilter(") || serviceCode.includes("countryEqualityOnly(");
+    if (!routeHasCountry) {
+      failures.push("route.ts: the countryFilter()/countryEqualityOnly() rule with both branches is missing!");
+    } else if (pageHasCountry) {
+      failures.push("service.ts: a second copy of the country rule reappeared; the route must be the only one");
     } else {
-      console.log("  [PASS] service.ts: direct query applies .eq('country_code', countryClause.code) from countryFilter()");
+      console.log("  [PASS] route.ts applies the country rule (both branches); service.ts keeps no copy");
     }
 
-    // 3b. Direct query applies experience with title-keyword logic
-    const hasDirectExp =
-      serviceCode.includes('query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%")') &&
-      serviceCode.includes("exp.includes(\"8\")") &&
-      serviceCode.includes("exp.includes(\"3-5\")");
-    if (!hasDirectExp) {
-      failures.push("service.ts: direct query does not apply title-keyword experience predicate!");
+    // 3b. Experience predicate: the route builds the title-keyword clause, the page does not
+    const routeHasExp =
+      routeCode.includes('query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%")') &&
+      routeCode.includes('exp.includes("8")') &&
+      routeCode.includes('exp.includes("3-5")');
+    const pageHasExp = serviceCode.includes('exp.includes("3-5")') || serviceCode.includes("exp.includes('3-5')");
+    if (!routeHasExp) {
+      failures.push("route.ts: the title-keyword experience predicate is missing!");
+    } else if (pageHasExp) {
+      failures.push("service.ts: a second copy of the experience predicate reappeared; the route must be the only one");
     } else {
-      console.log("  [PASS] service.ts: direct query applies title-keyword experience predicate");
+      console.log("  [PASS] route.ts applies the title-keyword experience predicate; service.ts keeps no copy");
     }
 
-    // 3c. Zero results does NOT fall through to DUMMY_JOBS
-    const preservesEmptyArray =
-      serviceCode.includes("if (data) {") &&
-      serviceCode.includes("if (data.length === 0) {") &&
-      serviceCode.includes("jobs: [],");
-    if (!preservesEmptyArray) {
-      failures.push("service.ts: does not preserve empty data array; may fall through to DUMMY_JOBS!");
+    // 3c. An empty result is an answer: the page returns an empty list and never invents jobs
+    const noSyntheticJobs = !serviceCode.includes("DUMMY_JOBS") && !serviceCode.includes("fallbackList");
+    const routeReturnsMappedRows = routeCode.includes("const formattedJobs = rows.map(");
+    if (!noSyntheticJobs) {
+      failures.push("service.ts: a synthetic job fallback reappeared; an empty result must stay empty");
+    } else if (!routeReturnsMappedRows) {
+      failures.push("route.ts: the list is no longer mapped from the query rows; check the empty-result contract");
     } else {
-      console.log("  [PASS] service.ts: data.length === 0 returns { jobs: [], totalCount: count ?? 0 } without DUMMY_JOBS fallback");
+      console.log("  [PASS] no synthetic jobs anywhere; an empty result maps to an empty list");
     }
   }
 
@@ -331,54 +342,34 @@ async function run() {
 
   if (fs.existsSync(servicePath)) {
     const serviceCode = fs.readFileSync(servicePath, "utf-8");
-    const expBlocks = (serviceCode.match(/if\s*\(experience\s*&&[\s\S]*?(?:query|catQuery)[\s\S]*?\}\s*\}\s*\r?\n/g) || [])
-      .filter((b) => b.includes("exp.includes"));
-    if (expBlocks.length < 2) {
-      failures.push(`service.ts: expected 2 experience query blocks, found ${expBlocks.length}`);
+    const routeCode = fs.readFileSync(routePath, "utf-8");
+
+    // The experience brackets are the route's now. What matters here is the order rule ('3-5' before '5') and the
+    // 1-3 exclusions, which live in the route's single experience handler, and that service.ts holds no copy that
+    // could drift from it.
+    const routeHasOrderRule = (() => {
+      const i35 = routeCode.indexOf('exp.includes("3-5")');
+      const i5 = routeCode.indexOf('exp.includes("5")');
+      return i35 !== -1 && i5 !== -1 && i35 < i5;
+    })();
+    if (!routeHasOrderRule) {
+      failures.push("route.ts: '3-5' is not evaluated before '5' in the experience handler!");
     } else {
-      let allBefore = true;
-      let allExclude = true;
-      for (let i = 0; i < expBlocks.length; i++) {
-        const b = expBlocks[i];
-        const idx35 = b.indexOf('exp.includes("3-5")');
-        const idx5 = b.indexOf('exp.includes("5")');
-        if (idx35 === -1 || idx5 === -1 || idx35 > idx5) {
-          allBefore = false;
-        }
-        if (!b.includes('.not("title", "ilike", "%senior%")') || !b.includes('.not("title", "ilike", "%staff%")')) {
-          allExclude = false;
-        }
-      }
-      if (!allBefore) {
-        failures.push("service.ts: in one or more queries, '3-5' is not evaluated before '5'!");
-      } else {
-        console.log("  [PASS] service.ts: '3-5' is evaluated before '5' across main and category-fallback queries");
-      }
-      if (!allExclude) {
-        failures.push("service.ts: '1-3 Years' does not exclude senior/staff/lead/principal across query blocks!");
-      } else {
-        console.log("  [PASS] service.ts: '1-3 Years' excludes senior/sr./staff/lead/principal titles in all queries");
-      }
+      console.log("  [PASS] route.ts: '3-5' is evaluated before '5' in the one experience handler");
     }
 
-    // Check DUMMY fallback if present (or confirm safe removal with zero fake jobs)
-    const dummyMatch = serviceCode.match(/fallbackList\s*=\s*fallbackList\.filter\(\(j\)\s*=>\s*\{[\s\S]*?\}\);/g);
-    const expFallback = (dummyMatch || []).find((m) => m.includes("exp.includes"));
-    if (expFallback) {
-      const idx35 = expFallback.indexOf('exp.includes("3-5")');
-      const idx5 = expFallback.indexOf('exp.includes("5")');
-      if (idx35 === -1 || idx5 === -1 || idx35 > idx5) {
-        failures.push("service.ts: DUMMY fallback does not evaluate '3-5' before '5'!");
-      } else {
-        console.log("  [PASS] service.ts: DUMMY fallback evaluates '3-5' before '5'");
-      }
-      if (!expFallback.includes("!isSenior") && !expFallback.includes("!jt.includes(\"senior\")")) {
-        failures.push("service.ts: DUMMY fallback 1-3 does not exclude senior titles!");
-      } else {
-        console.log("  [PASS] service.ts: DUMMY fallback 1-3 excludes senior titles");
-      }
+    const pageHasExpCopy = serviceCode.includes("exp.includes(");
+    if (pageHasExpCopy) {
+      failures.push("service.ts: the experience predicate reappeared in the page; the route must be the only copy");
     } else {
-      console.log("  [PASS] service.ts: DUMMY fallbackList filter safely removed (zero sample jobs returned on failure)");
+      console.log("  [PASS] service.ts: no experience predicate copy (the route is the only one)");
+    }
+
+    const noSyntheticJobs = !serviceCode.includes("DUMMY_JOBS") && !serviceCode.includes("fallbackList");
+    if (!noSyntheticJobs) {
+      failures.push("service.ts: a synthetic job fallback reappeared (DUMMY_JOBS/fallbackList); an empty result must stay empty");
+    } else {
+      console.log("  [PASS] service.ts: no synthetic job fallback (zero sample jobs on any failure)");
     }
   }
 

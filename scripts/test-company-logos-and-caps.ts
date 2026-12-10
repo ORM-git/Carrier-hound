@@ -476,30 +476,44 @@ async function runSuite() {
   // ====================================================================================
   console.log("\nTEST 3: Verifying default getLiveJobs list actually caps with company_id present in rows...");
 
-  // Mock database rows for default list: 20 jobs from MassiveCorp (comp-mass-a), 30 from diverse employers (total 50)
-  // Rows follow the real jobs_public view projection: no company_id, no logo_url, company masked.
+  // The default list comes from the one feed path (owner 10 Dec): /api/jobs/recommended for the match sort,
+  // /api/jobs/search otherwise. The page no longer reads jobs_public itself, so these rows are the route's wire
+  // shape: company masked, no company_id, no logo, and an OPAQUE companyGroupId standing in for the employer.
+  // 20 jobs from one employer, 30 from others (total 50).
   const mockDefaultJobs = [
     ...Array.from({ length: 20 }, (_, i) => ({
       id: `default-mass-${i}`,
       title: `Platform Engineer ${i}`,
-      company: "Verified Employer", // jobs_public projection
+      company: "Verified Employer",
+      companyGroupId: "a1b2c3d4e5f6",
       location: "Remote",
       remote: true,
       category: "engineering",
       job_type: "full-time",
       verified: true,
+      salary: "",
+      salary_display: null,
+      salary_original: null,
+      logoUrl: null,
+      logo_url: null,
       posted_at: new Date(Date.now() - i * 1800000).toISOString(),
       created_at: new Date(Date.now() - i * 1800000).toISOString(),
     })),
     ...Array.from({ length: 30 }, (_, i) => ({
       id: `default-div-${i}`,
       title: `Software Developer ${i}`,
-      company: "Verified Employer", // jobs_public projection
+      company: "Verified Employer",
+      companyGroupId: `d${String(i).padStart(11, "0")}`,
       location: "Remote",
       remote: true,
       category: "engineering",
       job_type: "full-time",
       verified: true,
+      salary: "",
+      salary_display: null,
+      salary_original: null,
+      logoUrl: null,
+      logo_url: null,
       posted_at: new Date(Date.now() - (i + 20) * 1800000).toISOString(),
       created_at: new Date(Date.now() - (i + 20) * 1800000).toISOString(),
     })),
@@ -531,15 +545,18 @@ async function runSuite() {
     return chain;
   };
 
-  (globalThis as any).__mockSupabaseClient = {
-    from: (table: string) => {
-      assert.strictEqual(table, "jobs_public", "getLiveJobs query must target jobs_public for public reads");
-      return createMockQuery();
-    },
-    auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
-    },
-  };
+  const origDefaultFetch = globalThis.fetch;
+  const origDefaultWindow = (global as any).window;
+  // A browser context is where the page asks the route; off the browser there is no route to ask.
+  (global as any).window = { location: { search: "" } };
+  const defaultListUrls: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    defaultListUrls.push(String(url));
+    return new Response(
+      JSON.stringify({ jobs: mockDefaultJobs, totalCount: mockDefaultJobs.length, hasNextPage: false, nextCursor: null }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as any;
 
   // Run DEFAULT getLiveJobs call (no search, no company filter, default Recommended parameters)
   const defaultListResult = await getLiveJobs({
@@ -547,6 +564,12 @@ async function runSuite() {
     pageSize: 50,
     sortBy: "match",
   });
+  globalThis.fetch = origDefaultFetch;
+  (global as any).window = origDefaultWindow;
+  assert.ok(
+    defaultListUrls.length > 0 && defaultListUrls[0].includes("/api/jobs/recommended"),
+    `the match sort must ask /api/jobs/recommended (got ${defaultListUrls.join(", ") || "no request"})`
+  );
 
   const returnedJobs = defaultListResult.jobs;
   assert(Array.isArray(returnedJobs) && returnedJobs.length > 0, "Default getLiveJobs must return jobs");
@@ -558,12 +581,16 @@ async function runSuite() {
     console.log(`  [PASS] 3a. Default getLiveJobs preserves total list length: ${returnedJobs.length} === ${mockDefaultJobs.length}`);
   }
 
-  // Check 3b: the direct jobs_public path exposes no company_id (the view has none)
+  // Check 3b: the guest list carries no real company id; the employer travels as an opaque group key instead.
   const companyIdLeaked = returnedJobs.filter((j) => j.company_id || j.companyId).length;
+  const opaqueKey = /^[0-9a-f]{12}$/;
+  const badlyShapedKeys = returnedJobs.filter((j) => !opaqueKey.test(String((j as any).companyGroupId || ""))).length;
   if (companyIdLeaked > 0) {
-    failures.push(`COMPANY ID IN DEFAULT LIST: ${companyIdLeaked} jobs carry company_id/companyId from jobs_public`);
+    failures.push(`COMPANY ID IN GUEST LIST: ${companyIdLeaked} jobs carry company_id/companyId`);
+  } else if (badlyShapedKeys > 0) {
+    failures.push(`GROUP KEY NOT OPAQUE: ${badlyShapedKeys} jobs carry a companyGroupId that is not 12 lowercase hex chars`);
   } else {
-    console.log(`  [PASS] 3b. Default getLiveJobs (jobs_public) carries no company_id on any of ${returnedJobs.length} jobs`);
+    console.log(`  [PASS] 3b. Guest list carries no company_id and an opaque group key on all ${returnedJobs.length} jobs`);
   }
 
   // Check 3c: Free user default list has zero company name leakage & zero logo leakage
@@ -582,13 +609,17 @@ async function runSuite() {
     console.log(`  [PASS] 3d. Default getLiveJobs returns logoUrl === null & logo_url === null for free/guest users`);
   }
 
-  // Check 3e (residual, inherited behavior): the direct jobs_public path has no opaque group key, so it cannot be
-  // capped per company. Pin that so a future change either adds a key or consciously updates this expectation.
-  const keyless = returnedJobs.filter((j) => !j.company_id && !j.companyId && !(j as any).companyGroupId).length;
-  if (keyless !== returnedJobs.length) {
-    failures.push(`DIRECT PATH KEY CHANGED: ${returnedJobs.length - keyless} jobs now carry a company key; update the residual note and capping expectations`);
+  // Check 3e: the opaque key groups the same employer and never reveals the raw company id. This replaces the old
+  // residual note ("the direct jobs_public path has no key, so it cannot cap per company"): the route does carry a
+  // key, so per-company capping is possible server-side and the client must never see the real id.
+  const massKeys = new Set(returnedJobs.filter((j) => j.id.startsWith("default-mass-")).map((j) => (j as any).companyGroupId));
+  const rawIdLeak = returnedJobs.filter((j) => String((j as any).companyGroupId || "").includes("comp-mass")).length;
+  if (massKeys.size !== 1) {
+    failures.push(`GROUP KEY NOT STABLE: the same employer produced ${massKeys.size} different group keys`);
+  } else if (rawIdLeak > 0) {
+    failures.push(`GROUP KEY LEAKS THE RAW COMPANY ID on ${rawIdLeak} jobs`);
   } else {
-    console.log(`  [PASS] 3e. Direct jobs_public path has no company key (known residual: no per-company capping on this fallback)`);
+    console.log(`  [PASS] 3e. One opaque group key per employer (${[...massKeys][0]}), no raw company id on any row`);
   }
 
   // ====================================================================================
