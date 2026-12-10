@@ -124,11 +124,22 @@ async function main() {
   console.log('='.repeat(80));
   console.log(`   SALARY TEXT REPARSE [${apply ? 'APPLY' : 'DRY RUN'}]`);
   console.log('='.repeat(80));
+  if (sampleSlices) {
+    console.log('');
+    console.log('*** SAMPLED RUN - THIS IS A SLICE OF THE CORPUS, NOT THE POPULATION. ***');
+    console.log('*** These counts must never be used to approve a write. The full dry run   ***');
+    console.log('*** (no --sample) needs the partial index jobs_salary_text_reparse_idx.    ***');
+    console.log('');
+  }
 
   const scanned = sampleSlices ? await enumerateSampled(sampleSlices) : await enumerateFull();
   const population = scanned.filter((r: any) => r.is_active === true && r.salary_min == null && r.salary_text && CURRENCY_AMOUNT.test(r.salary_text));
-  console.log(`${sampleSlices ? 'sampled' : 'enumerated'} rows scanned: ${scanned.length}`);
-  console.log(`population (active, salary_min null, salary_text with a currency amount): ${population.length}`);
+  console.log(`${sampleSlices ? 'SAMPLED' : 'enumerated'} rows scanned: ${scanned.length}`);
+  console.log(
+    sampleSlices
+      ? `population IN THIS SLICE ONLY (not the corpus): ${population.length}`
+      : `population (active, salary_min null, salary_text with a currency amount): ${population.length}`
+  );
 
   const bySource: Record<string, number> = {};
   const byShape: Record<string, number> = {};
@@ -160,10 +171,13 @@ async function main() {
   for (const [k, v] of Object.entries(samples)) for (const s of v) console.log(`  [${k}] ${JSON.stringify(s.slice(0, 120))}`);
 
   const stated = recoverable.filter((r) => r.parsed.salary_period_stated === true).length;
-  console.log(`\nwould fill: ${recoverable.length} of ${population.length}`);
+  console.log(`\n${sampleSlices ? 'would fill IN THIS SLICE' : 'would fill'}: ${recoverable.length} of ${population.length}`);
   console.log(`salary_period_inferred after the write: false for ${stated} (the text states the period), true for ${recoverable.length - stated} (it does not)`);
   console.log('Every filled row moves salary_period_inferred from null to false or true, because it has no value today (the row has no numbers).');
-  if (sampleSlices) console.log('(sampled run: counts are a slice of the corpus, not the whole population)');
+  if (sampleSlices) {
+    console.log('');
+    console.log('*** SAMPLED RUN: every number above is a slice. Not an approval basis. ***');
+  }
 
   if (!apply) {
     console.log('\nDry run. Nothing written. To write: --apply --confirm-apply <the would-fill count above>.');
