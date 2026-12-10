@@ -1,6 +1,7 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
@@ -326,11 +327,14 @@ export async function GET(req: Request) {
       // sent only the snake_case row, so the same job had two shapes. Additive only: every key below is the
       // same value the feed sends, and every snake_case key the client reads is untouched, so nothing that
       // renders today changes. Readers can use one shape for either endpoint.
-      date: formatPostedDate(row.posted_at || row.first_seen_at || row.created_at),
-      postedAt: row.posted_at || row.created_at || null,
+      // Values copied from the feed's own expressions (QA2, 10 Dec), not lookalikes:
+      // date/postedAt keep first_seen_at in the chain, salary is the display string only, and applyUrl
+      // goes through the same sanitizer the client applies before it reaches an href.
+      date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+      postedAt: row.posted_at || row.first_seen_at || row.created_at || null,
       firstSeenAt: row.first_seen_at ?? null,
-      salary: displaySalary || originalSalary || "",
-      applyUrl: isInactive ? "" : (job.apply_url || ""),
+      salary: displaySalary || "",
+      applyUrl: isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || ""),
       remoteScope: job.remote_scope || undefined,
       remoteEligibility: job.remote_eligibility || undefined,
       type: wireJobType(job.job_type),
