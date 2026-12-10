@@ -120,6 +120,18 @@ jobs:
       - name: Build Application
         run: npm run build
 
+      - name: Upload the static export for the script suites
+        # Two registered suites read the static export (test-zoom-reflow.ts,
+        # test-url-state-assertions.ts) and hard-fail without out/. The old
+        # single job built before it ran the suites; the sharded job does not,
+        # so the export travels as an artifact instead of being built six times.
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-export
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Performance Budget (Lighthouse)
         # Measures the static export in out/ against budgets/performance.json
         # (owner-measured mobile baseline 82, documented flake tolerance).
@@ -166,6 +178,12 @@ jobs:
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Download the static export
+        uses: actions/download-artifact@v4
+        with:
+          name: static-export
+          path: out/
 
       - name: Run Test Suite shard (test:suite)
         # Every registered suite still runs exactly once per run; the shard only
