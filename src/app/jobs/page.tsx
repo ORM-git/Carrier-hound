@@ -1043,6 +1043,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1126,6 +1128,8 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+      salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1186,6 +1190,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+            salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -1305,6 +1311,8 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+            salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2307,6 +2315,8 @@ function JobsPageInner() {
     datePosted: selectedDatePosted,
     experience: selectedExperience,
     salaryMin: selectedSalaryMin,
+    // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+    salaryCurrency: preferences?.salaryCurrency ?? null,
     sourceType: selectedSourceType,
     company: selectedCompany,
     excludedTitles: selectedExcludedTitles,
@@ -2784,7 +2794,10 @@ function JobsPageInner() {
                     <div className="space-y-3">
                       {appliedEligibility && appliedEligibility.countries && appliedEligibility.countries.length > 0 && (
                         <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="eligibility-banner">
-                          Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote) - {appliedEligibility.filteredOut} hidden
+                          {/* No number: appliedEligibility.filteredOut is a page or scan drop, not a corpus count
+                              (the search route sets it from the served page and from the scanned candidates), so a
+                              "N hidden" here claimed a corpus total it never had. The sentence alone is true. */}
+                          Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
                       {displayedJobs.map((job, index) => {
