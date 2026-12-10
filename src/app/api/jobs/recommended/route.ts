@@ -40,6 +40,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
@@ -48,6 +49,12 @@ const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+/**
+ * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
+ * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
+ * time the sequential cascade cost.
+ */
+const TIER_QUERY_CONCURRENCY = 3;
 /** Row 73 ranked-list TTL; matches the existing 5-minute in-process pool cache in jobs/service.ts. */
 const RANKED_LIST_TTL_SECONDS = 300;
 
@@ -801,34 +808,48 @@ async function getHandler(req: Request) {
         || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
-      let widenedOk = true;
-      for (let t = 0; t < declaredOrder.length && widenedOk; t++) {
-        // Cap the tier queries: once the pools already cover this page, no further widening query runs.
-        if (pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1) break;
-        const spec = relaxTier[declaredOrder[t]];
-        const tierAnswers = spec.answers ? spec.answers(answers) : answers;
-        const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)));
-        if (tierOutcome.kind === "timeout") {
-          // Over the shared query budget: serve the strict pool rather than stall the feed (owner P0 6 Dec).
-          log.warn("Tier continuation query exceeded budget; serving the strict pool", { tier: t + 1 });
-          widenedOk = false;
-          break;
-        }
-        const { data: tierRows, error: tierError } = tierOutcome.result;
-        if (tierError) {
-          // A failed widening never takes the strict feed down: serve the strict list.
-          log.warn("Tier continuation query failed; serving the strict pool", { tier: t + 1, error: tierError.message || tierError });
-          widenedOk = false;
-          break;
-        }
-        const rankedAll = rankPool(tierRows || [], tierAnswers);
-        // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
-        const ranked = spec.worldwideOnly
-          ? rankedAll.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide"))
-          : rankedAll;
-        ranked.forEach((j: any) => { if (!rowsById.has(j.id)) rowsById.set(j.id, j); });
-        pools.push({ tier: t + 1, freshness: "fresh" as const, jobs: ranked.map((j: any) => ({ canonicalJobId: j.id })) });
-      }
+      const tierAnswersFor = (relaxation: string) => {
+        const spec = relaxTier[relaxation as Relaxation];
+        return spec.answers ? spec.answers(answers) : answers;
+      };
+      // Owner, 10 Dec: the cascade runs at most TIER_QUERY_CONCURRENCY queries at a time instead of one after
+      // another. Each tier is an independent query composed afterwards in declared order, so the composed list is
+      // identical (tierFanout.ts keeps the sequential contract, and tierFanout.test.ts pins it); the request just
+      // stops paying eight round trips end to end.
+      const tierFanout = await runTierFanout<any>({
+        order: declaredOrder,
+        concurrency: TIER_QUERY_CONCURRENCY,
+        covered: () => pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
+        query: async (relaxation) => {
+          const spec = relaxTier[relaxation as Relaxation];
+          const tierAnswers = tierAnswersFor(relaxation);
+          const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)));
+          if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };
+          const { data: tierRows, error: tierError } = tierOutcome.result;
+          if (tierError) return { kind: "error" as const, error: tierError };
+          return { kind: "ok" as const, rows: tierRows || [] };
+        },
+        apply: (relaxation, index, tierRows) => {
+          const spec = relaxTier[relaxation as Relaxation];
+          const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
+          // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
+          const ranked = spec.worldwideOnly
+            ? rankedAll.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide"))
+            : rankedAll;
+          ranked.forEach((j: any) => { if (!rowsById.has(j.id)) rowsById.set(j.id, j); });
+          pools.push({ tier: index + 1, freshness: "fresh" as const, jobs: ranked.map((j: any) => ({ canonicalJobId: j.id })) });
+        },
+        onFailure: (relaxation, index, outcome) => {
+          if (outcome.kind === "timeout") {
+            // Over the shared query budget: serve the strict pool rather than stall the feed (owner P0 6 Dec).
+            log.warn("Tier continuation query exceeded budget; serving the strict pool", { tier: index + 1, relaxation });
+          } else {
+            // A failed widening never takes the strict feed down: serve the strict list.
+            log.warn("Tier continuation query failed; serving the strict pool", { tier: index + 1, relaxation, error: (outcome.error as any)?.message || outcome.error });
+          }
+        },
+      });
+      const widenedOk = tierFanout.ok;
       const usedPools = widenedOk ? pools : pools.slice(0, 1);
       const usedOrder = widenedOk ? declaredOrder : [];
       const continued = continueAcrossTiers({
