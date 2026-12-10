@@ -46,6 +46,7 @@ function SettingsPageInner() {
   const [isDeletionPending, setIsDeletionPending] = useState(isPendingQuery);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [prefsLoadFailed, setPrefsLoadFailed] = useState(false);
 
   // Preferences form state
   const [roles, setRoles] = useState<string[]>([]);
@@ -89,15 +90,11 @@ function SettingsPageInner() {
     }
   };
 
-  useEffect(() => {
-    getAuthUser().then((u) => {
-      if (!u) {
-        router.replace("/login?returnTo=/settings");
-        return;
-      }
-      setUser(u);
-
-      getUserPreferences(u.id).then((p) => {
+  // The form is only drawn after this read has answered, so a save always starts from seeded state.
+  // A failed read leaves loadedPrefs null and shows a retry instead of a blank form.
+  const loadPreferences = (userId: string) =>
+    getUserPreferences(userId)
+      .then((p) => {
         setLoadedPrefs(p);
         setRoles(p.roles || []);
         setExperienceLevel(p.experienceLevel || "");
@@ -108,7 +105,31 @@ function SettingsPageInner() {
         setMinSalary(p.minSalary);
         setSalaryCurrency(p.salaryCurrency || "USD");
         setDailyDigestOptIn(p.dailyDigestOptIn ?? false);
+        setPrefsLoadFailed(false);
+      })
+      .catch(() => {
+        setPrefsLoadFailed(true);
+      })
+      .finally(() => {
+        setLoading(false);
       });
+
+  const handleRetryPreferences = () => {
+    if (!user) return;
+    setPrefsLoadFailed(false);
+    setLoading(true);
+    loadPreferences(user.id);
+  };
+
+  useEffect(() => {
+    getAuthUser().then((u) => {
+      if (!u) {
+        router.replace("/login?returnTo=/settings");
+        return;
+      }
+      setUser(u);
+
+      loadPreferences(u.id);
 
       getUserSubscription().then((sub: UserSubscription | null) => {
         setSubscription(sub);
@@ -131,14 +152,16 @@ function SettingsPageInner() {
             .catch(() => {});
         }
       });
-
-      setLoading(false);
     });
+    // loadPreferences only calls state setters, which are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingPrefs) return;
+    // Gate in front of the work-auth rule: never save from state a successful read did not seed.
+    if (!loadedPrefs) return;
     // Same rule as onboarding: one of {1}, {2}, {3}, {2,3}. Never filled in for the user.
     if (!isWorkAuthComplete(workAuth)) {
       setWorkAuthError("Choose your work authorization before saving.");
@@ -396,7 +419,19 @@ function SettingsPageInner() {
         {/* ========================================================================= */}
         {/* TAB 1: PREFERENCES                                                        */}
         {/* ========================================================================= */}
-        {activeTab === "preferences" && (
+        {activeTab === "preferences" && prefsLoadFailed && (
+          <div role="alert" className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-3">
+            <p className="text-sm text-slate-800">We could not load your preferences.</p>
+            <button
+              type="button"
+              onClick={handleRetryPreferences}
+              className="inline-flex items-center h-11 px-5 rounded-full bg-[#E8EEFE] hover:bg-[#DCE5FF] text-[#1C41BA] text-sm font-semibold transition cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {activeTab === "preferences" && !prefsLoadFailed && (
           <form onSubmit={handleSavePreferences} className="mt-3.5 bg-white rounded-[24px] p-6 sm:p-7 border border-[#E1E7F3] space-y-6">
             <h2 className="text-[20px] font-bold tracking-[-0.03em] text-[#0B1437]">
               Target Job Preferences
