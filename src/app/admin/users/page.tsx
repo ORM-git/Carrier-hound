@@ -18,10 +18,16 @@ import type { UserManagementItem, PageViewRecord } from "@/lib/admin/analytics";
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<UserManagementItem[]>([]);
+  // The signed-in admin's own address, read from the session instead of a literal in this bundle: the badge
+  // marks the admin's own row, and no internal address is shipped in the client JS.
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [filter, setFilter] = useState<"all" | "pro" | "free" | "blocked">("all");
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+
+  const isSignedInAdmin = (email: string | null | undefined): boolean =>
+    Boolean(email && signedInEmail && email.trim().toLowerCase() === signedInEmail.trim().toLowerCase());
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // User activity modal state
@@ -57,6 +63,8 @@ export default function AdminUsersPage() {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.access_token) {
+        // Same session read that authorises the request: the page's own admin badge uses this, never a literal.
+        setSignedInEmail(session.user?.email ?? null);
         return { Authorization: `Bearer ${session.access_token}` };
       }
     } catch (_) {}
@@ -306,7 +314,7 @@ export default function AdminUsersPage() {
                 </tr>
               ) : (
                 filteredUsers.map((user) => {
-                  const isAdminUser = user.email === "xbsuryakant@gmail.com";
+                  const isAdminUser = isSignedInAdmin(user.email);
                   const isProcessing = actionLoadingId === user.id;
 
                   return (

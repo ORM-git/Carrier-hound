@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getAuthUser } from "@/lib/auth/session";
-import { ADMIN_EMAIL, isVerifiedAdminUser } from "@/lib/admin/constants";
+import { isVerifiedAdminUser } from "@/lib/admin/constants";
 import AdminNav from "./AdminNav";
 import type { User } from "@supabase/supabase-js";
 
@@ -69,7 +69,7 @@ export default function AdminLayout({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans">
       {/* Admin Top Navigation Header */}
-      <AdminNav adminEmail={adminUser?.email || ADMIN_EMAIL} />
+      <AdminNav adminEmail={adminUser?.email || ""} />
 
       {/* Main Admin Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -78,7 +78,7 @@ export default function AdminLayout({
 
       {/* Admin Footer */}
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500 space-y-1">
-        <div>Career Monke Internal Admin Console • Restricted to {ADMIN_EMAIL}</div>
+        <div>Career Monke Internal Admin Console • Restricted to the admin allow-list</div>
         <div className="text-[11px] text-slate-400">© 2026 Olive Ridley Media Private Limited. All rights reserved.</div>
       </footer>
     </div>
