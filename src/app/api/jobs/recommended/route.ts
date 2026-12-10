@@ -324,7 +324,7 @@ async function getHandler(req: Request) {
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
     // other-countries guarantee: worldwide/open remote rows only, never restricted-region or on-site.
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
@@ -547,6 +547,10 @@ async function getHandler(req: Request) {
       }
     }
 
+    // 13b. Last-resort posted_at floor. Only the windowed fallback below sets it: it narrows the range so the plan
+    // walks a bounded recent slice instead of the whole matching set. Every other filter still applies.
+    if (postedAfter) query = query.gte("posted_at", postedAfter);
+
     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
@@ -661,16 +665,25 @@ async function getHandler(req: Request) {
     // x-cm-degraded: pool-timeout - never a 5xx for a slow query.
     // Env override is for tests (slow-mock budget assertions); prod never sets it.
     const TOTAL_QUERY_BUDGET_MS = Math.max(500, parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+    // Reserve the tail of the budget for the windowed last resort. Without it the tiers can spend the whole budget
+    // and the request ends as 200-with-nothing (measured 10 Dec: 8.7s and 9.1s, {"jobs":[],"degraded":"pool-timeout"})
+    // when one cheap recent-slice query would have filled the page.
+    const FALLBACK_RESERVE_MS = Math.min(2500, Math.floor(TOTAL_QUERY_BUDGET_MS / 3));
+    const FALLBACK_WINDOW_DAYS = 14;
+    const TIER_BUDGET_MS = TOTAL_QUERY_BUDGET_MS - FALLBACK_RESERVE_MS;
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
-    const STRICT_SLOW_MS = Math.min(4000, Math.floor(TOTAL_QUERY_BUDGET_MS / 2));
+    const STRICT_SLOW_MS = Math.min(4000, Math.floor(TIER_BUDGET_MS / 2));
     const queryDeadline = Date.now() + TOTAL_QUERY_BUDGET_MS;
+    // Tiers stop here; the remainder belongs to the windowed last resort.
+    const tierDeadline = Date.now() + TIER_BUDGET_MS;
     const serverTiming: string[] = [];
     let poolDegraded = false;
-    const withQueryBudget = async (q: any, capMs?: number): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
-      const remaining = queryDeadline - Date.now();
+    let fallbackWindowDays: number | null = null;
+    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+      const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const query = Promise.resolve(q);
@@ -707,14 +720,31 @@ async function getHandler(req: Request) {
     const strictMs = Date.now() - strictStart;
     serverTiming.push(`strict;dur=${strictMs}`);
     if (poolOutcome.kind === "timeout") {
-      // Nothing fetched inside the budget: 200 + empty list + degraded header, never a 5xx for a slow query.
-      log.error("Recommended pool queries exceeded total budget; returning empty degraded", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
-      poolDegraded = true;
-      serverTiming.push(`total;dur=${Date.now() - strictStart}`);
-      return respond(
-        { jobs: [], totalCount: 0, degraded: "pool-timeout" },
-        { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
+      // Every budgeted pool query timed out. Before answering 200-with-nothing, spend the reserved slice on one
+      // windowed query: same filters, posted_at floor, so the plan walks a bounded recent range. A page of recent
+      // matching jobs with an honest flag beats an empty list.
+      const postedAfter = new Date(Date.now() - FALLBACK_WINDOW_DAYS * 86_400_000).toISOString();
+      log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
+      const fallbackOutcome = await withQueryBudget(
+        buildPoolQuery({} as OnboardingAnswers, true, false, undefined, strictFilters, false, postedAfter),
+        undefined,
+        queryDeadline
       );
+      const fallbackRows = fallbackOutcome.kind === "ok" ? fallbackOutcome.result?.data : null;
+      if (fallbackOutcome.kind === "ok" && !fallbackOutcome.result?.error && Array.isArray(fallbackRows) && fallbackRows.length > 0) {
+        poolOutcome = fallbackOutcome;
+        poolDegraded = true;
+        fallbackWindowDays = FALLBACK_WINDOW_DAYS;
+      } else {
+        // Nothing fetched inside the budget: 200 + empty list + degraded header, never a 5xx for a slow query.
+        log.error("Recommended pool and windowed pool both exceeded the budget; returning empty degraded", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
+        poolDegraded = true;
+        serverTiming.push(`total;dur=${Date.now() - strictStart}`);
+        return respond(
+          { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+          { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
+        );
+      }
     }
     const { data: rawJobs, error } = poolOutcome.result;
     timing.rows("candidateRows", rawJobs?.length ?? 0);
@@ -1082,10 +1112,11 @@ async function getHandler(req: Request) {
       isPro,
       page,
       pageSize,
-      ...(poolDegraded ? { degraded: "pool-timeout" } : {}),
+      ...(poolDegraded ? { degraded: fallbackWindowDays ? "pool-window" : "pool-timeout" } : {}),
+      ...(fallbackWindowDays ? { windowDays: fallbackWindowDays } : {}),
     }, { headers: {
       "X-CM-Guest-Cache": guestCacheOutcome,
-      ...(poolDegraded ? { "x-cm-degraded": "pool-timeout" } : {}),
+      ...(poolDegraded ? { "x-cm-degraded": fallbackWindowDays ? "pool-window" : "pool-timeout" } : {}),
       "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
     } });
   } catch (err: any) {

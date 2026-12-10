@@ -564,6 +564,73 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 15000);
 
+    it("every pool query over budget: serves the recent windowed pool with an honest flag, not an empty list", async () => {
+      // Owner, 10 Dec: /api/jobs/recommended answered 200 with {"jobs":[],"degraded":"pool-timeout"} in 8.7s and 9.1s
+      // on repeats of one country-filtered URL. The tiers spent the whole budget and the request ended with nothing.
+      // Now the tail of the budget is reserved for one windowed pool query, and the response says which pool it is.
+      const now = Date.now();
+      const corpus = generateTestCorpus(320);
+      // 40 rows inside the 14-day window, the rest far outside it: only the floor can explain a non-empty page.
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          // The strict pool and the plain-pool fallback hang; the windowed last resort is the third jobs query.
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 2) return hang(builder);
+          return builder;
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-window");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-window");
+        expect(body.windowDays).toBe(14);
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // Every row served came from inside the window: the floor was applied, this is not the whole-table pool.
+        const oldest = Math.min(...body.jobs.map((j: any) => Date.parse(j.postedAt)));
+        expect(now - oldest).toBeLessThan(15 * 864e5);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 20000);
+
     it("Page 11 is NOT empty: returns 25 distinct items (indices 250..274) with stable pagination", async () => {
       const res1 = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
