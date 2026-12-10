@@ -67,14 +67,10 @@ export const metadata: Metadata = {
     follow: true,
   },
   manifest: "/manifest.webmanifest",
-  icons: {
-    // Versioned URLs only: explicit unversioned icon links are cache-pinned by browsers
-    // and would keep showing the pre-rebrand mark. /favicon.ico still exists for agents
-    // that request it by convention, and the Next file-convention icon adds its own
-    // content-hashed link.
-    icon: [{ url: "/icon-v2.png", sizes: "512x512", type: "image/png" }],
-    apple: [{ url: "/apple-touch-icon-v2.png", sizes: "180x180", type: "image/png" }],
-  },
+  // Icons come from the app-directory file conventions only: src/app/favicon.ico, src/app/icon.png and
+  // src/app/apple-icon.png. Next emits their links (with content hashes where it can), so there is one icon story
+  // instead of a hand-written set and a convention set disagreeing. Owner, 10 Dec: the octagon mark replaces the
+  // previous artwork everywhere.
 };
 
 export default function RootLayout({
