@@ -158,7 +158,8 @@ def _sync(incoming: list[dict[str, Any]], existing_rows: list[dict[str, Any]]) -
             body = json.loads(request.content)
             writes.append(("PATCH", body))
             ids = request.url.params.get("id", "").removeprefix("eq.").removeprefix("in.(").removesuffix(")")
-            return httpx.Response(200, json=[{"id": i} for i in ids.split(",") if i])
+            # Quoted ids are unquoted here because the touch confirms the exact ids it asked for.
+            return httpx.Response(200, json=[{"id": i.strip().strip('"')} for i in ids.split(",") if i.strip()])
         raise AssertionError(f"Unexpected request: {request.method} {request.url}")
 
     async def run() -> dict[str, Any]:

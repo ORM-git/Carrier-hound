@@ -668,6 +668,91 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertEqual(patches["row-preserve"]["posted_at"], preserved_date)
         self.assertEqual(patches["row-correct"]["posted_at"], corrected_date)
 
+    def _touch_test_base(self) -> dict[str, Any]:
+        return {
+            "source_type": "greenhouse", "source_priority": 1,
+            "company": "Stripe", "company_slug": "stripe", "title": "Engineer", "location": "Remote US",
+            "country": "United States", "country_code": "US", "remote": True, "is_remote": True,
+            "remote_scope": "remote", "remote_eligibility": "country_restricted", "job_type": "full-time",
+            "category": "engineering", "role_category": "SDE", "status": "active", "is_active": True,
+            "verified": False, "description": "Role description", "salary_text": None, "salary_min": None,
+            "salary_max": None, "salary_period": None, "currency": None, "source": "greenhouse",
+            "dedupe_hash": "hash", "source_url": "https://example.test/job", "logo_url": None,
+            "canonical_domain": "stripe.com", "top_keywords": [], "skills": [],
+            "posted_at": "2026-10-01T00:00:00+00:00",
+        }
+
+    def _touch_handler(self, existing_rows: list[dict[str, Any]], touches: list[dict[str, str]], short: bool = False):
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and "/jobs" in request.url.path:
+                return httpx.Response(200, json=existing_rows)
+            if request.method == "PATCH" and "/jobs" in request.url.path:
+                params = {k: v for k, v in request.url.params.items()}
+                touches.append(params)
+                raw = params.get("id", "").removeprefix("in.(").removesuffix(")")
+                wanted = [part.strip().strip('"') for part in raw.split(",") if part.strip()]
+                rows = [{"id": row_id} for row_id in wanted]
+                return httpx.Response(200, json=rows[:1] if short else rows)
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+        return handler
+
+    def _run_sync(self, incoming: list[dict[str, Any]], handler) -> dict[str, Any]:
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, incoming, {})
+        return asyncio.run(run())
+
+    def test_unchanged_jobs_are_touched_in_one_request_with_ids_only(self) -> None:
+        """The touch is one request per chunk asking for select=id, not one per 50 ids returning full rows."""
+        base = self._touch_test_base()
+        incoming = [
+            {**base, "source_id": "greenhouse:stripe", "source_job_id": "s-1", "apply_url": "https://example.test/s1"},
+            {**base, "source_id": "greenhouse:stripe", "source_job_id": "s-2", "apply_url": "https://example.test/s2"},
+            {**base, "source_id": "ashby:acme", "source_job_id": "a-1", "apply_url": "https://example.test/a1"},
+        ]
+        existing_rows = [{**job, "id": f"row-{i}"} for i, job in enumerate(incoming)]
+        touches: list[dict[str, str]] = []
+
+        result = self._run_sync(incoming, self._touch_handler(existing_rows, touches))
+
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["skipped_unchanged"], 3)
+        self.assertEqual(len(touches), 1, touches)
+        self.assertEqual(touches[0].get("select"), "id")
+        self.assertIn("id", touches[0])
+
+    def test_touch_batches_at_one_hundred_ids(self) -> None:
+        """150 unchanged rows are two requests, not three: the chunk is 100, not the 50-row write batch."""
+        base = self._touch_test_base()
+        incoming = [
+            {**base, "source_id": "greenhouse:stripe", "source_job_id": f"s-{i}", "apply_url": f"https://example.test/{i}"}
+            for i in range(150)
+        ]
+        existing_rows = [{**job, "id": f"row-{i}"} for i, job in enumerate(incoming)]
+        touches: list[dict[str, str]] = []
+
+        result = self._run_sync(incoming, self._touch_handler(existing_rows, touches))
+
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["skipped_unchanged"], 150)
+        self.assertEqual(len(touches), 2, [len(t.get("id", "")) for t in touches])
+
+    def test_short_touch_response_fails_the_write_closed(self) -> None:
+        """A touch that confirms fewer rows than it asked for must stop the run, not pass quietly."""
+        base = self._touch_test_base()
+        incoming = [
+            {**base, "source_id": "greenhouse:stripe", "source_job_id": "s-1", "apply_url": "https://example.test/s1"},
+            {**base, "source_id": "greenhouse:stripe", "source_job_id": "s-2", "apply_url": "https://example.test/s2"},
+        ]
+        existing_rows = [{**job, "id": f"row-{i}"} for i, job in enumerate(incoming)]
+        touches: list[dict[str, str]] = []
+
+        result = self._run_sync(incoming, self._touch_handler(existing_rows, touches, short=True))
+
+        self.assertTrue(result["persistence_failed"])
+        self.assertEqual(result["failed_writes"], 2)
+
     def test_company_patch_failure_stops_before_next_company_insert(self) -> None:
         calls: list[tuple[str, str]] = []
 
