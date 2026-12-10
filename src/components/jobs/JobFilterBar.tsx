@@ -37,6 +37,8 @@ import {
 export interface JobFilterValues {
   countryCode?: string; // ISO 2-letter country code (US, GB, CA, DE, IN)
   location: string; // City or area text search
+  /** Keyword from the search box. Display + remove only here; the drawer's apply ignores it. */
+  search?: string;
   category: string; // Job Category
   level: string; // Seniority Level heuristic (multi-select, comma-separated)
   jobType: string; // Job Type (multi-select, comma-separated)
@@ -1234,6 +1236,20 @@ export default function JobFilterBar({
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
           <span className="font-bold text-[#64748B]">Active:</span>
+
+          {filters.search?.trim() && (
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+              <span>Search: {filters.search.trim()}</span>
+              <button
+                type="button"
+                onClick={() => onChange({ search: "" })}
+                aria-label={`Remove search filter ${filters.search.trim()}`}
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
 
           {filters.countryCode && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
