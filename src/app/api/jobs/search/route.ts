@@ -1002,11 +1002,48 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
-      let queryResult = await fetchPageRows(initialCountMode);
+      // Owner/parent, 10 Dec (#1528): a page query that cannot finish must not wait out PostgREST's statement timeout
+      // and then re-run the same full scan in series. One shared deadline covers the first attempt and every retry
+      // below; when it expires the route answers a degraded page, which the client already renders with its Retry
+      // block, never a 5xx and never a page that claims "no matches".
+      const queryBudgetMs = Math.max(1000, parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+      const queryDeadline = Date.now() + queryBudgetMs;
+      const withQueryBudget = async (p: any): Promise<{ kind: "ok"; value: any } | { kind: "timeout" }> => {
+        const left = queryDeadline - Date.now();
+        if (left <= 0) return { kind: "timeout" };
+        // buildSearchQuery returns a PostgrestBuilder: a thenable with only .then, so assimilate it first.
+        const query = Promise.resolve(p);
+        query.catch(() => undefined); // a late rejection after the deadline wins must not surface unhandled
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            query.then((value: any) => ({ kind: "ok" as const, value })),
+            new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), left); }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      };
+      const degradedTimeoutPage = () => {
+        log.warn("search query exceeded its budget", { budgetMs: queryBudgetMs });
+        return NextResponse.json(
+          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          { status: 200, headers: { "x-cm-degraded": "query-timeout" } }
+        );
+      };
+      const budgeted = async (p: any) => {
+        const outcome = await withQueryBudget(p);
+        return outcome;
+      };
+      const firstOutcome = await budgeted(fetchPageRows(initialCountMode));
+      if (firstOutcome.kind === "timeout") return degradedTimeoutPage();
+      let queryResult = firstOutcome.value;
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
-        queryResult = await fetchPageRows(initialCountMode);
+        const ftsRetry = await budgeted(fetchPageRows(initialCountMode));
+        if (ftsRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = ftsRetry.value;
       }
 
       if (
@@ -1023,15 +1060,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ) {
         log.warn("exact count query timed out (57014); falling back to estimated count");
         usedCountMode = "estimated";
-        queryResult = await fetchPageRows("estimated");
+        const estimatedRetry = await budgeted(fetchPageRows("estimated"));
+        if (estimatedRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = estimatedRetry.value;
       }
 
       // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
       // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
-        log.warn("verified-first query timed out (57014); retrying once in posted_at order");
+        log.warn("verified-first query timed out (57014); retrying once in posted_at order, inside the same budget");
         verifiedOrderDropped = true;
-        queryResult = await fetchPageRows("estimated");
+        const dateOrderRetry = await budgeted(fetchPageRows("estimated"));
+        if (dateOrderRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = dateOrderRetry.value;
         usedCountMode = "estimated";
       }
 
