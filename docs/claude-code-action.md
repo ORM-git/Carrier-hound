@@ -88,14 +88,22 @@ Two consequences, both expected:
   `--disallowedTools "Edit(.github/**)"`. That covers Claude Code's file tools and
   the file commands it recognises inside Bash (`>` redirects, `tee`, `sed`), which
   is what makes the CI-configuration rule enforced rather than requested.
-- **The git residual, named rather than implied.** `git checkout`, `git restore`
-  and `git apply` write files under `.github/` and no `Edit` rule sees them. Two
-  commands reach a workflow file that way: check out a branch that already carries
-  one, or write a patch elsewhere and apply it. That is a deliberate multi-step
-  manoeuvre by a run that was successfully injected, not something a stray command
-  does. A `PreToolUse` hook could close it. This repository does not run one,
-  because the change that closes the exposure properly is moving the secret-bearing
-  workflows behind an environment with required reviewers, which is its own change.
+- **The git residual, named as a family rather than a list.** Several git
+  commands write files under `.github/` and no `Edit` rule sees them: `checkout`,
+  `restore`, `apply`, `cherry-pick`, `merge` and `stash pop` all do. Those are
+  examples, not the set. A workflow file can arrive by checking out or merging a
+  branch that already carries one, or by writing a patch elsewhere and applying
+  it. That is a deliberate multi-step manoeuvre by a run that was successfully
+  injected, not something a stray command does. A `PreToolUse` hook could close
+  it. This repository does not run one, because the change that closes the
+  exposure properly is moving the secret-bearing workflows behind an environment
+  with required reviewers, which is its own change.
+- **No Bash rule in this workflow is described as enforcement.** Claude Code's
+  permission docs say a Bash rule matches the command as written: a rule for
+  `git push` stops `git push origin main` and does not stop
+  `git -C . push origin main`. That is why there is no push deny here, and why a
+  Bash rule should never be read as a boundary in this file. The controls are the
+  tool rules above and `main`'s branch protection.
 - **The prompt is not a control.** The rules in the system prompt are instructions
   to a model. They state the intent. The deny rule above and the tool list are what
   hold, and only to the extent described here.
