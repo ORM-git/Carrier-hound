@@ -277,7 +277,8 @@ export default function PricingPage() {
       } catch {return;}
       if (activeUserRef.current !== user.id || ownerGenerationRef.current !== recoveryGeneration) return;
       if (!error && data?.status === "paid") {
-        phCapture("payment_completed", { mode: "recovered", plan: data?.plan_code || data?.addon_code || "unknown" });
+        // No payment_completed here: the server fires it from the fulfilment that confirmed the payment, once per
+        // order, with $insert_id. A client copy of the same fact would double count every browser checkout.
         try {sessionStorage.removeItem(pendingKey)} catch {}
         setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
         window.dispatchEvent(new Event("careermonke_pro_updated"));
@@ -363,7 +364,7 @@ export default function PricingPage() {
             toast.error(errMsg || "Subscription processing failed. Please try again.");
           },
           onSuccess: () => {
-            phCapture("payment_completed", { plan: "monthly", mode: "subscription" });
+            // payment_completed is the server's (webhook fulfilment, once per charged cycle); see the capture note above.
             resetLock();
           },
           onDismiss: () => {
@@ -416,7 +417,7 @@ export default function PricingPage() {
         },
         onSuccess: () => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
-          phCapture("payment_completed", { plan: planCode, mode: "one_time" });
+          // payment_completed is the server's (verify/webhook fulfilment, once per order, with $insert_id).
           if (pendingKey) try {sessionStorage.removeItem(pendingKey)} catch {}
           setPendingPayment(null);
           resetLock();
