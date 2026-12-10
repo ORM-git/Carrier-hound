@@ -702,8 +702,10 @@ async function getHandler(req: Request) {
       log.error("Recommended pool queries exceeded total budget; returning empty degraded", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
       poolDegraded = true;
       serverTiming.push(`total;dur=${Date.now() - strictStart}`);
+      // Owner 10 Dec: an empty degraded answer reports NO total, not zero. Zero is a claim that the
+      // list is empty, which is exactly the lie the pool-timeout window was telling.
       return respond(
-        { jobs: [], totalCount: 0, degraded: "pool-timeout" },
+        { jobs: [], totalCount: null, degraded: "pool-timeout" },
         { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
       );
     }
@@ -1050,11 +1052,17 @@ async function getHandler(req: Request) {
       }, lockOn, false);
     });
 
+    // Owner 10 Dec: a degraded pool is a partial, unranked snapshot, so its size is not the matched
+    // total. Report no total rather than a false one: null means "unknown", never "none", and the
+    // degraded key stays so a client can tell the difference.
     return respond({
       jobs: formattedJobs,
-      totalCount,
+      totalCount: poolDegraded ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      // A degraded answer that serves no rows cannot promise a next page: the pool it could serve is
+      // exhausted, so an empty page with hasNextPage true would loop the client. Overrides the spread above.
+      ...(poolDegraded && formattedJobs.length === 0 ? { hasNextPage: false } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,
