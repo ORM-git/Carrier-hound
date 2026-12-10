@@ -243,6 +243,8 @@ const CONFIG = {
   fullTurns: 6,
   storageKey: "cm_offer_v1",
 };
+// The entry choice auto-opens at most once per browser session.
+const CHOICE_SEEN_KEY = "cm_offer_choice_seen_v1";
 
 /* Signed-out fallback for the first payment: derived from the offer percent exactly as in the
    owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
@@ -308,7 +310,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         } catch (e) {}
       },
     };
-    if (/[?&]resetoffer\b/.test(location.search)) store.clear();
+    if (/[?&]resetoffer\b/.test(location.search)) {
+      store.clear();
+      try {
+        sessionStorage.removeItem(CHOICE_SEEN_KEY);
+      } catch (e) {}
+    }
 
     /* Haptics: Vibration API on Android; hidden native switch on iOS 18+ Safari */
     const haptic = (() => {
@@ -467,6 +474,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
        "Use promo code" closes this sheet and tells the page to bring the promo box into view. */
     const choiceSheet = $("cmChoiceSheet");
     function openChoice() {
+      try {
+        if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
+        sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
+      } catch (e) {}
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
       scrim.classList.add("show");
