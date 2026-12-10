@@ -396,6 +396,10 @@ async function runSuite() {
 
     // Verify detail view is visible and URL has id param
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 15000 });
+    // The detail view renders from local state; the /jobs URL sync writes `id=` through an async
+    // router.replace, so the selector can appear before the URL carries the id. Wait for the URL
+    // itself, the same way Back, Forward and Reload below already do (main flake, 10 Dec).
+    await settle(page, () => location.href.includes("id="));
     const detailUrl = page.url();
     assert.ok(detailUrl.includes("id="), `URL updated with job id on click: ${detailUrl}`);
     const isBackBtnVisible = await page.$eval('[aria-label="Back to jobs list"]', (el) => Boolean(el));
