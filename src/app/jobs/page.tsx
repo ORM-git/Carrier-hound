@@ -450,7 +450,8 @@ function JobsPageInner() {
   useEffect(() => {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
-  const [totalCount, setTotalCount] = useState<number>(0);
+  // null = unknown (a degraded answer reported no total). Never a row count in place of it.
+  const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);

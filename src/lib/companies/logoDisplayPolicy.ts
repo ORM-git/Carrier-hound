@@ -46,8 +46,8 @@ export function applyLogoHidePolicy<T extends LogoFields & { id: string }>(jobs:
  * hide, and the hidden share of unloaded pages is unknown, so once anything has been hidden no number is
  * claimed (null = generic copy) rather than an overstated or guessed one.
  */
-export function welcomeRecommendedCount(args: { isDegraded: boolean; logoHidAny: boolean; totalCount: number; loaded: number; totalCountScope?: "matched" | "unfiltered_estimate" }): number | null {
+export function welcomeRecommendedCount(args: { isDegraded: boolean; logoHidAny: boolean; totalCount: number | null; loaded: number; totalCountScope?: "matched" | "unfiltered_estimate" }): number | null {
   // Unknown total (country filter applied server-side): the loaded subset is not a total, so claim no number.
-  if (args.isDegraded || args.logoHidAny || args.totalCountScope === "unfiltered_estimate") return null;
+  if (args.isDegraded || args.logoHidAny || args.totalCountScope === "unfiltered_estimate" || args.totalCount === null) return null;
   return Math.min(args.totalCount || args.loaded, 30);
 }
