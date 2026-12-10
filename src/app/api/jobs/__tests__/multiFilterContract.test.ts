@@ -492,6 +492,15 @@ describe("Filter combination matrix: job type x work model / country / category 
     return res.json();
   };
   afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
+  it("search treats countryCode as an alias of country_code (issue #1490)", async () => {
+    seed();
+    const canonical = await run("search", "country_code=GB");
+    const alias = await run("search", "countryCode=GB");
+    const unfiltered = await run("search", "");
+    expect(canonical.totalCount).toBeLessThan(unfiltered.totalCount);
+    expect(alias.totalCount).toBe(canonical.totalCount);
+    expect(alias.jobs.map((j: any) => j.id)).toEqual(canonical.jobs.map((j: any) => j.id));
+  });
   for (const sel of ["full-time", "part-time", "contract", "internship", "other", "job"]) {
     it(`job type "${sel}" x every other filter matches the oracle everywhere`, async () => {
       seed();

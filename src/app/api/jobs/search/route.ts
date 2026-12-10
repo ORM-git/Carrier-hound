@@ -153,7 +153,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const category = searchParams.get("category") || "";
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
-    const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
+    const countryCodeParam = searchParams.get("country_code") || searchParams.get("countryCode") || searchParams.get("country") || "";
     const levelParam = searchParams.get("level") || "";
     const jobTypeParam = searchParams.get("jobType") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
