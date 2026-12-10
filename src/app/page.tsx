@@ -247,7 +247,6 @@ export default function HomePage() {
 <p>No commitment. Just window shopping for your dream job. Job maxxing starts here.</p>
 <div className="cta-btns">
 <a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
-<a className="btn btn-ghost" href="/signup">See my Ideal Match <span className="ar">→</span></a>
 </div>
 </div>
 </section>
