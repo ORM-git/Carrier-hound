@@ -113330,13 +113330,6 @@
     "enabled": true
   },
   {
-    "id": "manatal-carrier-johnson-culture",
-    "name": "Carrier Johnson + Culture",
-    "type": "manatal",
-    "target": "carrier-johnson-culture",
-    "enabled": true
-  },
-  {
     "id": "manatal-castelion-corporation",
     "name": "Castelion Corporation",
     "type": "manatal",
