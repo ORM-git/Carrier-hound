@@ -386,9 +386,10 @@ async function runTests() {
     JSON.stringify({ min: breezyJobs[1].salary_min, max: breezyJobs[1].salary_max, period: breezyJobs[1].salary_period })
   );
   assert(
-    breezyJobs[2].salary_min === null && breezyJobs[2].salary_text === null && breezyJobs[2].salary_period === undefined,
-    'Breezy job without a salary field carries no salary and no period',
-    JSON.stringify({ min: breezyJobs[2].salary_min, text: breezyJobs[2].salary_text, period: breezyJobs[2].salary_period })
+    breezyJobs[2].salary_min === null && breezyJobs[2].salary_text === null &&
+      breezyJobs[2].salary_period === undefined && breezyJobs[2].currency === undefined,
+    'Breezy job without a salary field carries no salary, no period and no currency',
+    JSON.stringify({ min: breezyJobs[2].salary_min, text: breezyJobs[2].salary_text, period: breezyJobs[2].salary_period, currency: breezyJobs[2].currency })
   );
 
   // ---------------------------------------------------------------------------

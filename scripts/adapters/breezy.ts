@@ -106,7 +106,8 @@ export class BreezyAdapter implements SourceAdapter {
           salary_text: hasSalary ? parsedSalary!.salary_text : null,
           salary_min: hasSalary ? parsedSalary!.salary_min : null,
           salary_max: hasSalary ? parsedSalary!.salary_max : null,
-          currency: hasSalary ? parsedSalary!.currency : 'USD',
+          // No salary means no currency either: 'USD' with no amount is a claim the board never made.
+          currency: hasSalary ? parsedSalary!.currency : undefined,
           // No stated salary means no period: a period with no salary is a claim the source never made.
           salary_period: hasSalary ? parsedSalary!.salary_period : undefined,
           salary_period_stated: hasSalary ? parsedSalary!.salary_period_stated : false,
