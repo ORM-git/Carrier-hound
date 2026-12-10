@@ -10,6 +10,7 @@ import {
   selfHealEnabled,
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
+import { buildRunCoverage } from '../src/lib/observability/sourceHealth';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -154,6 +155,17 @@ const SHARD_INDEX = shardArgIdx !== -1 && args[shardArgIdx + 1] ? parseInt(args[
 
 const shardsArgIdx = args.findIndex((a) => a === '--shards' || a === '--total-shards');
 const TOTAL_SHARDS = shardsArgIdx !== -1 && args[shardsArgIdx + 1] ? parseInt(args[shardsArgIdx + 1], 10) : null;
+
+// The shards this run was asked to cover. A light run covers a rotating pair of the full set, so it
+// records a two-shard cycle instead of claiming all twelve and looking permanently incomplete.
+const coveredShardsArgIdx = args.findIndex((a) => a === '--covered-shards');
+const COVERED_SHARDS: number[] =
+  coveredShardsArgIdx !== -1 && args[coveredShardsArgIdx + 1]
+    ? args[coveredShardsArgIdx + 1]
+        .split(',')
+        .map((v) => parseInt(v.trim(), 10))
+        .filter((v) => Number.isSafeInteger(v) && v >= 0)
+    : [];
 
 const cycleArgIdx = args.findIndex((a) => a === '--cycle-id' || a === '--cycle');
 const CYCLE_ID = cycleArgIdx !== -1 && args[cycleArgIdx + 1] ? args[cycleArgIdx + 1] : (process.env.INGEST_CYCLE_ID || null);
@@ -1746,11 +1758,13 @@ async function main() {
   if (hasIngestRunsTable && supabase && !isDryRun) {
     try {
       const effectiveCycleId = CYCLE_ID || (isShardedRun ? `cycle-${summary.startedAt}` : `standalone-${summary.startedAt}`);
-      const coverageData = {
-        cycle_id: effectiveCycleId,
-        shard_id: SHARD_INDEX ?? 0,
-        expected_shards: TOTAL_SHARDS ?? (isScheduledRun ? 12 : 1),
-      };
+      const coverageData = buildRunCoverage({
+        cycleId: effectiveCycleId,
+        shardId: SHARD_INDEX,
+        totalShards: TOTAL_SHARDS,
+        isScheduledRun,
+        coveredShards: COVERED_SHARDS,
+      });
 
       const runRecord: Record<string, any> = {
         started_at: summary.startedAt,
