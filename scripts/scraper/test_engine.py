@@ -1191,6 +1191,26 @@ class WriteErrorBudgetTests(unittest.TestCase):
         self.assertTrue(crossed["persistence_failed"])
         self.assertTrue(ingestion_has_errors({"db": crossed}), "a crossed budget still vetoes expiry")
 
+    def test_a_budget_stop_does_not_stop_another_sources_writes(self) -> None:
+        """The blast-radius rule. A source that crosses its budget keeps its own remaining rows
+        unwritten; every other source in the cohort still writes. Before this, one source's second
+        failed write stopped the whole cohort (python run 48637859403: figma crossed by one row and
+        1,912 rows across 17 sources were never written)."""
+        stripe = self._jobs(3, source_id="greenhouse:stripe")
+        other = self._jobs(3, source_id="greenhouse:other")
+        for job in other:
+            job["source_job_id"] = "other-" + job["source_job_id"]
+            job["company_slug"] = "other"
+        result = self._run(stripe + other, fail_ids={"id-stripe-0", "id-stripe-1"})
+        self.assertTrue(result["persistence_failed"], "the run still fails on a crossed budget")
+        self.assertEqual(result["stopped_sources"], ["greenhouse:stripe"])
+        # The over-budget source keeps its remaining row unwritten...
+        self.assertNotIn("id-stripe-2", result["_patched"])
+        # ...and the other source writes all three of its rows.
+        for index in range(3):
+            self.assertIn(f"id-other-stripe-{index}", result["_patched"])
+        self.assertEqual(result["updated"], 3)
+
     def test_budget_is_per_source_so_one_bad_source_does_not_fail_another(self) -> None:
         stripe = self._jobs(3, source_id="greenhouse:stripe")
         other = self._jobs(3, source_id="greenhouse:other")

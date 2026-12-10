@@ -386,3 +386,48 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class WriteOutcomeStatusTests(unittest.TestCase):
+    """The summary must say what happened to a source's rows, not just whether its fetch worked."""
+
+    def _run(self, reports, db_stats=None):
+        failed: list[dict] = []
+        all_failed: list[dict] = []
+        run_ingestion.apply_write_outcomes(reports, failed, all_failed, db_stats or {},
+                                           writes_attempted=True, dry_run=False)
+        return failed, all_failed
+
+    def test_a_source_that_wrote_nothing_is_failed_and_counted(self):
+        reports = [{"source": "greenhouse:stripe", "source_type": "greenhouse", "status": "ok",
+                    "fetched": 726, "inserted": 0, "updated": 0, "failed": 726}]
+        failed, all_failed = self._run(reports)
+        self.assertEqual(reports[0]["status"], "failed")
+        self.assertFalse(reports[0]["completed"])
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["source"], "greenhouse:stripe")
+        self.assertIn("726 of 726", failed[0]["error"])
+        self.assertEqual(len(all_failed), 1)
+
+    def test_a_tolerated_partial_source_says_partial_and_is_not_a_failed_source(self):
+        reports = [{"source": "greenhouse:figma", "source_type": "greenhouse", "status": "ok",
+                    "fetched": 148, "inserted": 0, "updated": 143, "failed": 5}]
+        failed, all_failed = self._run(reports, {"write_errors_by_source": {"greenhouse:figma": 5}})
+        self.assertEqual(reports[0]["status"], "partial")
+        self.assertEqual(failed, [])
+        self.assertEqual(all_failed, [])
+
+    def test_a_clean_source_stays_ok(self):
+        reports = [{"source": "ashby:linear", "source_type": "ashby", "status": "ok",
+                    "fetched": 31, "inserted": 0, "updated": 31, "failed": 0}]
+        failed, _ = self._run(reports)
+        self.assertEqual(reports[0]["status"], "ok")
+        self.assertEqual(failed, [])
+
+    def test_a_dry_run_never_relabels_a_source(self):
+        reports = [{"source": "greenhouse:stripe", "source_type": "greenhouse", "status": "ok",
+                    "fetched": 726, "inserted": 0, "updated": 0, "failed": 0}]
+        failed: list[dict] = []
+        run_ingestion.apply_write_outcomes(reports, failed, failed, {}, writes_attempted=False, dry_run=True)
+        self.assertEqual(reports[0]["status"], "ok")
+        self.assertEqual(failed, [])
+
