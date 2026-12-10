@@ -147,9 +147,15 @@ export async function handler(event: any) {
   const preflight = handleCorsPreflight(event, CORS_OPTIONS);
   if (preflight) return preflight;
 
+  // The payload is unlocked for one subscriber, so no response from this function may be stored or shared:
+  // no-store on every return, and Vary: Authorization so a cache can never hand one subscriber's unlock to
+  // another. Origin stays in Vary because the CORS helper put it there.
+  const corsHeaders = buildCorsHeaders(event, CORS_OPTIONS);
   const headers = {
     "Content-Type": "application/json",
-    ...buildCorsHeaders(event, CORS_OPTIONS),
+    "Cache-Control": "no-store",
+    ...corsHeaders,
+    Vary: [corsHeaders?.Vary, "Authorization"].filter(Boolean).join(", "),
   };
 
 
