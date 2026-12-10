@@ -61,8 +61,10 @@ Two consequences, both expected:
 - Read the repository, push to a new branch, open and update pull requests, and
   comment.
 - Read this pull request's CI results (`actions: read`).
-- It does not merge. `main` is protected and the job has no merge rights, so
-  every change it makes arrives as a pull request for review.
+- Merge, if it chose to. `contents: write` is exactly what the merge endpoint
+  needs and the action can run commands, so the token carries the ability. What
+  stops a merge is `main`'s branch protection, not the workflow: that is why the
+  protection matters and should stay on. Nothing lands without review.
 
 ## Limits worth knowing
 
