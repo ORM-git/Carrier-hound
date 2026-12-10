@@ -37,21 +37,24 @@ afterEach(() => {
   window.history.replaceState(null, "", "/jobs");
 });
 
-describe("context bootstrap cap (#1528)", () => {
-  it("still fires the feed when the billing read never settles", async () => {
+describe("context bootstrap (#1528, and 11 Dec: billing no longer gates the first page)", () => {
+  it("fires the feed without waiting for the billing read, even when it never settles", async () => {
     h.user = USER;
     h.transport = async () => page([fixtureJob(1)], false, 1);
 
     window.history.replaceState(null, "", "/jobs");
     render(<JobsPage />);
     await flush();
-    expect(h.calls.length).toBe(0); // the gate is still closed: the read is pending
+    // The billing read is still pending and the feed has already been asked. What the page DRAWS waits for
+    // billing; the request does not, because both job routes decide entitlement on the server.
+    expect(h.calls.length).toBeGreaterThan(0);
 
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
     });
     await flush();
 
-    expect(h.calls.length).toBeGreaterThan(0);
+    // One page load, one request: a billing answer that never arrives cannot add a second.
+    expect(h.calls.length).toBe(1);
   });
 });
