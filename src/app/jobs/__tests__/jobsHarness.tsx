@@ -18,6 +18,8 @@ export const h = {
   /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
   proDefinitive: true,
   apps: [] as any[],
+  /** The tracker read failed: the page shows the degraded block instead of an empty tracker. */
+  trackerDegraded: false,
   prefs: null as any,
   transport: (async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null })) as Transport,
   byId: (async () => null) as (id: string, isPro: boolean) => Promise<LiveJob | null>,
@@ -31,6 +33,7 @@ export function resetHarness() {
   h.isPro = false;
   h.proDefinitive = true;
   h.apps = [];
+  h.trackerDegraded = false;
   h.prefs = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
   h.byId = async () => null;
@@ -65,6 +68,9 @@ export const trackerMock = async () => {
   return {
     ...actual,
     getTrackedApplications: async () => h.apps,
+    // The page reads the status-returning form so it can tell a failed read from an empty tracker. Healthy by
+    // default here; a suite that wants the degraded branch sets h.trackerDegraded.
+    getTrackedApplicationsWithStatus: async () => ({ apps: h.apps, degraded: h.trackerDegraded }),
     addApplicationToTracker: vi.fn(async () => {
       throw new Error("FIXTURE: tracker writes are not allowed in tests");
     }),
