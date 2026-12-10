@@ -1047,7 +1047,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       const matchQuery = query
         .or(matchClause)
         .order("posted_at", { ascending: false, nullsFirst: false })
-        .range(0, CLIENT_MATCH_POOL - 1);
+        .limit(CLIENT_MATCH_POOL);
 
       const res = await matchQuery;
       if (res.error && !isLegacyBehavior) {
@@ -1120,7 +1120,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
         catQuery = catQuery
           .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(0, CLIENT_MATCH_POOL - 1);
+          .limit(CLIENT_MATCH_POOL);
         const catRes = await catQuery;
         if (catRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1156,7 +1156,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const contRes = await buildBaseQuery()
             .order("posted_at", { ascending: false, nullsFirst: false })
             .order("id", { ascending: false })
-            .range(0, CLIENT_MATCH_POOL - 1);
+            .limit(CLIENT_MATCH_POOL);
           if (!contRes.error) {
             const seenIds = new Set<string>(cappedPool.map((j: any) => String(j.id)));
             continuation = rankContinuation(
@@ -1200,7 +1200,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               .order("posted_at", { ascending: false, nullsFirst: false })
               .order("id", { ascending: false });
             if (anchor) q = applyFeedTailKeyset(q, anchor);
-            const tailRes = await q.range(0, ask - 1);
+            const tailRes = await q.limit(ask);
             if (tailRes.error) {
               if (!isLegacyBehavior) {
                 log.error("[jobs] feed tail query failed", { error: tailRes.error.message ?? String(tailRes.error) });
@@ -1276,7 +1276,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
-          .range(0, poolLimit - 1);
+          .limit(poolLimit);
         const poolRes = await poolQuery;
         if (poolRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
