@@ -76,6 +76,24 @@ describe("match score panel: one scorer for the total and its bars", () => {
     ]);
   });
 
+  it("server score with no breakdown yet keeps its number and its fit bars", () => {
+    // matchBreakdown lands only with the unlocked row (service.ts:1615), so this state is real while the
+    // unlock is in flight. The panel must not go blank: the number stays and the fit bars still draw.
+    const job = base({ matchScore: 92 });
+    show(job);
+    const fit = computeFitDiagnostics(candidate, toFitInput(job));
+    const pct = (points: number, max: number) => Math.min(100, Math.max(0, Math.round((points / max) * 100)));
+
+    expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
+    expect(screen.getByTestId("mobile-match-score")).toBeTruthy();
+    expect(tileValues()).toEqual([
+      92,
+      pct(fit.breakdown.experienceScore, 15),
+      pct(fit.breakdown.skillScore, 50),
+      pct(fit.breakdown.titleScore, 25),
+    ]);
+  });
+
   it("locked viewer with a server score keeps the masked tiles", () => {
     show(base({ matchScore: 92, scoreRevision: "rev1.f.1", matchBreakdown: { role: 0, location: 100, level: 100, jobType: 100, recency: 100 } }), false);
     expect(screen.queryByTestId("mobile-pref-score")).toBeNull();

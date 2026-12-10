@@ -405,7 +405,6 @@ export default function JobDetailView({
   // experience/15) and only belong on screen when the total itself came from them, which happens only when the row carries
   // no server score and displayMatchScore fell back to the fit diagnostics. Locked viewers keep the masked tile row.
   const serverScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore);
-  const showFitParts = !(isUnlocked && serverScore);
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Role", value: job.matchBreakdown.role },
@@ -415,6 +414,9 @@ export default function JobDetailView({
         { label: "Recency", value: job.matchBreakdown.recency },
       ]
     : null;
+  // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
+  // bars rather than rendering nothing: matchBreakdown only lands with the unlocked row (service.ts:1615), so
+  // a Pro viewer with a confirmed resume would otherwise lose the panel until the unlock arrives.
   const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
@@ -1069,13 +1071,13 @@ export default function JobDetailView({
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
                   </div>
-                ) : showFitParts ? (
+                ) : (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
                   </div>
-                ) : null}
+                )}
                 {showResumeNudge && (
                   <MatchScorePrompt state={resumeState === "unconfirmed" ? "unconfirmed" : "none"} testId="desktop-match-resume-nudge" className="px-3.5 pt-1" />
                 )}
@@ -1112,7 +1114,7 @@ export default function JobDetailView({
               overall={matchScore}
               parts={prefParts}
             />
-          ) : showFitParts ? (
+          ) : (
           <MatchScoreTiles
             testId="mobile-match-score"
             className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
@@ -1125,7 +1127,7 @@ export default function JobDetailView({
               { label: "Role Match", value: roleSubScore },
             ]}
           />
-          ) : null}
+          )}
           {showResumeNudge && (
             <MatchScorePrompt state={resumeState === "unconfirmed" ? "unconfirmed" : "none"} testId="mobile-match-resume-nudge" className="lg:hidden mt-1" />
           )}
