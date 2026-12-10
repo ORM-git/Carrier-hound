@@ -8,8 +8,8 @@
  * Rules, all fail-open:
  *  - Only flags on RUNTIME_FLAGS are honoured. A row for any other name is ignored, so this can never quietly
  *    override a build-time or unreviewed flag.
- *  - The environment value is the base. An override replaces it only for those flags, and deleting the row puts the
- *    environment value back.
+ *  - The environment value is a one-way ceiling. Environment true is a hard kill that no row can cancel. With
+ *    environment false, a row may pause and unpause; deleting the row returns to the environment value (off).
  *  - ANY problem reading the table (not applied, network, timeout, bad row) means no override at all. The switch
  *    then behaves exactly as its environment value says, which is today's behavior.
  *  - Reads are cached for 30s per server instance as plain data (no promises held), with an 800ms ceiling, so a
@@ -114,11 +114,14 @@ export async function loadFlagOverrides(client?: any, now: number = Date.now()):
   return value;
 }
 
-/** The override wins for an allowlisted flag; otherwise the environment value stands. */
+/**
+ * Environment is a one-way ceiling: env true wins outright, so no row can cancel an environment kill switch. With env
+ * false an allowlisted flag follows its row (pause or unpause), and no row means the environment value (off).
+ */
 export function resolveFlag(flag: string, envOn: boolean, overrides: Map<string, boolean>): boolean {
-  if (!isRuntimeFlag(flag)) return envOn;
-  const override = overrides.get(flag);
-  return override === undefined ? envOn : override;
+  if (envOn) return true;
+  if (!isRuntimeFlag(flag)) return false;
+  return overrides.get(flag) === true;
 }
 
 function envFlagValue(flag: string): boolean {

@@ -65,6 +65,24 @@ describe("admin flag switch controls", () => {
     await waitFor(() => expect(screen.getByText("Audit log unavailable; change refused")).toBeTruthy());
   });
 
+  it("locks a switch the environment has already turned on", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ...payload,
+      overrides: [],
+      flags: [
+        { flag: "PLATFORM_JOBS_API_PAUSED", enabled: true, effective: true, runtime: true },
+        { flag: "PLATFORM_SIGNUPS_PAUSED", enabled: false, effective: false, runtime: true },
+      ],
+    }), { status: 200 })));
+    render(<FlagControls />);
+    await waitFor(() => expect(screen.getByText(/A row cannot cancel it/)).toBeTruthy());
+    const on = screen.getAllByRole("button", { name: "Switch on" })[0] as HTMLButtonElement;
+    const off = screen.getAllByRole("button", { name: "Switch off" })[0] as HTMLButtonElement;
+    expect(on.disabled).toBe(true);
+    expect(off.disabled).toBe(true);
+    expect((screen.getAllByRole("button", { name: "Switch on" })[1] as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("says so when the table is not applied", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...payload, tableReady: false, overrides: [] }), { status: 200 })));
     render(<FlagControls />);

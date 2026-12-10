@@ -80,12 +80,21 @@ describe("loading overrides", () => {
 });
 
 describe("resolveFlag and runtimeFlagOn", () => {
-  it("lets an override replace the environment value for an allowlisted flag only", () => {
-    const overrides = new Map([["PLATFORM_JOBS_API_PAUSED", true]]);
-    expect(resolveFlag("PLATFORM_JOBS_API_PAUSED", false, overrides)).toBe(true);
-    expect(resolveFlag("PLATFORM_JOBS_API_PAUSED", true, new Map([["PLATFORM_JOBS_API_PAUSED", false]]))).toBe(false);
+  it("lets a row pause and unpause an allowlisted flag while the environment is false", () => {
+    expect(resolveFlag("PLATFORM_JOBS_API_PAUSED", false, new Map([["PLATFORM_JOBS_API_PAUSED", true]]))).toBe(true);
+    expect(resolveFlag("PLATFORM_JOBS_API_PAUSED", false, new Map([["PLATFORM_JOBS_API_PAUSED", false]]))).toBe(false);
     expect(resolveFlag("PLATFORM_JOBS_API_PAUSED", false, new Map())).toBe(false);
+  });
+
+  it("treats the environment as a one-way ceiling: no row can cancel an environment kill switch", () => {
+    expect(resolveFlag("PLATFORM_SIGNUPS_PAUSED", true, new Map([["PLATFORM_SIGNUPS_PAUSED", false]]))).toBe(true);
+    expect(resolveFlag("PLATFORM_SIGNUPS_PAUSED", true, new Map([["PLATFORM_SIGNUPS_PAUSED", true]]))).toBe(true);
+    expect(resolveFlag("PLATFORM_SIGNUPS_PAUSED", true, new Map())).toBe(true);
+  });
+
+  it("never applies a row to a flag outside the allowlist", () => {
     expect(resolveFlag("NEXT_PUBLIC_BILLING_ENABLED", true, new Map([["NEXT_PUBLIC_BILLING_ENABLED", false]]))).toBe(true);
+    expect(resolveFlag("NEXT_PUBLIC_BILLING_ENABLED", false, new Map([["NEXT_PUBLIC_BILLING_ENABLED", true]]))).toBe(false);
   });
 
   it("answers with the environment value when there is no row", async () => {
@@ -93,9 +102,14 @@ describe("resolveFlag and runtimeFlagOn", () => {
     expect(await runtimeFlagOn("PLATFORM_SIGNUPS_PAUSED", { client, envOn: true, now: 1000 })).toBe(true);
   });
 
-  it("applies an admin override", async () => {
+  it("applies an admin override when the environment is false", async () => {
     rows.data = [{ flag: "PLATFORM_SIGNUPS_PAUSED", enabled: true }];
     expect(await runtimeFlagOn("PLATFORM_SIGNUPS_PAUSED", { client, envOn: false, now: 1000 })).toBe(true);
+  });
+
+  it("does not let a row cancel an environment kill switch", async () => {
+    rows.data = [{ flag: "PLATFORM_SIGNUPS_PAUSED", enabled: false }];
+    expect(await runtimeFlagOn("PLATFORM_SIGNUPS_PAUSED", { client, envOn: true, now: 1000 })).toBe(true);
   });
 
   it("never reads the table for a flag outside the allowlist", async () => {

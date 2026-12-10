@@ -9,6 +9,7 @@ import {
   cleanReason,
   getRuntimeFlag,
   isRuntimeFlag,
+  resolveFlag,
   validateOverride,
 } from "@/lib/flags/flagOverrides";
 
@@ -34,7 +35,7 @@ export async function GET(req: Request) {
     const flags = FLAGS.map((f) => ({
       flag: f.envVar,
       enabled: isFlagEnabled(f.envVar),
-      effective: isRuntimeFlag(f.envVar) ? overrideMap.get(f.envVar) ?? isFlagEnabled(f.envVar) : isFlagEnabled(f.envVar),
+      effective: resolveFlag(f.envVar, isFlagEnabled(f.envVar), overrideMap),
       runtime: isRuntimeFlag(f.envVar),
       scope: f.scope,
       rule: f.rule,

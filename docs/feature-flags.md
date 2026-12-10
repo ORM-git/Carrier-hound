@@ -38,8 +38,10 @@ Five switches can be changed from `/admin/flags` without a redeploy, stored in `
 
 How it works (`src/lib/flags/flagOverrides.ts`):
 
-- The environment value is the base. A row replaces it only for a flag on the code allowlist (`RUNTIME_FLAGS`); a row
-  for any other name is ignored, so a build-time or unreviewed flag can never be flipped from the panel.
+- The environment value is a one-way ceiling, and only flags on the code allowlist (`RUNTIME_FLAGS`) follow a row. A
+  row for any other name is ignored, so a build-time or unreviewed flag can never be flipped from the panel.
+- Environment `true` is a hard kill: no row can cancel it. With environment `false`, a row can pause or unpause the
+  switch, and deleting the row returns it to the environment value (off).
 - Reads are cached 30s per server instance with an 800ms ceiling, so a slow database never slows a job request.
 - Every failure is fail-open: table missing, network error, timeout or a bad row means no override, and the switch
   behaves exactly as its environment value says (today's behavior).

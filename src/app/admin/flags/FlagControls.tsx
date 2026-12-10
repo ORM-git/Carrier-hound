@@ -53,7 +53,8 @@ export default function FlagControls() {
             envOn={row?.enabled === true}
             override={ov ? ov.enabled === true : undefined}
             overrideReason={ov?.reason ?? null}
-            disabled={!info.tableReady}
+            disabled={!info.tableReady || row?.enabled === true}
+            envLocked={row?.enabled === true}
             onSave={save}
           />
         );
@@ -63,8 +64,8 @@ export default function FlagControls() {
   );
 }
 
-function SwitchRow({ def, envOn, override, overrideReason, disabled, onSave }: {
-  def: Editable; envOn: boolean; override?: boolean; overrideReason: string | null; disabled: boolean;
+function SwitchRow({ def, envOn, override, overrideReason, disabled, envLocked, onSave }: {
+  def: Editable; envOn: boolean; override?: boolean; overrideReason: string | null; disabled: boolean; envLocked: boolean;
   onSave: (flag: string, value: boolean | null, reason: string) => void;
 }) {
   const [reason, setReason] = useState(overrideReason ?? "");
@@ -91,6 +92,7 @@ function SwitchRow({ def, envOn, override, overrideReason, disabled, onSave }: {
         />
         <span className="text-slate-400">{def.description}</span>
       </div>
+      {envLocked && <p className="text-xs text-amber-700">The environment sets this switch on. A row cannot cancel it; clear the environment value first.</p>}
       {overrideReason && <p className="text-xs text-slate-500">Set with: {overrideReason}</p>}
     </div>
   );
