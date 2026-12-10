@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  parseSalary,
 } from '../utils/sanitizer';
 
 export interface BreezyJob {
@@ -36,6 +37,8 @@ export interface BreezyJob {
   published_at?: string;
   updated_at?: string;
   description?: string;
+  /** Human pay string the board publishes, e.g. "$22 – $28 / hour" or "$75,000 – $80,000 / year". */
+  salary?: string;
 }
 
 export class BreezyAdapter implements SourceAdapter {
@@ -77,6 +80,11 @@ export class BreezyAdapter implements SourceAdapter {
           : detectCountryCode(location);
         const remoteEligibility = detectRemoteEligibility(location, remote);
         const applyUrl = j.url || `https://${slug}.breezy.hr/p/${j.id}`;
+        // The board's own salary field: read it as an explicit salary, never from the description.
+        const parsedSalary = typeof j.salary === 'string' && j.salary.trim()
+          ? parseSalary(j.salary, { title, location, countryCode, isExplicitSalaryField: true })
+          : null;
+        const hasSalary = Boolean(parsedSalary && (parsedSalary.salary_min != null || parsedSalary.salary_max != null));
 
         return {
           source: 'breezy',
@@ -95,11 +103,14 @@ export class BreezyAdapter implements SourceAdapter {
           description,
           apply_url: applyUrl,
           source_url: applyUrl,
-          salary_text: null,
-          salary_min: null,
-          salary_max: null,
-          currency: 'USD',
-          salary_period: 'yearly',
+          salary_text: hasSalary ? parsedSalary!.salary_text : null,
+          salary_min: hasSalary ? parsedSalary!.salary_min : null,
+          salary_max: hasSalary ? parsedSalary!.salary_max : null,
+          // No salary means no currency either: 'USD' with no amount is a claim the board never made.
+          currency: hasSalary ? parsedSalary!.currency : undefined,
+          // No stated salary means no period: a period with no salary is a claim the source never made.
+          salary_period: hasSalary ? parsedSalary!.salary_period : undefined,
+          salary_period_stated: hasSalary ? parsedSalary!.salary_period_stated : false,
           category,
           posted_at: postedAt,
           discovered_at: nowIso,

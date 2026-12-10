@@ -137,6 +137,26 @@ const BREEZY_FIXTURE = [
     department: 'DevOps',
     published_at: '2026-01-15T10:00:00Z',
     description: '<p>DevOps Lead description</p>',
+    salary: '$75,000 – $80,000 / year',
+  },
+  {
+    id: 'bz-102',
+    name: 'Behavior Technician',
+    url: 'https://acme.breezy.hr/p/bz-102',
+    type: { id: 'part_time', name: 'Part-Time' },
+    location: { city: 'Austin', country: { name: 'United States', code: 'US' } },
+    published_at: '2026-01-16T10:00:00Z',
+    description: '<p>Behavior Technician description</p>',
+    salary: '$22 – $28 / hour',
+  },
+  {
+    id: 'bz-103',
+    name: 'Office Manager',
+    url: 'https://acme.breezy.hr/p/bz-103',
+    type: { id: 'full_time', name: 'Full-Time' },
+    location: { city: 'Austin', country: { name: 'United States', code: 'US' } },
+    published_at: '2026-01-17T10:00:00Z',
+    description: '<p>Office Manager description</p>',
   },
 ];
 
@@ -348,12 +368,29 @@ async function runTests() {
     enabled: true,
   };
   const breezyJobs = await breezy.fetchJobs(breezySource);
-  assert(breezyJobs.length === 1, 'Breezy returns 1 job');
+  assert(breezyJobs.length === 3, 'Breezy returns 3 jobs');
   assert(breezyJobs[0].source === 'breezy', 'Breezy source is breezy');
   assert(breezyJobs[0].title === 'DevOps Lead', 'Breezy title parsed');
   assert(breezyJobs[0].country_code === 'CA', 'Breezy country code parsed');
   assert(breezyJobs[0].remote === true, 'Breezy location.is_remote mapped to remote');
   assert(breezyJobs[0].apply_url === 'https://acme.breezy.hr/p/bz-101', 'Breezy apply_url well-formed');
+  // The board's own salary field is read: an annual range keeps its period, an hourly one keeps /hour.
+  assert(
+    breezyJobs[0].salary_min === 75000 && breezyJobs[0].salary_max === 80000 && breezyJobs[0].salary_period === 'yearly',
+    'Breezy annual salary field mapped to min/max/period',
+    JSON.stringify({ min: breezyJobs[0].salary_min, max: breezyJobs[0].salary_max, period: breezyJobs[0].salary_period })
+  );
+  assert(
+    breezyJobs[1].salary_min === 22 && breezyJobs[1].salary_max === 28 && breezyJobs[1].salary_period === 'hourly',
+    'Breezy hourly salary field mapped to min/max/period',
+    JSON.stringify({ min: breezyJobs[1].salary_min, max: breezyJobs[1].salary_max, period: breezyJobs[1].salary_period })
+  );
+  assert(
+    breezyJobs[2].salary_min === null && breezyJobs[2].salary_text === null &&
+      breezyJobs[2].salary_period === undefined && breezyJobs[2].currency === undefined,
+    'Breezy job without a salary field carries no salary, no period and no currency',
+    JSON.stringify({ min: breezyJobs[2].salary_min, text: breezyJobs[2].salary_text, period: breezyJobs[2].salary_period, currency: breezyJobs[2].currency })
+  );
 
   // ---------------------------------------------------------------------------
   // 5. Teamtailor Adapter Test
