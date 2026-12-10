@@ -7,12 +7,13 @@ import JobCardContent from '../JobCardContent';
 vi.mock('next/link', () => ({ default: ({children,...p}:any) => <a {...p}>{children}</a> }));
 afterEach(cleanup);
 const job:any={id:'fixture',title:'Fixture engineer',company:'Fixture',location:'Remote',date:'',salary:'',category:'engineering',remote:true,country:'',type:'Full-time',directSource:true,applyUrl:'https://fixture.invalid/apply'};
-it('phone card omits duplicate Apply but keeps save/menu actions and card detail entry owned by caller',()=>{
+it('phone card renders the card Apply alongside save/menu, and card detail entry stays owned by caller',()=>{
  const save=vi.fn(), select=vi.fn();
  const r=render(<article role="button" tabIndex={0} onClick={select} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select();}}}><JobCardContent job={job} index={0} isPro isSaved={false} matchScore={76} cardZeroSkills={false} isRecent={false} postedRelative="2 days ago" companyPills={[]} locInfo={{primary:'Remote',extraCount:0,all:[]}} jobLevel="Senior Level" formattedJobType="Full-time" getTagColorClass={()=>''} formatRelativeTime={()=>'2 days ago'} handleHideJob={vi.fn()} handleToggleApplied={vi.fn()} handleSaveJob={save} handleSelectJob={vi.fn()} handleLockedAction={vi.fn()}/></article>);
  const mobile=within(r.getByTestId('mobile-reference-card'));
  expect(mobile.getByRole('button',{name:/^Apply$/}).getAttribute('data-mobile-list-apply')).toBe('true');
- expect(readFileSync('src/app/jobs/mobile-reference.css','utf8')).toContain('.cm-jobs-reference [data-mobile-list-apply] { display: none; }');
+ // Owner, 10 Dec: the phone card must carry Apply. The old rule hid it; it must not come back.
+ expect(readFileSync('src/app/jobs/mobile-reference.css','utf8')).not.toContain('[data-mobile-list-apply] { display: none; }');
  fireEvent.click(mobile.getByRole('button',{name:'Save job'}));expect(save).toHaveBeenCalledWith(job);expect(select).not.toHaveBeenCalled();
  fireEvent.click(mobile.getByRole('heading',{name:'Fixture engineer'}));expect(select).toHaveBeenCalledOnce();
 });

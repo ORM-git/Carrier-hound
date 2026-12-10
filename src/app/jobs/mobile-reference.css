@@ -72,6 +72,7 @@
   .cm-jobs-reference [data-testid="mobile-reference-filters"] button[aria-label^="Sort by"] svg { width: 14px; }
 }
 @media (max-width: 639px) {
-  .cm-jobs-reference [data-mobile-list-apply] { display: none; }
+  /* Owner, 10 Dec: a phone user must be able to apply from a card. The card Apply renders on phone,
+     same button and same handler as desktop (it opens the job, where the real apply lives). */
   .cm-jobs-reference [data-testid="mobile-reference-card"] > div:last-child > div > div { order: 2; }
 }
