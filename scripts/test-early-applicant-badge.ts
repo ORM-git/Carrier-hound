@@ -1,169 +1,147 @@
-import { isEarlyApplicant, getJobAgeInHours } from "../src/lib/jobs/service";
+/**
+ * Early applicant pill: guard on the rule and on the inputs the pill is fed.
+ *
+ * The rule changed on purpose: the pill used to read posted_at plus a dead applicant-count branch, and now reads
+ * arrival only (jobs.first_seen_at) inside a 24-hour window. Everything below pins the new rule, and pins that every
+ * surface which builds a card's job actually carries the arrival field, so a route that rebuilds a job by hand cannot
+ * silently drop it and leave the pill unable to fire.
+ *
+ * Run: npx tsx scripts/test-early-applicant-badge.ts
+ * Negative control: npx tsx scripts/test-early-applicant-badge.ts --negative-control   (must exit 1)
+ */
 import * as fs from "fs";
 import * as path from "path";
+import { isEarlyApplicant, getJobAgeInHours, EARLY_APPLICANT_ARRIVAL_HOURS } from "../src/lib/jobs/service";
 
 const isNegativeControl = process.argv.includes("--negative-control");
+const ROOT = path.resolve(__dirname, "..");
 
-function run() {
-  console.log("================================================================================");
-  console.log("            EARLY APPLICANT BADGE CONDITION VERIFICATION SUITE                  ");
-  console.log("================================================================================");
-  console.log(`Mode: ${isNegativeControl ? "NEGATIVE CONTROL (Expect Failure)" : "NORMAL VALIDATION"}\n`);
+const failures: string[] = [];
+let passed = 0;
+function expect(name: string, cond: boolean) {
+  if (cond) { passed++; return; }
+  failures.push(name);
+}
 
-  const failures: string[] = [];
+const now = Date.now();
+const hoursAgoIso = (h: number) => new Date(now - h * 3600 * 1000).toISOString();
 
-  const now = Date.now();
-  const hoursAgoIso = (h: number) => new Date(now - h * 3600 * 1000).toISOString();
+// Negative control flips the two expectations the rule is built from, so the same assertions must fail.
+const fresh = !isNegativeControl; // a job that arrived inside the window
+const stale = isNegativeControl;  // a job that arrived outside it
 
-  // If in negative control mode, corrupt the test assertions to verify negative control failure
-  const threshold6h = isNegativeControl ? 48 : 6;
-  const threshold24h = isNegativeControl ? 1 : 24;
+console.log("================================================================================");
+console.log("            EARLY APPLICANT PILL: RULE AND INPUT CONTRACT                       ");
+console.log("================================================================================");
+console.log(`Mode: ${isNegativeControl ? "NEGATIVE CONTROL (expect failures)" : "NORMAL VALIDATION"}\n`);
 
-  // -----------------------------------------------------------------------------------------
-  // TEST GROUP 1: NO APPLICANT COUNT DATA (Scraped ATS feeds, direct employer pages)
-  // Rule: Show badge ONLY when post is strictly under 6 hours old
-  // -----------------------------------------------------------------------------------------
-  console.log("Test Group 1: No applicant-count data exists (show strictly for posts < 6 hours old)...");
+// -----------------------------------------------------------------------------------------
+// GROUP 1: the window is 24 hours of arrival, and it is strict
+// -----------------------------------------------------------------------------------------
+console.log("Group 1: 24-hour arrival window...");
+expect("window constant is 24 hours", EARLY_APPLICANT_ARRIVAL_HOURS === 24);
+expect("arrived 1h ago earns the pill", isEarlyApplicant({ firstSeenAt: hoursAgoIso(1) }) === fresh);
+expect("arrived 12h ago earns the pill", isEarlyApplicant({ firstSeenAt: hoursAgoIso(12) }) === fresh);
+expect("arrived 23.5h ago earns the pill", isEarlyApplicant({ firstSeenAt: hoursAgoIso(23.5) }) === fresh);
+expect("arrived 24.5h ago does not", isEarlyApplicant({ firstSeenAt: hoursAgoIso(24.5) }) === stale);
+expect("arrived 30h ago does not", isEarlyApplicant({ firstSeenAt: hoursAgoIso(30) }) === stale);
+expect("arrived 48h ago does not", isEarlyApplicant({ firstSeenAt: hoursAgoIso(48) }) === stale);
 
-  const job1hNoCount = { id: "j1", postedAt: hoursAgoIso(1) };
-  const job3hNoCount = { id: "j2", postedAt: hoursAgoIso(3) };
-  const job5hNoCount = { id: "j3", postedAt: hoursAgoIso(5) };
-  const job6hNoCount = { id: "j4", postedAt: hoursAgoIso(6.1) };
-  const job8hNoCount = { id: "j5", postedAt: hoursAgoIso(8) };
-  const job18hNoCount = { id: "j6", postedAt: hoursAgoIso(18) };
-  const job2dNoCount = { id: "j7", postedAt: hoursAgoIso(48) };
+// -----------------------------------------------------------------------------------------
+// GROUP 2: posted_at cannot buy the pill, in either direction
+// -----------------------------------------------------------------------------------------
+console.log("Group 2: posted_at is not an input...");
+expect("fresh arrival with a 200h-old posted_at still earns the pill",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(2), postedAt: hoursAgoIso(200) }) === fresh);
+expect("15-day arrival re-dated to 2h ago does not: the re-crawl case",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(15 * 24), postedAt: hoursAgoIso(2) }) === stale);
+expect("old arrival with a null posted_at does not",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(30), postedAt: null }) === stale);
+expect("fresh arrival with a null posted_at earns the pill",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(2), postedAt: null }) === fresh);
+expect("a job carrying posted_at only, no arrival, never earns the pill: the route that drops first_seen_at",
+  isEarlyApplicant({ id: "j", postedAt: hoursAgoIso(1) }) === stale);
 
-  if (isEarlyApplicant(job1hNoCount) !== (1 < threshold6h)) {
-    failures.push("FAIL: Job posted 1h ago with no applicant count should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job3hNoCount) !== (3 < threshold6h)) {
-    failures.push("FAIL: Job posted 3h ago with no applicant count should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job5hNoCount) !== (5 < threshold6h)) {
-    failures.push("FAIL: Job posted 5h ago with no applicant count should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job6hNoCount) !== false) {
-    failures.push("FAIL: Job posted 6.1h ago with no applicant count MUST NOT qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job8hNoCount) !== false) {
-    failures.push("FAIL: Job posted 8h ago with no applicant count MUST NOT qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job18hNoCount) !== false) {
-    failures.push("FAIL: Job posted 18h ago with no applicant count MUST NOT qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job2dNoCount) !== false) {
-    failures.push("FAIL: Job posted 48h ago with no applicant count MUST NOT qualify as Early applicant.");
-  }
+// -----------------------------------------------------------------------------------------
+// GROUP 3: applicant count is not part of the rule any more
+// -----------------------------------------------------------------------------------------
+console.log("Group 3: applicant count is ignored...");
+expect("fresh arrival with 80 applicants still earns the pill",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(2), applicantCount: 80 }) === fresh);
+expect("fresh arrival with 5 applicants earns the pill",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(2), applicantCount: 5 }) === fresh);
+expect("28h arrival with 5 applicants does not",
+  isEarlyApplicant({ firstSeenAt: hoursAgoIso(28), applicantCount: 5 }) === stale);
 
-  // -----------------------------------------------------------------------------------------
-  // TEST GROUP 2: WITH APPLICANT COUNT DATA — LOW COUNT (<= 25)
-  // Rule: Show badge when posted within the last 24 hours AND applicant count is genuinely low
-  // -----------------------------------------------------------------------------------------
-  console.log("Test Group 2: Applicant count data exists and is LOW (<= 25, posted within 24 hours)...");
+// -----------------------------------------------------------------------------------------
+// GROUP 4: relative strings, snake_case rows and junk
+// -----------------------------------------------------------------------------------------
+console.log("Group 4: input shapes...");
+expect("'just now' arrival earns the pill", isEarlyApplicant({ firstSeenAt: "just now" }) === fresh);
+expect("'2 hours ago' arrival earns the pill", isEarlyApplicant({ firstSeenAt: "2 hours ago" }) === fresh);
+expect("'10 hours ago' arrival earns the pill", isEarlyApplicant({ firstSeenAt: "10 hours ago" }) === fresh);
+expect("'2 days ago' arrival does not", isEarlyApplicant({ firstSeenAt: "2 days ago" }) === stale);
+expect("raw row field first_seen_at is read too", isEarlyApplicant({ first_seen_at: hoursAgoIso(2) }) === fresh);
+expect("unparseable arrival does not", isEarlyApplicant({ firstSeenAt: "not-a-valid-date" }) === stale);
+expect("empty arrival does not", isEarlyApplicant({ firstSeenAt: "" }) === stale);
+expect("both arrival fields null does not", isEarlyApplicant({ firstSeenAt: null, first_seen_at: null }) === stale);
+expect("no arrival field at all does not", isEarlyApplicant({ id: "j" }) === stale);
+expect("age helper measures a timestamp", Math.abs((getJobAgeInHours(hoursAgoIso(5)) ?? -1) - 5) < 0.01);
 
-  const job2hLowCount = { id: "j8", postedAt: hoursAgoIso(2), applicantCount: 5 };
-  const job12hLowCount = { id: "j9", postedAt: hoursAgoIso(12), applicantCount: 15 };
-  const job22hLowCount = { id: "j10", postedAt: hoursAgoIso(22), applicantCount: 25 };
-  const job28hLowCount = { id: "j11", postedAt: hoursAgoIso(28), applicantCount: 5 }; // Low count, but > 24 hours
+// -----------------------------------------------------------------------------------------
+// GROUP 5: the card still renders the pill from that predicate
+// -----------------------------------------------------------------------------------------
+console.log("Group 5: the card is still wired to the predicate...");
+const pagePath = path.join(ROOT, "src/app/jobs/page.tsx");
+const cardPath = path.join(ROOT, "src/components/jobs/JobCardContent.tsx");
+expect("src/app/jobs/page.tsx exists", fs.existsSync(pagePath));
+expect("src/components/jobs/JobCardContent.tsx exists", fs.existsSync(cardPath));
+if (fs.existsSync(pagePath) && fs.existsSync(cardPath)) {
+  const page = fs.readFileSync(pagePath, "utf8");
+  const card = fs.readFileSync(cardPath, "utf8");
+  expect("the page computes isRecent from isEarlyApplicant", /const isRecent = isEarlyApplicant\(/.test(page));
+  expect("the page passes isRecent to the card", /isRecent=\{isRecent\}/.test(page));
+  expect("the card renders the Early applicant label", card.includes("Early applicant") && card.includes("isRecent"));
+}
 
-  if (isEarlyApplicant(job2hLowCount) !== (2 < threshold24h)) {
-    failures.push("FAIL: Job posted 2h ago with 5 applicants should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job12hLowCount) !== (12 < threshold24h)) {
-    failures.push("FAIL: Job posted 12h ago with 15 applicants should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job22hLowCount) !== (22 < threshold24h)) {
-    failures.push("FAIL: Job posted 22h ago with 25 applicants should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job28hLowCount) !== false) {
-    failures.push("FAIL: Job posted 28h ago (>24h) with 5 applicants MUST NOT qualify as Early applicant.");
-  }
+// -----------------------------------------------------------------------------------------
+// GROUP 6: every surface that builds a card job carries the arrival field
+// A route that rebuilds a job by hand from a row can select first_seen_at and still forget to copy it; that is how
+// the dashboard top-ten list lost the pill. Each producer below must map the arrival field onto the job it builds.
+// -----------------------------------------------------------------------------------------
+console.log("Group 6: card producers carry the arrival field...");
+const CARD_PRODUCERS = [
+  "src/lib/jobs/service.ts",
+  "src/app/api/jobs/search/route.ts",
+  "src/app/api/jobs/recommended/route.ts",
+  "src/app/api/jobs/top10/route.ts",
+];
+for (const rel of CARD_PRODUCERS) {
+  const p = path.join(ROOT, rel);
+  if (!fs.existsSync(p)) { expect(`${rel} exists`, false); continue; }
+  const src = fs.readFileSync(p, "utf8");
+  // The raw row spread keeps first_seen_at, which isEarlyApplicant reads through the snake_case arm.
+  const carriesArrival = /firstSeenAt:/.test(src) || /\.\.\.\s*(row|job|r)\b/.test(src);
+  expect(`${rel} maps the arrival field onto the jobs it builds`, carriesArrival);
+}
 
-  // -----------------------------------------------------------------------------------------
-  // TEST GROUP 3: WITH APPLICANT COUNT DATA — HIGH COUNT (> 25)
-  // Rule: Do NOT show badge even if under 24 hours
-  // -----------------------------------------------------------------------------------------
-  console.log("Test Group 3: Applicant count data exists and is HIGH (> 25)...");
-
-  const job2hHighCount = { id: "j12", postedAt: hoursAgoIso(2), applicantCount: 80 };
-  const job10hHighCount = { id: "j13", postedAt: hoursAgoIso(10), applicantCount: 120 };
-
-  if (isEarlyApplicant(job2hHighCount) !== false) {
-    failures.push("FAIL: Job posted 2h ago with 80 applicants MUST NOT qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job10hHighCount) !== false) {
-    failures.push("FAIL: Job posted 10h ago with 120 applicants MUST NOT qualify as Early applicant.");
-  }
-
-  // -----------------------------------------------------------------------------------------
-  // TEST GROUP 4: RELATIVE STRINGS & INVALID INPUTS
-  // -----------------------------------------------------------------------------------------
-  console.log("Test Group 4: Relative time strings and edge cases...");
-
-  const jobJustNow = { id: "j14", postedAt: "Just now" };
-  const job2hString = { id: "j15", postedAt: "2 hours ago" };
-  const job10hString = { id: "j16", postedAt: "10 hours ago" };
-  const jobInvalidDate = { id: "j17", postedAt: "not-a-valid-date" };
-  const jobMissingDate = { id: "j18" };
-
-  if (isEarlyApplicant(jobJustNow) !== (0.1 < threshold6h)) {
-    failures.push("FAIL: 'Just now' job should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job2hString) !== (2 < threshold6h)) {
-    failures.push("FAIL: '2 hours ago' job should qualify as Early applicant.");
-  }
-  if (isEarlyApplicant(job10hString) !== false) {
-    failures.push("FAIL: '10 hours ago' job without applicant count MUST NOT qualify.");
-  }
-  if (isEarlyApplicant(jobInvalidDate) !== false) {
-    failures.push("FAIL: Invalid date string MUST NOT qualify.");
-  }
-  if (isEarlyApplicant(jobMissingDate) !== false) {
-    failures.push("FAIL: Missing postedAt MUST NOT qualify.");
-  }
-
-  // -----------------------------------------------------------------------------------------
-  // TEST GROUP 5: VERIFY INTEGRATION IN src/app/jobs/page.tsx
-  // -----------------------------------------------------------------------------------------
-  console.log("Test Group 5: Verifying integration in src/app/jobs/page.tsx...");
-
-  const pagePath = path.resolve(process.cwd(), "src/app/jobs/page.tsx");
-  if (!fs.existsSync(pagePath)) {
-    failures.push("FAIL: src/app/jobs/page.tsx not found!");
-  } else {
-    const pageCode = fs.readFileSync(pagePath, "utf-8");
-    if (!pageCode.includes("isEarlyApplicant(job)")) {
-      failures.push("FAIL: src/app/jobs/page.tsx must invoke isEarlyApplicant(job) for isRecent badge determination.");
-    }
-    const cardCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx"), "utf-8");
-    if (!pageCode.includes("isRecent={isRecent}") || !cardCode.includes("Early applicant") || !cardCode.includes("isRecent ?")) {
-      failures.push("FAIL: Badge text 'Early applicant' must remain in src/app/jobs/page.tsx.");
-    }
-  }
-
-  // -----------------------------------------------------------------------------------------
-  // RESULTS EVALUATION & NEGATIVE CONTROL ENFORCEMENT
-  // -----------------------------------------------------------------------------------------
-  console.log("\n--------------------------------------------------------------------------------");
-  if (isNegativeControl) {
-    if (failures.length >= 2) {
-      console.log(`NEGATIVE CONTROL PASSED: Detected ${failures.length} expected intentional failure(s):`);
-      failures.forEach((f) => console.log(`  - ${f}`));
-      process.exit(1);
-    } else {
-      console.error(`NEGATIVE CONTROL FAILED: Expected >= 2 failures, but only got ${failures.length}`);
-      process.exit(0);
-    }
-  }
-
-  if (failures.length > 0) {
-    console.error("VALIDATION FAILED:");
-    failures.forEach((f) => console.error(`  - ${f}`));
+// -----------------------------------------------------------------------------------------
+console.log("\n--------------------------------------------------------------------------------");
+if (isNegativeControl) {
+  if (failures.length >= 2) {
+    console.log(`NEGATIVE CONTROL PASSED: ${failures.length} intentional failure(s) detected:`);
+    failures.forEach((f) => console.log(`  - ${f}`));
     process.exit(1);
   }
-
-  console.log("ALL EARLY APPLICANT BADGE TESTS PASSED [PASS-LOCAL]");
+  console.error(`NEGATIVE CONTROL FAILED: expected at least 2 failures, got ${failures.length}`);
   process.exit(0);
 }
 
-run();
+if (failures.length > 0) {
+  console.error(`VALIDATION FAILED (${failures.length} of ${passed + failures.length}):`);
+  failures.forEach((f) => console.error(`  - ${f}`));
+  process.exit(1);
+}
+
+console.log(`ALL ${passed} EARLY APPLICANT PILL CHECKS PASSED [PASS-LOCAL]`);
+process.exit(0);
