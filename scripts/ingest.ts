@@ -54,6 +54,7 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
 }
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
@@ -783,6 +784,18 @@ async function main() {
     const aTier = isAtsSource(a.type) ? 0 : 1;
     const bTier = isAtsSource(b.type) ? 0 : 1;
     return aTier - bTier;
+  });
+
+  // Source-level rotation, then a weighted interleave of the tiers (owner 10 Dec). The shard cut is a time
+  // cut, so without a rotation every run restarted at the same first source and the tail of each tier was
+  // never attempted. Rotating inside a tier alone was not enough: ATS boards sort first and the ATS tier is
+  // longer than a run gets through, so the aggregator tier at the end was never reached in any run. The
+  // interleave puts one aggregator after every four ATS boards, which keeps ATS ahead while letting the
+  // aggregators be reached; the phase comes from the run id so a cancelled run can be reasoned about.
+  sources = buildRunOrder(sources, {
+    rotation: rotationPhase(process.env),
+    shards: TOTAL_SHARDS && TOTAL_SHARDS > 0 ? TOTAL_SHARDS : 1,
+    isAts: (s) => isAtsSource(s.type),
   });
 
   // Shard partitioning: balanced modulo partition across total shards
