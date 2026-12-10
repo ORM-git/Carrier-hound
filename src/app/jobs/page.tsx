@@ -2427,7 +2427,8 @@ function JobsPageInner() {
     {
       id: "saved",
       label: "Saved",
-      count: savedCount,
+      // No badge until the session is known: a pre-load 0 reads as "nothing saved".
+      count: accessContextReady ? savedCount : undefined,
       active: activeTab === "saved" || activeTab === "liked",
       onClick: () => {
         setActiveTab("saved");
@@ -2437,7 +2438,7 @@ function JobsPageInner() {
     {
       id: "applied",
       label: "Applied",
-      count: appliedCount,
+      count: accessContextReady ? appliedCount : undefined,
       active: activeTab === "applied",
       onClick: () => {
         setActiveTab("applied");
@@ -2463,6 +2464,7 @@ function JobsPageInner() {
           onSearchChange={setSearch}
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
+          authPending={!accessContextReady}
           isPro={isPro}
           hidePlanPill
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).

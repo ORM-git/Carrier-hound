@@ -31,6 +31,9 @@ interface AppTopBarProps {
   /** Jobs feed only: below sm, the bar becomes one compact hamburger + these tabs row (no page label,
    * search or account controls; those stay in the hamburger drawer). sm and up are unchanged. */
   mobileTabs?: TopBarTab[];
+  /** True while the session is still being resolved. A signed-in user must never see the guest
+   * controls ("Log in" / "Get started"), so while pending a neutral placeholder renders instead. */
+  authPending?: boolean;
 }
 
 export default function AppTopBar({
@@ -43,6 +46,7 @@ export default function AppTopBar({
   isPro = false,
   hidePlanPill = false,
   mobileTabs,
+  authPending = false,
 }: AppTopBarProps) {
   // Elements replaced by the compact mobile tab row are hidden below sm.
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
@@ -320,7 +324,16 @@ export default function AppTopBar({
           {/* =================================================================== */}
           {/* FAR RIGHT: Avatar & Menu (User) OR Log In & Get Started (Guest)    */}
           {/* =================================================================== */}
-          {user ? (
+          {authPending && !user ? (
+            <div
+              data-testid="app-top-bar-auth-pending"
+              aria-hidden="true"
+              className={`${mobileHide} items-center gap-2 shrink-0`}
+            >
+              <span className="block w-20 h-9 rounded-full bg-[#F1F5F9] animate-pulse" />
+              <span className="block w-24 h-9 rounded-full bg-[#F1F5F9] animate-pulse" />
+            </div>
+          ) : user ? (
             <div className={`${mobileHide} items-center gap-2.5 sm:gap-3 shrink-0`}>
               {/* Promo pill matching signed-in reference */}
               {!isPro && (
@@ -579,7 +592,12 @@ export default function AppTopBar({
 
         {/* Drawer Footer: User Profile & Sign Out (User) OR Log In & Get Started (Guest) */}
         <div className="pt-3 border-t border-[#E2E8F0] space-y-2 shrink-0">
-          {user ? (
+          {authPending && !user ? (
+            <div data-testid="drawer-auth-pending" aria-hidden="true" className="space-y-2">
+              <span className="block w-full h-11 rounded-full bg-[#F1F5F9] animate-pulse" />
+              <span className="block w-full h-11 rounded-full bg-[#F1F5F9] animate-pulse" />
+            </div>
+          ) : user ? (
             <>
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
