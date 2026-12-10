@@ -1155,6 +1155,9 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          // A degraded answer is the transient-failure state: the stall retry and the pool-timeout retry are both
+          // spent, and a 503 from the search route lands here too. It keeps its Retry block whatever filters are set,
+          // because telling the reader "no matches" during an outage is a worse lie than a retry that may work.
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);

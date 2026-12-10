@@ -51,7 +51,7 @@ const lastSaved = (onSave: any): UserPreferences => onSave.mock.calls.at(-1)[0];
 
 describe("PreferencesSheet", () => {
 
-  it("per-field Clear resets job type, work model and date posted only, and Update saves it", () => {
+  it("per-field Clear resets job type, work model and date posted, and Update saves all three as no filter", () => {
     const { onSave } = setup({ employmentTypes: ["full-time"] as any, workModels: ["remote"], datePosted: "7d" });
     openGroup("Basic");
     for (const n of ["Job type", "Work model", "Date posted"]) expect(screen.getByRole("group", { name: n })).toBeTruthy();
@@ -62,12 +62,27 @@ describe("PreferencesSheet", () => {
     expect(screen.queryByRole("button", { name: "Clear work model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear job type" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear job type" }));
+    // Owner decision, 10 Dec: an empty work model is "no work-model filter", like an empty job type. It saves, and
+    // the sheet does not ask for one.
+    expect(
+      screen.queryAllByTestId("pref-required-hint").some((n) => (n.textContent || "").includes("work model"))
+    ).toBe(false);
     update();
     const saved = lastSaved(onSave);
     expect(saved.datePosted).toBeNull();
     expect(saved.workModels).toEqual([]);
     expect(saved.employmentTypes).toEqual([]);
     expect(saved.roles).toContain("Frontend Developer");
+  });
+  it("the footer-clearance spacer is the scroll body's last child, so the last line can clear the floating footer", () => {
+    setup();
+    openGroup("Basic");
+    const body = screen.getByTestId("preferences-scroll-body");
+    const tail = screen.getByTestId("preferences-scroll-tail");
+    // Last child, not first: as a first child it added blank space above the first group and left the bottom clipped.
+    expect(body.lastElementChild).toBe(tail);
+    expect(body.firstElementChild).not.toBe(tail);
+    expect(tail.getAttribute("aria-hidden")).toBe("true");
   });
   it("experience level is a six-way multi-select; all six saves as no filter, Clear empties it", async () => {
     const { onSave } = setup({ experienceLevel: "senior" });

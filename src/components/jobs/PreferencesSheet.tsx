@@ -887,7 +887,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                  <ReqHint show={draft.workModels.length === 0}>Please select at least one work model.</ReqHint>
+                  {/* No required-hint here. An empty work model means "no work-model filter", the same as an empty
+                      job type, so the sheet must not ask for one: blocking the save over a box the reader does not
+                      care about stops them setting anything else, and the ones who push through tick something
+                      arbitrary, which is worse for the data than an empty list. Owner decision, 10 Dec. */}
                   <p className="mt-1.5 text-[12px] text-[#8A94AE]">
                     {!constraintsAvailable
                       ? "One choice for now: saving several needs a storage update on our side."
@@ -1260,6 +1263,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 Clear all
               </button>
             </div>
+            {/* Last child, never first: this is the room that lets the body's own last line clear the floating footer.
+                As a first child it added blank space above the first group and left the bottom as clipped as before. */}
+            <div className="h-14 shrink-0" aria-hidden="true" data-testid="preferences-scroll-tail" />
           </div>
         )}
       </div>
