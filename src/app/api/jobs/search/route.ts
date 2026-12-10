@@ -548,6 +548,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     let ftsDisabled = false;
     let relatedAppended = false;
+    // Which of the four query shapes below actually ran. Only read by the ?diag=1 line further down, which exists so a
+    // feed anomaly can be pinned from one load instead of from guesswork.
+    let queryShape = "unset";
+
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -790,8 +794,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const winFrom = activeFrom !== undefined ? activeFrom : from;
 
     if (isMultiWord) {
+      queryShape = "multi-word-limit-200";
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
+      queryShape = "keyset-cursor";
       // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
       // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
       const kc = { ...winCursor, id: String(winCursor.id) };
@@ -801,12 +807,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(winLimit);
     } else if (page > 1 && !cursorParam && winFrom > 0) {
+      queryShape = "offset-range";
       // Legacy offset pagination fallback for backward compatibility
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(winFrom, winFrom + winLimit - 1);
     } else {
+      queryShape = "page-1-keyset";
       // Page 1 initial keyset query
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
@@ -1183,6 +1191,43 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Ensures mass postings are capped even for free users using opaque company_id
     rows = capJobsPerCompany(rows, 3, 30);
 
+    // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
+    // params as received, whether the service key was present (it decides the table), which query shape ran, and the
+    // ids that came back. No PII, no bodies, nothing a caller did not already send.
+    // Declared here so the response below can echo it: the header is what a load reads without anyone needing to tail
+    // logs. Temporary diagnostic surface, gated on the same explicit param, and it goes when the engine question does.
+    let diagHeader: string | null = null;
+
+    if (searchParams.get("diag") === "1") {
+      const diagFacts = {
+        params: {
+          // Aliases included: a caller using search/salary_min/source_type would otherwise report null for a param
+          // the route did resolve, which would mislead whoever reads this line.
+          q: searchParams.get("q") ?? searchParams.get("search"),
+          page,
+          pageSize,
+          salaryMin: searchParams.get("salaryMin") ?? searchParams.get("salary_min"),
+          salaryMinCurrency: searchParams.get("salaryMinCurrency"),
+          company: searchParams.get("company"),
+          sourceType: searchParams.get("sourceType") ?? searchParams.get("source_type"),
+          sort: searchParams.get("sortBy"),
+          cursor: Boolean(cursorParam),
+        },
+        hasServiceKey,
+        isPro: Boolean(isPro),
+        targetTable,
+        queryShape,
+        rowCount: rows.length,
+        ids: rows.map((r: any) => String(r.id)),
+      };
+      log.info("[jobs/search] feed shape", diagFacts);
+      // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
+      // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
+      // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
+      // back to the same object.
+      diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
+    }
+
     // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
     let listGroupIds = new Map<string, string>();
     if (!(isPro && hasServiceKey)) {
@@ -1326,7 +1371,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
-    }, sessionOpened || sessionServed !== null ? { headers: { "Cache-Control": "no-store" } } : undefined));
+    }, {
+      headers: {
+        ...(sessionOpened || sessionServed !== null ? { "Cache-Control": "no-store" } : {}),
+        ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
+      },
+    }));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
