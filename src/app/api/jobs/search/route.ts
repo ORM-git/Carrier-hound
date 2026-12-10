@@ -1457,13 +1457,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     try {
       const parsed = JSON.parse(err?.message);
       if (parsed.missingVariable) {
-        return NextResponse.json({ ...parsed, jobs: [], totalCount: 0 }, { status: 500 });
+        return NextResponse.json({ ...parsed, jobs: [], totalCount: null }, { status: 500 });
       }
     } catch {}
     log.error("fatal error", { error: err?.message || String(err) });
     reportRequestErrorToSentry(req, err);
     return NextResponse.json(
-      { error: "Internal server error", jobs: [], totalCount: 0 },
+      { error: "Internal server error", jobs: [], totalCount: null },
       { status: 500 }
     );
   }
