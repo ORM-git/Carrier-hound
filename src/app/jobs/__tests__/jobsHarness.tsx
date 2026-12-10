@@ -17,6 +17,10 @@ export const h = {
   isPro: false,
   /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
   proDefinitive: true,
+  /** When true the billing read never settles, modelling a hung subscription query. */
+  hangPro: false,
+  /** When true the profile read never settles. */
+  hangProfile: false,
   apps: [] as any[],
   prefs: null as any,
   transport: (async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null })) as Transport,
@@ -30,6 +34,8 @@ export function resetHarness() {
   h.user = null;
   h.isPro = false;
   h.proDefinitive = true;
+  h.hangPro = false;
+  h.hangProfile = false;
   h.apps = [];
   h.prefs = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
@@ -58,7 +64,8 @@ export const sessionMock = async () => {
   return { ...actual, getAuthUser: async () => h.user, getUserPreferences: async () => (await h.prefs) ?? null };
 };
 export const billingMock = () => ({
-  getProAccessStatus: async () => ({ isPro: h.isPro, isDefinitive: h.proDefinitive }),
+  getProAccessStatus: () =>
+    h.hangPro ? new Promise<never>(() => {}) : Promise.resolve({ isPro: h.isPro, isDefinitive: h.proDefinitive }),
 });
 export const trackerMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/tracker/storage")>("@/lib/tracker/storage");
@@ -75,7 +82,10 @@ export const trackerMock = async () => {
 };
 export const resumeStorageMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/resume/storage")>("@/lib/resume/storage");
-  return { ...actual, getCandidateProfile: async () => null };
+  return {
+    ...actual,
+    getCandidateProfile: () => (h.hangProfile ? new Promise<never>(() => {}) : Promise.resolve(null)),
+  };
 };
 export const navigationMock = () => ({
   useRouter: () => h.router,
