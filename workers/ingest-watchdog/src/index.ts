@@ -59,7 +59,7 @@ export interface ValidatedConfig {
   overdueThresholdMinutes: number; // cadence + grace (default 285)
   staleJobMinutes: number;
   attemptCooldownMinutes: number;
-  alertWebhookUrl: string;
+  alertWebhookUrl?: string;
   dispatchSecret?: string;
 }
 
@@ -119,17 +119,20 @@ export function validateConfig(env: Env): ValidatedConfig {
     throw new Error("Missing GITHUB_TOKEN: watchdog cannot authenticate to GitHub Actions API");
   }
 
-  const webhookUrl = env.ALERT_WEBHOOK_URL?.trim();
-  if (!webhookUrl) {
-    throw new Error("Missing ALERT_WEBHOOK_URL: watchdog alert destination must be configured");
-  }
-  try {
-    const parsed = new URL(webhookUrl);
+  // The alert destination is optional: the watchdog's job is to dispatch the missing workflow, and the workflow
+  // itself emails the owner when it finds a problem (source-health-cron). Without a destination an alert is
+  // logged and dropped rather than the whole tick failing and taking the dispatch down with it.
+  const webhookUrl = env.ALERT_WEBHOOK_URL?.trim() || undefined;
+  if (webhookUrl) {
+    let parsed: URL;
+    try {
+      parsed = new URL(webhookUrl);
+    } catch {
+      throw new Error("Invalid ALERT_WEBHOOK_URL: must be a valid URL");
+    }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("Invalid ALERT_WEBHOOK_URL protocol: must be HTTP or HTTPS");
     }
-  } catch {
-    throw new Error("Invalid ALERT_WEBHOOK_URL: must be a valid URL");
   }
 
   const parseBoundedTiming = (
@@ -257,7 +260,8 @@ export async function sendAlert(
 ): Promise<void> {
   const webhookUrl = env.ALERT_WEBHOOK_URL?.trim();
   if (!webhookUrl) {
-    throw new Error("Missing ALERT_WEBHOOK_URL: cannot send alert");
+    console.log(`[Watchdog Alert] no ALERT_WEBHOOK_URL configured; alert not sent: ${alert.type}: ${alert.message}`);
+    return;
   }
 
   // Best-effort in-memory deduplication within isolate

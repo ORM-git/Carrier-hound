@@ -54,8 +54,10 @@ describe("Ingest Watchdog Worker", () => {
       expect(() => validateConfig({ ...baseEnv, GITHUB_TOKEN: "" })).toThrow("Missing GITHUB_TOKEN");
     });
 
-    it("fails visibly when ALERT_WEBHOOK_URL is missing or invalid", () => {
-      expect(() => validateConfig({ ...baseEnv, ALERT_WEBHOOK_URL: "" })).toThrow("Missing ALERT_WEBHOOK_URL");
+    it("treats a missing ALERT_WEBHOOK_URL as no destination and still rejects a malformed one", () => {
+      // Alerts are a second channel: the workflow emails the owner, so a missing destination must not stop the
+      // dispatch. A URL that is present but wrong is still a configuration error.
+      expect(validateConfig({ ...baseEnv, ALERT_WEBHOOK_URL: "" }).alertWebhookUrl).toBeUndefined();
       expect(() => validateConfig({ ...baseEnv, ALERT_WEBHOOK_URL: "not-a-url" })).toThrow("Invalid ALERT_WEBHOOK_URL");
       expect(() => validateConfig({ ...baseEnv, ALERT_WEBHOOK_URL: "ftp://example.com" })).toThrow("Invalid ALERT_WEBHOOK_URL");
     });
