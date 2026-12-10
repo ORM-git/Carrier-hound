@@ -1,4 +1,7 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { wireJobType } from "@/lib/jobs/formatJobType";
+import { proWireFields } from "@/lib/jobs/proWireFields";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
@@ -226,7 +229,7 @@ export async function GET(req: Request) {
         const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
         let query = supabaseAdmin
           .from("jobs")
-          .select("id, company_id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
+          .select("id, company_id, title, company, location, salary_text, salary_display, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, created_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
           .eq("status", "active")
           .eq("is_active", true);
 
@@ -320,6 +323,12 @@ export async function GET(req: Request) {
       status: isInactive ? "expired" : (row.status || "active"),
       apply_url: isInactive ? "" : job.apply_url,
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
+      // Owner 10 Dec: one job, one set of keys. The feed already sends this camelCase shape and this route
+      // sent only the snake_case row, so the same job had two shapes. Additive only: every key below is the
+      // same value the feed sends, and every snake_case key the client reads is untouched, so nothing that
+      // renders today changes. Readers can use one shape for either endpoint.
+      // The feed's camelCase keys, built by one shared function so the two payloads cannot drift again.
+      ...proWireFields(row, { displaySalary, isInactive }),
     };
 
     return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });

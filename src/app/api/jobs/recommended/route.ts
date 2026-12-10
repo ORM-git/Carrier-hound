@@ -41,6 +41,7 @@ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { proWireFields } from "@/lib/jobs/proWireFields";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
@@ -981,21 +982,16 @@ async function getHandler(req: Request) {
           id: row.id,
           title: row.title || "Untitled Position",
           company: row.company || "Verified Employer",
-          companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-          date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
-          salary: displaySalary || "",
+          // date, salary, postedAt, firstSeenAt, applyUrl, type, remote*, logo*/company* all come from the one mapper
+          // the pro route and the client spread, so the wire cannot drift from them again (owner 10 Dec).
+          ...proWireFields(row, { displaySalary }),
           salary_display: displaySalary,
           salary_original: originalSalary,
           category: row.category || "other",
-          remote: Boolean(row.remote),
-          remoteScope: row.remote_scope || undefined,
-          remoteEligibility: row.remote_eligibility || undefined,
           country: displayCountry(row.country_code, row.country),
-          type: wireJobType(row.job_type),
           directSource: Boolean(row.verified ?? true),
-          applyUrl: row.apply_url || "",
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Derived from the FULL row BEFORE the lean strip (the client used to compute these from the row's own skills/description).
           role_category: row.role_category || detectRoleCategory(row.title || "Untitled Position", row.category || "engineering", row.skills),
@@ -1004,11 +1000,6 @@ async function getHandler(req: Request) {
             : extractTopKeywords(row.title || "Untitled Position", row.description, row.skills, 8),
           // Lean list row: the description and raw skills stay server-side (scoring above already read them); detail is fetched on open.
           ...leanProListFields(row),
-          postedAt: row.posted_at || row.created_at,
-          firstSeenAt: row.first_seen_at ?? null,
-          companyDomain: row.companies?.domain || null,
-          companyLogoUrl: row.companies?.logo_url || null,
-          logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
           matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),

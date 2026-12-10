@@ -6,6 +6,7 @@ import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } 
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { proWireFields } from "@/lib/jobs/proWireFields";
 import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
@@ -1576,8 +1577,9 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
                 location: job.comp_masked === true ? "" : stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
-                date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
-                salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
+                // One implementation of these keys for the wire and for the client (owner 10 Dec): the same
+                // mapper the pro route spreads. A change here changes both, which is the point.
+                ...proWireFields(job, { isInactive }),
                 salary_display: job.salary_display || null,
                 salary_original: job.salary_original || null,
                 comp_masked: job.comp_masked === true,
@@ -1586,29 +1588,17 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 top_keywords: Array.isArray(job.top_keywords) && job.top_keywords.length > 0
                   ? job.top_keywords.slice(0, 8)
                   : extractTopKeywords(job.title, job.description, job.skills, 8),
-                remote: Boolean(job.remote),
                 is_remote: Boolean(job.is_remote ?? job.remote),
-                remoteScope: job.remote_scope || undefined,
-                remoteEligibility: job.remote_eligibility || undefined,
                 country: displayCountry(job.country_code, job.country),
-                type: wireJobType(job.job_type),
                 directSource: Boolean(job.verified ?? true),
-                applyUrl: isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || ""),
                 applyDestination: classifyApplyDestination(isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || "")),
                 description: stripHtmlAndExecutableMarkup(job.description || ""),
                 skills: job.skills || [],
-                postedAt: job.posted_at || job.first_seen_at || job.created_at,
-                firstSeenAt: job.first_seen_at ?? null,
                 ...(job.workAuthorizationRequirements ? { workAuthorizationRequirements: job.workAuthorizationRequirements as WorkAuthRequirements } : {}),
                 ...(job.supplemental ? { supplemental: job.supplemental as SupplementalJobFieldsWire } : {}),
                 isExpired: isInactive,
                 status: isInactive ? "expired" : (job.status || "active"),
-                // Same employer logo / domain resolution as the Pro listing (search route): job logo, then companies.*.
-                logoUrl: job.logo_url || job.logoUrl || job.companies?.logo_url || null,
                 logo_url: job.logo_url || job.logoUrl || job.companies?.logo_url || null,
-                companyLogoUrl: job.companies?.logo_url || null,
-                companyDomain: job.companies?.domain || null,
-                companyId: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 company_id: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
