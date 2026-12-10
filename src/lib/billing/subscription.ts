@@ -108,6 +108,25 @@ async function querySubscriptionWithRetry(
 }
 
 /**
+ * Caps one auth read. Parent, 10 Dec (#1528): a read that hangs must resolve as "no session" instead of holding
+ * every caller open. Same 5s bound getAuthUser already puts on its own getUser fallback.
+ */
+export const AUTH_READ_TIMEOUT_MS = 5000;
+async function withAuthTimeout<T>(p: Promise<T>, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), AUTH_READ_TIMEOUT_MS);
+  });
+  // try/finally rather than a promise chain: the timer is cleared on the settled path as well as the timed-out
+  // one, so a read that answers early leaves nothing pending behind it.
+  try {
+    return await Promise.race([Promise.resolve(p).catch(() => fallback), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * Checks the user's active Pro access status, strictly server-verified from Supabase subscriptions table.
  * Default is FALSE (signed-in non-Pro) until server subscription is active.
  * Client-side overrides (localStorage/user_metadata) are strictly disabled.
@@ -128,11 +147,20 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
     let resolvedUserId = userId;
 
     if (!resolvedUserId) {
-      const { data: { session } } = await supabase.auth.getSession();
+      // Parent, 10 Dec (#1528): both auth reads are capped. A session restore that never settles (Supabase auth
+      // lock contention) used to leave this promise pending forever, and the /jobs bootstrap waits on it before it
+      // fires the feed. A caller that already knows the user id skips these reads entirely.
+      const { data: { session } } = await withAuthTimeout<{ data: { session: any } }>(
+        supabase.auth.getSession(),
+        { data: { session: null } }
+      );
       if (session?.user) {
         resolvedUserId = session.user.id;
       } else {
-        const { data: { user } } = await supabase.auth.getUser();
+        const { data: { user } } = await withAuthTimeout<{ data: { user: any } }>(
+          supabase.auth.getUser(),
+          { data: { user: null } }
+        );
         resolvedUserId = user?.id;
       }
     }
