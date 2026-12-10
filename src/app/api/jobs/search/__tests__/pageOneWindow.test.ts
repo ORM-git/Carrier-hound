@@ -125,16 +125,14 @@ describe("filtered page 1: bounded recent window in date order", () => {
     expect(body.hasNextPage).toBe(true);
   });
 
-  it("reports the full-set total as an estimate, never the window's own count", async () => {
+  it("reports the windowed total as an estimate and spends no extra query on it", async () => {
     state.tables = { jobs: Array.from({ length: 12 }, (_, i) => mk(i + 1, true, 1)) };
     const res = await get(FILTERED);
     const body: any = await res.json();
+    // The window counts only itself, so the number is a lower bound: flagged as an estimate, never presented as exact.
     expect(body.totalCountScope).toBe("unfiltered_estimate");
-    // Second query: planned count over the full set (no floor, id-only select, limit 1).
-    expect(state.queries).toHaveLength(2);
-    expect(state.queries[1].gte).toHaveLength(0);
-    expect(state.queries[1].limit).toBe(1);
-    expect(state.selects.some((s) => s.cols === "id")).toBe(true);
+    // Page 1 issues exactly the queries it issued before the window: no second round trip for a full-set count.
+    expect(state.queries).toHaveLength(1);
     expect(body.totalCount).toBe(12);
   });
 

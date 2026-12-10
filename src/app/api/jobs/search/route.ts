@@ -1200,12 +1200,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       if (pageOneWindowServed) {
-        // The windowed query counts only the window. Take the full-set total from a planned (estimated) count, so the
-        // number on the page still covers every match; a failure leaves the windowed count in place. Reported as an
-        // estimate either way, because that is what it now is.
+        // The windowed query counts only the window, so the total is a lower bound on the match count. Say so with the
+        // scope the client already understands instead of presenting it as an exact total, and do not spend a second
+        // round trip on a planned count: page 1 keeps exactly the queries it had before this change.
         totalCountScope = "unfiltered_estimate";
-        const fullCount = await buildSearchQuery("estimated", undefined, 0, 1, "id");
-        if (!fullCount.error && typeof (fullCount as any).count === "number") approximateTotalCount = (fullCount as any).count;
       }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended) approximateTotalCount = rows.length;
