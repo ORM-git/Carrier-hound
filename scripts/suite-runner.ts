@@ -67,6 +67,9 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-no-hardcoded-stats.ts", command: "npx tsx scripts/test-no-hardcoded-stats.ts", classification: "offline" },
   { name: "scripts/test-cookie-notice.ts", command: "npx tsx scripts/test-cookie-notice.ts", classification: "offline" },
   { name: "scripts/audit-static-a11y.ts", command: "npx tsx scripts/audit-static-a11y.ts", classification: "offline" },
+  // Main-landmark guard. It sat unregistered, so the radar page stayed red without anyone noticing; it is a
+  // source-text check over five files, so it costs about a second.
+  { name: "scripts/test-a11y-main-landmarks.ts", command: "npx tsx scripts/test-a11y-main-landmarks.ts", classification: "offline" },
   { name: "scripts/test-fe-static-guards.ts", command: "npx tsx scripts/test-fe-static-guards.ts", classification: "offline" },
   { name: "scripts/test-sitemap-lastmod.ts", command: "npx tsx scripts/test-sitemap-lastmod.ts", classification: "offline" },
   { name: "scripts/test-globe-cleanup.ts", command: "npx tsx scripts/test-globe-cleanup.ts", classification: "offline" },
