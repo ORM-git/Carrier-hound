@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveSessionIdentity } from "@/lib/auth/sessionIdentity";
 
 // The jobs page boots three loaders that each needed the signed-in user's id. They now share one
@@ -27,8 +27,14 @@ vi.mock("@/lib/supabase/client", () => ({
   createClient: () => mocked,
 }));
 
+beforeEach(() => {
+  // The sharing only exists in the browser: on the server the module is shared by every request.
+  (globalThis as any).window = {};
+});
+
 afterEach(() => {
   calls.length = 0;
+  delete (globalThis as any).window;
 });
 
 describe("resolveSessionIdentity", () => {
@@ -67,6 +73,17 @@ describe("resolveSessionIdentity", () => {
     const [a, b] = await Promise.all([resolveSessionIdentity(), resolveSessionIdentity(other)]);
     expect(a.userId).toBe("u-1");
     expect(b.userId).toBe("u-9");
+  });
+
+  it("on the server every call resolves for itself, never through module state", async () => {
+    delete (globalThis as any).window;
+    mocked = clientWith({ user: { id: "u-1", email: "a@example.com" } });
+
+    const [a, b] = await Promise.all([resolveSessionIdentity(), resolveSessionIdentity()]);
+
+    expect(calls).toEqual(["getSession", "getSession"]);
+    expect(a.userId).toBe("u-1");
+    expect(b.userId).toBe("u-1");
   });
 
   it("a failed resolution is null, not a throw", async () => {
