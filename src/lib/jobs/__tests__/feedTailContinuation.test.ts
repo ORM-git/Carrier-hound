@@ -119,6 +119,30 @@ describe("the feed continues past the matched pool", () => {
     expect(seen).toEqual(corpus(400).slice(100, 200).map((r) => r.id));
   });
 
+  it("serves a contiguous run when half the pool is declined by the saved location", async () => {
+    // QA's shape: 400-row corpus, a 100-row pool of which half score and half are declined on location. The
+    // window and the page are the same size, so nothing between the served rows can be skipped.
+    const c = corpus(400);
+    const pool = c.slice(0, 100).map((r, i) =>
+      i % 2 === 0
+        ? { ...r, title: "Backend Engineer", location: "Remote" }
+        : { ...r, title: "Warehouse Associate", location: "Pune, India" }
+    );
+    (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 5; page <= 8; page++) {
+      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
+      seen.push(...res.jobs.map((j: any) => j.id));
+      cursor = res.tailCursor ?? undefined;
+    }
+
+    expect(seen).toEqual(c.slice(100, 200).map((r) => r.id));
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
   it("continues from the keyset anchor instead of re-reading the newest rows", async () => {
     (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60));
     const { getLiveJobs } = await import("@/lib/jobs/service");
