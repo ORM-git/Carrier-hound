@@ -37,7 +37,7 @@ describe("recommended path: degraded 200", () => {
   });
 });
 
-describe("recommended path: one retry for a degraded answer that cannot fill a page (owner report 9 Dec)", () => {
+describe("recommended path: a degraded answer that cannot fill a page is final (owner 10 Dec)", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
   const queue = (bodies: unknown[]) => {
@@ -46,25 +46,16 @@ describe("recommended path: one retry for a degraded answer that cannot fill a p
     return fn;
   };
 
-  it("a pool-timeout 200 with no rows is retried once, and the second answer renders", async () => {
+  // Owner 9 Dec was that the feed sat on a skeleton and never showed jobs. Re-issuing the same request and
+  // getting the same empty answer does not serve that report: it doubles the wait and still shows nothing. One
+  // request, then the retry state, and the user's own tap issues the second request.
+  it("a pool-timeout 200 with no rows is ONE request and the retry state", async () => {
     const fetchMock = queue([
       { jobs: [], totalCount: 0, degraded: "pool-timeout" },
       { jobs: Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: 400 },
     ]);
     const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(r.jobs).toHaveLength(25);
-    expect(r.isDegraded).toBe(false);
-    expect(r.error).toBeUndefined();
-  });
-
-  it("two degraded empty answers make exactly two requests and stay the retry state", async () => {
-    const fetchMock = queue([
-      { jobs: [], totalCount: 0, degraded: "pool-timeout" },
-      { jobs: [], totalCount: 0, degraded: "pool-timeout" },
-    ]);
-    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(r.isDegraded).toBe(true);
     expect(r.error).toBe("degraded");
     expect(r.jobs).toHaveLength(0);
@@ -77,6 +68,17 @@ describe("recommended path: one retry for a degraded answer that cannot fill a p
     const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(r.jobs).toHaveLength(13);
+    expect(r.isDegraded).toBe(true);
+  });
+
+  it("a stall or transport failure keeps its one bounded retry (that is not a server answer)", async () => {
+    const fn = vi.fn(async () => { throw new Error("network"); });
+    vi.stubGlobal("fetch", fn);
+    const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
+    // Three, not one: the stall guard retries a transport failure once inside the first attempt, and the outer
+    // path makes one more attempt. That is the shape this PR leaves alone - it is about a server ANSWER, not a
+    // missing one - and it is pinned here so a later change has to say what it did.
+    expect(fn).toHaveBeenCalledTimes(3);
     expect(r.isDegraded).toBe(true);
   });
 

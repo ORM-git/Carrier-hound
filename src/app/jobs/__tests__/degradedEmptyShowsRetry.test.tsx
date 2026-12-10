@@ -5,7 +5,7 @@
 // currently found" (that would claim the list is empty when the server only said it timed out).
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -54,6 +54,19 @@ describe("a degraded answer that carries no rows", () => {
     expect(screen.getByTestId("search-degraded-state")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Retry/i })).toBeTruthy();
     expect(screen.queryByText(/No positions currently found/)).toBeNull();
+  });
+
+  it("Retry re-issues the request instead of being a dead control", async () => {
+    let calls = 0;
+    h.transport = vi.fn(async () => {
+      calls += 1;
+      return { jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null, isDegraded: true, error: "degraded" };
+    });
+    await mount("/jobs?country_code=IN");
+    fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
+    // A dead Retry would leave the count at one: the tap has to issue a second request.
+    await waitFor(() => expect(calls).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("search-degraded-state")).toBeTruthy());
   });
 
   it("a plain empty answer still reads as no results, not as a failure", async () => {

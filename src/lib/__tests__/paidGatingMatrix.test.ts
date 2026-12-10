@@ -515,6 +515,10 @@ describe("S11 service.getLiveJobs", () => {
     const res = await getLiveJobs({ pageSize: 10, sortBy: "match", baseUrl: "http://localhost" });
     expect(calls).toEqual(["GET /api/jobs/recommended"]);
     expect(res.jobs.length).toBeGreaterThan(0);
+    // The Pro gate through the FEED, not only at route level: the employer, the paid apply URL, and a detector
+    // that fires on them. This bit when the feed decided entitlement itself, and it has to keep biting now that
+    // the route decides.
+    expectProUnlocked("S11 feed pro", res);
   });
 });
 
