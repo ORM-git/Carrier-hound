@@ -14,7 +14,7 @@ Only the owner runs SQL. Do not apply migrations automatically during deployment
 
 ## What the follow-up adds
 
-- `supabase/migrations/20261123_company_logo_review_state.sql` (NOT APPLIED): per-company owner decisions
+- `supabase/migrations/20261123_company_logo_review_state.sql` (applied): per-company owner decisions
   (`hold`, `initials`, `approved`) and rejected image fingerprints (sha256 + reason), enforced by the queue
   functions and by a trigger on `companies`, so no automatic path (TS ingest, Python ingest, sweep, manifest
   claim, retries, verification, late commits) can change a held / keep-initials company or re-select a
