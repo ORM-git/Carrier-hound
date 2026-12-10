@@ -38,8 +38,11 @@ in this repository too.
 - The payment path: Razorpay, billing, subscriptions, invoicing, refunds.
 - Production data. No writes to production, and no scripts run against it.
 
-These are absolute. If a task looks like it needs any of them, Claude stops and
-says so in the pull request or the issue, instead of doing it.
+The prompt carries the intent of these rules; a tool rule carries most of the CI
+one, and what each layer does and does not hold is written down in
+[claude-code-action.md](claude-code-action.md#limits-worth-knowing). If a task
+looks like it needs any of them, Claude stops and says so in the pull request or
+the issue, instead of doing it.
 
 ## Where the context lives
 

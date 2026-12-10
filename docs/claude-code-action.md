@@ -84,25 +84,21 @@ Two consequences, both expected:
   This job holds a write token and the long-lived OAuth token, so a retag must not
   silently change the code that receives them. Bumping it is a deliberate edit
   that regenerates the config-drift baseline in the same change.
-- **Three layers, and what each one actually holds.**
-  - The system prompt is an instruction to a model. It explains the rules, and a
-    steered run can argue around it, so nothing here rests on it.
-  - The deny rules in `claude_args` are enforcement for file writes. Claude Code
-    refuses edits under `.github/` at the tool layer: its file tools, and the file
-    commands it recognises inside Bash (`>` redirects, `tee`, `sed`). An arbitrary
-    program run through Bash is not covered by a rule.
-  - The tool list holds the operations the action can perform. It exposes file
-    operations (commit, push to a branch, open and update a pull request),
-    comments and CI reads. There is no merge tool to call.
-- **Merge.** `Bash(gh pr merge:*)` is denied too, which stops the documented
-  command and not every route: a rule matches command text, and Bash can run any
-  program, so `gh api` or a script calling the merge endpoint is not covered. What
-  holds is `main`'s branch protection, which requires review.
-- **A push to `main` cannot be denied by a rule.** The action pushes branches
-  through its own file-operations tool, and the action's security doc records that
-  a `git push` deny rule also covers those wrapper scripts, so denying it would
-  stop the action pushing at all. The tool list has no branch-scoped permission,
-  so `main` is protected by branch protection, not by a rule here.
+- **File edits under `.github/` are denied at the tool layer**, with
+  `--disallowedTools "Edit(.github/**)"`. That covers Claude Code's file tools and
+  the file commands it recognises inside Bash (`>` redirects, `tee`, `sed`), which
+  is what makes the CI-configuration rule enforced rather than requested.
+- **The git residual, named rather than implied.** `git checkout`, `git restore`
+  and `git apply` write files under `.github/` and no `Edit` rule sees them. Two
+  commands reach a workflow file that way: check out a branch that already carries
+  one, or write a patch elsewhere and apply it. That is a deliberate multi-step
+  manoeuvre by a run that was successfully injected, not something a stray command
+  does. A `PreToolUse` hook could close it. This repository does not run one,
+  because the change that closes the exposure properly is moving the secret-bearing
+  workflows behind an environment with required reviewers, which is its own change.
+- **The prompt is not a control.** The rules in the system prompt are instructions
+  to a model. They state the intent. The deny rule above and the tool list are what
+  hold, and only to the extent described here.
 
 ## Config drift
 
