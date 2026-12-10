@@ -51,23 +51,32 @@ const lastSaved = (onSave: any): UserPreferences => onSave.mock.calls.at(-1)[0];
 
 describe("PreferencesSheet", () => {
 
-  it("per-field Clear resets job type, work model and date posted only, and Update saves it", () => {
+  it("per-field Clear resets job type and date posted; clearing the last work model blocks Update", () => {
     const { onSave } = setup({ employmentTypes: ["full-time"] as any, workModels: ["remote"], datePosted: "7d" });
     openGroup("Basic");
     for (const n of ["Job type", "Work model", "Date posted"]) expect(screen.getByRole("group", { name: n })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear date posted" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear date posted" }));
     expect(screen.queryByRole("button", { name: "Clear date posted" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Clear work model" }));
-    expect(screen.queryByRole("button", { name: "Clear work model" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear job type" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear job type" }));
     update();
     const saved = lastSaved(onSave);
     expect(saved.datePosted).toBeNull();
-    expect(saved.workModels).toEqual([]);
     expect(saved.employmentTypes).toEqual([]);
     expect(saved.roles).toContain("Frontend Developer");
+    // The work model was not touched, so it is still saved.
+    expect(saved.workModels).toEqual(["remote"]);
+
+    // Owner decision, 10 Dec: an empty work model blocks. Clear it and Update saves nothing, and says why.
+    const callsBefore = onSave.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Clear work model" }));
+    expect(screen.queryByRole("button", { name: "Clear work model" })).toBeNull();
+    update();
+    expect(onSave.mock.calls.length).toBe(callsBefore);
+    expect(
+      screen.getAllByTestId("pref-required-hint").some((n) => (n.textContent || "").includes("Please select at least one work model"))
+    ).toBe(true);
   });
   it("experience level is a six-way multi-select; all six saves as no filter, Clear empties it", async () => {
     const { onSave } = setup({ experienceLevel: "senior" });
