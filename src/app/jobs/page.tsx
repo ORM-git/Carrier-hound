@@ -1037,6 +1037,26 @@ function JobsPageInner() {
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
 
+    // The Applied tab lists the user's stored applications (trackedApplications, loaded with the account
+    // context above) and resolves card details per id in the effect below. It must not run the feed
+    // pipeline (the 1000-row jobs_public pool plus the pro call), which is what made it take 12-22 s.
+    // Nothing in the feed query applies to it, so no page-1 request is issued; the sentinel key makes
+    // a return to a feed tab fetch fresh instead of trusting a feed that was aborted here.
+    if (activeTab === "applied") {
+      lastQueryKeyRef.current = "tab:applied";
+      pageLoaderRef.current.reset();
+      firstPageAbortRef.current?.abort();
+      chainGenRef.current++;
+      pendingRefillRef.current = false;
+      hasNextPageRef.current = false;
+      setHasNextPage(false);
+      setLoadingMore(false);
+      setLoadMoreError(false);
+      setAppliedEligibility(null);
+      setLoadingJobs(false);
+      return;
+    }
+
     const queryKey = JSON.stringify({
       retryNonce,
       tab: activeTab,
