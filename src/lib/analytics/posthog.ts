@@ -195,9 +195,9 @@ export function phIdentify(userId: string, properties?: Record<string, unknown>)
  * PostHog's own internal-traffic marker, set as a person property at identify for accounts that are ours
  * rather than customers.
  *
- * Owner, 10 Dec: internal traffic is excluded on the PostHog side through a cohort, but this app identifies by
- * Supabase user id only, so no person carries an email and a cohort cannot match one. The decision therefore
- * has to happen at identify, in the browser. The address itself never leaves the app: only the boolean does.
+ * Internal traffic is excluded on the PostHog side through a cohort, but this app identifies by Supabase user id
+ * only, so no person carries an email and a cohort cannot match one. The decision therefore has to happen at
+ * identify, in the browser. The address itself never leaves the app: only the boolean does.
  *
  * The domain list is readable on purpose: a domain is public, and an address on it is judged by its domain.
  * Addresses that are ours but not on that domain are compared by SHA-256 digest of the trimmed, lowercased

@@ -85,10 +85,10 @@ function PostHogProviderInner() {
       const { data } = supabase.auth.onAuthStateChange((event: string, session: any) => {
         try {
           if (event === "SIGNED_IN" && session?.user?.id) {
-            // Owner, 10 Dec: mark our own accounts at identify, so PostHog can exclude internal traffic.
-            // The address is judged here and never sent; only the boolean property goes. Everyone else's
-            // identify call stays exactly as it was, with no properties argument at all. The address check
-            // is a SHA-256 digest (async), so identify and the sign-in event both run inside it, in order.
+            // Mark our own accounts at identify, so PostHog can exclude internal traffic. The address is
+            // judged here and never sent; only the boolean property goes. Everyone else's identify call stays
+            // exactly as it was, with no properties argument at all. The address check is a SHA-256 digest
+            // (async), so identify and the sign-in event both run inside it, in order.
             const userId = session.user.id;
             const email = session.user.email;
             // supabase-js re-fires SIGNED_IN on refocus/session recovery: claim the sign-in synchronously,
