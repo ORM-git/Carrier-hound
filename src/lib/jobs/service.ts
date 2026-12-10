@@ -1223,6 +1223,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               ask = Math.min(Math.max(remaining, Math.ceil((remaining * rows.length) / survivors)), CLIENT_MATCH_POOL);
             }
           }
+          if (read.length === 0 && anchor && (anchor.id !== prevTail?.id || anchor.at !== prevTail?.at)) {
+            // Rows came back and none of them passed the gate, so this page has nothing to show. Continue below
+            // the last row read rather than from the previous anchor: the next request must not scan the same
+            // rows again. A row the gate declines is declined on every page, so skipping it costs nothing.
+            nextTailCursor = encodeFeedTailCursor({ at: anchor.at ?? null, id: anchor.id });
+          }
           if (read.length > 0) {
             // Take the newest rows the page can show, in corpus order, and anchor on the oldest of those. Any
             // row read below it is older than the anchor, so the next page reads it again rather than losing it.
@@ -1294,11 +1300,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     if (data) {
       if (data.length === 0) {
+        // A page the gate allowed nothing in is not the end of the list. The tail cursor points below the rows
+        // this request already read, so the client asks again and the walk continues from there instead of the
+        // feed stopping on an empty page and rescanning the same rows on the next load.
         return {
           jobs: [],
           totalCount: count ?? 0,
           nextCursor: null,
-          hasNextPage: false,
+          ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
+          hasNextPage: moreAfterMatches ?? false,
         };
       }
       // Browser-ranked scores, applied only to rows the server unlocks as Pro (below).
