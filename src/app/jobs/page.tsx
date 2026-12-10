@@ -288,6 +288,10 @@ function readScrollAnchor(): { id: string; top: number } | null {
   return null;
 }
 
+// Parent, 10 Dec (#1528): upper bound on the /jobs mount context. Env override is for tests, like the recommended
+// route's query budget; prod never sets it.
+const CONTEXT_BOOTSTRAP_CAP_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
+
 function JobsPageInner() {
   const { isExpanded } = useSidebarMode();
   const router = useRouter();
@@ -827,18 +831,24 @@ function JobsPageInner() {
         return;
       }
       contextLoading = true;
+      // Parent, 10 Dec (#1528): the feed cannot fire until this context settles, so it settles on a timer whatever
+      // the reads do. A feed that fires with defaults is recoverable; a feed that never fires is not.
+      const contextCapTimer = setTimeout(() => {
+        if (!cancelled) setAccessContextReady(true);
+      }, CONTEXT_BOOTSTRAP_CAP_MS);
       try {
         // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
         // On a cold hard navigation the cookie session restore is the slowest read here, and one
         // rejection used to drop every setState below it (permanent guest render until remount).
-        const [authResult, proResult, candidateResult] = await Promise.allSettled([
+        const [authResult, candidateResult] = await Promise.allSettled([
           getAuthUser(),
-          getProAccessStatus(),
           getCandidateProfile(),
         ]);
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
-        const proRes = proResult.status === "fulfilled" ? proResult.value : null;
+        // Parent, 10 Dec (#1528): hand the billing read the id we just resolved, so it does not repeat the session
+        // restore itself (two uncapped auth reads used to sit on the feed's critical path).
+        const proRes = await getProAccessStatus(u?.id).catch(() => null);
         const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
 
@@ -870,6 +880,7 @@ function JobsPageInner() {
         // strand the feed on skeletons, so the context counts as settled even here.
         if (!cancelled) setAccessContextReady(true);
       } finally {
+        clearTimeout(contextCapTimer);
         contextLoading = false;
         if (contextRerunRequested) {
           contextRerunRequested = false;
