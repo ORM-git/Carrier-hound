@@ -129,7 +129,7 @@ describe("batched ingest bookkeeping", () => {
         last_job_count: 0,
         failure_count: 2,
         enabled: false,
-      })),
+      })) as Row[],
       jobs: [] as Row[],
     };
     const db = withUpsert(makeDb(state));
@@ -221,6 +221,36 @@ describe("batched ingest bookkeeping", () => {
     // One read for the whole batch, one write for the batch.
     expect(db.counts.select).toBe(1);
     expect(db.counts.update).toBe(1);
+  });
+
+  it("protects a board too small for the 50% guard with the skip reason alone", async () => {
+    const ingest = await loadIngest();
+    // Three active jobs, one of them returned. The board is under the 5-job floor the percentage guard
+    // covers, so the skip reason is the only thing standing between a partial fetch and two expired jobs.
+    // Drop the skipReason filter and this board expires two of its three: no other guard reaches it.
+    const jobs: Row[] = [0, 1, 2].map((i) => ({
+      id: `f-${i}`,
+      source_id: "src:tiny-partial",
+      source_job_id: `f${i}`,
+      is_active: true,
+    }));
+    const db = withUpsert(makeDb({ companies: [], company_boards: [], jobs }));
+
+    const result = await ingest.expireDisappeared(db.client, [
+      {
+        sourceId: "src:tiny-partial",
+        atsType: "greenhouse",
+        target: "tiny-partial",
+        companyName: "tiny-partial",
+        returned: new Set(["f0"]),
+        skipReason: "incomplete",
+      },
+    ]);
+
+    expect(result.expired).toBe(0);
+    expect(jobs.every((j) => j.is_active)).toBe(true);
+    // Nothing was read and nothing was written for a board that never reached the scan.
+    expect(db.counts.update).toBe(0);
   });
 
   it("costs a bounded number of statements for a full shard", async () => {

@@ -1098,9 +1098,18 @@ async function main() {
   const INGEST_FLUSH_EVERY = 200;
   const healthQueue: BoardHealth[] = [];
   const detectQueue: DisappearanceCheck[] = [];
-  const companyState: CompanyPrefetch = supabase && !isDryRun
-    ? await prefetchCompanyState(supabase, sources)
-    : { slugIndex: new Map(), boardRows: new Map() };
+  let companyState: CompanyPrefetch = { slugIndex: new Map(), boardRows: new Map() };
+  if (supabase && !isDryRun) {
+    try {
+      companyState = await prefetchCompanyState(supabase, sources);
+    } catch (err: any) {
+      // A transient companies/company_boards error must cost the index, not the shard. Everything below
+      // tolerates an empty index: rows are only written for boards the prefetch saw, so the bookkeeping is
+      // skipped for this shard and the next one fills it in. This used to sit inside a per-board try/catch
+      // returning null, where the same error cost one board; throwing here would abort before a job is written.
+      console.warn(`   \u26a0\ufe0f Company prefetch warning: ${err.message}`);
+    }
+  }
   let flushInFlight: Promise<void> | null = null;
 
   async function flushIngestBookkeeping(): Promise<void> {
