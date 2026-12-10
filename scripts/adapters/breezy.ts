@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 export interface BreezyJob {
@@ -68,7 +69,7 @@ export class BreezyAdapter implements SourceAdapter {
             : cleanText(j.location?.name || 'Unspecified');
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description, MAX_DESCRIPTION_CHARS);
         const postedAt = normalizeDate(j.published_at || j.updated_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);

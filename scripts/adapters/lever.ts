@@ -15,6 +15,7 @@ import {
   parseSalary,
   formatSalary,
   formatSalaryUnlessUnknown,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 export interface LeverSalaryRange {
@@ -39,6 +40,9 @@ export interface LeverJob {
   };
   descriptionPlain?: string;
   description?: string;
+  additional?: string;
+  additionalPlain?: string;
+  lists?: Array<{ text?: string; content?: string }>;
   workplaceType?: string; // 'remote', 'hybrid', 'on-site'
   salaryRange?: LeverSalaryRange | null;
   salaryDescription?: string;
@@ -138,8 +142,22 @@ export class LeverAdapter implements SourceAdapter {
         }
 
         const jobType = sourceEmploymentType(title, j.categories?.commitment);
-        const rawDesc = j.descriptionPlain || stripHtml(j.description);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        // Lever's list response also carries the posting's own sections (Requirements, Benefits, ...) as headed
+        // bullet blocks plus an "additional" closing block. All of it is in the same response; keeping it means
+        // the section splitter has headings and bullets to lift instead of one flat paragraph.
+        const listBlocks = (Array.isArray(j.lists) ? j.lists : [])
+          .map((block) => {
+            const heading = cleanText(block?.text || '');
+            const body = cleanAndTruncateDescription(block?.content, MAX_DESCRIPTION_CHARS);
+            return heading && body ? `${heading}\n${body}` : body || '';
+          })
+          .filter(Boolean)
+          .join('\n\n');
+        const additional = cleanAndTruncateDescription(j.additionalPlain || j.additional, MAX_DESCRIPTION_CHARS);
+        const rawDesc = [j.descriptionPlain || stripHtml(j.description), listBlocks, additional]
+          .filter((part) => part && String(part).trim())
+          .join('\n\n');
+        const description = cleanAndTruncateDescription(rawDesc, MAX_DESCRIPTION_CHARS);
 
         // Structured salaryRange extraction
         let salaryText: string | null = null;
@@ -209,7 +227,19 @@ export class LeverAdapter implements SourceAdapter {
           }
         }
 
-        // Fallback to description regex parsing ONLY if no structured salaryRange exists
+        // Fallback to description regex parsing ONLY if no structured salaryRange exists. The posting's own
+        // salary sentence (salaryDescriptionPlain) is an explicit salary field, so it is tried before the body.
+        if (!unmappedNativeInterval && !salaryText && salaryMin == null && salaryMax == null && (j.salaryDescriptionPlain || j.salaryDescription)) {
+          const stated = parseSalary(j.salaryDescriptionPlain || j.salaryDescription, { title, location, isExplicitSalaryField: true });
+          if (stated.salary_min != null || stated.salary_max != null) {
+            salaryText = stated.salary_text;
+            salaryMin = stated.salary_min;
+            salaryMax = stated.salary_max;
+            currency = stated.currency;
+            salaryPeriod = stated.salary_period;
+            salaryPeriodStated = stated.salary_period_stated;
+          }
+        }
         if (!unmappedNativeInterval && !salaryText && salaryMin == null && salaryMax == null) {
           const fallback = parseSalary(description, { title, location });
           if (fallback.salary_min != null || fallback.salary_max != null) {

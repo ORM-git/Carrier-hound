@@ -1,7 +1,19 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, stripHtml, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import {
+  cleanText,
+  stripHtml,
+  cleanAndTruncateDescription,
+  detectRemote,
+  detectJobType,
+  detectCategory,
+  detectSeniority,
+  detectCountryCode,
+  detectRemoteEligibility,
+  normalizeDate,
+  MAX_DESCRIPTION_CHARS,
+} from '../utils/sanitizer';
 
 // Comeet career pages (https://www.comeet.com/jobs/{name}/{uid}) embed the whole board as
 // `POSITIONS_DATA = [...]` in the server-rendered HTML. target = "{name}/{uid}". One GET per run on www.comeet.com
@@ -90,7 +102,7 @@ export class ComeetAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, p.employment_type || ''),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(rawDesc, 4000),
+        description: cleanAndTruncateDescription(rawDesc, MAX_DESCRIPTION_CHARS),
         apply_url: url,
         source_url: url,
         salary_text: null,

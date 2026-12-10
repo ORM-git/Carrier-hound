@@ -2,7 +2,17 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import {
+  cleanText,
+  cleanAndTruncateDescription,
+  detectRemote,
+  detectCategory,
+  detectSeniority,
+  detectCountryCode,
+  detectRemoteEligibility,
+  normalizeDate,
+  MAX_DESCRIPTION_CHARS,
+} from '../utils/sanitizer';
 
 // DRAFT, owner-gated, flag OFF. Primary: GET https://{tenant}.keka.com/careers/api/jobs/default/active (no guid needed;
 // same row shape as the embed feed, checked on techdome 2026-12-02: 32 vs 32 rows, same ids and keys).
@@ -76,7 +86,7 @@ export class KekaAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined), // jobType is an unlabeled integer code
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 4000),
+        description: cleanAndTruncateDescription(j.description, MAX_DESCRIPTION_CHARS),
         apply_url: url,
         source_url: url,
         salary_text: j.salaryRangeFormat || null, // formatted text only: period and units are not reliable

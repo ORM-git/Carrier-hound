@@ -54,11 +54,21 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
  * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
  * Prevents bloated database storage for 100k jobs scale.
  */
-export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
+/**
+ * Ceiling for a stored description. The text is already in the response we fetched, so the cap exists only to
+ * bound one row, never to save a request. 4000 used to cut a third of descriptions mid-sentence.
+ */
+export const MAX_DESCRIPTION_CHARS = 20000;
+
+export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = MAX_DESCRIPTION_CHARS): string | null {
   if (!raw || !raw.trim()) return null;
   // Remove script and style tags completely
   let text = raw.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
   text = text.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
+  // Keep list structure: a stripped <li> otherwise leaves a bare sentence with no bullet marker, and the
+  // description section splitter (src/lib/jobs/descriptionSections.ts) only lifts bulleted items, so every
+  // requirement and benefit ended up in `unassigned`.
+  text = text.replace(/<li\b[^>]*>/gi, '\n• ').replace(/<\/li>/gi, '\n');
   // Strip HTML
   text = stripHtml(text);
   if (!text) return null;

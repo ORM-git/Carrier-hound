@@ -10,6 +10,7 @@ import {
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // Oracle Cloud HCM (Recruiting Cloud) candidate-experience REST, confirmed live 2026-12-01 on jpmc.fa.oraclecloud.com:
@@ -102,7 +103,7 @@ export class OracleCloudAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, r.ContractType || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // list gives a short snippet only
+        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, MAX_DESCRIPTION_CHARS), // list gives a short snippet only
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

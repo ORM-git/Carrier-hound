@@ -12,6 +12,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
+  MAX_DESCRIPTION_CHARS,
 } from '../utils/sanitizer';
 
 // schema.org JobPosting JSON-LD on an employer's own careers page. target = "host/path" with no scheme and no query,
@@ -134,7 +135,7 @@ export class JsonLdAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, empType),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(str(p.description), 4000),
+        description: cleanAndTruncateDescription(str(p.description), MAX_DESCRIPTION_CHARS),
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,
