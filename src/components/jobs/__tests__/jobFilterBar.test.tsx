@@ -246,4 +246,26 @@ describe("JobFilterBar - saved (onboarding) display", () => {
     fireEvent.click(screen.getByText("Confirm"));
     expect(onChange.mock.calls[0][0]).toMatchObject({ countryCode: "", location: "Boston" });
   });
+
+  it("shows the search keyword as a removable chip in the Active row", () => {
+    const onChange = vi.fn();
+    render(
+      <JobFilterBar
+        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match", search: "zzqxjvqkwe" }}
+        onChange={onChange}
+        onClearAll={vi.fn()}
+        activeCount={1}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+      />
+    );
+    const strip = screen.getByTestId("active-filters-strip");
+    expect(strip.textContent).toContain("Search: zzqxjvqkwe");
+    fireEvent.click(screen.getByLabelText("Remove search filter zzqxjvqkwe"));
+    expect(onChange).toHaveBeenCalledWith({ search: "" });
+  });
 });

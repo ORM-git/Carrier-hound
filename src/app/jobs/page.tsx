@@ -2298,6 +2298,7 @@ function JobsPageInner() {
     .map(([label, saved]) => [`${label} (saved)`, saved as string] as [string, string]);
 
   const filterValues: JobFilterValues = useMemo(() => ({
+    search,
     countryCode: selectedCountryCode,
     location: selectedLocation,
     category: selectedCategory,
@@ -2316,6 +2317,7 @@ function JobsPageInner() {
     hidden: effectiveViewHiddenJobs,
     sort: sortBy,
   }), [
+    search,
     selectedCountryCode,
     selectedLocation,
     selectedCategory,
@@ -2339,6 +2341,7 @@ function JobsPageInner() {
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
+    if (patch.search !== undefined) setSearch(patch.search);
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
     if (patch.category !== undefined) setSelectedCategory(patch.category);
