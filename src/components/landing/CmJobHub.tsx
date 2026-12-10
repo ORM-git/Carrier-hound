@@ -21,6 +21,8 @@ export default function CmJobHub() {
         if (!e.isIntersecting) return;
         io.unobserve(e.target);
         const el = e.target as HTMLElement;
+        // An element without the attribute is not a counter at all: Number(null) is 0, which would zero it.
+        if (!el.hasAttribute("data-count")) return;
         const to = Number(el.getAttribute("data-count"));
         if (!Number.isFinite(to)) return;
         el.textContent = "0";

@@ -35,8 +35,13 @@ export function initCareerMonkeLandingV2(): () => void {
      the hero (and puts any counter still showing its zeroed placeholder back to its real value) if the
      honest path has not run; start() below sets `revealed` first, so the honest path always wins. */
   let revealed = false;
+  const armedAt = Date.now();
   const fallbackReveal = () => {
     if (revealed) return;
+    /* Never before the honest path has had its moment (fonts.ready capped at 900ms, then one frame), so this
+       can neither flash the hero in early nor fight start()'s count-up: an early reveal would rewrite the
+       counters that init zeroes, and start() would then animate them back down to 0 and up again. */
+    if (Date.now() - armedAt < 1000) return;
     revealed = true;
     root.classList.add("loaded");
     (Array.from(D.querySelectorAll("[data-to]")) as HTMLElement[]).forEach((el) => {
@@ -44,12 +49,27 @@ export function initCareerMonkeLandingV2(): () => void {
       if (el.textContent === "0" + suf) el.textContent = (el.dataset.to || "0") + suf;
     });
   };
-  window.setTimeout(fallbackReveal, 1500);
-  const revealCatchUp = () => {
-    if (D.visibilityState === "visible") fallbackReveal();
+  const fallbackTimer = window.setTimeout(fallbackReveal, 1500);
+  let wasHidden = false;
+  const onVisibility = () => {
+    if (D.visibilityState === "hidden") {
+      wasHidden = true;
+      return;
+    }
+    if (wasHidden) fallbackReveal();
   };
-  D.addEventListener("visibilitychange", revealCatchUp);
-  window.addEventListener("pageshow", fallbackReveal);
+  D.addEventListener("visibilitychange", onVisibility);
+  /* pageshow fires on every load, so it only acts when the page came back from bfcache, which is the one case
+     a timer cannot cover. On a normal load it would run before start() and cause the flash this exists to stop. */
+  const onPageShow = (e: PageTransitionEvent) => {
+    if (e.persisted) fallbackReveal();
+  };
+  window.addEventListener("pageshow", onPageShow);
+  const disarm = () => {
+    window.clearTimeout(fallbackTimer);
+    D.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("pageshow", onPageShow);
+  };
   /* Nothing below may take the whole page down with it: a failure inside the runtime reveals the hero and
      leaves the rest of the page as the server sent it, instead of an effect that throws on mount. */
   let cleanup: (() => void) | null = null;
@@ -58,11 +78,18 @@ export function initCareerMonkeLandingV2(): () => void {
   } catch (err) {
     console.warn("landing init failed part-way; revealing the hero instead of leaving it blank", err);
   }
-  if (cleanup) return cleanup;
+  /* Whichever cleanup is returned disarms the fallback: after an unmount nothing may put `loaded` back on
+     <html> or rewrite counters on a page the component has left. */
+  if (cleanup) {
+    const inner = cleanup;
+    return () => {
+      inner();
+      disarm();
+    };
+  }
   return () => {
-    D.removeEventListener("visibilitychange", revealCatchUp);
-    window.removeEventListener("pageshow", fallbackReveal);
     root.classList.remove("js", "loaded");
+    disarm();
   };
 }
 
