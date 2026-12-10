@@ -143,6 +143,67 @@ describe("the feed continues past the matched pool", () => {
     expect(new Set(seen).size).toBe(seen.length);
   });
 
+  /**
+   * Pages 5 onward until the feed ends. Each page gets its own client, the way each page is its own server call.
+   * Returns the ids served, in order, and how the walk ended.
+   */
+  async function drainTail(pool: any[], c: any[]) {
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+    const served: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    for (let page = 5; page <= 40; page++) {
+      (globalThis as any).__mockSupabaseClient = fakeClient(pool, c);
+      const res: any = await getLiveJobs({ sortBy: "match", candidate, preferences, page, pageSize: 25, tailCursor: cursor });
+      served.push(...res.jobs.map((j: any) => j.id));
+      cursor = res.tailCursor ?? undefined;
+      pages++;
+      if (!res.hasNextPage) break;
+    }
+    return { served, pages };
+  }
+
+  /** The corpus rows the tail should serve, in corpus order: everything the composed pool does not hold. */
+  function expectedTail(pool: any[], c: any[]) {
+    const poolIds = new Set(pool.map((r) => r.id));
+    return c.filter((r) => !poolIds.has(r.id)).map((r) => r.id);
+  }
+
+
+  it("starts at the newest corpus row with ten matches scattered through the first twenty", async () => {
+    // The reverted shortcut anchored the tail below the composed pool, so every base row newer than the pool's
+    // oldest row that was not itself a match was skipped and never shown on any page. Ten matches in the first
+    // twenty rows means the tail must still open on row 1 of the corpus, not row 18.
+    const c = corpus(400);
+    const pool = c.slice(0, 20).filter((_, i) => i % 2 === 0).map((r) => ({ ...r, title: "Backend Engineer" }));
+    const { served } = await drainTail(pool, c);
+
+    expect(served[0]).toBe(c[1].id);
+    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
+    expect(served.length).toBeGreaterThanOrEqual(100);
+  });
+
+  it("starts at the head of the corpus when the three matches sit at rows 30, 60 and 90", async () => {
+    // QA's counterexample: the pool's oldest row is 90 rows deep, so anchoring below the pool drops 87 live rows.
+    const c = corpus(400);
+    const pool = [c[30], c[60], c[90]].map((r) => ({ ...r, title: "Backend Engineer" }));
+    const { served } = await drainTail(pool, c);
+
+    expect(served[0]).toBe(c[0].id);
+    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
+    expect(served.length).toBeGreaterThanOrEqual(100);
+  });
+
+  it("serves a gap-free run from the head when the pool is the newest contiguous block", async () => {
+    const c = corpus(400);
+    const pool = c.slice(0, 100).map((r) => ({ ...r, title: "Backend Engineer" }));
+    const { served } = await drainTail(pool, c);
+
+    expect(served[0]).toBe(c[100].id);
+    expect(served).toEqual(expectedTail(pool, c).slice(0, served.length));
+    expect(served.length).toBeGreaterThanOrEqual(100);
+  });
+
   it("continues from the keyset anchor instead of re-reading the newest rows", async () => {
     (globalThis as any).__mockSupabaseClient = fakeClient(matchedPool, corpus(60));
     const { getLiveJobs } = await import("@/lib/jobs/service");

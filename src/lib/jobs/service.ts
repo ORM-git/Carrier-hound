@@ -1148,23 +1148,25 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const prevTail = parseFeedTailCursor(tailCursor);
         let tailRows: any[] = [];
         let tailExhausted = false;
+        let lastBatchRows = 0;
         if (need > 0 && tailRemaining > 0) {
           const want = Math.min(need, tailRemaining);
           const seen = new Set<string>(composedPool.map((j: any) => String(j.id)));
-          // The composed pool is the newest block the match path returned, so the tail starts below its oldest
-          // row: that skips the whole overlap in one step instead of walking past it one window at a time.
-          let anchor: FeedTailCursor | null = prevTail ? { ...prevTail } : oldestFeedKey(composedPool);
+          // The tail starts at the newest row of the corpus, not below the composed pool: the pool is the newest
+          // block of the title-match set, not of the corpus, so anything newer than its oldest row that did not
+          // match a title would never be served.
+          let anchor: FeedTailCursor | null = prevTail ? { ...prevTail } : null;
           const read: any[] = [];
-          // The window and the page are the same thing: ask for exactly what the page still needs, and loop
-          // only while a window comes back as nothing but rows the composed pool already holds, which are
-          // genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked for.
+          let ask = want;
+          // The window grows only while it comes back entirely as rows the composed pool already holds, which
+          // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
+          // for; a window of duplicates says nothing about the end.
           for (let attempt = 0; read.length < want && !tailExhausted && attempt < 60; attempt++) {
-            const asked = want - read.length;
             let q = buildBaseQuery()
               .order("posted_at", { ascending: false, nullsFirst: false })
               .order("id", { ascending: false });
             if (anchor) q = applyFeedTailKeyset(q, anchor);
-            const tailRes = await q.range(0, asked - 1);
+            const tailRes = await q.range(0, ask - 1);
             if (tailRes.error) {
               if (!isLegacyBehavior) {
                 log.error("[jobs] feed tail query failed", { error: tailRes.error.message ?? String(tailRes.error) });
@@ -1174,22 +1176,27 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               break;
             }
             const rows = tailRes.data || [];
-            if (rows.length < asked) tailExhausted = true;
+            lastBatchRows = rows.length;
+            if (rows.length < ask) tailExhausted = true;
             if (rows.length === 0) break;
             const last = rows[rows.length - 1];
             anchor = { at: last.posted_at ?? null, id: String(last.id) };
+            let fresh = 0;
             for (const row of rows) {
               if (seen.has(String(row.id))) continue;
               seen.add(String(row.id));
               read.push(row);
+              fresh++;
             }
+            ask = fresh === 0 ? Math.min(ask * 2, CLIENT_MATCH_POOL) : Math.max(1, want - read.length);
           }
           if (read.length > 0) {
-            // Order only: rankContinuation ranks the tail and never drops a row from it. Every row collected is
-            // served, so the cursor can anchor on the oldest served row without skipping anything newer.
-            tailRows = capJobsPerCompany(rankContinuation(read, answers, scoredAt), 3, 30);
-            const oldest = oldestFeedKey(tailRows);
-            nextTailCursor = oldest ? encodeFeedTailCursor(oldest) : null;
+            // Take the newest rows the page can show, in corpus order, and anchor on the oldest of those. Any
+            // row read below it is older than the anchor, so the next page reads it again rather than losing it.
+            const served = read.slice(0, want);
+            const boundary = served[served.length - 1];
+            tailRows = capJobsPerCompany(rankContinuation(served, answers, scoredAt), 3, 30);
+            nextTailCursor = encodeFeedTailCursor({ at: boundary.posted_at ?? null, id: String(boundary.id) });
           }
         }
         data = [...matchedSlice, ...tailRows];
@@ -1198,10 +1205,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         count = cappedPool.length;
         const composedHasMore = from + matchedSlice.length < composedPool.length;
         const tailServedAfter = tailServed + tailRows.length;
-        // A page that asked the tail for cards and produced none has no next page. That is a statement about
-        // this page, not a claim that the corpus is spent, so it never sets tailExhausted.
-        const tailServedNothing = need > 0 && tailRows.length === 0;
-        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && !tailExhausted && !tailServedNothing);
+        // Never report no next page while the budget is unspent and the corpus still returned rows below the
+        // anchor: a window of duplicates that ran into the attempt cap is not the end of the corpus.
+        const corpusHasMore = need > 0 && tailRows.length === 0 && !tailExhausted && lastBatchRows > 0;
+        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && !tailExhausted) || corpusHasMore;
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
