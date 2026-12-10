@@ -1162,7 +1162,11 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
       : answers.resumeProfile,
   };
   const ranked = rankJobsByRecommendation(jobs, relaxed, now);
-  return hasOnboardingAnswers(relaxed)
-    ? ranked.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
-    : ranked;
+  // Order only. These rows are by definition not matches, so a score gate here is what emptied the tail:
+  // every row scoring zero on the relaxed profile disappeared and the feed ended at the last match.
+  if (ranked.length >= jobs.length) return ranked;
+  // The relaxed scorer still applies seniority/location/salary gates, so anything it declined keeps its
+  // own newest-first order after the ranked rows instead of vanishing from the feed.
+  const kept = new Set<string>(ranked.map((job) => String((job as any).id ?? "")));
+  return [...ranked, ...jobs.filter((job) => !kept.has(String((job as any).id ?? "")))];
 }

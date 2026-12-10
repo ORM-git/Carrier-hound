@@ -171,6 +171,8 @@ export interface GetJobsOptions {
   /** Explicit required-years choice from the filters drawer: inherit (saved applies) | any (clears saved) | range. */
   requiredYears?: ExplicitYears;
   cursor?: string | null;
+  /** Keyset anchor for the feed tail (past the matched pool). Opaque; comes back from a previous response. */
+  tailCursor?: string | null;
   eligibility?: "on" | "off" | string;
   currency?: string;
 }
@@ -187,6 +189,8 @@ export interface GetJobsResult {
   /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
   totalCountScope?: "matched" | "unfiltered_estimate";
   nextCursor?: string | null;
+  /** Set once the feed has run past the matched pool: the anchor the next page continues from. */
+  tailCursor?: string | null;
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
@@ -530,6 +534,49 @@ export function mergeFeedConstraints(
  */
 const CLIENT_MATCH_POOL = 1000;
 
+/**
+ * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
+ * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
+ * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
+ * into an unfiltered browser of every active job.
+ */
+export const CONTINUATION_CARD_BUDGET = 200;
+
+/** Where the feed tail stopped: the (posted_at, id) of the last tail card served. */
+export interface FeedTailCursor {
+  at: string | null;
+  id: string;
+}
+
+const FEED_TAIL_TAG = "t1";
+const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
+const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** Cursor is a plain delimited string, not base64: it is read in the browser bundle too, and every part is
+ *  validated on the way back in before it reaches a PostgREST filter. */
+export function encodeFeedTailCursor(c: FeedTailCursor): string {
+  return [FEED_TAIL_TAG, c.at ?? "", c.id].join("|");
+}
+
+export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
+  if (!raw || typeof raw !== "string") return null;
+  const parts = raw.split("|");
+  if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
+  const at = parts[1] ? parts[1] : null;
+  if (at !== null && !FEED_TAIL_TS.test(at)) return null;
+  if (!FEED_TAIL_ID.test(parts[2])) return null;
+  return { at, id: parts[2] };
+}
+
+/** Everything strictly older than the anchor row, in the tail's own order (posted_at desc, nulls last, id desc). */
+function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: string }): T {
+  const q = query as any;
+  if (!anchor.at) return q.is("posted_at", null).lt("id", anchor.id);
+  return q.or(
+    `posted_at.lt.${anchor.at},and(posted_at.eq.${anchor.at},id.lt.${anchor.id}),posted_at.is.null`
+  );
+}
+
 export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
@@ -561,6 +608,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     excludedCompanies,
     requiredYears: explicitYears,
     cursor,
+    tailCursor,
   } = options;
 
   const from = (page - 1) * pageSize;
@@ -960,6 +1008,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     let data: any[] | null = null;
     let count: number | null = null;
     let moreAfterMatches: boolean | null = null;
+    let nextTailCursor: string | null = null;
 
     if (isMatchSort && candidate && relevanceTerms.length > 0) {
       // 1. Corpus-wide matching for candidate profile
@@ -1063,24 +1112,73 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // with the resume's titles, headline and skills added to the saved preferences.
         const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt);
         const cappedPool = capJobsPerCompany(ranked, 3, 30);
-        // Option A: the list does not end at the last match. The same filtered pool without the relevance
-        // gate (ranked by the same scorer, minus ranked rows) follows. count stays the matched total.
-        let continuation: any[] = [];
-        if (to + 1 >= cappedPool.length) {
-          const contRes = await buildBaseQuery()
-            .order("posted_at", { ascending: false, nullsFirst: false })
-            .order("id", { ascending: false })
-            .range(0, CLIENT_MATCH_POOL - 1);
-          if (!contRes.error) {
-            const seen = new Set<string>(cappedPool.map((j: any) => j.id));
-            continuation = rankContinuation((contRes.data || []).filter((j: any) => !seen.has(j.id)), answersFromCandidate(candidate, preferences), scoredAt);
+        // Option A: the list does not end at the last match, and a thin match set is not a thin feed.
+        // 1. Rows the scorer declined still carry the resume's titles: they follow the scored rows in
+        //    recency order instead of vanishing, so a pool of 1000 does not render as 4 cards.
+        // 2. Past those, the tail fills from the visible corpus, keyset-paged on (posted_at, id) from the
+        //    last row served, so a later page never re-reads the window an earlier one already returned.
+        // 3. A tail that cannot run is a degraded feed, never an end of list.
+        const answers = answersFromCandidate(candidate, preferences);
+        const scoredIds = new Set<string>(cappedPool.map((j: any) => String(j.id)));
+        const declined = candidatePool.filter((j: any) => !scoredIds.has(String(j.id)));
+        const composedPool = [...cappedPool, ...declined];
+        const matchedSlice = composedPool.slice(from, to + 1);
+        const need = Math.max(0, pageSize - matchedSlice.length);
+        // The budget counts every card served past the scored matches, declined rows included.
+        const tailServed = Math.max(0, from - cappedPool.length);
+        const tailRemaining = Math.max(0, CONTINUATION_CARD_BUDGET - tailServed);
+        const prevTail = parseFeedTailCursor(tailCursor);
+        let tailRows: any[] = [];
+        let tailExhausted = false;
+        if (need > 0 && tailRemaining > 0) {
+          const want = Math.min(need, tailRemaining);
+          const seen = new Set<string>(composedPool.map((j: any) => String(j.id)));
+          let anchor: FeedTailCursor | null = prevTail ? { ...prevTail } : null;
+          const read: any[] = [];
+          // Rows already in the composed pool are skipped, so a short batch re-reads from the advanced anchor.
+          for (let attempt = 0; attempt < 3 && read.length < want && !tailExhausted; attempt++) {
+            const asked = want - read.length;
+            let q = buildBaseQuery()
+              .order("posted_at", { ascending: false, nullsFirst: false })
+              .order("id", { ascending: false });
+            if (anchor) q = applyFeedTailKeyset(q, anchor);
+            const tailRes = await q.range(0, asked - 1);
+            if (tailRes.error) {
+              if (!isLegacyBehavior) {
+                log.error("[jobs] feed tail query failed", { error: tailRes.error.message ?? String(tailRes.error) });
+                return DEGRADED_JOBS_RESULT;
+              }
+              tailExhausted = true;
+              break;
+            }
+            const rows = tailRes.data || [];
+            if (rows.length < asked) tailExhausted = true;
+            if (rows.length === 0) break;
+            const last = rows[rows.length - 1];
+            anchor = { at: last.posted_at ?? null, id: String(last.id) };
+            for (const row of rows) {
+              if (seen.has(String(row.id))) continue;
+              seen.add(String(row.id));
+              read.push(row);
+            }
+          }
+          // A page that asked the tail for rows and could not produce a single new card has reached the end:
+          // claiming a next page there would only ask the same question again.
+          if (read.length === 0) tailExhausted = true;
+          if (read.length > 0) {
+            // Order only: the relaxed scorer ranks the corpus tail and never drops a row from it.
+            const ordered = capJobsPerCompany(rankContinuation(read, answers, scoredAt), 3, 30);
+            tailRows = ordered.slice(0, want);
+            nextTailCursor = anchor ? encodeFeedTailCursor(anchor) : null;
           }
         }
-        // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
-        const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
-        data = composedPool.slice(from, to + 1);
+        data = [...matchedSlice, ...tailRows];
+        // The total keeps its old meaning: the number of scored matches. The declined rows and the corpus
+        // tail are not matches and are never counted as one.
         count = cappedPool.length;
-        moreAfterMatches = to + 1 < composedPool.length;
+        const composedHasMore = from + matchedSlice.length < composedPool.length;
+        const tailServedAfter = tailServed + tailRows.length;
+        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && !tailExhausted);
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
@@ -1312,6 +1410,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         jobs: filteredJobs,
         totalCount: count ?? 0,
         nextCursor: null,
+        ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
         hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
       };
     }

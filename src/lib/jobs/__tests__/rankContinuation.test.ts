@@ -17,10 +17,12 @@ describe("rankContinuation (option A)", () => {
     expect(more.sort()).toEqual(["a", "b", "c"]);
   });
 
-  it("still applies the seniority hard filter (no entry-level roles for a senior seeker)", () => {
-    const pool = [job("x", "Senior Accountant"), job("y", "Junior Accountant Intern")];
+  it("keeps a seniority mismatch, ordered after the rows that pass the filter", () => {
+    // Owner 10 Dec: the tail is the visible corpus, not a match set. A row the seniority filter declines is
+    // not dropped from the feed any more; it follows the rows that pass, in the scorer's order.
+    const pool = [job("y", "Junior Accountant Intern"), job("x", "Senior Accountant")];
     const more = rankContinuation(pool, { ...answers, experienceLevel: "director" } as unknown as OnboardingAnswers, NOW).map((j) => j.id);
-    expect(more).not.toContain("y");
+    expect(more).toEqual(["x", "y"]);
   });
 
   it("returns the pool unchanged when there are no answers", () => {
