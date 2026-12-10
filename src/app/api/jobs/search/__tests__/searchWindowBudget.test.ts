@@ -10,14 +10,32 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   delayMs: 0,
   queries: 0,
+  hangJobs: false,
+  aborted: 0,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     let lim: number | null = null;
     let rng: [number, number] | null = null;
-    const run = async () => {
+    let signal: AbortSignal | null = null;
+    const isJobs = table === "jobs" || table === "jobs_public";
+    const run = async (): Promise<{ data: any[] | null; count: number | null; error: any }> => {
       state.queries += 1;
+      if (state.hangJobs && isJobs) {
+        // A query that never answers on its own. It only settles when the caller aborts it, which is the claim
+        // that matters: the database stops working on it, the route does not merely stop waiting.
+        return new Promise<{ data: any[] | null; count: number | null; error: any }>((resolve) => {
+          if (!signal) return; // no abort was wired: the request would hang forever, which the test must catch
+          const cancelled = () => {
+            state.aborted += 1;
+            resolve({ data: null, count: null, error: { message: "canceling statement due to statement timeout", code: "57014" } });
+          };
+          // The signal may already have fired for an earlier query in the same request.
+          if (signal.aborted) cancelled();
+          else signal.addEventListener("abort", cancelled, { once: true });
+        });
+      }
       if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
       let data = [...(state.tables[table] || [])];
       const total = data.length;
@@ -28,9 +46,10 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "abortSignal") return (s: AbortSignal) => ((signal = s), b);
         if (prop === "limit") return (n: number) => ((lim = n), b);
         if (prop === "range") return (a: number, z: number) => ((rng = [a, z]), b);
-        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: (await run()).data[0] ?? null, error: null });
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: (await run()).data?.[0] ?? null, error: null });
         return () => b;
       },
     });
@@ -76,6 +95,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   state.queries = 0;
+  state.aborted = 0;
+  state.hangJobs = false;
+  state.delayMs = 0;
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   // 700 ineligible rows first: without a budget this walks all 5 windows (5 x 101 rows).
   const rows = [...Array.from({ length: 700 }, (_, i) => mk(i + 1, "US")), ...Array.from({ length: 5 }, (_, i) => mk(i + 701, "IN"))];
@@ -105,6 +127,21 @@ describe("the search window loop has a total budget", () => {
     expect(elapsed).toBeLessThan(1500);
     // With a generous budget the same request answers 200 with India rows (second test), so the 503 above is the
     // budget firing, not the fixture being empty.
+  });
+
+  it("aborts a query that hangs past the budget instead of only abandoning it", async () => {
+    process.env.SEARCH_QUERY_BUDGET_MS = "300";
+    state.hangJobs = true; // the salary-shaped query: never answers until it is cancelled
+    const started = Date.now();
+    const res = await search(req("http://localhost/api/jobs/search?page=1&pageSize=3&sortBy=newest", "tok-in"));
+    const elapsed = Date.now() - started;
+    const body = await res.json();
+
+    expect(res.status).toBe(503);
+    expect(body.degraded).toBe(true);
+    // The abort fired: the query was cancelled, not left running to the statement timeout.
+    expect(state.aborted).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(2000);
   });
 
   it("still fills the page when the budget is generous", async () => {
