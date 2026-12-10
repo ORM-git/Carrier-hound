@@ -86,8 +86,11 @@ function PostHogProviderInner() {
         try {
           if (event === "SIGNED_IN" && session?.user?.id) {
             // Owner, 10 Dec: mark our own accounts at identify, so PostHog can exclude internal traffic.
-            // The address is judged here and never sent; only the boolean property goes.
-            phIdentify(session.user.id, internalTrafficProperties(session.user.email));
+            // The address is judged here and never sent; only the boolean property goes. Everyone else's
+            // identify call stays exactly as it was, with no properties argument at all.
+            const internal = internalTrafficProperties(session.user.email);
+            if (Object.keys(internal).length > 0) phIdentify(session.user.id, internal);
+            else phIdentify(session.user.id);
             // supabase-js re-fires SIGNED_IN on refocus/session recovery: record each sign-in once, and
             // a signup only for a genuinely new account's first sign-in.
             const kind = claimSignIn("posthog", session.user);

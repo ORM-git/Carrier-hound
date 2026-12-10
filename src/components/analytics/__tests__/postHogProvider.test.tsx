@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     phCapture: vi.fn(),
     phIdentify: vi.fn(),
     phReset: vi.fn(),
+    internalTrafficProperties: vi.fn(),
   },
   nav: { pathname: "/jobs", search: "" },
   auth: { cb: null as null | ((event: string, session: any) => void) },
@@ -56,6 +57,8 @@ beforeEach(() => {
   // The provider shell defers the inner mount until load+idle; resolve immediately in tests.
   facade.afterLoadAndIdle.mockResolvedValue(undefined);
   facade.initPostHog.mockResolvedValue({ fake: "client" });
+  // A customer by default: the facade returns no marker, so identify carries no properties.
+  facade.internalTrafficProperties.mockReturnValue({});
   mocks.unsubscribe.mockReset();
   localStorage.clear();
   __resetSignInOnceForTests();
@@ -144,6 +147,18 @@ describe("PostHogProvider", () => {
     act(() => authCb?.("SIGNED_IN", { user: { ...first, last_sign_in_at: new Date().toISOString() } }));
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "signup_completed")).toHaveLength(1);
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(1);
+  });
+
+  it("an internal account is identified with the marker, and the address itself is never passed", async () => {
+    facade.internalTrafficProperties.mockReturnValue({ $internal_or_test_user: true });
+    render(<PostHogProvider />);
+    await flush();
+    const email = "someone@careermonke.com";
+    const user = { id: "u-owner", email, created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
+    act(() => authCb?.("SIGNED_IN", { user }));
+    expect(facade.internalTrafficProperties).toHaveBeenCalledWith(email);
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-owner", { $internal_or_test_user: true });
+    expect(JSON.stringify(facade.phIdentify.mock.calls)).not.toContain(email);
   });
 
   it("sign-out resets the anonymous identity, and unmount unsubscribes", async () => {
