@@ -695,6 +695,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
+    // Non-Pro requests cannot be filtered by employer: the predicate below is paid-only (owner, 6 Dec) because
+    // filtering by company unmasks a locked employer. Silently returning the whole corpus for such a request is worse
+    // than returning nothing: 585k rows that ignore the filter read as a working filter, and the client turns that
+    // into a broken page. An empty matched set is the honest answer, and it is deliberate, not a bug.
+    if (!isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+      return NextResponse.json({
+        jobs: [], totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: false, appliedEligibility: null,
+      });
+    }
+
     // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
     // ignored - filtering by employer would unmask the locked company.
     if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
