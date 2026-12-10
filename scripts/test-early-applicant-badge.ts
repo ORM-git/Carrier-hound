@@ -107,9 +107,39 @@ if (fs.existsSync(pagePath) && fs.existsSync(cardPath)) {
 // -----------------------------------------------------------------------------------------
 // GROUP 6: every surface that builds a card job carries the arrival field
 // A route that rebuilds a job by hand from a row can select first_seen_at and still forget to copy it; that is how
-// the dashboard top-ten list lost the pill. Each producer below must map the arrival field onto the job it builds.
+// the dashboard top-ten list lost the pill. The check is per object literal, not per file: for every full card job
+// (a literal that names applyUrl, or one that spreads a row), either it spreads the raw row, so first_seen_at arrives
+// on the job, or it must name firstSeenAt. A file that spreads in one path and maps explicitly in another is caught on
+// the explicit path, which is the case a file-level check misses.
 // -----------------------------------------------------------------------------------------
 console.log("Group 6: card producers carry the arrival field...");
+
+/** Enclosing object literal around an index, by brace matching. Good enough for these source files. */
+function enclosingLiteral(src: string, index: number): string {
+  let depth = 0;
+  let open = -1;
+  for (let i = index; i >= 0; i--) {
+    const ch = src[i];
+    if (ch === "}") depth++;
+    else if (ch === "{") {
+      if (depth === 0) { open = i; break; }
+      depth--;
+    }
+  }
+  if (open < 0) return "";
+  depth = 0;
+  for (let i = open; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return src.slice(open, i + 1);
+    }
+  }
+  return src.slice(open);
+}
+
+const SPREADS_RAW_ROW = /\.\.\.\s*[A-Za-z_$][\w$]*\s*[,}]/;
 const CARD_PRODUCERS = [
   "src/lib/jobs/service.ts",
   "src/app/api/jobs/search/route.ts",
@@ -117,14 +147,22 @@ const CARD_PRODUCERS = [
   "src/app/api/jobs/top10/route.ts",
   "src/app/api/jobs/pro/route.ts",
 ];
+let cardLiterals = 0;
 for (const rel of CARD_PRODUCERS) {
   const p = path.join(ROOT, rel);
   if (!fs.existsSync(p)) { expect(`${rel} exists`, false); continue; }
   const src = fs.readFileSync(p, "utf8");
-  // The raw row spread keeps first_seen_at, which isEarlyApplicant reads through the snake_case arm.
-  const carriesArrival = /firstSeenAt:/.test(src) || /\.\.\.\s*(row|job|r)\b/.test(src);
-  expect(`${rel} maps the arrival field onto the jobs it builds`, carriesArrival);
+  // Anchor on applyDestination: every card job classifies where its Apply goes, so it marks a full card literal in
+  // every one of these producers, including the ones that build the job by spreading the raw row.
+  for (const m of src.matchAll(/applyDestination:/g)) {
+    const literal = enclosingLiteral(src, m.index ?? 0);
+    cardLiterals++;
+    const carries = /firstSeenAt:/.test(literal) || SPREADS_RAW_ROW.test(literal);
+    const line = src.slice(0, m.index).split("\n").length;
+    expect(`${rel}:${line} maps the arrival field onto the card job it builds`, carries);
+  }
 }
+expect("the producers contain card job literals to check", cardLiterals >= 5);
 
 // -----------------------------------------------------------------------------------------
 console.log("\n--------------------------------------------------------------------------------");
