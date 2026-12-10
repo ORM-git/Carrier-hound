@@ -171,6 +171,12 @@ const LAND_DOT_COLOR_HEX = 0x5eead4;
 const DOTS_BASE_TINT = 0xffffff;
 
 const RADAR_FETCH_TIMEOUT_MS = 20_000;
+// Gap kept between a marker's rendered box and the frame edge, so nothing is drawn clipped.
+const MARKER_EDGE_PAD = 6;
+// Gap kept between a marker's rendered box and a floating control, so the control never looks broken.
+const CONTROL_BAND_PAD = 8;
+// A floating control's box in canvas coordinates.
+type ControlBand = { x: number; y: number; w: number; h: number };
 const NAV_HINT_STORAGE_KEY = "cm_radar_nav_hint_dismissed";
 
 // Creates a small canvas texture with a soft radial-gradient dot, so starfield
@@ -260,6 +266,13 @@ export default function JobRadarGlobe() {
 
   // Direct DOM references for 60 FPS HTML marker transforms (ZERO React re-renders)
   const markerElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  // Rendered size per marker (disc plus the city label under it), measured once when the marker
+  // first shows, so the per-frame edge test uses the real box instead of a guess.
+  const markerBoxRef = useRef<Map<string, { w: number; h: number }>>(new Map());
+  // Screen boxes of the controls that float over the canvas (zoom/flat buttons, List/Map switch,
+  // Filters button), measured from the controls themselves. A marker is hidden where it would sit
+  // under one of them: an overlay over a control reads as a broken control, not as a clipped marker.
+  const controlBandsRef = useRef<{ w: number; h: number; boxes: ControlBand[] } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [listView, setListView] = useState(false);
@@ -1270,6 +1283,22 @@ export default function JobRadarGlobe() {
         const camPos = camera.position.clone().normalize();
         const cWidth = containerRef.current.clientWidth;
         const cHeight = containerRef.current.clientHeight;
+        // Re-measure the control bands only when the container size changes: the loop writes marker
+        // styles every frame, so a getBoundingClientRect per frame here would force a reflow per frame.
+        if (!controlBandsRef.current || controlBandsRef.current.w !== cWidth || controlBandsRef.current.h !== cHeight) {
+          const containerEl = containerRef.current;
+          const rootEl = containerEl.parentElement;
+          const containerRect = containerEl.getBoundingClientRect();
+          const boxes: ControlBand[] = [];
+          rootEl
+            ?.querySelectorAll<HTMLElement>(".radar-map-controls, .radar-view-switch, .radar-filter-trigger")
+            .forEach((node) => {
+              if (node.getClientRects().length === 0) return; // not rendered in this state
+              const r = node.getBoundingClientRect();
+              boxes.push({ x: r.left - containerRect.left, y: r.top - containerRect.top, w: r.width, h: r.height });
+            });
+          controlBandsRef.current = { w: cWidth, h: cHeight, boxes };
+        }
         const cFilter = countryFilterRef.current;
         const rFilter = regionFilterRef.current;
 
@@ -1304,31 +1333,45 @@ export default function JobRadarGlobe() {
               const screenX = (scratchScreenVec.x * 0.5 + 0.5) * cWidth;
               const screenY = (-scratchScreenVec.y * 0.5 + 0.5) * cHeight;
               // Hide the whole marker at the viewport edge, never show partial counts or labels.
-              const insetX = Math.max(
-                radarMarkerSize(city.totalCount) / 2 + 5,
-                city.name.length * 3.4 + 8
-              );
-              const insetY = radarMarkerSize(city.totalCount) / 2 + 22;
-              const markerRadius = radarMarkerSize(city.totalCount) / 2 + 10;
-              if (
-                (screenX + markerRadius > cWidth - 60 && screenY - markerRadius < 170) ||
-                (screenX - markerRadius < 175 && screenY - markerRadius < 65) ||
-                (screenX - markerRadius < 120 && screenY + markerRadius > cHeight - 65)
-              ) {
-                el.style.display = "none";
-                continue;
-              }
-              if (
-                screenX < insetX ||
-                screenX > cWidth - insetX ||
-                screenY < insetY ||
-                screenY > cHeight - insetY
-              ) {
-                el.style.display = "none";
-                continue;
-              }
               el.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%)`;
               el.style.display = "flex";
+              // Edge test against the marker's real rendered box (disc plus the label under it),
+              // measured once. The old fixed insets were smaller than the real box, so a marker near
+              // the frame edge was drawn half cut (Paris at the top, Sao Paulo at the bottom).
+              let box = markerBoxRef.current.get(city.id);
+              if (!box || box.w === 0 || box.h === 0) {
+                box = { w: el.offsetWidth, h: el.offsetHeight };
+                if (box.w > 0 && box.h > 0) markerBoxRef.current.set(city.id, box);
+              }
+              const halfW = box.w / 2 + MARKER_EDGE_PAD;
+              const halfH = box.h / 2 + MARKER_EDGE_PAD;
+              if (
+                screenX - halfW < 0 ||
+                screenX + halfW > cWidth ||
+                screenY - halfH < 0 ||
+                screenY + halfH > cHeight
+              ) {
+                el.style.display = "none";
+                continue;
+              }
+              // The frame test above keeps a marker from being drawn clipped at the edge. This one
+              // keeps it out from under a floating control, which the frame test alone cannot see:
+              // the controls sit inside the frame. Bands are the controls' own boxes, so they hold at
+              // any viewport size instead of only where fixed insets happened to be tuned.
+              const bands = controlBandsRef.current?.boxes;
+              if (
+                bands &&
+                bands.some(
+                  (b) =>
+                    screenX + halfW > b.x - CONTROL_BAND_PAD &&
+                    screenX - halfW < b.x + b.w + CONTROL_BAND_PAD &&
+                    screenY + halfH > b.y - CONTROL_BAND_PAD &&
+                    screenY - halfH < b.y + b.h + CONTROL_BAND_PAD
+                )
+              ) {
+                el.style.display = "none";
+                continue;
+              }
               // dot in [0.15, -0.08] maps to edge fade [1, 0]; filtered-out markers fade to 0
               const edgeFade = Math.max(0, Math.min(1, (dot + 0.08) / 0.23));
               const targetOpacity = isMatch ? edgeFade : 0;
@@ -1538,6 +1581,9 @@ export default function JobRadarGlobe() {
       ring.lookAt(markerVec.clone().multiplyScalar(2));
       group.add(ring);
     });
+    // Disc size follows the count and the label follows the name, so a new snapshot or a filter
+    // change invalidates the measured marker boxes; the loop re-measures them on the next frame.
+    markerBoxRef.current.clear();
   }, [telemetry, countryFilter, regionFilter]);
 
   // 10. Update Selection Ring Mesh in 3D scene
@@ -1779,6 +1825,23 @@ export default function JobRadarGlobe() {
   const activeCountDisplay =
     telemetry?.header?.totalActive != null ? telemetry.header.totalActive.toLocaleString() : "...";
 
+  // The Radar counts are a stored snapshot, not a live read, so the board says when it was built.
+  // Without this a days-old row reads as a live count (owner, 10 Dec).
+  const radarAsOf = useMemo(() => {
+    const raw = telemetry?.header?.dataAsOf;
+    if (!raw) return null;
+    const at = new Date(raw);
+    if (Number.isNaN(at.getTime())) return null;
+    return `${at.toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })} IST`;
+  }, [telemetry?.header?.dataAsOf]);
+
   // List of real countries sorted by job count
   const realCountriesList = useMemo(() => {
     if (!telemetry || !telemetry.countries) return [];
@@ -1860,6 +1923,7 @@ export default function JobRadarGlobe() {
         <div className="radar-stat-pills">
           <span>
             Jobs <b>{activeCountDisplay}</b>
+            {radarAsOf && <em className="radar-asof">· as of {radarAsOf}</em>}
           </span>
           <span>
             Countries <b>{telemetry ? Object.keys(telemetry.countries).length : "…"}</b>
@@ -1870,7 +1934,14 @@ export default function JobRadarGlobe() {
         </div>
       </div>
       <div className="radar-view-switch">
-        <button aria-pressed={listView} onClick={() => setListView(true)}>
+        <button
+          aria-pressed={listView}
+          onClick={() => {
+            setListView(true);
+            // One floating card at a time: the List must not sit under the Filters panel.
+            setShowMobileFilterSheet(false);
+          }}
+        >
           ☷ List
         </button>
         <button aria-pressed={!listView} onClick={() => setListView(false)}>
@@ -2060,7 +2131,11 @@ export default function JobRadarGlobe() {
 
       <button
         type="button"
-        onClick={() => setShowMobileFilterSheet(true)}
+        onClick={() => {
+          setShowMobileFilterSheet(true);
+          // Same rule from this side: opening Filters closes the List card.
+          setListView(false);
+        }}
         aria-expanded={showMobileFilterSheet}
         className="radar-filter-trigger"
       >
