@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { validateDraft, type PreferencesDraft } from "../model";
 
-// Owner decision, 10 Dec: an empty work model means "no work-model filter", exactly like an empty job type, so it
-// must not block the save and the sheet must not ask for one. Blocking stopped a reader who only wanted to set a
-// salary, and the ones who pushed through ticked something arbitrary, which is worse for the filter data.
+// Regression guard, not evidence of a save-path change: model.ts has no work-model rule and never did, and Update is
+// only disabled while a save is pending, so an empty work model already saved as no filter. What these pin is that
+// nobody re-adds the rule. The real change on 10 Dec was the sheet's misleading "Please select at least one work
+// model" line going away, because an empty work model means "no work-model filter", exactly like an empty job type.
 function draft(over: Partial<PreferencesDraft> = {}): PreferencesDraft {
   return {
     roles: ["Engineering"],

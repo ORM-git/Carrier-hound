@@ -799,9 +799,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
           roleList
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7]" data-testid="preferences-scroll-body" ref={scrollBodyRef} style={{ overflowAnchor: "none" }}>
-            {/* Clears the floating footer: the last inline hint used to sit under it and read as clipped. Nothing
-                moves; the scroll body simply has room to bring its own last line above the buttons. */}
-            <div className="h-14 shrink-0" aria-hidden="true" data-testid="preferences-scroll-tail" />
             <span className="sr-only">
               Update saves these to your account and refreshes Recommended.
               {isDirty && " Unsaved changes."}
@@ -1266,6 +1263,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 Clear all
               </button>
             </div>
+            {/* Last child, never first: this is the room that lets the body's own last line clear the floating footer.
+                As a first child it added blank space above the first group and left the bottom as clipped as before. */}
+            <div className="h-14 shrink-0" aria-hidden="true" data-testid="preferences-scroll-tail" />
           </div>
         )}
       </div>

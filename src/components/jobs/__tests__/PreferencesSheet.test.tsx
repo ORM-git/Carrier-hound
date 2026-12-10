@@ -74,6 +74,16 @@ describe("PreferencesSheet", () => {
     expect(saved.employmentTypes).toEqual([]);
     expect(saved.roles).toContain("Frontend Developer");
   });
+  it("the footer-clearance spacer is the scroll body's last child, so the last line can clear the floating footer", () => {
+    setup();
+    openGroup("Basic");
+    const body = screen.getByTestId("preferences-scroll-body");
+    const tail = screen.getByTestId("preferences-scroll-tail");
+    // Last child, not first: as a first child it added blank space above the first group and left the bottom clipped.
+    expect(body.lastElementChild).toBe(tail);
+    expect(body.firstElementChild).not.toBe(tail);
+    expect(tail.getAttribute("aria-hidden")).toBe("true");
+  });
   it("experience level is a six-way multi-select; all six saves as no filter, Clear empties it", async () => {
     const { onSave } = setup({ experienceLevel: "senior" });
     openGroup("Basic");
