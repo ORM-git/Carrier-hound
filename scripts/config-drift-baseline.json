@@ -9,7 +9,7 @@
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
     ".github/workflows/ci.yml": "88c3c190e6cbbea27fe5542246488451aba4afcbd0ca0005311ceeead51f52ca",
     ".github/workflows/daily-digest-cron.yml": "3bc0da18fe530e53d51cc05923a126307e94fd1387fb40a4a5148f34ddfd1cb4",
-    ".github/workflows/ingest.yml": "068ed77f55b7a7f0342b9a7dcdb97d5ffe3661d51f0ddaa4a830fd079e544efd",
+    ".github/workflows/ingest.yml": "3f96ab72f5e5b1589354a29ff8c432ab20449c2d0d9f65e364f54755c1378a95",
     ".github/workflows/plan-regression.yml": "60e1cde0e388fc46a871fca81138d5c963a730f3fa9e8f08c8e08718ea2b7b69",
     ".github/workflows/quality-advisory.yml": "915fd58a520f0178636725a4cfc6d0b924c213d880d6b622f2afaa6c95f023c0",
     ".github/workflows/retention-cron.yml": "7683c6e28e98c806693322ff70e4ef34d934cb8ee44bb6ad23964f9603e0a9cb",
