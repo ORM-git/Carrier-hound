@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATRIX_CASES, MATRIX_JOBS, MATRIX_NOW, MATRIX_PREFS } from "./fixtures/flagMatrixFixtures";
+import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[], redisInits: 0 }));
@@ -115,6 +116,9 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(MATRIX_NOW);
   state.tables = { jobs: MATRIX_JOBS, jobs_public: MATRIX_JOBS, subscriptions: [], user_preferences: MATRIX_PREFS };
+  // These baselines are the all-off bodies compared byte for byte against pre-wiring main, so FEED_NO_COUNT (on by
+  // default since #1627) is pinned off here. Its default behaviour is pinned by feedNoCountParity.test.ts.
+  __setFeedNoCountForTests(false);
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
   for (const f of STATES) runs[label(f)] = await runState(f);
 }, 120000);

@@ -180,9 +180,14 @@ export interface GetJobsOptions {
 }
 
 /** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
-export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number | null; totalCountScope: "matched" | "unfiltered_estimate" } {
   if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
-  return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
+  // An explicit null is the server saying "not counted": keep it null. Substituting the loaded row count would
+  // print one page as the whole result ("We found 25 roles"). Only a response that omits totalCount entirely
+  // falls back to the rows it carried.
+  if (json.totalCount === null) return { totalCount: null, totalCountScope: "matched" };
+  if (typeof json.totalCount === "number") return { totalCount: json.totalCount, totalCountScope: "matched" };
+  return { totalCount: json.jobs?.length || 0, totalCountScope: "matched" };
 }
 
 export interface GetJobsResult {
@@ -494,7 +499,8 @@ export { capJobsPerCompany };
 
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
-  totalCount: 0,
+  // A degraded answer did not count anything, so it reports no total rather than a false zero.
+  totalCount: null,
   nextCursor: null,
   hasNextPage: false,
   isDegraded: true,
@@ -756,7 +762,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           if (recRes.status === 403) {
             return {
               retryable: false,
-              result: { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
             };
           }
           if (!recRes.ok) {
@@ -769,9 +775,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
+          // An explicit null is the server saying the total is unknown (FEED_NO_COUNT): keep it null rather than
+          // substituting the rows we hold, which would claim the whole result is one page long. An absent field
+          // keeps the older fallback below.
           const count: number | null = typeof json.totalCount === "number"
             ? json.totalCount
-            : degraded ? null : (json.jobs?.length || 0);
+            : json.totalCount === null ? null : degraded ? null : (json.jobs?.length || 0);
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
@@ -847,7 +856,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (res.status === 403) {
         return {
           jobs: [],
-          totalCount: 0,
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
@@ -857,7 +866,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         await res.json().catch(() => ({}));
         return {
           jobs: [],
-          totalCount: 0,
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           isDegraded: true,
@@ -1514,10 +1523,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   }
 
 
-  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs)
+  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs). No total: the
+  // query never completed, so reporting 0 would claim there are none.
   return {
     jobs: [],
-    totalCount: 0,
+    totalCount: null,
   };
 }
 
