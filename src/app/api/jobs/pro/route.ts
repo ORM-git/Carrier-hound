@@ -1,7 +1,7 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { sanitizeExternalUrl } from "@/lib/security/xss";
+import { proWireFields } from "@/lib/jobs/proWireFields";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
@@ -229,7 +229,7 @@ export async function GET(req: Request) {
         const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
         let query = supabaseAdmin
           .from("jobs")
-          .select("id, company_id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
+          .select("id, company_id, title, company, location, salary_text, salary_display, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
           .eq("status", "active")
           .eq("is_active", true);
 
@@ -327,22 +327,8 @@ export async function GET(req: Request) {
       // sent only the snake_case row, so the same job had two shapes. Additive only: every key below is the
       // same value the feed sends, and every snake_case key the client reads is untouched, so nothing that
       // renders today changes. Readers can use one shape for either endpoint.
-      // Values copied from the feed's own expressions (QA2, 10 Dec), not lookalikes:
-      // date/postedAt keep first_seen_at in the chain, salary is the display string only, and applyUrl
-      // goes through the same sanitizer the client applies before it reaches an href.
-      date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
-      postedAt: row.posted_at || row.first_seen_at || row.created_at || null,
-      firstSeenAt: row.first_seen_at ?? null,
-      salary: displaySalary || "",
-      applyUrl: isInactive ? "" : (sanitizeExternalUrl(job.apply_url) || ""),
-      remoteScope: job.remote_scope || undefined,
-      remoteEligibility: job.remote_eligibility || undefined,
-      type: wireJobType(job.job_type),
-      remote: Boolean(job.remote),
-      logoUrl: job.logo_url || job.logoUrl || job.companies?.logo_url || null,
-      companyLogoUrl: job.companies?.logo_url || null,
-      companyDomain: job.companies?.domain || null,
-      companyId: job.company_id || null,
+      // The feed's camelCase keys, built by one shared function so the two payloads cannot drift again.
+      ...proWireFields(row, { displaySalary, isInactive }),
     };
 
     return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });
