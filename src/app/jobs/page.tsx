@@ -846,25 +846,38 @@ function JobsPageInner() {
         ]);
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
-        // Parent, 10 Dec (#1528): hand the billing read the id we just resolved, so it does not repeat the session
-        // restore itself (two uncapped auth reads used to sit on the feed's critical path).
-        const proRes = await getProAccessStatus(u?.id).catch(() => null);
         const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
 
-        // Preferences load beside the tracker and land in the same render as the account, so the feed
-        // query key changes once (one page-1 request) instead of again when preferences arrive later.
-        const [apps, prefs]: [TrackedApplication[], UserPreferences | null] = u
-          ? await Promise.all([getTrackedApplications(u.id), getUserPreferences(u.id).catch(() => null)])
-          : [[], null];
+        // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
+        // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
+        // resolve entitlement from the session themselves and gate the Pro fields on that answer, so a feed
+        // fired before either lands cannot unlock Pro data. They now run beside the feed instead of in front
+        // of it, which is what put two serial reads (billing, then tracker+prefs) on the first page's path.
+        const proRead = getProAccessStatus(u?.id).catch(() => null);
+        const trackerRead: Promise<{ apps: TrackedApplication[]; degraded: boolean }> = u
+          ? getTrackedApplications(u.id)
+              .then((apps) => ({ apps, degraded: false }))
+              .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
+          : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
+        // Preferences are part of the request itself (salary currency, saved filters), so they do gate it.
+        const prefs: UserPreferences | null = u ? await getUserPreferences(u.id).catch(() => null) : null;
         if (cancelled) return;
 
         setUser(u);
-        setIsPro(Boolean(proRes?.isPro));
-        setIsProDefinitive(Boolean(proRes?.isDefinitive));
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        if (u) setPreferences(prefs);
+
+        const proRes = await proRead;
+        if (cancelled) return;
+        setIsPro(Boolean(proRes?.isPro));
+        setIsProDefinitive(Boolean(proRes?.isDefinitive));
+
+        const trackerResult = await trackerRead;
+        if (cancelled) return;
+        const apps = trackerResult.apps;
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -872,7 +885,6 @@ function JobsPageInner() {
         const appliedIds = appliedApps.map((a) => a.jobId || "").filter(Boolean);
         setAppliedJobIds(appliedIds);
         setAppliedCount(appliedApps.length);
-        if (u) setPreferences(prefs);
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
         if (!cancelled) setResumeState("none");
@@ -961,6 +973,18 @@ function JobsPageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The feed's key deliberately ignores the billing answer, so the first page is one request whatever order the
+  // context lands in. That makes a real downgrade the one transition that must still refetch: the rows on screen
+  // are the server's Pro rows, and a Free account must not keep reading them. Only a definitive true -> false
+  // does it, so the ordinary unknown -> answer path (either way) never fires a second request.
+  const prevDefinitiveProRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!isProDefinitive) return;
+    const previous = prevDefinitiveProRef.current;
+    prevDefinitiveProRef.current = isPro;
+    if (previous === true && isPro === false) setRetryNonce((n) => n + 1);
+  }, [isPro, isProDefinitive]);
+
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
@@ -982,6 +1006,10 @@ function JobsPageInner() {
   const refillTargetRef = useRef(1);
   const pendingRefillRef = useRef(false);
   const chainGenRef = useRef(0);
+  // Every first-page attempt gets a number, and only the newest may write feed state. A superseded attempt's
+  // late failure used to paint the degraded block over rows a newer attempt had already rendered, which reads
+  // to the user as "the site is broken" after a successful response.
+  const feedAttemptRef = useRef(0);
   // Cursors this query has consumed, to detect a server that repeats one instead of advancing.
   const seenCursorsRef = useRef<Set<string>>(new Set());
   // Reader progress: distinct cards that have actually been on screen for this query. Client re-ranking
@@ -1082,7 +1110,9 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
-      isPro,
+      // Not the billing answer: both routes resolve entitlement on the server and answer with the isPro they
+      // used, and the page adopts that answer below. Keying on it refired the feed the moment billing landed,
+      // which is the second request (and the race) this key exists to avoid.
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
@@ -1097,6 +1127,7 @@ function JobsPageInner() {
     const restored = readFeedSnapshot(queryKey);
     if (restored) {
       chainGenRef.current++;
+      feedAttemptRef.current += 1; // a restored snapshot supersedes any attempt still in flight
       pendingRefillRef.current = false;
       autoLoadArmedRef.current = false;
       reachedPageRef.current = restored.loadedPage;
@@ -1127,6 +1158,10 @@ function JobsPageInner() {
     const firstPage = new AbortController();
     firstPageAbortRef.current = firstPage;
     chainGenRef.current++;
+    const attempt = ++feedAttemptRef.current;
+    // The one test every response and failure goes through before it may touch the feed's state.
+    const isCurrentAttempt = () =>
+      attempt === feedAttemptRef.current && queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted;
     // The warm-up supplies the first pages; the tail sentinel waits for a real downward gesture.
     autoLoadArmedRef.current = false;
     pendingRefillRef.current = false;
@@ -1138,6 +1173,7 @@ function JobsPageInner() {
     setLoadingMore(false);
     setLoadMoreError(false);
     setAutoLoadPaused(false);
+    setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
     setLoadingJobs(true);
     setPage(1);
     loadedPageRef.current = 1;
@@ -1174,7 +1210,7 @@ function JobsPageInner() {
       signal: firstPage.signal,
     })
       .then((res) => {
-        if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+        if (isCurrentAttempt()) {
           liveJobsRef.current = res.jobs;
           resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
@@ -1202,7 +1238,7 @@ function JobsPageInner() {
       })
       .catch((err) => {
         console.warn("Failed to fetch live jobs:", err);
-        if (queryKey !== lastQueryKeyRef.current || firstPage.signal.aborted) return;
+        if (!isCurrentAttempt()) return;
         // Owner P0 (6 Dec): a failed personalized call must not blank the feed behind the error state
         // when the plain list is fine - retry once without the personalization inputs and keep that
         // list on screen. Only the error state remains if the plain call fails too.
@@ -1236,7 +1272,7 @@ function JobsPageInner() {
             signal: firstPage.signal,
           })
             .then((res) => {
-              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted && !res.error && !res.isDegraded) {
+              if (isCurrentAttempt() && !res.error && !res.isDegraded) {
                 liveJobsRef.current = res.jobs;
                 resetUnresolvedLogos();
                 setLiveJobs(res.jobs);
@@ -1250,19 +1286,20 @@ function JobsPageInner() {
                 setAppliedEligibility(res.appliedEligibility || null);
                 setIsDegraded(false);
                 setLoadingJobs(false);
-              } else if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+              } else if (isCurrentAttempt()) {
                 setIsDegraded(true);
                 setLoadingJobs(false);
               }
             })
             .catch(() => {
-              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+              if (isCurrentAttempt()) {
                 setIsDegraded(true);
                 setLoadingJobs(false);
               }
             });
           return;
         }
+        if (!isCurrentAttempt()) return;
         setIsDegraded(true);
         setLoadingJobs(false);
       });
