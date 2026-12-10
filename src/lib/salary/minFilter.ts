@@ -12,6 +12,9 @@ import { STATIC_FX_RATES } from "./fx";
 import { ANNUALIZATION_FACTORS } from "./normalize";
 
 export const SALARY_MIN_NORMALIZED_FLAG = "SALARY_MIN_NORMALIZED_ENABLED";
+/** Flag SALARY_MIN_COLUMN_ENABLED (default OFF): compare against the generated column salary_min_usd_yearly instead of the or(). Needs the NOT APPLIED migration. */
+export const SALARY_MIN_COLUMN_FLAG = "SALARY_MIN_COLUMN_ENABLED";
+export const SALARY_MIN_COLUMN = "salary_min_usd_yearly";
 export const salaryMinNormalizedEnabled = (v: string | undefined | null): boolean => v === "true";
 
 const STORED_PERIODS = ["yearly", "monthly", "hourly"] as const; // salary_period CHECK constraint values
@@ -49,7 +52,9 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function applySalaryMin(query: any, minVal: number, normalized: boolean): any {
+export function applySalaryMin(query: any, minVal: number, normalized: boolean, useColumn = false): any {
+  // One range predicate on one indexed column (salary_min * period factor / static rate, null when the currency has no static rate).
+  if (normalized && useColumn) return query.not("salary_min", "is", null).gte(SALARY_MIN_COLUMN, minVal);
   if (!normalized) return query.not("salary_min", "is", null).gte("salary_min", minVal);
   return query.not("salary_min", "is", null).or(salaryMinOrExpression(minVal));
 }
