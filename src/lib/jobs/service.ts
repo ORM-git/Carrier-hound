@@ -775,9 +775,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
+          // An explicit null is the server saying the total is unknown (FEED_NO_COUNT): keep it null rather than
+          // substituting the rows we hold, which would claim the whole result is one page long. An absent field
+          // keeps the older fallback below.
           const count: number | null = typeof json.totalCount === "number"
             ? json.totalCount
-            : degraded ? null : (json.jobs?.length || 0);
+            : json.totalCount === null ? null : degraded ? null : (json.jobs?.length || 0);
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
