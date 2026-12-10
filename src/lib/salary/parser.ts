@@ -567,8 +567,12 @@ export function parseSalary(
     const hasExplicitLabel = /\b(?:salary|compensation|pay|rate|remuneration|ote)\b/i.test(snippet);
     const hasExplicitPeriod = explicitPeriod !== null;
     const hasKOrL = /\b\d+\s*(?:k|lakh|lac|m|cr|lpa)\b/i.test(snippet);
+    // An explicit salary field that carries its own currency marker is the salary itself, so a single amount
+    // there is the salary and not an unrelated count (INR 4,00,000, £27,520). Outside an explicit field the
+    // bare-number rule below still applies.
+    const explicitFieldWithCurrency = options.isExplicitSalaryField === true && hasCurrencySymbol;
     // If it's a bare number without label, without period, and without suffix (e.g. "$20,000", "$500,000" from org/user counts), reject
-    if (!hasExplicitLabel && !hasExplicitPeriod && !hasKOrL) {
+    if (!hasExplicitLabel && !hasExplicitPeriod && !hasKOrL && !explicitFieldWithCurrency) {
       return nullResult;
     }
   }
