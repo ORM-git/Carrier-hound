@@ -1,4 +1,6 @@
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { wireJobType } from "@/lib/jobs/formatJobType";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
@@ -320,6 +322,23 @@ export async function GET(req: Request) {
       status: isInactive ? "expired" : (row.status || "active"),
       apply_url: isInactive ? "" : job.apply_url,
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
+      // Owner 10 Dec: one job, one set of keys. The feed already sends this camelCase shape and this route
+      // sent only the snake_case row, so the same job had two shapes. Additive only: every key below is the
+      // same value the feed sends, and every snake_case key the client reads is untouched, so nothing that
+      // renders today changes. Readers can use one shape for either endpoint.
+      date: formatPostedDate(row.posted_at || row.first_seen_at || row.created_at),
+      postedAt: row.posted_at || row.created_at || null,
+      firstSeenAt: row.first_seen_at ?? null,
+      salary: displaySalary || originalSalary || "",
+      applyUrl: isInactive ? "" : (job.apply_url || ""),
+      remoteScope: job.remote_scope || undefined,
+      remoteEligibility: job.remote_eligibility || undefined,
+      type: wireJobType(job.job_type),
+      remote: Boolean(job.remote),
+      logoUrl: job.logo_url || job.logoUrl || job.companies?.logo_url || null,
+      companyLogoUrl: job.companies?.logo_url || null,
+      companyDomain: job.companies?.domain || null,
+      companyId: job.company_id || null,
     };
 
     return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });
