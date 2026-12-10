@@ -18,6 +18,22 @@ const STORED_PERIODS = ["yearly", "monthly", "hourly"] as const; // salary_perio
 
 const roundUp2 = (n: number) => Math.ceil(n * 100 - 1e-9) / 100;
 
+/**
+ * The threshold the user actually chose, expressed in USD per year, which is the unit this filter compares in.
+ *
+ * The Preferences page stores a target salary with its currency (minSalary + salaryCurrency). Only the number used to reach this
+ * query, so an INR 20,00,000 target was compared as if it were USD 2,000,000. A missing or unknown currency is treated
+ * as USD, which is what the filter did before this existed, so nothing changes for those users.
+ */
+export function salaryMinToUsdYearly(
+  amount: number,
+  currency?: string | null,
+  rates: Record<string, number> = STATIC_FX_RATES
+): number {
+  const rate = rates[(currency || "USD").toUpperCase().trim()] ?? 1;
+  return rate > 0 ? amount / rate : amount;
+}
+
 /** PostgREST `or` expression for "salary_min is at least minUsdYearly USD per year". */
 export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string, number> = STATIC_FX_RATES): string {
   const branches: string[] = [];
