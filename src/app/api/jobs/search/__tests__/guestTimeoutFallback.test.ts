@@ -131,6 +131,18 @@ describe("guest list: statement-timeout fallback", () => {
     expect(String(cur.id)).toContain("0004");
     expect(cur.verified).toBeUndefined();
   });
+  it("a page query that timed out does not spend the 5s top-up budget on the result", async () => {
+    // A count-query timeout falls back to the estimated count and the page still answers. That is a failed page
+    // query, so the related-title top-up (2.5s) and the title-token top-up (2.5s) must not run afterwards.
+    state.failVerifiedOrder = true;
+    const res = await get("q=frontend&pageSize=25");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // the timed-out query plus its posted_at retry, and no top-up queries after them
+    expect(state.queries).toHaveLength(2);
+  });
+
   it("a second failure still ends in the degraded 503 (no loop)", async () => {
     state.failAlways = true;
     const res = await get("pageSize=4");
