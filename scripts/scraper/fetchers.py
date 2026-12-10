@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timezone
 import math
 import os
+import random
 import re
 import time
 from typing import Any
@@ -686,9 +687,13 @@ def get_workday_tenant_spacing_seconds() -> float:
     return 60.0
 
 WORKDAY_TENANT_SPACING_SECONDS = 2.0
-WORKDAY_MAX_RETRIES = 4          # per page: at most 5 requests, all through the per-host limiter
-WORKDAY_MAX_COOLDOWN_SECONDS = 30.0            # a single Retry-After longer than this fails the board at once
-WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS = 60.0    # deadline for all of a page's waiting (cooldown, spacing, backoff)
+# Per page: the attempt ceiling is a safety stop, the page budget below is the real limit. A board is paced and
+# retried rather than given five shots and dropped, because Workday's limiter answers in bursts and the previous
+# ceiling is what ended most boards on the first 429.
+WORKDAY_MAX_RETRIES = 10
+WORKDAY_MAX_COOLDOWN_SECONDS = 120.0           # longest single Retry-After we sit through before deferring the board
+WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS = 180.0   # deadline for all of a page's waiting (cooldown, spacing, backoff)
+WORKDAY_MAX_FALLBACK_BACKOFF_SECONDS = 32.0    # cap for the jittered exponential when no Retry-After is present
 WORKDAY_PAGE_SIZE = 20
 
 
@@ -719,6 +724,17 @@ def new_workday_metrics() -> dict[str, Any]:
             "retry_after_seconds_seen": [], "pages_requested": 0, "jobs_fetched": 0, "elapsed_seconds": None,
             "last_status": None, "trigger_status": None, "error_class": None,
             "source_total": None, "pagination_complete": False}
+
+
+def _workday_fallback_delay(attempt: int) -> float:
+    """Equal-jitter exponential backoff for a 429/5xx with no Retry-After header.
+
+    Half of the exponential delay is fixed and half is random, so two boards that hit the limiter together do not
+    come back together. The ceiling is unchanged from the deterministic 2, 4, 8, 16, 32s curve this replaces.
+    """
+    ceiling = min(WORKDAY_MAX_FALLBACK_BACKOFF_SECONDS, 2.0 * (2 ** attempt))
+    half = ceiling / 2.0
+    return half + random.uniform(0.0, half)
 
 
 def _workday_end(metrics: dict[str, Any] | None, trigger: int | str | None, error_class: str) -> None:
@@ -762,7 +778,7 @@ async def _workday_post(client: httpx.AsyncClient, limiter: PerHostRateLimiter, 
             if attempt >= WORKDAY_MAX_RETRIES:
                 _workday_end(metrics, "network", "network")
                 raise RuntimeError(f"Workday network error for {url}: {redact_sensitive_params(str(exc))}") from None
-            retry_at = time.monotonic() + 2.0 * (2 ** attempt)
+            retry_at = time.monotonic() + _workday_fallback_delay(attempt)
             continue
         if metrics is not None:
             code = str(resp.status_code)
@@ -772,17 +788,21 @@ async def _workday_post(client: httpx.AsyncClient, limiter: PerHostRateLimiter, 
             if seen is not None:  # only a header that was present and parseable, never the computed fallback
                 metrics["retry_after_seconds_seen"].append(round(seen, 3))
         if resp.status_code == 429 or resp.status_code in (502, 503, 504):
-            delay = parse_retry_after(resp.headers.get("Retry-After"), default_delay=2.0 * (2 ** attempt))
-            # Honor server requested delay without shortening longer waits
-            _WORKDAY_COOLDOWN_UNTIL[tenant_host] = max(_WORKDAY_COOLDOWN_UNTIL.get(tenant_host, 0.0), time.monotonic() + delay)
-            if attempt >= WORKDAY_MAX_RETRIES or delay > WORKDAY_MAX_COOLDOWN_SECONDS or (time.monotonic() + delay > deadline):
+            # The server's own number wins when it sends one; otherwise jittered exponential backoff.
+            header_delay = parse_retry_after(resp.headers.get("Retry-After"), default_delay=None)  # type: ignore[arg-type]
+            delay = header_delay if header_delay is not None else _workday_fallback_delay(attempt)
+            # Obey it, but never sit longer than the ceiling: a longer Retry-After is waited out up to the ceiling
+            # and then the board is deferred to its persisted cooldown, never retried early and never a hard error.
+            wait = min(delay, WORKDAY_MAX_COOLDOWN_SECONDS)
+            _WORKDAY_COOLDOWN_UNTIL[tenant_host] = max(_WORKDAY_COOLDOWN_UNTIL.get(tenant_host, 0.0), time.monotonic() + wait)
+            truncated = delay > WORKDAY_MAX_COOLDOWN_SECONDS
+            out_of_budget = time.monotonic() + wait > deadline
+            if attempt >= WORKDAY_MAX_RETRIES or out_of_budget or (truncated and attempt > 0):
                 _workday_end(metrics, resp.status_code, "rate_limited_429" if resp.status_code == 429 else "server_5xx")
-                # The effective wait may be our exponential fallback, not a source Retry-After header.
-                header_delay = parse_retry_after(resp.headers.get("Retry-After"), default_delay=None)  # type: ignore[arg-type]
                 delay_label = "Retry-After" if header_delay is not None else "fallback backoff"
                 raise WorkdayRateLimited(
                     f"Workday HTTP {resp.status_code} for {url} ({delay_label} {delay:.0f}s) after {attempt + 1} request(s)",
-                    delay,
+                    delay,  # the requested delay, uncapped, so the persisted cooldown defers the board that long
                 )
             continue
         if not resp.is_success:

@@ -1,12 +1,15 @@
-"""Report whether a Workday cohort run's failures were all rate limiting.
+"""Report whether a Workday cohort run was throttled, and say so loudly.
 
-Reporting only. This module classifies a run and says so loudly; it does not decide whether the run
-succeeded. Nothing in CI may use its exit status to change a cohort's result: a run that failed stays
-failed and still raises the cron alert, which is the mechanism that tells us the pipeline is broken.
+Reporting only. The cohort decides its own result in run_ingestion.py: a board throttled by Workday is
+deferred to its persisted cooldown and is listed in the report's "rate_limited_sources" instead of
+"failed_sources", so it does not fail the cohort. A run that reached no board at all and wrote nothing
+still exits 3, and a run with a real failure still exits 1, so this module's exit status is never what
+makes a cohort green or red - it only decides whether to print the warning.
 
-A run counts as rate-limited-only when every failed source in the run report failed with
-error_class == "rate_limited_429" and nothing else went wrong: no persistence failure, no write errors,
-no rejected rows, no expiry failure.
+A report counts as rate-limited when it has "rate_limited_sources" entries and nothing else went wrong:
+no persistence failure, no write errors, no rejected rows, no expiry failure. Reports written before
+that key existed are read the old way: every entry of "failed_sources" carries error_class
+"rate_limited_429".
 
 The report is reports/python-ingest-<cohort>.json as scripts/scraper/run_ingestion.py writes it. Its
 "workday" block holds counts only (state_status, selected, attempted, completed, failed, deferred,
@@ -56,6 +59,11 @@ def rate_limited_only(report: dict[str, Any]) -> tuple[bool, str]:
     failed_expiry = [e for e in expiry_reports if isinstance(e, dict) and e.get("status") == "failed"]
     if failed_expiry:
         return False, f"{len(failed_expiry)} expiry report(s) failed"
+
+    throttled = report.get("rate_limited_sources")
+    throttled = [e for e in throttled if isinstance(e, dict)] if isinstance(throttled, list) else []
+    if throttled:
+        return True, f"{len(throttled)} board(s) rate limited and deferred to their cooldown"
 
     failed = _failed_entries(report)
     if not failed:

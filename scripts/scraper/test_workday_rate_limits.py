@@ -1,0 +1,107 @@
+"""Workday rate limiting: Retry-After obeyed, jittered backoff, paced retries, and what a throttle does to a cohort.
+
+Offline only: all HTTP is mocked through the same fixture the isolation suite uses.
+"""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import httpx
+
+from scripts.scraper import fetchers, rate_limit_only, run_ingestion
+from scripts.scraper.test_workday_isolation import BOARDS, Base, ok_page
+
+
+def retry_after(seconds: str, status: int = 429):
+    return lambda _request: httpx.Response(status, headers={"Retry-After": seconds})
+
+
+class RetryAfterTests(Base):
+    def test_retry_after_is_obeyed_and_the_board_completes(self):
+        self.seed_state_all_ok()
+        seen = {"n": 0}
+
+        def handler(request):
+            seen["n"] += 1
+            if seen["n"] == 1:
+                return httpx.Response(429, headers={"Retry-After": "1"})
+            return ok_page(request)
+
+        report, writer = self.ingest({"a": handler, "b": ok_page, "c": ok_page})
+        self.assertEqual(self.requests, ["a", "a", "b", "c"], "one retry after the server's own Retry-After")
+        self.assertEqual(report["failed_sources"], [])
+        self.assertEqual(report["rate_limited_sources"], [])
+        self.assertEqual(report["workday"]["completed"], 3)
+        self.assertEqual(run_ingestion.exit_code_for(report), 0)
+
+    def test_retry_after_longer_than_the_ceiling_defers_instead_of_failing(self):
+        self.seed_state_all_ok()
+        before = datetime.now(timezone.utc)
+        report, _writer = self.ingest({s: retry_after("200") for s in BOARDS})
+        self.assertEqual(self.requests, ["a", "a", "b", "b", "c", "c"])
+        self.assertEqual(report["failed_sources"], [])
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], [f"workday:{s}" for s in BOARDS])
+        self.assertEqual(report["outcome"], "noop_deferred")
+        self.assertEqual(run_ingestion.exit_code_for(report), run_ingestion.NOOP_EXIT_CODE)
+        state = self.saved()
+        for board in BOARDS:
+            entry = state[f"workday:{board}"]
+            self.assertGreaterEqual(datetime.fromisoformat(entry["next_eligible_at"]), before + timedelta(seconds=200))
+            self.assertEqual(entry["last_reason"], "rate_limited")
+
+    def test_no_retry_after_gets_paced_retries_instead_of_five_shots(self):
+        self.seed_state_all_ok()
+        with patch.object(fetchers, "_workday_fallback_delay", lambda _attempt: 0.001):
+            report, _writer = self.ingest({"a": retry_after("", status=429), "b": ok_page, "c": ok_page})
+        self.assertEqual(self.requests.count("a"), fetchers.WORKDAY_MAX_RETRIES + 1,
+                         "the attempt ceiling, not the old five requests, is what ends the page")
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:a"])
+        self.assertEqual(report["failed_sources"], [])
+
+
+class BackoffTests(unittest.TestCase):
+    def test_fallback_backoff_is_jittered_around_the_exponential_and_capped(self):
+        draws = [fetchers._workday_fallback_delay(4) for _ in range(40)]
+        self.assertTrue(all(16.0 <= d <= 32.0 for d in draws), draws)
+        self.assertGreater(len({round(d, 6) for d in draws}), 1, "deterministic delays would all be equal")
+        self.assertLessEqual(max(fetchers._workday_fallback_delay(20) for _ in range(40)), 32.0)
+        self.assertTrue(all(0.0 < d <= 2.0 for d in (fetchers._workday_fallback_delay(0) for _ in range(20))))
+
+
+class CohortResultTests(Base):
+    def test_a_throttled_board_does_not_fail_a_cohort_that_wrote(self):
+        self.seed_state_all_ok()
+        report, writer = self.ingest({"a": ok_page, "b": retry_after("200"), "c": ok_page})
+        self.assertEqual(report["failed_sources"], [])
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:b"])
+        self.assertEqual(report["workday"]["completed"], 2)
+        self.assertIn("rate-limited board(s) deferred", report["guard_block_reason"])
+        self.assertEqual(run_ingestion.exit_code_for(report), 0)
+        sent = writer.sync_jobs_set_diff.await_args.args[1]
+        self.assertEqual(sorted({j["source_id"] for j in sent}), ["workday:ta:Ext", "workday:tc:Ext"])
+        self.assertEqual(self.saved()["workday:b"]["last_reason"], "rate_limited")
+
+    def test_a_real_failure_still_fails_the_cohort(self):
+        self.seed_state_all_ok()
+        report, _writer = self.ingest({"a": ok_page, "b": lambda _r: httpx.Response(500), "c": ok_page})
+        self.assertEqual([f["source"] for f in report["failed_sources"]], ["workday:b"])
+        self.assertEqual(report["rate_limited_sources"], [])
+        self.assertEqual(run_ingestion.exit_code_for(report), 1)
+
+    def test_rate_limit_report_names_throttled_boards(self):
+        report = {
+            "cohort": "workday",
+            "failed_sources": [],
+            "rate_limited_sources": [{"source": "workday:b", "error_class": "rate_limited_429"}],
+            "rejected_count": 0,
+        }
+        ok, reason = rate_limit_only.rate_limited_only(report)
+        self.assertTrue(ok)
+        self.assertIn("rate limited", reason)
+
+
+if __name__ == "__main__":
+    unittest.main()

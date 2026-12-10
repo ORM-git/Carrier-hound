@@ -53,8 +53,10 @@ describe("applySalaryMin flag behavior", () => {
   it("both routes use the helper and not the raw comparison", () => {
     for (const f of ["search", "recommended"]) {
       const s = readFileSync(`src/app/api/jobs/${f}/route.ts`, "utf8");
-      expect(s).toContain("applySalaryMin(query, minVal");
+      expect(s).toContain("applySalaryMin(query,");
       expect(s).not.toContain('.gte("salary_min", minVal)');
     }
+    // The feed's salary minimum carries the currency it was entered in, so it is converted before it is applied.
+    expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("applySalaryMin(query, minUsdYearly,");
   });
 });
