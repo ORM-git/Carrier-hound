@@ -1091,7 +1091,7 @@ function JobsPageInner() {
       return;
     }
 
-    const queryKey = JSON.stringify({
+    const queryFields = {
       retryNonce,
       tab: activeTab,
       category: selectedCategory,
@@ -1119,31 +1119,20 @@ function JobsPageInner() {
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
-    });
+    };
+    const queryKey = JSON.stringify(queryFields);
 
-    // The same query with the version markers and the retry counter left out: what the reader is looking at.
-    const visibleKey = JSON.stringify({
-      tab: activeTab,
-      category: selectedCategory,
-      search: debouncedSearch.trim(),
-      remoteOnly,
-      location: selectedLocation,
-      level: selectedLevel,
-      jobType: selectedJobType,
-      countryCode: selectedCountryCode,
-      workModel: selectedWorkModel,
-      datePosted: selectedDatePosted,
-      experience: selectedExperience,
-      salaryMin: selectedSalaryMin,
-      salaryCurrency: preferences?.salaryCurrency ?? null,
-      sourceType: selectedSourceType,
-      company: selectedCompany,
-      excludedTitles: selectedExcludedTitles,
-      includedCompanies: selectedIncludedCompanies,
-      excludedCompanies: selectedExcludedCompanies,
-      requiredYears: effectiveYears,
-      sortBy: effectiveSortBy,
-    });
+    // One object, two views. The query the reader can see is the same fields without the retry counter and the
+    // two version markers that re-key the feed when a preferences or candidate version lands late. Derived, not
+    // written out again: a filter added above cannot leave this view behind, which would let a real filter change
+    // keep the old rows and never show skeletons.
+    const {
+      retryNonce: _retryNonce,
+      candidateUpdated: _candidateUpdated,
+      preferencesUpdated: _preferencesUpdated,
+      ...visibleFields
+    } = queryFields;
+    const visibleKey = JSON.stringify(visibleFields);
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
