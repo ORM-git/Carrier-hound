@@ -10,20 +10,26 @@ on:
 permissions:
   contents: read
 
-jobs:
-  ci:
-    name: Build, Lint & Test Suite
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+# One job used to run every check one after another, so the whole gate waited
+# on the sum of them (20+ minutes, almost all of it the script suites). The work
+# is now split into jobs that run at the same time, and the script suites are
+# sharded across a matrix. The last job, "Build, Lint & Test Suite", runs no
+# checks of its own: it passes only when every job above it passed, so the
+# single check branch protection knows keeps its meaning.
+env:
+  NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
+  SUPABASE_URL: 'https://placeholder.supabase.co'
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+  SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+  SUPABASE_SERVICE_ROLE_KEY: ''
+  SUPABASE_SERVICE_KEY: ''
+  GROQ_API_KEY: ''
 
-    env:
-      NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
-      SUPABASE_URL: 'https://placeholder.supabase.co'
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
-      SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
-      SUPABASE_SERVICE_ROLE_KEY: ''
-      SUPABASE_SERVICE_KEY: ''
-      GROQ_API_KEY: ''
+jobs:
+  static-checks:
+    name: Static, Type & Policy Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
@@ -38,6 +44,48 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Run Type Check
+        run: npm run type-check
+
+      - name: Run Linter
+        run: npm run lint
+
+      - name: Error Budget Policy Check
+        run: npx tsx scripts/test-error-budget-policy.ts
+
+      - name: Account Deletion Anonymize Checks
+        run: npx tsx scripts/test-account-deletion-anonymize.ts
+
+      - name: Sub-processor Inventory Check
+        run: npx tsx scripts/test-subprocessor-inventory.ts
+
+      - name: API Versioning Policy Check
+        run: npx tsx scripts/test-api-versioning-policy.ts
+
+      - name: Release Versioning Policy Check
+        run: npx tsx scripts/test-release-versioning-policy.ts
+
+      - name: Schema Dump Freshness Check
+        run: npx tsx scripts/check-schema-dump-freshness.ts
+
+      - name: Config Drift Check
+        run: npx tsx scripts/check-config-drift.ts
+
+      - name: Suite-runner Integrity
+        run: npx tsx scripts/test-suite-runner-integrity.ts
+
+      - name: Shard Assignment Integrity
+        run: npx tsx scripts/test-suite-shards.ts
+
+  python-scraper:
+    name: Python Scraper Suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
       - name: Setup Python & pytest
         uses: actions/setup-python@v5
         with:
@@ -51,17 +99,23 @@ jobs:
         # Every scripts/scraper/test_*.py (engine, CLI safety, source fixes); test:all only runs the identity contract.
         run: python -m pytest -q scripts/scraper/ scripts/analysis/
 
-      - name: Error Budget Policy Check
-        run: npx tsx scripts/test-error-budget-policy.ts
+  build:
+    name: Build & Budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
 
-      - name: Run Type Check
-        run: npm run type-check
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
 
-      - name: Run Linter
-        run: npm run lint
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
 
-      - name: Account Deletion Anonymize Checks
-        run: npx tsx scripts/test-account-deletion-anonymize.ts
+      - name: Install Dependencies
+        run: npm ci
 
       - name: Build Application
         run: npm run build
@@ -88,23 +142,78 @@ jobs:
       - name: Bundle Size Budget
         run: npm run check:budget
 
-      - name: Sub-processor Inventory Check
-        run: npx tsx scripts/test-subprocessor-inventory.ts
+  script-suites:
+    name: Script Test Suites (shard ${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
 
-      - name: Run Test Suite (test:all)
-        run: npm run test:all -- --coverage
+    strategy:
+      # Report every shard's result even when one fails: a red shard should not
+      # hide whether the other five were green.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
 
-      - name: API Versioning Policy Check
-        run: npx tsx scripts/test-api-versioning-policy.ts
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
 
-      - name: Release Versioning Policy Check
-        run: npx tsx scripts/test-release-versioning-policy.ts
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
 
-      - name: Schema Dump Freshness Check
-        run: npx tsx scripts/check-schema-dump-freshness.ts
+      - name: Install Dependencies
+        run: npm ci
 
-      - name: Config Drift Check
-        run: npx tsx scripts/check-config-drift.ts
+      - name: Run Test Suite shard (test:suite)
+        # Every registered suite still runs exactly once per run; the shard only
+        # decides which job runs it. scripts/test-suite-shards.ts proves the
+        # split covers the list with no gap and no duplicate.
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/6
 
-      - name: Suite-runner Integrity
-        run: npx tsx scripts/test-suite-runner-integrity.ts
+  unit-tests:
+    name: Unit Tests (vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Unit Tests (test:unit)
+        # Coverage thresholds are enforced here, on the whole suite, exactly as
+        # before; a sharded coverage run would compare partial coverage against
+        # whole-suite thresholds.
+        run: npm run test:unit -- --coverage
+
+  ci-gate:
+    name: Build, Lint & Test Suite
+    # Runs even when an upstream job failed or was cancelled, so the gate itself
+    # is what turns red instead of being skipped and leaving the PR waiting.
+    if: always()
+    needs: [static-checks, python-scraper, build, script-suites, unit-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Fail unless every upstream job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          not_green=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success")] | length')
+          if [ "$not_green" -ne 0 ]; then
+            echo "::error::$not_green upstream job(s) did not succeed"
+            exit 1
+          fi

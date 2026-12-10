@@ -79,7 +79,8 @@ Node 22 (`.node-version`), then `npm ci`.
 `scripts/` sits outside `tsconfig.json`, so scripts run through `npx tsx`. Suite
 entries marked `db-read` or `db-write` need a Supabase project you own; the
 offline entries need nothing. Never point a test at production. CI runs the same
-commands in the "Build, Lint & Test Suite" job.
+commands in the jobs behind the "Build, Lint & Test Suite" gate (the script
+suites run as six shards of `npx tsx scripts/suite-runner.ts --shard N/6`).
 
 ## When it is blocked
 
