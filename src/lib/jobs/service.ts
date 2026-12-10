@@ -107,7 +107,7 @@ export interface LiveJob {
   scoreRevisionStaleFrom?: string | null;
   matchReasons?: string[];
   companyProfile?: CompanyProfile | null;
-  /** Row 29, Pro detail only, present only when WORK_AUTH_REQUIREMENTS_ENABLED is on server-side. No UI or filter reads it. */
+  /** Row 29, Pro detail only, present only when WORK_AUTH_REQUIREMENTS_ENABLED is on server-side. Display only: the clearance/citizen exclusions read the stored column, not this field. */
   workAuthorizationRequirements?: WorkAuthRequirements;
   /** Row 84, Pro detail only, present only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on server-side. No UI reads it. */
   supplemental?: SupplementalJobFieldsWire;
