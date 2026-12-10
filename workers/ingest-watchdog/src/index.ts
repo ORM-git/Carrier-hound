@@ -614,7 +614,7 @@ export async function checkAndReconcileIngestion(
   }
 
   const config = validateConfig(env);
-  const { owner, repo, token, workflow, branch } = config;
+  const { owner, repo, token, workflow, branch, attemptCooldownMinutes } = config;
 
   // 1. Report stale active job
   if (inspection.activeRun?.stale) {
@@ -672,6 +672,19 @@ export async function checkAndReconcileIngestion(
     };
   }
 
+  // 3b. Ingest dispatch pre-record. Covers the gap the run-history cooldown cannot: a dispatch that is
+  // accepted but never produces a run leaves nothing to read, so without this the next tick would POST again.
+  if (inspection.staleCohorts.length > 0) {
+    const lastIngestAttempt = recentIngestDispatches.get(workflow);
+    if (lastIngestAttempt !== undefined && nowMs - lastIngestAttempt < attemptCooldownMinutes * 60000) {
+      return {
+        action: "cooldown_wait",
+        reason: `dispatched ${Math.round((nowMs - lastIngestAttempt) / 60000)}m ago in this isolate; cooldown is ${attemptCooldownMinutes}m`,
+        cohortsFailed: inspection.failedCohorts.length > 0 ? inspection.failedCohorts : undefined,
+      };
+    }
+  }
+
   // 4. Cadence check & dispatch
   if (inspection.staleCohorts.length > 0) {
     // Determine target cohort: do not rewrite healthy cohort if only one is degraded
@@ -692,6 +705,10 @@ export async function checkAndReconcileIngestion(
         watchdog: true,
       },
     };
+
+    // Recorded before the request, exactly as the health target does: a dispatch that starts nothing still
+    // burns its cooldown, so a broken pipeline cannot be POSTed to every 15 minutes.
+    recentIngestDispatches.set(workflow, nowMs);
 
     let dispatchRes: Response;
     try {
@@ -825,6 +842,17 @@ export interface HealthTargetCheckResult {
 }
 
 const recentHealthDispatches = new Map<string, number>();
+
+// Ingest dispatch pre-record, the same shape as the health target's. The ingest path's durable cooldown is
+// read from run history, and a dispatch that starts no run leaves no history at all: a 204 whose run dies
+// before it creates the cohort job would otherwise be re-sent on the next tick, every 15 minutes, to a
+// pipeline that is already broken. Recorded before the POST so the attempt exists even when the run does not.
+const recentIngestDispatches = new Map<string, number>();
+
+/** Test hook: forget ingest dispatch attempts recorded by this isolate. */
+export function clearIngestDispatchAttempts(): void {
+  recentIngestDispatches.clear();
+}
 
 /** Test hook: forget dispatch attempts recorded by this isolate. */
 export function clearHealthDispatchAttempts(): void {

@@ -7,6 +7,7 @@ import worker, {
   checkAndReconcileIngestion,
   checkAndDispatchHealthWorkflow,
   clearHealthDispatchAttempts,
+  clearIngestDispatchAttempts,
   inspectIngestionStatus,
   validateConfig,
   validateHealthTargetConfig,
@@ -382,6 +383,77 @@ describe("Ingest Watchdog Worker", () => {
 
       // Must have sent exactly ONE POST attempt (no blind retry)
       expect(dispatchPostAttempts).toBe(1);
+    });
+  });
+
+  describe("Ingest dispatch pre-record", () => {
+    const now = new Date("2026-11-24T06:00:00Z").getTime();
+
+    // A dispatch that is accepted but starts no run leaves nothing in the run history, so the durable
+    // cooldown has nothing to read. Without a pre-record the next tick would POST again, four times an hour,
+    // to a pipeline that is already broken.
+    const makeFetch = () => {
+      let dispatchPosts = 0;
+      const fn = vi.fn(async (url: string) => {
+        if (url.includes("/runs?")) {
+          return new Response(
+            JSON.stringify({
+              total_count: 1,
+              workflow_runs: [
+                {
+                  id: 70,
+                  head_branch: "main",
+                  status: "completed",
+                  conclusion: "success",
+                  updated_at: "2026-11-24T00:00:00Z", // 360m ago, past the 285m threshold
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("/runs/70/jobs")) {
+          return new Response(
+            JSON.stringify({
+              jobs: [
+                { name: "Python ingestion [non-workday] (write-production-expire)", status: "completed", conclusion: "success" },
+                { name: "Python ingestion [workday] (write-production-expire)", status: "completed", conclusion: "success" },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("/dispatches")) {
+          dispatchPosts++;
+          return new Response(null, { status: 204 });
+        }
+        if (url.includes("alerts.example.com")) {
+          return new Response("ok", { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      });
+      return { fn, posts: () => dispatchPosts };
+    };
+
+    it("does not POST again when the dispatch started no run", async () => {
+      clearIngestDispatchAttempts();
+      const { fn, posts } = makeFetch();
+      const first = await checkAndReconcileIngestion(baseEnv, fn as any, now);
+      // The run history is unchanged: the dispatch started nothing.
+      const second = await checkAndReconcileIngestion(baseEnv, fn as any, now + 15 * 60 * 1000);
+      expect(first.action).toBe("dispatched");
+      expect(second.action).toBe("cooldown_wait");
+      expect(second.reason).toContain("cooldown is 45m");
+      expect(posts()).toBe(1);
+    });
+
+    it("POSTs again once the cooldown has expired", async () => {
+      clearIngestDispatchAttempts();
+      const { fn, posts } = makeFetch();
+      expect((await checkAndReconcileIngestion(baseEnv, fn as any, now)).action).toBe("dispatched");
+      const later = await checkAndReconcileIngestion(baseEnv, fn as any, now + 46 * 60 * 1000);
+      expect(later.action).toBe("dispatched");
+      expect(posts()).toBe(2);
     });
   });
 
