@@ -7,6 +7,10 @@
  * What counts as "rendered": a JSX tag for the imported binding, matched after comments and string literals are
  * stripped, so a commented-out tag or the text "<Shell" inside a string does not satisfy it.
  *
+ * A quote is treated as a literal only from an expression position (= ( [ { , : ; ! & | ? + - * / % < >), because
+ * JSX prose such as Don't or a URL like https://x is not a string. The trade-off: a literal that follows a keyword
+ * such as return or case is read as code, which could only ever make this guard greener, never redder.
+ *
  * Known limits of a source-text check like this one, left in on purpose:
  * - Conditional renders are not analysed. `<Shell />` inside a branch that never runs still counts.
  * - Dead code is not analysed. A tag in an unreachable block still counts.
@@ -23,6 +27,18 @@ const TARGET_FILES = [
   "src/app/privacy-policy/page.tsx",
   "src/app/terms-and-conditions/page.tsx",
 ];
+
+/** Characters after which a quote starts a literal rather than JSX text. */
+const EXPRESSION_PRECEDERS = new Set(["=", "(", "[", "{", ",", ":", ";", "!", "&", "|", "?", "+", "-", "*", "/", "%", "<", ">"]);
+
+/** The last non-space character before an index, or "" at the start of the file. */
+function precedingNonSpace(source: string, from: number): string {
+  for (let i = from - 1; i >= 0; i--) {
+    const c = source[i];
+    if (c !== " " && c !== "\t" && c !== "\n" && c !== "\r") return c;
+  }
+  return "";
+}
 
 /**
  * Comments and string literals are never rendered, so a `<main>` or a `<Shell` inside one must not count. One pass,
@@ -45,21 +61,36 @@ export function stripCommentsAndStrings(source: string, blankStrings = true): st
       i = stop;
       continue;
     }
-    if (c === "/" && next === "/") {
+    // A colon in front means a URL, not a comment: https://... inside JSX text is prose.
+    if (c === "/" && next === "/" && precedingNonSpace(source, i) !== ":") {
       let j = i;
       while (j < n && source[j] !== "\n") j++;
       out += " ".repeat(j - i);
       i = j;
       continue;
     }
-    if (c === '"' || c === "'" || c === "`") {
+    // A quote opens a literal only from an expression position. JSX prose such as Don't or a quoted phrase
+    // after a word is text, and treating it as a literal blanked the rest of the line, including a shell
+    // rendered on it. Templates are always literals.
+    if ((c === '"' || c === "'") && EXPRESSION_PRECEDERS.has(precedingNonSpace(source, i))) {
       const quote = c;
       let j = i + 1;
-      while (j < n && source[j] !== quote && (quote === "`" || source[j] !== "\n")) {
+      while (j < n && source[j] !== quote && source[j] !== "\n") {
         if (source[j] === "\\") j++;
         j++;
       }
       if (source[j] === quote) j++;
+      out += blank(source.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "`") {
+      let j = i + 1;
+      while (j < n && source[j] !== "`") {
+        if (source[j] === "\\") j++;
+        j++;
+      }
+      if (source[j] === "`") j++;
       out += blank(source.slice(i, j));
       i = j;
       continue;
