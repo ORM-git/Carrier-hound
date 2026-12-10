@@ -1,0 +1,42 @@
+name: Radar Aggregate Refresh
+
+# Rebuilds the single-row Radar aggregate (public.radar_aggregate_cache) from jobs_public.
+# The edge route can only start this build and then serve the old row, so the stored row needs a
+# scheduled writer with no request budget. Without it the Radar header goes stale and the counts
+# stop tracking ingest.
+
+on:
+  schedule:
+    - cron: '15 */3 * * *' # Every 3 hours
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar-aggregate-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-radar:
+    name: Refresh Radar Aggregate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Rebuild Radar Aggregate Row
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/refresh-radar-cache.ts
