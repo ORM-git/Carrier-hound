@@ -148,7 +148,7 @@ jobs:
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.

@@ -162,6 +162,50 @@ async def run_isolated_source(
         }
 
 
+def apply_write_outcomes(
+    source_reports: list[dict[str, Any]],
+    failed_sources: list[dict[str, Any]],
+    all_failed_sources: list[dict[str, Any]],
+    db_stats: dict[str, Any],
+    *,
+    writes_attempted: bool,
+    dry_run: bool,
+) -> None:
+    """Make each source's status say what happened to its rows, not just whether its fetch worked.
+
+    A source that lost rows to a failed write must never read as "ok": the summary is what people act on.
+    A source stopped by its write-error budget, or one that wrote nothing at all, is failed and is counted
+    in failed_sources. A source that lost rows to a tolerated write error but still wrote the rest is
+    "partial" and is deliberately NOT a failed source, because a write error inside the budget must not
+    fail the cohort - that is the whole point of the budget. Rows withheld before persistence (a salary
+    detail 404, a duplicate URL) are not write failures and do not relabel the source.
+    """
+    if dry_run or not writes_attempted:
+        return
+    stopped = {str(name) for name in (db_stats.get("stopped_sources") or [])}
+    errors_by_source = db_stats.get("write_errors_by_source") or {}
+    for src in source_reports:
+        name = str(src.get("source") or "")
+        lost = int(src.get("failed") or 0)
+        if lost <= 0:
+            continue
+        written = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+        fetched = int(src.get("fetched") or 0)
+        if name in stopped or (fetched > 0 and lost >= fetched):
+            src["status"] = "failed"
+            src["completed"] = False
+            entry = {
+                "source": src.get("source"),
+                "source_type": src.get("source_type"),
+                "error": f"{lost} of {fetched} fetched rows were not written",
+            }
+            if not any(f.get("source") == entry["source"] for f in failed_sources):
+                failed_sources.append(entry)
+                all_failed_sources.append(entry)
+        elif errors_by_source.get(name) and src.get("status") == "ok":
+            src["status"] = "partial"
+
+
 def _matches_source_filter(source_filter: set[str], *candidates: str) -> bool:
     if "all" in source_filter:
         return True
@@ -770,6 +814,9 @@ async def run_master_ingestion(
                     persisted_keys=key_sets["persisted_source_keys"], board_rejected=rej, board_duplicates=len(dups),
                     global_veto=bool(db_stats.get("persistence_failed")) or bool(duplicates) or orig_identity_dup,
                 )
+        apply_write_outcomes(source_reports, failed_sources, all_failed_sources, db_stats,
+                             writes_attempted=writes_attempted, dry_run=dry_run)
+
         for src in source_reports:
             if src["source_type"] == "workday":
                 entry = wd_boards.get(src["source"], {})
@@ -838,7 +885,10 @@ async def run_master_ingestion(
         elif failed_sources and not writes_attempted:
             guard_block_reason = f"write_withheld: all {len(failed_sources)} attempted Workday board(s) failed; nothing written"
         elif db_stats.get("persistence_failed"):
-            guard_block_reason = "persistence_failed: writes stopped and expiry vetoed"
+            guard_block_reason = (
+                "persistence_failed: a source crossed its write-error budget, its remaining rows were not "
+                "written and expiry is vetoed"
+            )
         elif failed_sources or rate_limited_sources:
             guard_parts = []
             if failed_sources:
