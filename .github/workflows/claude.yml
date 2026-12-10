@@ -6,8 +6,8 @@ name: Claude Code
 # issue, pull request or review comment.
 #
 # Claude opens branches and pull requests and comments on them. It never merges:
-# main is protected and this job gets no merge rights. Setup, including the two
-# things a repo admin does once, is in docs/claude-code-action.md.
+# main is protected and this job gets no merge rights. Setup, which is one secret
+# and nothing else, is in docs/claude-code-action.md.
 
 on:
   workflow_dispatch:
@@ -57,6 +57,11 @@ jobs:
           # Runs on the owner's existing Claude plan. The alternative is
           # anthropic_api_key, which bills a separate API account.
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # No Claude GitHub App here, so the action operates with this workflow's
+          # own token. Two consequences, also in docs/claude-code-action.md:
+          # comments appear as github-actions rather than claude[bot], and sticky
+          # comments do not work.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
           # Set only for a dispatched run. On a comment trigger this is empty and
           # the action reads the @claude mention itself.
           prompt: ${{ github.event_name == 'workflow_dispatch' && inputs.prompt || '' }}
