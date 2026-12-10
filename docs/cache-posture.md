@@ -54,7 +54,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/admin/usage-abuse/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin usage and abuse read (aggregates only, no raw IPs or emails) sends `private, no-store`. |
 | `src/app/api/admin/companies/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin company lookup sends `private, no-store`. |
 | `src/app/api/admin/jobs/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin job lookup sends `private, no-store`. |
-| `src/app/api/admin/flags/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin feature-flag read sends `private, no-store`. |
+| `src/app/api/admin/flags/route.ts` | GET, PUT | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin feature-flag read and the platform-switch override (audit-first) send `private, no-store`. |
 | `src/app/api/admin/replay/route.ts` | GET, POST | Admin Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Admin dead-letter inspection and replay lacks explicit `no-store`. |
 | `src/app/api/admin/promo-codes/route.ts` | GET, POST, PATCH | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin promo-code list and changes send `no-store` on every response. |
 | `src/app/api/admin/runtime-controls/route.ts` | GET, PUT | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin runtime-control read/mutation (audit-first) sends `private, no-store`. |
