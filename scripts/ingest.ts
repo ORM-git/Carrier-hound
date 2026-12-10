@@ -913,9 +913,48 @@ export function recordInsertFailure(
   console.warn(`   ⚠️ [Write Error] ${stats.sourceName}: insert of ${item.source_job_id} failed: ${err?.message}`);
 }
 
-/** Only real per-job write failures fail a shard; source warnings do not. */
-export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'>): boolean {
-  return summary.totalFailed > 0;
+/**
+ * Whether this run may run the unseen/expiry check. Only a source crossing its write-error budget
+ * costs the run its expiry: `totalFailed` also counts the failures the budget deliberately tolerates,
+ * so it must not gate this, or one tolerated row would turn expiry off for every healthy source too.
+ */
+export function isFullRunForExpiry(input: {
+  isSeedRun: boolean;
+  isShardedRun: boolean;
+  sourceFilter: string | null;
+  maxSourcesLimit: number | null;
+  offset: number;
+  maxPerSource: number | null;
+  summary: Pick<IngestionRunSummary, 'writeErrorBudgetExceeded'>;
+}): boolean {
+  return (
+    !input.isSeedRun &&
+    !input.isShardedRun &&
+    !input.sourceFilter &&
+    !input.maxSourcesLimit &&
+    !input.offset &&
+    !input.maxPerSource &&
+    input.summary.writeErrorBudgetExceeded !== true
+  );
+}
+
+/**
+ * Failed writes one source may carry before the run counts as failed: 1% of that source's rows
+ * in the run, with a floor of one row so a tiny source is not failed by its single bad write.
+ * Per source, not per shard: a shard carries several sources and one bad source must not buy
+ * the others' errors.
+ */
+export function writeErrorBudget(rowsInSource: number): number {
+  return Math.max(1, Math.floor(rowsInSource * 0.01));
+}
+
+/**
+ * Only a source crossing its write-error budget fails a shard. Source warnings do not, and
+ * neither does a single failed row that stayed inside the budget: one slow statement must not
+ * cost a shard its whole ingest.
+ */
+export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed' | 'writeErrorBudgetExceeded'>): boolean {
+  return summary.writeErrorBudgetExceeded === true;
 }
 
 const UPDATE_RETRY_DELAY_MS = 500;
@@ -1716,6 +1755,20 @@ async function main() {
     summary.totalUpdated += stats.updated;
     summary.totalSkipped += stats.skipped;
     summary.totalFailed += stats.failed;
+    // Per-source write-error budget: tolerate a failed row, fail the shard only when the budget is crossed.
+    const rowsInSource = stats.inserted + stats.updated + stats.skipped + stats.failed;
+    const sourceBudget = writeErrorBudget(rowsInSource);
+    if (stats.failed > sourceBudget) {
+      summary.writeErrorBudgetExceeded = true;
+      console.warn(
+        `   ⚠️ [Write Error Budget] ${source.name}: ${stats.failed} failed write(s) exceeds the budget of ${sourceBudget} for ${rowsInSource} rows; the shard will exit non-zero and expiry stays vetoed.`
+      );
+    } else if (stats.failed > 0) {
+      summary.toleratedWriteErrors = (summary.toleratedWriteErrors || 0) + stats.failed;
+      console.warn(
+        `   ⚠️ [Write Error Tolerated] ${source.name}: ${stats.failed} failed write(s) inside the budget of ${sourceBudget} for ${rowsInSource} rows; the source kept ingesting.`
+      );
+    }
     summary.totalWarnings = (summary.totalWarnings || 0) + (stats.warnings || 0);
     summary.totalDuplicateSkipped = (summary.totalDuplicateSkipped || 0) + (stats.duplicateSkipped || 0);
   }
@@ -1740,8 +1793,17 @@ async function main() {
 
   // Cleanup & expiration phase
   if (!isSkipCleanup && supabase) {
-    // Destructive safety: only run unseen-based expiration if this was a complete, full-corpus run with zero source failures
-    const isFullRun = !isSeedRun && !isShardedRun && !sourceFilter && !MAX_SOURCES_LIMIT && !OFFSET && !MAX_PER_SOURCE && summary.totalFailed === 0;
+    // Destructive safety: unseen-based expiration needs a complete, full-corpus run whose sources did not
+    // cross their write-error budgets. A tolerated failed row does not cost the run its expiry.
+    const isFullRun = isFullRunForExpiry({
+      isSeedRun,
+      isShardedRun,
+      sourceFilter,
+      maxSourcesLimit: MAX_SOURCES_LIMIT,
+      offset: OFFSET,
+      maxPerSource: MAX_PER_SOURCE,
+      summary,
+    });
     const cleanupResult = await runJobCleanup(supabase, {
       dryRun: isDryRun,
       skipUnseenCheck: !isFullRun,
@@ -1781,7 +1843,9 @@ async function main() {
           ),
           coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData,
         },
-        status: summary.totalFailed > 0 ? (summary.totalInserted > 0 ? 'warning' : 'failed') : ((summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
+        status: summary.writeErrorBudgetExceeded
+          ? (summary.totalInserted > 0 ? 'warning' : 'failed')
+          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
       };
 
       if (hasCoverageColumn) {
@@ -1870,7 +1934,9 @@ async function main() {
   console.log(`======================================================\n`);
 
   if (shouldFailShard(summary)) {
-    console.error(`❌ [Ingest Failure] Shard encountered ${summary.totalFailed} job write errors. Exiting non-zero.`);
+    console.error(
+      `❌ [Ingest Failure] A source crossed its write-error budget: ${summary.totalFailed} job write errors in total, ${summary.toleratedWriteErrors || 0} tolerated inside budget. Exiting non-zero.`
+    );
     process.exit(1);
   }
 }
