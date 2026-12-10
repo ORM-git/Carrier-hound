@@ -501,6 +501,9 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
+  // The query the reader can see, without the version markers that re-key the feed when preferences or the
+  // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
+  const lastVisibleKeyRef = useRef<string>("");
 
   // Static export safe: Read URL query parameters client-side via window.location.search
   useEffect(() => {
@@ -1088,7 +1091,7 @@ function JobsPageInner() {
       return;
     }
 
-    const queryKey = JSON.stringify({
+    const queryFields = {
       retryNonce,
       tab: activeTab,
       category: selectedCategory,
@@ -1116,7 +1119,20 @@ function JobsPageInner() {
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
-    });
+    };
+    const queryKey = JSON.stringify(queryFields);
+
+    // One object, two views. The query the reader can see is the same fields without the retry counter and the
+    // two version markers that re-key the feed when a preferences or candidate version lands late. Derived, not
+    // written out again: a filter added above cannot leave this view behind, which would let a real filter change
+    // keep the old rows and never show skeletons.
+    const {
+      retryNonce: _retryNonce,
+      candidateUpdated: _candidateUpdated,
+      preferencesUpdated: _preferencesUpdated,
+      ...visibleFields
+    } = queryFields;
+    const visibleKey = JSON.stringify(visibleFields);
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
@@ -1173,8 +1189,15 @@ function JobsPageInner() {
     setLoadingMore(false);
     setLoadMoreError(false);
     setAutoLoadPaused(false);
+    // Rows already on screen are the answer until a better one arrives. A re-attempt for the query the reader
+    // is looking at (a preferences or candidate version landing late) used to blank the list to skeletons and
+    // then repaint it, which is a flicker the reader reads as the site breaking. Skeletons are for a query with
+    // nothing to show; a re-attempt for the same query keeps what is there. A failed re-attempt keeps the rows
+    // too, and stops: the block is for when there is nothing to show.
+    const keepRowsOnScreen = liveJobsRef.current.length > 0 && visibleKey === lastVisibleKeyRef.current;
+    lastVisibleKeyRef.current = visibleKey;
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
-    setLoadingJobs(true);
+    setLoadingJobs(!keepRowsOnScreen);
     setPage(1);
     loadedPageRef.current = 1;
     cursorRef.current = null;
@@ -1226,7 +1249,7 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
-          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
+          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -1287,20 +1310,20 @@ function JobsPageInner() {
                 setIsDegraded(false);
                 setLoadingJobs(false);
               } else if (isCurrentAttempt()) {
-                setIsDegraded(true);
+                setIsDegraded(!keepRowsOnScreen);
                 setLoadingJobs(false);
               }
             })
             .catch(() => {
               if (isCurrentAttempt()) {
-                setIsDegraded(true);
+                setIsDegraded(!keepRowsOnScreen);
                 setLoadingJobs(false);
               }
             });
           return;
         }
         if (!isCurrentAttempt()) return;
-        setIsDegraded(true);
+        setIsDegraded(!keepRowsOnScreen);
         setLoadingJobs(false);
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.
