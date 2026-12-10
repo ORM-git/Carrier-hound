@@ -21,7 +21,7 @@ const roundUp2 = (n: number) => Math.ceil(n * 100 - 1e-9) / 100;
 /**
  * The threshold the user actually chose, expressed in USD per year, which is the unit this filter compares in.
  *
- * The Preferences page stores a target salary with its currency (minSalary + n). Only the number used to reach this
+ * The Preferences page stores a target salary with its currency (minSalary + salaryCurrency). Only the number used to reach this
  * query, so an INR 20,00,000 target was compared as if it were USD 2,000,000. A missing or unknown currency is treated
  * as USD, which is what the filter did before this existed, so nothing changes for those users.
  */
