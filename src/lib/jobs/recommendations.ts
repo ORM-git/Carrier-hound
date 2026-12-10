@@ -1145,6 +1145,11 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
  * Continuation rows (shown after the ranked matches): the same hard filters as the ranked list (seniority,
  * country eligibility, minimum salary, work model) with only the role/field relevance gate relaxed, so the
  * list keeps going instead of ending at the last role match. Never widens a job a hard filter excludes.
+ *
+ * The score gate is load-bearing and is not the reason the feed ended: under the relaxed answers a row that
+ * only misses the role gate still scores positive, while a row excluded on seniority, country, location or
+ * salary scores zero and must stay out. /api/jobs/recommended calls this for its continuation pool and its
+ * tail path, and there the gate is the user's own filter.
  */
 export function rankContinuation<T extends JobScoringCandidate = JobScoringCandidate>(
   jobs: T[],
