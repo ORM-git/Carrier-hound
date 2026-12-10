@@ -57,6 +57,7 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
+import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -992,6 +993,16 @@ export async function updateExistingJobs(
 }
 
 async function main() {
+  // Platform kill switch (admin, runtime, admin_flag_overrides). Fail-open: any read problem runs ingest as usual.
+  try {
+    if (await runtimeFlagOn("PLATFORM_INGEST_PAUSED")) {
+      console.log("[Flag Overrides] PLATFORM_INGEST_PAUSED is on: ingest exits without fetching. A run already in progress is not stopped.");
+      return;
+    }
+  } catch {
+    // run ingest
+  }
+
   const startTime = Date.now();
   console.log(`\n======================================================`);
   console.log(`🚀 CareerMonke Large-Scale Storage-Optimized Ingestion`);
