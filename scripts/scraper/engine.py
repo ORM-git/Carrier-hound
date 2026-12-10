@@ -352,6 +352,10 @@ class SupabaseSetDiffWriter:
         self.write_errors_by_source: dict[str, list[str]] = {}
         self.failed_writes: int = 0
         self.persistence_failed: bool = False
+        # A per-source budget crossing stops that source's remaining rows, not the cohort's writes.
+        # A hard stop (lookup, touch or insert failure) still ends this run's writes.
+        self.stopped_sources: set[str] = set()
+        self.hard_stop: bool = False
         self.logo_enqueue: dict[str, Any] = {"requested": 0, "enqueued": 0, "status": "skipped", "coverage": None}
         self._salary_normalization_columns: bool | None = None  # probed once per run
 
@@ -646,7 +650,7 @@ class SupabaseSetDiffWriter:
             for end in range(1, len(clean) + 1):
                 if end == len(clean) or clean[end].keys() != clean[start].keys():
                     persisted += await self._insert_jobs(client, to_insert[start:end], db_columns, stats)
-                    if self.persistence_failed:
+                    if self.hard_stop:
                         break
                     start = end
             return persisted
@@ -655,7 +659,7 @@ class SupabaseSetDiffWriter:
             persisted: list[dict[str, Any]] = []
             for row in to_insert:
                 persisted += await self._insert_jobs(client, [row], db_columns, stats)
-                if self.persistence_failed:
+                if self.hard_stop:
                     break
             return persisted
         if outcome == "check":
@@ -667,6 +671,7 @@ class SupabaseSetDiffWriter:
         if outcome == "error":
             self.failed_writes += len(clean)
             self.persistence_failed = True
+            self.hard_stop = True
             # Redacted reason + allowed-column key-set groups; never response text or row values.
             prefix = "" if payload.startswith("Job insert exception") else "Job insert error: "
             self.write_errors.append(f"{prefix}{payload}; {key_set_summary(clean, db_columns)}")
@@ -716,8 +721,9 @@ class SupabaseSetDiffWriter:
     def record_row_write_error(self, source_id: str, message: str, rows_by_source: dict[str, int]) -> None:
         """Record one row's failed write and keep going unless that source's budget is crossed.
 
-        Crossing the budget still sets persistence_failed, which stops the remaining writes
-        and vetoes expiry: expiring rows after failed writes is how live jobs get retired.
+        Crossing the budget sets persistence_failed, which vetoes expiry (expiring rows after failed
+        writes is how live jobs get retired), and stops THAT SOURCE's remaining rows. Every other source
+        in the cohort keeps writing: a budget is per source, so its blast radius must be too.
         """
         self.failed_writes += 1
         source_errors = self.write_errors_by_source.setdefault(source_id, [])
@@ -726,6 +732,7 @@ class SupabaseSetDiffWriter:
         budget = self.source_write_error_budget(rows_in_source)
         if len(source_errors) > budget:
             self.persistence_failed = True
+            self.stopped_sources.add(source_id)
             self.write_errors.append(
                 f"Write error budget exceeded for source {source_id or '(none)'}: "
                 f"{len(source_errors)} failed of {rows_in_source} rows (budget {budget}); last error: {message}"
@@ -805,12 +812,14 @@ class SupabaseSetDiffWriter:
                 if not isinstance(rows, list):
                     self.failed_writes += 1
                     self.persistence_failed = True
+                    self.hard_stop = True
                     self.write_errors.append(f"Jobs lookup error {get_resp.status_code if get_resp.status_code != 200 else 'invalid response'}")
                     break
                 existing_by_start[i] = rows
             except Exception as exc:
                 self.failed_writes += 1
                 self.persistence_failed = True
+                self.hard_stop = True
                 self.write_errors.append(f"Jobs lookup exception: {redact_sensitive_params(str(exc))}")
                 break
         if self.persistence_failed:
@@ -843,6 +852,13 @@ class SupabaseSetDiffWriter:
         for i in range(0, len(jobs), batch_size):
             chunk = jobs[i : i + batch_size]
             planned_inserts, to_update, unchanged_ids = partitions[i]
+            if self.stopped_sources:
+                # The blast-radius rule: a source that crossed its budget keeps its own remaining rows
+                # unwritten, and every other source in the cohort still writes.
+                planned_inserts = [r for r in planned_inserts
+                                   if str(r.get("source_id") or "") not in self.stopped_sources]
+                to_update = [(eid, r) for eid, r in to_update
+                             if str(r.get("source_id") or "") not in self.stopped_sources]
             to_insert: list[dict[str, Any]] = []
             next_candidates: list[dict[str, Any]] = []  # same URL as an earlier row of this batch: tried after it
             batch_urls: set[str] = set()
@@ -875,6 +891,7 @@ class SupabaseSetDiffWriter:
                         if touch_resp.status_code >= 300 or len(confirmed_ids) != len(u_chunk):
                             self.failed_writes += len(u_chunk)
                             self.persistence_failed = True
+                            self.hard_stop = True
                             self.write_errors.append(
                                 f"Touch last_seen_at error {touch_resp.status_code}" if touch_resp.status_code >= 300
                                 else "Touch last_seen_at response did not confirm every row"
@@ -892,9 +909,10 @@ class SupabaseSetDiffWriter:
                     except Exception as exc:
                         self.failed_writes += len(u_chunk)
                         self.persistence_failed = True
+                        self.hard_stop = True
                         self.write_errors.append(f"Touch last_seen_at exception: {redact_sensitive_params(str(exc))}")
 
-            if self.persistence_failed:
+            if self.hard_stop:
                 break
 
             def record_inserted(rows: list[dict[str, Any]]) -> None:
@@ -912,17 +930,19 @@ class SupabaseSetDiffWriter:
             # Next candidate per URL, one at a time: a duplicate once an earlier candidate owns the URL,
             # otherwise (the earlier one was rejected) it gets its own chance.
             for row in next_candidates:
-                if self.persistence_failed:
+                if self.hard_stop:
                     break
                 if row["apply_url"] in claimed_urls:
                     stats["duplicate_skipped"].append(rejection(row, "prelookup", "apply_url already owned by another job"))
                     continue
                 record_inserted(await self._insert_jobs(client, [row], db_columns, stats))
 
-            if self.persistence_failed:
+            if self.hard_stop:
                 break
 
             for ex_id, row in to_update:
+                if str(row.get("source_id") or "") in self.stopped_sources:
+                    continue  # this source is over its budget: its remaining rows are not written
                 clean_upd = {k: v for k, v in row.items() if k in db_columns}
                 try:
                     upd_resp = await client.patch(
@@ -969,9 +989,9 @@ class SupabaseSetDiffWriter:
                         rows_by_source,
                     )
 
-                if self.persistence_failed:
+                if self.hard_stop:
                     break
-            if self.persistence_failed:
+            if self.hard_stop:
                 break
 
         stats["persisted_source_keys"] = [list(k) for k in persisted_source_keys]
@@ -983,6 +1003,7 @@ class SupabaseSetDiffWriter:
         stats["tolerated_write_errors"] = self.tolerated_write_errors
         stats["write_errors_by_source"] = {key: len(vals) for key, vals in self.write_errors_by_source.items()}
         stats["write_error_budget_by_source"] = {key: self.source_write_error_budget(n) for key, n in rows_by_source.items()}
+        stats["stopped_sources"] = sorted(self.stopped_sources)
         return stats
 
 
