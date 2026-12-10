@@ -841,6 +841,29 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     let approximateTotalCount = 0;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
+    // A total budget for every DB read below, from the session page's id fetch to both page-fetch branches, not a
+    // per-query one. Either
+    // branch can stack a first query, an estimated-count fallback, a verified-first retry and up to three narrower
+    // retries, and each of those is a round trip to a slow query. Without a deadline the worst case is unbounded and
+    // the caller gets no status code at all. 8000ms and the same degraded body the recommended route already proves
+    // in production.
+    const searchBudgetMs = Math.max(
+      500,
+      parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
+    );
+    const searchDeadline = Date.now() + searchBudgetMs;
+    // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but the
+    // slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep holding a
+    // connection that everything else shares. AbortSignal.timeout fires the abort at the same moment, so the query
+    // is cancelled rather than abandoned.
+    const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
+    const budgetExpired = () => Date.now() >= searchDeadline;
+    const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+    const degradedSearchResponse = () =>
+      NextResponse.json(
+        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { status: 503 }
+      );
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
     let sessionServed: number | null = null;
     const sessionToken = sessionKey && binding && cursorParam ? req.headers.get(SESSION_HEADER) : null;
@@ -848,7 +871,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
       : null;
     if (sessionRead?.ok) {
-      const { data: sData, error: sErr } = await buildSearchQuery(null, null, 0, sessionRead.ids.length).in("id", sessionRead.ids);
+      const { data: sData, error: sErr } = await budgetQuery(buildSearchQuery(null, null, 0, sessionRead.ids.length).in("id", sessionRead.ids));
       if (!sErr) {
         let survivors: any[] = orderSurvivors(sessionRead.ids, (sData || []) as any[]);
         if (isEligibilityFilterActive) {
@@ -874,28 +897,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
       eligibilityActive: isEligibilityFilterActive,
     });
-    // A total budget for the DB-backed page fetches below, shared by both branches, not a per-query one. Either
-    // branch can stack a first query, an estimated-count fallback, a verified-first retry and up to three narrower
-    // retries, and each of those is a round trip to a slow query. Without a deadline the worst case is unbounded and
-    // the caller gets no status code at all. 8000ms and the same degraded body the recommended route already proves
-    // in production.
-    const searchBudgetMs = Math.max(
-      500,
-      parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
-    );
-    const searchDeadline = Date.now() + searchBudgetMs;
-    // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but the
-    // slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep holding a
-    // connection that everything else shares. AbortSignal.timeout fires the abort at the same moment, so the query
-    // is cancelled rather than abandoned.
-    const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
-    const budgetExpired = () => Date.now() >= searchDeadline;
-    const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
-    const degradedSearchResponse = () =>
-      NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
-        { status: 503 }
-      );
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
