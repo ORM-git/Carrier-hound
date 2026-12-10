@@ -222,10 +222,22 @@ async function run() {
   const usesCountryRule = (code: string) =>
     code.includes("countryFilter(") && code.includes("countryEqualityOnly(") && hasBothCountryBranches(code);
 
-  if (!usesCountryRule(serviceCode)) {
-    failures.push("src/lib/jobs/service.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
+  // The feed no longer builds its own country clause: every tier's feed is served by the recommended route, so the
+  // invariant moved there (owner 10 Dec, one path). It is pinned where the decision now lives - the route asks
+  // countryEqualityOnly() for the rule and passes it to explicitCountryConstraint(), and the helper keeps BOTH
+  // branches, the .or() clause and the equality fallback. Same invariant, the file that owns it.
+  const recommendedRoutePath = path.resolve(process.cwd(), "src/app/api/jobs/recommended/route.ts");
+  const recommendedRouteCode = fs.readFileSync(recommendedRoutePath, "utf-8");
+  const countriesHelperCode = fs.readFileSync(path.resolve(process.cwd(), "src/lib/countries.ts"), "utf-8");
+  const feedAppliesCountryRule =
+    recommendedRouteCode.includes("countryEqualityOnly(") &&
+    recommendedRouteCode.includes("explicitCountryConstraint(") &&
+    /kind:\s*"or"/.test(countriesHelperCode) &&
+    /kind:\s*"eq"/.test(countriesHelperCode);
+  if (!feedAppliesCountryRule) {
+    failures.push("src/app/api/jobs/recommended/route.ts: the feed's country clause no longer goes through countryEqualityOnly() + explicitCountryConstraint() with both branches (or/eq) in src/lib/countries.ts!");
   } else {
-    console.log("  [PASS] src/lib/jobs/service.ts uses countryFilter() in main and category queries");
+    console.log("  [PASS] src/app/api/jobs/recommended/route.ts applies the country rule through the shared helper");
   }
 
   if (!usesCountryRule(searchRouteCode)) {

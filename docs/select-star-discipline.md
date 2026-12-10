@@ -48,7 +48,7 @@ acceptable: they are plpgsql row variables, not wire payloads.
 
 | Site | Table | Note |
 | --- | --- | --- |
-| `src/lib/cron/digestStorage.ts:61` | daily_digests | Single latest digest row per user. |
+| `src/lib/cron/digestStorage.ts:62` | daily_digests | Single latest digest row per user. |
 | `src/lib/events/failedEvents.ts:670` | failed_events | Replay batch read (bounded batch, see rank 46 doc); the replay needs the full payload column set. |
 
 ## Guard

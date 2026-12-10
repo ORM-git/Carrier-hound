@@ -176,15 +176,13 @@ describe("apply destination is independent of ingestion provenance and paid-URL 
       for(const j of rows) expect(j.applyDestination).toEqual({kind:"aggregator_platform",domain:"www.indeed.com"});
     }
   });
-  it("service masks claimed-Pro Free fallback and classifies only successful Pro unlock", async () => {
+  it("the detail route classifies the paid URL only for a viewer the server unlocks", async () => {
+    // The feed no longer decides this: a client-claimed isPro never reaches the feed's own masking, because the
+    // feed does not read or send an entitlement claim at all (pinned in feedRoutesThroughServer.test.ts). What is
+    // left here is the detail path, which still takes the viewer's entitlement as an argument.
     db.tables.jobs[0].apply_url = "https://www.indeed.com/viewjob?jk=private";
-    const { getLiveJobs, getLiveJobById } = await import("@/lib/jobs/service");
-    db.sessionToken = "tok-free";
-    const free = await getLiveJobs({ pageSize:10, isPro:true, sortBy:"match", preferences:prefs });
-    expect(free.jobs[0].applyDestination).toEqual(UNKNOWN);
+    const { getLiveJobById } = await import("@/lib/jobs/service");
     db.sessionToken = "tok-pro";
-    const pro = await getLiveJobs({ pageSize:10, isPro:true, sortBy:"match", preferences:prefs });
-    expect(pro.jobs[0].applyDestination).toEqual({ kind:"aggregator_platform", domain:"www.indeed.com" });
     expect((await getLiveJobById(ID,true))!.applyDestination).toEqual({ kind:"aggregator_platform", domain:"www.indeed.com" });
   });
 });

@@ -111,8 +111,13 @@ async function run() {
   const serviceViolations = findPostedAtDescViolations(serviceContent);
   assert(serviceViolations.length === 0, 'Every posted_at DESC order in service.ts specifies nullsFirst: false');
 
-  const hasServiceDateGuard = verifyDateGuard(serviceContent, "effectiveDatePosted");
-  assert(hasServiceDateGuard, 'service.ts only applies .gte("posted_at") when datePostedCutoff(effectiveDatePosted) returns a valid window');
+  // The feed no longer builds its own posted_at window (owner 10 Dec: one path, the route), so the guard is
+  // pinned where the window is now built. Same invariant: no active window ever admits a null posted_at.
+  const recommendedPath = path.resolve(process.cwd(), 'src/app/api/jobs/recommended/route.ts');
+  assert(fs.existsSync(recommendedPath), 'src/app/api/jobs/recommended/route.ts exists');
+  const recommendedContent = fs.readFileSync(recommendedPath, 'utf-8');
+  const hasRecommendedDateGuard = verifyDateGuard(recommendedContent, "filters.date");
+  assert(hasRecommendedDateGuard, 'recommended route only applies .gte("posted_at") when datePostedCutoff(filters.date) returns a valid window');
 
   // ---------------------------------------------------------------------------
   // 3. Static Validation: netlify/functions/jobs-search.ts

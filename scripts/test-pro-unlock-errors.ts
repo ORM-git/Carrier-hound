@@ -311,26 +311,34 @@ async function runProUnlockSuite() {
     redirectedUrl = null;
     mockCurrentSession = { access_token: MOCK_TOKEN, user: { id: "usr_mock_123" } }; // Session present
 
+    // One feed path (owner 10 Dec): the list takes its rows from /api/jobs/search and never unlocks a job per row,
+    // so the batch 401 loop this test was written for cannot happen. What is worth pinning is exactly that: the
+    // list asks the route once, never asks /api/jobs/pro, and a 401 from either place never becomes a redirect.
+    let listCalls = 0;
+    const perRowUnlockCalls: string[] = [];
     global.fetch = async (input: any): Promise<Response> => {
       const url = String(input);
-      if (url.includes("/api/jobs/pro")) {
-        return new Response(JSON.stringify({ error: "Batch 401" }), { status: 401 });
-      }
-      if (url.includes("jobs_public")) {
-        return new Response(JSON.stringify([mockPublicJobRow]), {
+      if (url.includes("/api/jobs/search")) {
+        listCalls += 1;
+        return new Response(JSON.stringify({ jobs: [mockPublicJobRow], totalCount: 1, hasNextPage: false, nextCursor: null }), {
           status: 200,
-          headers: { "Content-Type": "application/json", "content-range": "0-0/1" },
+          headers: { "Content-Type": "application/json" },
         });
+      }
+      if (url.includes("/api/jobs/pro")) {
+        perRowUnlockCalls.push(url);
+        return new Response(JSON.stringify({ error: "Batch 401" }), { status: 401 });
       }
       return new Response("Not found", { status: 404 });
     };
 
     const batchResult = await getLiveJobs({ isPro: true, pageSize: 1 });
     assert.ok(batchResult.jobs.length > 0, "Jobs array must not be empty");
-    assert.strictEqual(redirectedUrl, null, "Batch 401 with session MUST NOT redirect to login");
-    assert.strictEqual(batchResult.jobs[0].proUnlockError?.status, 401, "Batch job must carry status 401");
-    assert.strictEqual(batchResult.jobs[0].applyUrl, "", "applyUrl must remain empty on batch 401");
-    console.log("  -> [PASS-LOCAL] getLiveJobs batch 401 handled; redirect prevented; locked state preserved.");
+    assert.strictEqual(listCalls, 1, "the list must ask /api/jobs/search exactly once");
+    assert.deepStrictEqual(perRowUnlockCalls, [], "the list must never unlock a job per row (no batch 401 loop)");
+    assert.strictEqual(redirectedUrl, null, "a 401 with a session MUST NOT redirect to login");
+    assert.strictEqual(batchResult.jobs[0].id, mockPublicJobRow.id, "the list row comes from the route");
+    console.log("  -> [PASS-LOCAL] one list request, zero per-row unlocks, no redirect on 401.");
 
     // -------------------------------------------------------------------------
     // TEST 7: Subprocess Negative Control Verification
