@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { salaryMinOrExpression, applySalaryMin, SALARY_MIN_COLUMN } from "../minFilter";
+import { salaryMinOrExpression, applySalaryMin, salaryMinColumnThreshold, SALARY_MIN_COLUMN } from "../minFilter";
 import { STATIC_FX_RATES } from "../fx";
 import { ANNUALIZATION_FACTORS } from "../normalize";
 
@@ -18,8 +18,8 @@ function newMatches(cur: string | null, per: string | null, cents: number, T: nu
   const rate = STATIC_FX_RATES[(cur ?? "USD").toUpperCase()];
   if (rate === undefined) return false; // unknown currency: null column, matches nothing
   const factor = ANNUALIZATION_FACTORS[((per ?? "yearly") as "yearly" | "monthly" | "hourly")].factor;
-  // T scaled by 1e10 so a non-cent threshold (INR target / 84) stays exact: cents * factor * 1e10 >= T * 1e10 * rate100.
-  return BigInt(cents) * BigInt(factor) * BigInt(10000000000) >= BigInt(Math.round(T * 1e10)) * BigInt(Math.round(rate * 100));
+  // threshold as sent (floored to 6 decimals), scaled by 1e6: cents * factor * 1e10 >= Tsent * 1e6 * rate100 * 1e4.
+  return BigInt(cents) * BigInt(factor) * BigInt(10000000000) >= BigInt(Math.round(salaryMinColumnThreshold(T) * 1e6)) * BigInt(Math.round(rate * 100)) * BigInt(10000);
 }
 
 describe("single-column min-salary predicate matches the or() on every currency x period", () => {

@@ -51,10 +51,21 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
   return branches.join(",");
 }
 
+/**
+ * The threshold sent to the generated column. The user's number reaches here as amount / rate (a float such as
+ * 238.0952380952381 for INR 20,000), and the or() absorbs that with its cent rounding, so a job paying exactly the user's
+ * own number matches. The column holds the exact quotient (238.0952380952380952), which is a hair below the float, so
+ * comparing against the raw float would drop that job. Flooring to 6 decimals keeps it. The smallest gap between a stored
+ * value and a threshold built from whole amounts is 1/8400 USD, so nothing that the or() excludes gets in.
+ */
+export function salaryMinColumnThreshold(minUsdYearly: number): number {
+  return Math.floor(minUsdYearly * 1e6 + 1e-6) / 1e6;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function applySalaryMin(query: any, minVal: number, normalized: boolean, useColumn = false): any {
   // One range predicate on one indexed column (salary_min * period factor / static rate, null when the currency has no static rate).
-  if (normalized && useColumn) return query.not("salary_min", "is", null).gte(SALARY_MIN_COLUMN, minVal);
+  if (normalized && useColumn) return query.not("salary_min", "is", null).gte(SALARY_MIN_COLUMN, salaryMinColumnThreshold(minVal));
   if (!normalized) return query.not("salary_min", "is", null).gte("salary_min", minVal);
   return query.not("salary_min", "is", null).or(salaryMinOrExpression(minVal));
 }
