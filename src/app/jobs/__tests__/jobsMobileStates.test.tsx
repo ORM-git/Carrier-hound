@@ -132,6 +132,47 @@ describe("mobile jobs states (item 12)", () => {
     expect(screen.queryByText("No tracked applications yet")).toBeNull();
   });
 
+  it("Applied tab renders from stored applications without running the feed (issue 1492)", async () => {
+    h.user = USER;
+    h.isPro = true;
+    h.apps = [app("fx-2", "applied")];
+    // A feed that never answers: the Applied tab must not wait on it, or even call it.
+    h.transport = () => new Promise(() => {});
+    h.byId = async (id) => fixtureJob(Number(id.replace("fx-", "")));
+    await mount("/jobs?tab=applied");
+    await flush(20);
+    expect(titlesShown()).toEqual(["Fixture Analyst 2"]);
+    expect(screen.queryByTestId("jobs-skeleton-list")).toBeNull();
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("Saved tab renders from stored saves without running the feed (issue 1492)", async () => {
+    h.user = USER;
+    h.isPro = true;
+    h.apps = [app("fx-3", "saved")];
+    // A feed that never answers: the Saved tab must not wait on it, or even call it.
+    h.transport = () => new Promise(() => {});
+    h.byId = async (id) => fixtureJob(Number(id.replace("fx-", "")));
+    await mount("/jobs?tab=saved");
+    await flush(20);
+    expect(titlesShown()).toEqual(["Fixture Analyst 3"]);
+    expect(screen.queryByTestId("jobs-skeleton-list")).toBeNull();
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("Liked tab renders from stored saves without running the feed (issue 1492)", async () => {
+    h.user = USER;
+    h.isPro = true;
+    h.apps = [app("fx-4", "saved")];
+    h.transport = () => new Promise(() => {});
+    h.byId = async (id) => fixtureJob(Number(id.replace("fx-", "")));
+    await mount("/jobs?tab=liked");
+    await flush(20);
+    expect(titlesShown()).toEqual(["Fixture Analyst 4"]);
+    expect(screen.queryByTestId("jobs-skeleton-list")).toBeNull();
+    expect(h.calls).toHaveLength(0);
+  });
+
   it("end of list: after the last page, an end line and no further requests", async () => {
     h.transport = async ({ page: p }) => (p === 1 ? page(range(1, 25).map((i) => fixtureJob(i)), true) : page([fixtureJob(26)], false));
     await mount();
