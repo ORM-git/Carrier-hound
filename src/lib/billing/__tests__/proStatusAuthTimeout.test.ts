@@ -45,7 +45,8 @@ describe("getProAccessStatus auth reads are capped", () => {
     const res = await pending;
 
     expect(res.isPro).toBe(false);
-    expect(res.isDefinitive).toBe(true);
+    // A timeout is not evidence of the tier: it must not come back as definitively Free.
+    expect(res.isDefinitive).toBe(false);
     expect(state.sessionCalls).toBe(1);
   });
 
@@ -58,6 +59,13 @@ describe("getProAccessStatus auth reads are capped", () => {
     expect(res.isPro).toBe(false);
     expect(state.sessionCalls).toBe(1);
     expect(state.userCalls).toBe(1);
+  });
+
+  it("a session read that answers no session stays definitive, because that is a real answer", async () => {
+    const res = await getProAccessStatus();
+
+    expect(res.isPro).toBe(false);
+    expect(res.isDefinitive).toBe(true);
   });
 
   it("the cap is the same 5s bound getAuthUser puts on its own auth read", () => {

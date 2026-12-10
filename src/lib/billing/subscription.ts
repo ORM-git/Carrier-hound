@@ -150,18 +150,32 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
       // Parent, 10 Dec (#1528): both auth reads are capped. A session restore that never settles (Supabase auth
       // lock contention) used to leave this promise pending forever, and the /jobs bootstrap waits on it before it
       // fires the feed. A caller that already knows the user id skips these reads entirely.
-      const { data: { session } } = await withAuthTimeout<{ data: { session: any } }>(
+      // Parent, 10 Dec: a capped read that timed out is not evidence that the account is Free. The fallback
+      // objects are compared by identity so the two outcomes stay distinguishable: a genuine "no session"
+      // is definitive, a timeout is not, and only the second one is a guess about the tier.
+      let authTimedOut = false;
+      const sessionTimeout = { data: { session: null as any } };
+      const sessionRes = await withAuthTimeout<{ data: { session: any } }>(
         supabase.auth.getSession(),
-        { data: { session: null } }
+        sessionTimeout
       );
-      if (session?.user) {
-        resolvedUserId = session.user.id;
+      if (sessionRes === sessionTimeout) authTimedOut = true;
+      if (sessionRes.data.session?.user) {
+        resolvedUserId = sessionRes.data.session.user.id;
       } else {
-        const { data: { user } } = await withAuthTimeout<{ data: { user: any } }>(
+        const userTimeout = { data: { user: null as any } };
+        const userRes = await withAuthTimeout<{ data: { user: any } }>(
           supabase.auth.getUser(),
-          { data: { user: null } }
+          userTimeout
         );
-        resolvedUserId = user?.id;
+        if (userRes === userTimeout) authTimedOut = true;
+        resolvedUserId = userRes.data.user?.id;
+      }
+
+      if (!resolvedUserId) {
+        // A timed-out read says nothing about the tier: report it as not definitive so a Pro user is never
+        // rendered as definitively Free while the session restore is still in flight.
+        return authTimedOut ? { ...unauthenticatedDefault, isDefinitive: false } : unauthenticatedDefault;
       }
     }
 

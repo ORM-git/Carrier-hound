@@ -21,6 +21,7 @@ import {
   quickTrackJob,
   isMatchingTrackerJob,
 } from "@/lib/tracker/storage";
+import { settleWithin } from "@/lib/jobs/settleWithin";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import AppIconRail from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
@@ -291,6 +292,9 @@ function readScrollAnchor(): { id: string; top: number } | null {
 // Parent, 10 Dec (#1528): upper bound on the /jobs mount context. Env override is for tests, like the recommended
 // route's query budget; prod never sets it.
 const CONTEXT_BOOTSTRAP_CAP_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
+// Bound on the second context batch. A read that hangs is not a rejection, so the catch below never runs
+// for it: without this the preferences never land and the Saved and Applied counts stay at a quiet zero.
+const CONTEXT_READ_TIMEOUT_MS = 6000;
 
 function JobsPageInner() {
   const { isExpanded } = useSidebarMode();
@@ -823,6 +827,18 @@ function JobsPageInner() {
     // Set when a recovery request arrived mid-load; honoured once after the load settles.
     let contextRerunRequested = false;
 
+    // One place that turns tracked applications into the Saved and Applied state, so a late tracker answer
+    // applies exactly the way the on-time one does.
+    function applyTrackedApps(apps: TrackedApplication[]) {
+      if (cancelled) return;
+      setTrackedApplications(apps);
+      const savedApps = apps.filter((a) => a.stage === "saved");
+      setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
+      const appliedApps = apps.filter((a) => a.stage === "applied");
+      setAppliedJobIds(appliedApps.map((a) => a.jobId || "").filter(Boolean));
+      setAppliedCount(appliedApps.length);
+    }
+
     async function loadInitialContext() {
       if (contextLoading) {
         // The mount load can still end with u=null (the 5s auth timeout this recovery
@@ -854,8 +870,14 @@ function JobsPageInner() {
 
         // Preferences load beside the tracker and land in the same render as the account, so the feed
         // query key changes once (one page-1 request) instead of again when preferences arrive later.
+        const appsPromise: Promise<TrackedApplication[]> = u
+          ? getTrackedApplications(u.id).catch(() => [] as TrackedApplication[])
+          : Promise.resolve([] as TrackedApplication[]);
         const [apps, prefs]: [TrackedApplication[], UserPreferences | null] = u
-          ? await Promise.all([getTrackedApplications(u.id), getUserPreferences(u.id).catch(() => null)])
+          ? await Promise.all([
+              settleWithin(appsPromise, CONTEXT_READ_TIMEOUT_MS, [] as TrackedApplication[]),
+              settleWithin(getUserPreferences(u.id).catch(() => null), CONTEXT_READ_TIMEOUT_MS, null),
+            ])
           : [[], null];
         if (cancelled) return;
 
@@ -865,13 +887,10 @@ function JobsPageInner() {
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
-        setTrackedApplications(apps);
-        const savedApps = apps.filter((a) => a.stage === "saved");
-        setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
-        const appliedApps = apps.filter((a) => a.stage === "applied");
-        const appliedIds = appliedApps.map((a) => a.jobId || "").filter(Boolean);
-        setAppliedJobIds(appliedIds);
-        setAppliedCount(appliedApps.length);
+        // A tracker answer that lands after the batch timed out still fills the counts: a count that is
+        // wrong-but-quiet is the same class of defect as a page that answers a question it never asked.
+        appsPromise.then((late) => applyTrackedApps(late)).catch(() => {});
+        applyTrackedApps(apps);
         if (u) setPreferences(prefs);
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
