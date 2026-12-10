@@ -15,8 +15,10 @@ describe("mobile bottom inventory text (item 22)", () => {
   });
 
   it("tab counters and pagination state are untouched", () => {
-    expect(page).toContain("count: savedCount,");
-    expect(page).toContain("count: appliedCount,");
+    // Both counters still render their real values; the only change is that they stay undefined until the
+    // access context settles, so the header cannot paint a zero while the session read is in flight.
+    expect(page).toContain("count: accessContextReady ? savedCount : undefined,");
+    expect(page).toContain("count: accessContextReady ? appliedCount : undefined,");
     expect(page).toContain("const canLoadMore = activeTab === \"recommended\" && hasNextPage;");
   });
 });
