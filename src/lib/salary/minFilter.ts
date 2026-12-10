@@ -12,6 +12,9 @@ import { STATIC_FX_RATES } from "./fx";
 import { ANNUALIZATION_FACTORS } from "./normalize";
 
 export const SALARY_MIN_NORMALIZED_FLAG = "SALARY_MIN_NORMALIZED_ENABLED";
+/** Flag SALARY_MIN_COLUMN_ENABLED (default OFF): compare against the generated column salary_min_usd_yearly instead of the or(). Needs the NOT APPLIED migration. */
+export const SALARY_MIN_COLUMN_FLAG = "SALARY_MIN_COLUMN_ENABLED";
+export const SALARY_MIN_COLUMN = "salary_min_usd_yearly";
 export const salaryMinNormalizedEnabled = (v: string | undefined | null): boolean => v === "true";
 
 const STORED_PERIODS = ["yearly", "monthly", "hourly"] as const; // salary_period CHECK constraint values
@@ -48,8 +51,21 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
   return branches.join(",");
 }
 
+/**
+ * The threshold sent to the generated column. The user's number reaches here as amount / rate (a float such as
+ * 238.0952380952381 for INR 20,000), and the or() absorbs that with its cent rounding, so a job paying exactly the user's
+ * own number matches. The column holds the exact quotient (238.0952380952380952), which is a hair below the float, so
+ * comparing against the raw float would drop that job. Flooring to 6 decimals keeps it. The smallest gap between a stored
+ * value and a threshold built from whole amounts is 1/8400 USD, so nothing that the or() excludes gets in.
+ */
+export function salaryMinColumnThreshold(minUsdYearly: number): number {
+  return Math.floor(minUsdYearly * 1e6 + 1e-6) / 1e6;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function applySalaryMin(query: any, minVal: number, normalized: boolean): any {
+export function applySalaryMin(query: any, minVal: number, normalized: boolean, useColumn = false): any {
+  // One range predicate on one indexed column (salary_min * period factor / static rate, null when the currency has no static rate).
+  if (normalized && useColumn) return query.not("salary_min", "is", null).gte(SALARY_MIN_COLUMN, salaryMinColumnThreshold(minVal));
   if (!normalized) return query.not("salary_min", "is", null).gte("salary_min", minVal);
   return query.not("salary_min", "is", null).or(salaryMinOrExpression(minVal));
 }

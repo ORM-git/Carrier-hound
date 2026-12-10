@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-10
--- Migrations Count: 116
+-- Migrations Count: 118
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -15823,4 +15823,98 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_flag_overrides TO ser
 
 -- ROLLBACK (every switch then returns to its environment value by itself):
 -- DROP TABLE IF EXISTS public.admin_flag_overrides;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261211a_jobs_salary_min_usd_yearly.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261211a_jobs_salary_min_usd_yearly.sql
+-- STATUS: NOT APPLIED. The owner applies this himself, in the order of the steps below.
+-- Record after applying: node scripts/record-migration.cjs 20261211a_jobs_salary_min_usd_yearly
+--
+-- What this does:
+--   Adds public.jobs.salary_min_usd_yearly, a STORED generated column: salary_min converted to USD per year
+--   with the same static rates and period factors as src/lib/salary/fx.ts (STATIC_FX_RATES) and
+--   src/lib/salary/normalize.ts (ANNUALIZATION_FACTORS). It lets the min-salary filter (SALARY_MIN_COLUMN_ENABLED,
+--   default OFF) send one range predicate instead of a 30-branch or().
+--
+-- Meaning is the same as the or() in src/lib/salary/minFilter.ts:
+--   currency NULL = USD; period NULL = yearly; currency matched exactly and case-sensitively (as the or() does);
+--   a currency with no static rate, or a period other than yearly/monthly/hourly, gives NULL, so the row
+--   matches nothing, exactly as it does today.
+--   Rates: USD 1, EUR 0.92, GBP 0.79, INR 84, CAD 1.38, AUD 1.52. Factors: yearly 1, monthly 12, hourly 2080.
+--   Changing a rate or factor later means a new migration (the filter is deterministic, never the live FX cache).
+--
+-- The exactness rests on salary_min being on the cent lattice (no value with a fraction below one cent):
+--   measured as zero off-lattice rows in the active set (see the PR body for the coverage number). Check again right
+--   before applying:  select count(*) from public.jobs where salary_min <> round(salary_min, 2);   -- expect 0
+--
+-- COST, read before applying: ADD COLUMN ... GENERATED ... STORED rewrites the whole jobs table under an
+--   ACCESS EXCLUSIVE lock; reads and writes on jobs wait until it finishes. Pause ingestion and run it in a quiet
+--   window. Check size first:  select pg_size_pretty(pg_total_relation_size('public.jobs'));
+--   The column is NULL-safe and nothing reads it until the flag is on.
+-- PRE:    select column_name from information_schema.columns
+--           where table_schema='public' and table_name='jobs' and column_name='salary_min_usd_yearly';   -- expect no row
+-- VERIFY: select count(*) filter (where salary_min_usd_yearly is not null), count(*) from public.jobs where salary_min is not null;
+--         select salary_min, currency, salary_period, salary_min_usd_yearly from public.jobs
+--           where salary_min is not null limit 10;     -- spot-check: INR 5000000/yearly -> about 59523.8095
+-- Then apply 20261211b (the index) as its own statement, outside any transaction.
+-- ============================================================================
+
+ALTER TABLE public.jobs
+  ADD COLUMN IF NOT EXISTS salary_min_usd_yearly numeric
+  GENERATED ALWAYS AS (
+    CASE
+      WHEN salary_min IS NULL THEN NULL
+      ELSE
+        salary_min
+        * (CASE COALESCE(salary_period, 'yearly')
+             WHEN 'yearly'  THEN 1
+             WHEN 'monthly' THEN 12
+             WHEN 'hourly'  THEN 2080
+           END)
+        / (CASE COALESCE(currency, 'USD')
+             WHEN 'USD' THEN 1.0
+             WHEN 'EUR' THEN 0.92
+             WHEN 'GBP' THEN 0.79
+             WHEN 'INR' THEN 84.0
+             WHEN 'CAD' THEN 1.38
+             WHEN 'AUD' THEN 1.52
+           END)
+    END
+  ) STORED;
+
+-- ============================================================================
+-- ROLLBACK (run manually; turn SALARY_MIN_COLUMN_ENABLED off first, and drop 20261211b's index first):
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS salary_min_usd_yearly;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261211b_jobs_salary_min_usd_yearly_idx.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261211b_jobs_salary_min_usd_yearly_idx.sql
+-- STATUS: NOT APPLIED - apply this standalone statement in autocommit mode,
+-- outside BEGIN/COMMIT, DO blocks, functions or transactional migration runners.
+-- Apply 20261211a first. Review docs/concurrent-covering-index.md, then record:
+--   node scripts/record-migration.cjs 20261211b_jobs_salary_min_usd_yearly_idx
+--
+-- What this does:
+--   A partial btree on the generated column so the min-salary range predicate (salary_min_usd_yearly >= T)
+--   is one index range scan. Partial on status = 'active', the predicate every list query carries; rows with no
+--   salary (NULL column) are left out of the index.
+-- PRE:    select to_regclass('public.jobs_salary_min_usd_yearly_idx');   -- expect null
+-- VERIFY: select indisvalid, indisready from pg_index where indexrelid = 'public.jobs_salary_min_usd_yearly_idx'::regclass;  -- both true
+-- ============================================================================
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_salary_min_usd_yearly_idx
+  ON public.jobs (salary_min_usd_yearly)
+  WHERE status = 'active' AND salary_min_usd_yearly IS NOT NULL;
+
+-- ============================================================================
+-- ROLLBACK (run manually as one autocommit statement, never in a transaction):
+--   DROP INDEX CONCURRENTLY IF EXISTS public.jobs_salary_min_usd_yearly_idx;
+-- ============================================================================
 
