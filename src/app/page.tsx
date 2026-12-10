@@ -96,7 +96,7 @@ export default function HomePage() {
 <div className="stats">
 <div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="3" data-suf="x">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
 <div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="94" data-suf="%">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="100" data-suf="k+">100k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="500" data-suf="k+">500k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
 </div>
 <p className="foot-note">*Based on early access user surveys</p>
 </div>
@@ -149,7 +149,7 @@ export default function HomePage() {
 </defs></svg>
 <section className="hunt" id="features">
 <div className="wrap">
-<h2 className="h2">The whole hunt, in one place</h2>
+<h2 className="h2">Features worth going bananas for</h2>
 <div className="demos" id="demos"><div className="stage"><i className="bg" /><i className="bg" /><i className="bg" />
 <article className="demo" id="matchDemo" data-in>
 <h3 className="h3">Personalized AI job matches</h3>
