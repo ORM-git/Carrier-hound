@@ -564,6 +564,81 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 15000);
 
+    it("fast strict pool: the hedge never starts a plain pool, so a fast request pays nothing extra", async () => {
+      // Owner 9 Dec: the plain pool is a hedge, not a parallel query. On a request that answers fast it
+      // must not run at all - doubling pool work on the happy path would make the degraded rate worse.
+      const before = state.queries.length;
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-cm-degraded")).toBeNull();
+      const poolQueries = state.queries.slice(before).filter((q) => q.table === "jobs" || q.table === "jobs_public");
+      expect(poolQueries).toHaveLength(1);
+    }, 15000);
+
+    it("slow strict pool: the plain pool starts on the hedge trigger, before strict is cut", async () => {
+      // Budget 9000 -> hedge trigger 2500ms (default) and strict cut 4000ms. The plain pool must already be
+      // running when strict is abandoned, which is the whole point of the change: the old code started it
+      // only at the cut and then ran out of budget.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      const started = Date.now();
+      const plainStarts: number[] = [];
+      let poolCalls = 0;
+      const hangFirst = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hangFirst(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if (table === "jobs" || table === "jobs_public") {
+            if (poolCalls++ === 0) return hangFirst(builder);
+            plainStarts.push(Date.now() - started);
+          }
+          return builder;
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0); // the hedged plain pool, not the empty degraded page
+        expect(plainStarts).toHaveLength(1);
+        // Started at the 2500ms trigger, not at the 4000ms cut.
+        expect(plainStarts[0]).toBeGreaterThanOrEqual(2400);
+        expect(plainStarts[0]).toBeLessThan(3900);
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 20000);
+
     it("Page 11 is NOT empty: returns 25 distinct items (indices 250..274) with stable pagination", async () => {
       const res1 = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
