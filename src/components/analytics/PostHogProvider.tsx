@@ -87,14 +87,23 @@ function PostHogProviderInner() {
           if (event === "SIGNED_IN" && session?.user?.id) {
             // Owner, 10 Dec: mark our own accounts at identify, so PostHog can exclude internal traffic.
             // The address is judged here and never sent; only the boolean property goes. Everyone else's
-            // identify call stays exactly as it was, with no properties argument at all.
-            const internal = internalTrafficProperties(session.user.email);
-            if (Object.keys(internal).length > 0) phIdentify(session.user.id, internal);
-            else phIdentify(session.user.id);
-            // supabase-js re-fires SIGNED_IN on refocus/session recovery: record each sign-in once, and
-            // a signup only for a genuinely new account's first sign-in.
+            // identify call stays exactly as it was, with no properties argument at all. The address check
+            // is a SHA-256 digest (async), so identify and the sign-in event both run inside it, in order.
+            const userId = session.user.id;
+            const email = session.user.email;
+            // supabase-js re-fires SIGNED_IN on refocus/session recovery: claim the sign-in synchronously,
+            // so two events in the same tick cannot both record one sign-in, then record it below.
             const kind = claimSignIn("posthog", session.user);
-            if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
+            void (async () => {
+              try {
+                const internal = await internalTrafficProperties(email);
+                if (Object.keys(internal).length > 0) phIdentify(userId, internal);
+                else phIdentify(userId);
+                if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
+              } catch {
+                // fail-open
+              }
+            })();
           } else if (event === "SIGNED_OUT") {
             phReset();
           }

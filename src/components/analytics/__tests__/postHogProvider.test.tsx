@@ -58,7 +58,7 @@ beforeEach(() => {
   facade.afterLoadAndIdle.mockResolvedValue(undefined);
   facade.initPostHog.mockResolvedValue({ fake: "client" });
   // A customer by default: the facade returns no marker, so identify carries no properties.
-  facade.internalTrafficProperties.mockReturnValue({});
+  facade.internalTrafficProperties.mockResolvedValue({});
   mocks.unsubscribe.mockReset();
   localStorage.clear();
   __resetSignInOnceForTests();
@@ -107,6 +107,7 @@ describe("PostHogProvider", () => {
     await flush();
     const oldUser = { id: "u-old", created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
     act(() => authCb?.("SIGNED_IN", { user: oldUser }));
+    await flush();
     expect(facade.phIdentify).toHaveBeenCalledWith("u-old");
     expect(facade.phCapture).toHaveBeenCalledWith("login");
   });
@@ -117,6 +118,7 @@ describe("PostHogProvider", () => {
     const t = new Date(Date.now() - 30_000).toISOString();
     const freshUser = { id: "u-new", created_at: t, last_sign_in_at: t };
     act(() => authCb?.("SIGNED_IN", { user: freshUser }));
+    await flush();
     expect(facade.phIdentify).toHaveBeenCalledWith("u-new");
     expect(facade.phCapture).toHaveBeenCalledWith("signup_completed");
   });
@@ -130,9 +132,11 @@ describe("PostHogProvider", () => {
       last_sign_in_at: new Date(Date.now() - 60_000).toISOString(),
     };
     for (let i = 0; i < 3; i++) act(() => authCb?.("SIGNED_IN", { user }));
+    await flush();
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(1);
     // a genuinely newer sign-in is recorded again
     act(() => authCb?.("SIGNED_IN", { user: { ...user, last_sign_in_at: new Date().toISOString() } }));
+    await flush();
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(2);
   });
 
@@ -142,20 +146,23 @@ describe("PostHogProvider", () => {
     const created = new Date(Date.now() - 5 * 60_000).toISOString();
     const first = { id: "u-new", created_at: created, last_sign_in_at: created };
     for (let i = 0; i < 3; i++) act(() => authCb?.("SIGNED_IN", { user: first }));
+    await flush();
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "signup_completed")).toHaveLength(1);
     // 5 minutes old but this is a later sign-in (last_sign_in_at moved on): a login, not a signup
     act(() => authCb?.("SIGNED_IN", { user: { ...first, last_sign_in_at: new Date().toISOString() } }));
+    await flush();
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "signup_completed")).toHaveLength(1);
     expect(facade.phCapture.mock.calls.filter((c) => c[0] === "login")).toHaveLength(1);
   });
 
   it("an internal account is identified with the marker, and the address itself is never passed", async () => {
-    facade.internalTrafficProperties.mockReturnValue({ $internal_or_test_user: true });
+    facade.internalTrafficProperties.mockResolvedValue({ $internal_or_test_user: true });
     render(<PostHogProvider />);
     await flush();
     const email = "someone@careermonke.com";
     const user = { id: "u-owner", email, created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
     act(() => authCb?.("SIGNED_IN", { user }));
+    await flush();
     expect(facade.internalTrafficProperties).toHaveBeenCalledWith(email);
     expect(facade.phIdentify).toHaveBeenCalledWith("u-owner", { $internal_or_test_user: true });
     expect(JSON.stringify(facade.phIdentify.mock.calls)).not.toContain(email);
