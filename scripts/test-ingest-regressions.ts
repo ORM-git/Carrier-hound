@@ -1,5 +1,6 @@
 import { detectJobType, slugify } from './utils/sanitizer';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
+import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { NormalizedJob } from './types';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
@@ -548,6 +549,27 @@ async function runRegressionTests() {
   );
   const capped = await fetchActiveJobsWindow(makeFakeJobsDb(), cutoff, 500, 250);
   assert(capped.length === 500 && capped[0].discovered_at === T_NEW, 'maxJobs bound is respected (500 newest jobs)');
+
+  // ---------------------------------------------------------------------------
+  // TEST 11: A row that states no salary claims no currency
+  // ---------------------------------------------------------------------------
+  console.log('\n--- TEST 11: Currency Is Only Asserted When the Row States an Amount ---');
+  assert(
+    resolveCurrency({ salary_min: null, salary_max: null, salary_text: null }) === null,
+    'No amount and no currency writes null, not USD'
+  );
+  assert(
+    resolveCurrency({ salary_min: 75000, salary_max: 80000, salary_text: '$75,000 - $80,000' }) === 'USD',
+    'An amount with no currency still defaults to USD'
+  );
+  assert(
+    resolveCurrency({ currency: 'EUR', salary_min: 60000, salary_max: 70000 }) === 'EUR',
+    'An explicit currency is never overridden'
+  );
+  assert(
+    resolveCurrency({ currency: 'GBP', salary_min: null, salary_max: null, salary_text: null }) === 'GBP',
+    'A currency the source did state is kept as stated'
+  );
 
   // ---------------------------------------------------------------------------
   // SUMMARY
