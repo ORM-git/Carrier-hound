@@ -626,14 +626,62 @@ describe("Secondary target: a scheduled workflow heartbeat", () => {
   });
 
   it("holds the cooldown after a dispatch instead of POSTing every tick", async () => {
-    const { fn, posts } = makeFetch([run(700, "2026-12-08T00:30:00Z")]);
-    const first = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
-    const second = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now + 15 * 60 * 1000);
-    const third = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now + 181 * 60 * 1000);
+    // Cadence 60 + grace 0 makes the target overdue well before the 180m cooldown ends, which is the
+    // only shape where the cooldown, not freshness, is what stops a second dispatch.
+    const shortCadence: Env = {
+      ...healthEnv,
+      HEALTH_CADENCE_MINUTES: "60",
+      HEALTH_OVERDUE_GRACE_MINUTES: "0",
+      HEALTH_ATTEMPT_COOLDOWN_MINUTES: "180",
+    };
+    const runs: any[] = [run(700, "2026-12-08T00:30:00Z")];
+    const { fn, posts } = makeFetch(runs);
+    const first = await checkAndDispatchHealthWorkflow(shortCadence, fn as any, now);
+    // GitHub creates a run for an accepted dispatch; that run is the durable record of the attempt.
+    runs.push(run(901, new Date(now).toISOString()));
+    const second = await checkAndDispatchHealthWorkflow(shortCadence, fn as any, now + 90 * 60 * 1000);
+    const third = await checkAndDispatchHealthWorkflow(shortCadence, fn as any, now + 181 * 60 * 1000);
     expect(first.action).toBe("dispatched");
     expect(second.action).toBe("cooldown_wait");
     expect(third.action).toBe("dispatched");
     expect(posts).toHaveLength(2);
+  });
+
+  it("does not re-dispatch while the run its own dispatch created is still fresh", async () => {
+    const runs: any[] = [run(700, "2026-12-08T00:30:00Z")];
+    const { fn, posts } = makeFetch(runs);
+    expect((await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now)).action).toBe("dispatched");
+    runs.push(run(903, new Date(now).toISOString()));
+    const next = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now + 15 * 60 * 1000);
+    expect(next.action).toBe("none");
+    expect(posts).toHaveLength(1);
+  });
+
+  it("keeps the cooldown across an isolate recycle by reading it from run history", async () => {
+    // Cadence 60 + grace 0 makes the target overdue well before the 180m cooldown ends, which is the
+    // only shape where the cooldown, not freshness, is what stops a second dispatch.
+    const shortCadence: Env = {
+      ...healthEnv,
+      HEALTH_CADENCE_MINUTES: "60",
+      HEALTH_OVERDUE_GRACE_MINUTES: "0",
+      HEALTH_ATTEMPT_COOLDOWN_MINUTES: "180",
+    };
+    const runs: any[] = [run(700, "2026-12-08T00:30:00Z")];
+    const { fn, posts } = makeFetch(runs);
+
+    const first = await checkAndDispatchHealthWorkflow(shortCadence, fn as any, now);
+    expect(first.action).toBe("dispatched");
+    runs.push(run(902, new Date(now).toISOString()));
+
+    // Isolate recycle: every module-level value is gone, only GitHub's run history survives.
+    clearHealthDispatchAttempts();
+    clearAlertCache();
+
+    const afterRecycle = await checkAndDispatchHealthWorkflow(shortCadence, fn as any, now + 90 * 60 * 1000);
+    expect(afterRecycle.action).toBe("cooldown_wait");
+    expect(afterRecycle.runId).toBe(902);
+    expect(afterRecycle.reason).toContain("attempt cooldown");
+    expect(posts).toHaveLength(1);
   });
 
   it("alerts and holds the cooldown when the dispatch is refused", async () => {

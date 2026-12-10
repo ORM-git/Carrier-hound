@@ -19,7 +19,7 @@
  * 10. /health returns not-ready (503) for stale or unverifiable ingestion state.
  * 11. Secondary heartbeat target: dispatches a scheduled workflow whose own cron fires are unreliable
  *     (source-health-cron.yml) when its newest run on the branch is older than its cadence + grace, with
- *     an independent cooldown. Never changes the ingest verdict above.
+ *     an independent cooldown read from that workflow's run history. Never changes the ingest verdict above.
  */
 
 export interface Env {
@@ -956,11 +956,36 @@ export async function checkAndDispatchHealthWorkflow(
     }
   }
 
+  // Attempt cooldown, read from the target's own run history so a recycled isolate cannot lose it.
+  // Any run of the target counts as an attempt whatever its conclusion: a dispatch whose run failed or
+  // was cancelled must not be re-sent on the next tick either.
+  const attempts = runs.filter(
+    (r: any) => typeof r.created_at === "string" && Number.isFinite(Date.parse(r.created_at))
+  );
+  if (attempts.length > 0) {
+    const newestAttempt = attempts.reduce((a: any, b: any) =>
+      Date.parse(a.created_at) >= Date.parse(b.created_at) ? a : b
+    );
+    const attemptAgeMs = nowMs - Date.parse(newestAttempt.created_at);
+    if (attemptAgeMs < cfg.attemptCooldownMinutes * 60000) {
+      return {
+        action: "cooldown_wait",
+        reason: `newest run ${newestAttempt.id} of ${cfg.workflow} was created ${Math.round(attemptAgeMs / 60000)}m ago, inside the ${cfg.attemptCooldownMinutes}m attempt cooldown`,
+        workflow: cfg.workflow,
+        ageMinutes,
+        runId: newestAttempt.id,
+      };
+    }
+  }
+
+  // Secondary guard for the seconds between an accepted dispatch and its run appearing in the list
+  // above. The run history is the durable record; this only covers the gap before it exists, so it is
+  // never the reason a cooldown is respected.
   const lastAttempt = recentHealthDispatches.get(cfg.workflow);
   if (lastAttempt !== undefined && nowMs - lastAttempt < cfg.attemptCooldownMinutes * 60000) {
     return {
       action: "cooldown_wait",
-      reason: `dispatched ${Math.round((nowMs - lastAttempt) / 60000)}m ago; cooldown is ${cfg.attemptCooldownMinutes}m`,
+      reason: `dispatched ${Math.round((nowMs - lastAttempt) / 60000)}m ago in this isolate; cooldown is ${cfg.attemptCooldownMinutes}m`,
       workflow: cfg.workflow,
       ageMinutes,
       runId: newestRunId,
