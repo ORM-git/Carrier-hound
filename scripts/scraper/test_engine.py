@@ -18,6 +18,7 @@ import httpx
 from scripts.scraper.engine import (
     SupabaseSetDiffWriter,
     compute_content_fingerprint,
+    ingestion_has_errors,
     load_company_seeds,
     partition_set_diff,
 )
@@ -1085,3 +1086,119 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WriteErrorBudgetTests(unittest.TestCase):
+    """A single failed row write must not cost a whole source its ingest.
+
+    The budget is per source: 1% of that source's rows in the run, floor of one row.
+    Crossing it still sets persistence_failed, which vetoes expiry.
+    """
+
+    SOURCE = "greenhouse:stripe"
+
+    def _jobs(self, count: int, source_id: str | None = None) -> list[dict]:
+        sid = source_id or self.SOURCE
+        return [
+            {
+                "source_type": "greenhouse",
+                "source_id": sid,
+                "source_job_id": f"stripe-{index}",
+                "source_priority": 1,
+                "company": "Stripe",
+                "company_slug": "stripe",
+                "title": f"New title {index}",
+            }
+            for index in range(count)
+        ]
+
+    def _run(self, jobs: list[dict], fail_ids: set[str]) -> dict:
+        existing = [
+            {
+                "id": f"id-{job['source_job_id']}",
+                "source_job_id": job["source_job_id"],
+                "source_id": job["source_id"],
+                "title": "Old title",  # differs from the payload, so every row plans as an update
+            }
+            for job in jobs
+        ]
+        patched: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "salary_annual_min" in url:
+                return httpx.Response(400, json={})  # salary-normalization column probe: columns absent
+            if request.method == "GET":
+                return httpx.Response(200, json=existing)
+            if request.method == "PATCH":
+                target = url.split("id=eq.", 1)[-1]
+                patched.append(target)
+                if target in fail_ids:
+                    return httpx.Response(
+                        500,
+                        json={"code": "57014", "message": "canceling statement due to statement timeout"},
+                    )
+                return httpx.Response(200, json=[{"id": target}])
+            return httpx.Response(201, json=[])
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, jobs, {})
+
+        result = asyncio.run(run())
+        result["_patched"] = patched
+        return result
+
+    def test_budget_arithmetic_is_one_percent_with_a_floor_of_one_row(self) -> None:
+        budget = SupabaseSetDiffWriter.source_write_error_budget
+        self.assertEqual(budget(1), 1)      # floor: a one-row source survives its single bad write
+        self.assertEqual(budget(3), 1)      # 0.03 rounds down to the floor
+        self.assertEqual(budget(50), 1)     # 0.5 rounds down to the floor
+        self.assertEqual(budget(200), 2)    # 1% of 200
+        self.assertEqual(budget(1000), 10)  # 1% of 1000
+
+    def test_one_failed_update_keeps_writing_the_rest_of_the_source(self) -> None:
+        jobs = self._jobs(3)
+        result = self._run(jobs, fail_ids={"id-stripe-0"})
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["write_errors"], [])
+        self.assertEqual(result["updated"], 2)  # the other two rows were still written
+        self.assertEqual(len(result["tolerated_write_errors"]), 1)
+        self.assertIn("Job update error on id-stripe-0", result["tolerated_write_errors"][0])
+        self.assertIn("id-stripe-1", result["_patched"])
+        self.assertIn("id-stripe-2", result["_patched"])
+
+    def test_budget_crossing_stops_the_source_and_vetoes_expiry(self) -> None:
+        jobs = self._jobs(3)  # budget for three rows is one row
+        result = self._run(jobs, fail_ids={"id-stripe-0", "id-stripe-1"})
+        self.assertTrue(result["persistence_failed"])
+        self.assertTrue(any("Write error budget exceeded" in error for error in result["write_errors"]))
+        self.assertEqual(result["write_errors_by_source"][self.SOURCE], 2)
+        self.assertEqual(result["write_error_budget_by_source"][self.SOURCE], 1)
+        # Crossing stops the remaining writes rather than spending the rest of the source on timeouts.
+        self.assertEqual(result["updated"], 0)
+
+    def test_engine_report_tolerated_failure_does_not_veto_expiry_but_a_crossed_budget_does(self) -> None:
+        """What the ENGINE report says, not the run gate: a tolerated row leaves ingestion_has_errors false,
+        so the engine does not veto expiry; a crossed budget sets it true. The run-level expiry gate is
+        pinned separately by isFullRunForExpiry in scripts/test-ingest-regressions.ts."""
+        tolerated = self._run(self._jobs(3), fail_ids={"id-stripe-0"})
+        self.assertFalse(tolerated["persistence_failed"])
+        self.assertFalse(ingestion_has_errors({"db": tolerated}), "one tolerated failure must not veto expiry")
+
+        crossed = self._run(self._jobs(3), fail_ids={"id-stripe-0", "id-stripe-1"})
+        self.assertTrue(crossed["persistence_failed"])
+        self.assertTrue(ingestion_has_errors({"db": crossed}), "a crossed budget still vetoes expiry")
+
+    def test_budget_is_per_source_so_one_bad_source_does_not_fail_another(self) -> None:
+        stripe = self._jobs(3, source_id="greenhouse:stripe")
+        other = self._jobs(3, source_id="greenhouse:other")
+        for job in other:
+            job["source_job_id"] = "other-" + job["source_job_id"]
+            job["company_slug"] = "other"
+        result = self._run(stripe + other, fail_ids={"id-stripe-0"})
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["updated"], 5)
+        self.assertEqual(result["write_errors_by_source"][self.SOURCE], 1)
+        self.assertTrue(result["tolerated_write_errors"][0].startswith(self.SOURCE + ":"))
