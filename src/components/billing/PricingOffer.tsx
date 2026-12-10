@@ -225,6 +225,12 @@ const OFFER_CSS = `
   }
   #cmChoiceSheet .cm-handle { background: rgba(255,255,255,0.35); }
   .cm-choice-btns { display: grid; gap: 12px; margin: 24px 0 4px; }
+  .cm-close {
+    position: absolute; top: 12px; right: 14px;
+    width: 36px; height: 36px; border: 0; border-radius: 99px; cursor: pointer;
+    background: rgba(255,255,255,0.18); color: var(--cm-wheel-text);
+    font: 700 20px/1 var(--cm-font);
+  }
   .cm-cta.ghost { background: transparent; color: var(--cm-wheel-text); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.6); }
 
   #cmConfetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9010; }
@@ -243,6 +249,8 @@ const CONFIG = {
   fullTurns: 6,
   storageKey: "cm_offer_v1",
 };
+// The entry choice auto-opens at most once per browser session.
+const CHOICE_SEEN_KEY = "cm_offer_choice_seen_v1";
 
 /* Signed-out fallback for the first payment: derived from the offer percent exactly as in the
    owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
@@ -308,7 +316,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         } catch (e) {}
       },
     };
-    if (/[?&]resetoffer\b/.test(location.search)) store.clear();
+    if (/[?&]resetoffer\b/.test(location.search)) {
+      store.clear();
+      try {
+        sessionStorage.removeItem(CHOICE_SEEN_KEY);
+      } catch (e) {}
+    }
 
     /* Haptics: Vibration API on Android; hidden native switch on iOS 18+ Safari */
     const haptic = (() => {
@@ -467,6 +480,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
        "Use promo code" closes this sheet and tells the page to bring the promo box into view. */
     const choiceSheet = $("cmChoiceSheet");
     function openChoice() {
+      try {
+        if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
+        sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
+      } catch (e) {}
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
       scrim.classList.add("show");
@@ -493,6 +510,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const usePromoBtn = $("cmUsePromoBtn");
     tryLuckBtn.addEventListener("click", onTryLuck);
     usePromoBtn.addEventListener("click", onUsePromo);
+    // Dismiss: close button or Escape. Only the entry choice is dismissible; the wheel keeps its own rules.
+    const dismissChoice = () => closeChoice(false);
+    const onChoiceKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && choiceSheet.classList.contains("show")) dismissChoice();
+    };
+    const closeBtn = $("cmChoiceClose");
+    closeBtn.addEventListener("click", dismissChoice);
+    document.addEventListener("keydown", onChoiceKey);
 
     const openResult = () => {
       scrim2.classList.add("show");
@@ -871,6 +896,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinBtn.removeEventListener("click", spin);
       tryLuckBtn.removeEventListener("click", onTryLuck);
       usePromoBtn.removeEventListener("click", onUsePromo);
+      closeBtn.removeEventListener("click", dismissChoice);
+      document.removeEventListener("keydown", onChoiceKey);
       document.removeEventListener("cm:offer-revoked", onRevoked);
       hapticSuccessTimers.forEach((t) => clearTimeout(t));
       if (barHideTimer !== undefined) clearTimeout(barHideTimer);
@@ -924,6 +951,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       <div className="cm-scrim" id="cmScrim"></div>
       <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle">
         <div className="cm-handle"></div>
+        <button className="cm-close" id="cmChoiceClose" type="button" aria-label="Close">
+          ×
+        </button>
         <h2 className="cm-title" id="cmChoiceTitle">
           Unlock your <em>personal plan!</em>
         </h2>
