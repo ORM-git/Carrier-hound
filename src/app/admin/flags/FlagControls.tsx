@@ -53,6 +53,7 @@ export default function FlagControls() {
             envOn={row?.enabled === true}
             override={ov ? ov.enabled === true : undefined}
             overrideReason={ov?.reason ?? null}
+            effective={row?.effective === true}
             disabled={!info.tableReady || row?.enabled === true}
             envLocked={row?.enabled === true}
             onSave={save}
@@ -64,12 +65,12 @@ export default function FlagControls() {
   );
 }
 
-function SwitchRow({ def, envOn, override, overrideReason, disabled, envLocked, onSave }: {
-  def: Editable; envOn: boolean; override?: boolean; overrideReason: string | null; disabled: boolean; envLocked: boolean;
-  onSave: (flag: string, value: boolean | null, reason: string) => void;
+function SwitchRow({ def, envOn, override, overrideReason, effective, disabled, envLocked, onSave }: {
+  def: Editable; envOn: boolean; override?: boolean; overrideReason: string | null; effective: boolean; disabled: boolean;
+  envLocked: boolean; onSave: (flag: string, value: boolean | null, reason: string) => void;
 }) {
   const [reason, setReason] = useState(overrideReason ?? "");
-  const effective = override === undefined ? envOn : override;
+  // effective comes from the API, which applies the same resolver the routes use. Never recompute it here.
   const state = effective ? "ON" : "off";
   return (
     <div className="border-t border-slate-100 pt-2 space-y-1">

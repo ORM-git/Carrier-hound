@@ -83,6 +83,22 @@ describe("admin flag switch controls", () => {
     expect((screen.getAllByRole("button", { name: "Switch on" })[1] as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("shows ON from the API's effective value even when a stale row says false", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      ...payload,
+      overrides: [{ flag: "PLATFORM_JOBS_API_PAUSED", enabled: false, reason: "old row", updated_at: null }],
+      flags: [
+        { flag: "PLATFORM_JOBS_API_PAUSED", enabled: true, effective: true, runtime: true },
+        { flag: "PLATFORM_SIGNUPS_PAUSED", enabled: false, effective: false, runtime: true },
+      ],
+    }), { status: 200 })));
+    render(<FlagControls />);
+    await waitFor(() => expect(screen.getByText(/A row cannot cancel it/)).toBeTruthy());
+    expect(screen.getByText("ON")).toBeTruthy();
+    expect(screen.queryByText("off")).toBeTruthy(); // the second switch
+    expect(screen.getAllByText("off")).toHaveLength(1);
+  });
+
   it("says so when the table is not applied", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...payload, tableReady: false, overrides: [] }), { status: 200 })));
     render(<FlagControls />);

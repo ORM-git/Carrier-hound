@@ -61,6 +61,23 @@ describe("PUT /api/admin/flags", () => {
     expect(state.writes).toEqual(["admin_flag_overrides.delete"]);
   });
 
+  it("refuses a row that can never take effect because the environment sets the switch on", async () => {
+    process.env.PLATFORM_SIGNUPS_PAUSED = "true";
+    try {
+      const res = await put({ flag: "PLATFORM_SIGNUPS_PAUSED", value: false });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/cannot cancel it/);
+      expect(audit).not.toHaveBeenCalled();
+      expect(state.writes).toEqual([]);
+      // switching it on is a harmless no-op row and is still accepted
+      expect((await put({ flag: "PLATFORM_SIGNUPS_PAUSED", value: true, reason: "keep on" })).status).toBe(200);
+      const body = await (await put({ flag: "PLATFORM_SIGNUPS_PAUSED", value: true, reason: "keep on" })).json();
+      expect(body.note).toMatch(/environment already sets this switch on/);
+    } finally {
+      delete process.env.PLATFORM_SIGNUPS_PAUSED;
+    }
+  });
+
   it("reports a save failure instead of claiming success", async () => {
     state.saveError = true;
     expect((await put({ flag: "PLATFORM_INGEST_PAUSED", value: true, reason: "r" })).status).toBe(503);

@@ -47,6 +47,8 @@ How it works (`src/lib/flags/flagOverrides.ts`):
   behaves exactly as its environment value says (today's behavior).
 - Writes are audit-first and fail-closed: the admin API writes the audit row first and refuses the change if that
   fails. Switching a platform switch on requires a reason. Turning it off or clearing it does not.
+- The API refuses a row that could never take effect (value false while the environment sets the switch on), so the
+  page never shows a state the routes do not act on.
 - The migration is `20261210a_admin_flag_overrides.sql` and is not applied by the app; until it is, the page says so
   and every switch stays on its environment value.
 

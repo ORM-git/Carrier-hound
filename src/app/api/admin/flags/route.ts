@@ -70,6 +70,13 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "value must be true or false" }, { status: 400, headers: NO_STORE });
     }
     const def = getRuntimeFlag(flag);
+    const envOn = isFlagEnabled(flag);
+    if (!clear && value === false && envOn) {
+      return NextResponse.json(
+        { error: "The environment sets this switch on, and a row cannot cancel it. Clear the environment value first." },
+        { status: 409, headers: NO_STORE },
+      );
+    }
     const reason = cleanReason(body?.reason);
     if (!clear && value === true && def?.kind === "kill" && !reason) {
       return NextResponse.json({ error: "A reason (up to 300 characters) is required to switch a platform switch on" }, { status: 400, headers: NO_STORE });
@@ -93,7 +100,14 @@ export async function PUT(req: Request) {
     if (res?.error) return NextResponse.json({ error: "Could not save (is the admin_flag_overrides table applied?)" }, { status: 503, headers: NO_STORE });
     _resetFlagOverridesCache();
     return NextResponse.json(
-      { ok: true, flag, value, note: "Takes effect within 30 seconds on each server instance." },
+      {
+        ok: true,
+        flag,
+        value,
+        note: value === true && envOn
+          ? "The environment already sets this switch on, so the row changes nothing until the environment value is cleared."
+          : "Takes effect within 30 seconds on each server instance.",
+      },
       { headers: NO_STORE },
     );
   } catch (err: any) {
