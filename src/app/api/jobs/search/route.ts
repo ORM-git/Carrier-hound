@@ -897,10 +897,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
       // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
       // and the same degraded body the recommended route already proves in production.
-      const searchBudgetMs = Math.max(
-        500,
-        parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
-      );
+      // A paying Pro search is slow but works (measured 44s warm before the budget, 14 cards), so it gets its own
+      // longer ceiling instead of being cut at 8s into an error. Everyone else keeps 8s. Pro is only
+      // `isPro && hasServiceKey`, the same condition the route uses to decide what a Pro caller is sent.
+      const searchBudgetMs =
+        isPro && hasServiceKey
+          ? Math.max(500, parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_PRO_MS", cfEnv) || "45000", 10) || 45000)
+          : Math.max(500, parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
       const searchDeadline = Date.now() + searchBudgetMs;
       // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
       // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
