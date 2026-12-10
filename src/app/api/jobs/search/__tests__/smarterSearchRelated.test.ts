@@ -132,8 +132,10 @@ describe("smarter search: short first page topped up with related titles", () =>
   it("the related query is sent with an AbortSignal that is not aborted when it finishes in budget", async () => {
     state.responder = (ors) => (isExact(ors) ? [row(1, "Photographer")] : [row(2, "Videographer")]);
     await get("pageSize=5&q=photographer");
-    expect(state.signals).toHaveLength(1);
-    expect(state.signals[0].aborted).toBe(false);
+    // The page query now carries the request budget's signal too, so look at the related query's own signal: it is
+    // the last one issued, and it must still be live when the query answered inside its budget.
+    expect(state.signals.length).toBeGreaterThanOrEqual(1);
+    expect(state.signals[state.signals.length - 1].aborted).toBe(false);
   });
   it("related stage fails: exact rows only, still 200", async () => {
     state.responder = (ors) => (isExact(ors) ? [row(1, "Photographer")] : "error");
