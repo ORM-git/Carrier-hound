@@ -23,12 +23,17 @@ import { readStatsCache, writeStatsCache } from "@/lib/cache/statsSharedCache";
 const baseLog = createLogger({ context: { route: "/api/stats" } });
 
 /**
- * The anonymous number is "jobs created today, as of updatedAt", not a live count, so a longer window is what
- * keeps a cache miss rare instead of letting each miss run the count again. Five minutes fresh; six hours for the
- * last known good value that stands in for a failed count (so the number a visitor sees is at most that stale).
+ * The anonymous number is "jobs created today, as of updatedAt", not a live count, so a longer window keeps a
+ * cache miss rare instead of letting each miss run the count again: five minutes fresh, fifteen minutes for the
+ * last known good value that stands in for a failed count.
+ *
+ * Fifteen and not hours, because no consumer renders the payload's age: the landing globe section derives its
+ * own "just now / Nm ago" from when its fetch returned, and GlobeLiveStats sets "updated just now" on every
+ * successful fetch whatever updatedAt says. A quarter hour is the most a surface like that can honestly present
+ * as today's count. A longer window needs the age shown first, which is a UI change, not this one.
  */
 const STATS_PUBLIC_TTL_SECONDS = 300;
-const STATS_LAST_GOOD_TTL_SECONDS = 6 * 60 * 60;
+const STATS_LAST_GOOD_TTL_SECONDS = 15 * 60;
 const STATS_LAST_GOOD_KEY = "stats:public:last-good";
 
 export const runtime = "edge";

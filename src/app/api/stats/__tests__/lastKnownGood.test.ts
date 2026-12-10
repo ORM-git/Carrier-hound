@@ -75,7 +75,7 @@ describe("/api/stats last known good", () => {
     const fresh = cache.writes.find((w) => w.name === FRESH);
     const lastGood = cache.writes.find((w) => w.name === LAST_GOOD);
     expect(fresh?.ttl).toBe(300);
-    expect(lastGood?.ttl).toBe(6 * 60 * 60);
+    expect(lastGood?.ttl).toBe(15 * 60);
     expect(lastGood?.ttl).toBeGreaterThan(fresh!.ttl!);
   });
 });
