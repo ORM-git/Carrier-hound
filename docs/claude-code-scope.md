@@ -80,7 +80,9 @@ Node 22 (`.node-version`), then `npm ci`.
 entries marked `db-read` or `db-write` need a Supabase project you own; the
 offline entries need nothing. Never point a test at production. CI runs the same
 commands in the jobs behind the "Build, Lint & Test Suite" gate (the script
-suites run as six shards of `npx tsx scripts/suite-runner.ts --shard N/6`).
+suites run as six shards of `npx tsx scripts/suite-runner.ts --shard N/6`, the
+unit tests as three shards of `npm run test:unit -- --shard N/3`, and a coverage
+job merges the shards' reports before applying the thresholds).
 
 ## When it is blocked
 

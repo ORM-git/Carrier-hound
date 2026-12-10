@@ -46,11 +46,14 @@ parallel:
 | Python Scraper Suites | `python -m pytest -q scripts/scraper/ scripts/analysis/` |
 | Build & Budgets | `npm run build`, the performance budget, the tail latency gate, the public sourcemap guard, the bundle size budget |
 | Script Test Suites (shard N/6) | `npm run test:suite -- --shard N/6`, six shards in parallel |
-| Unit Tests (vitest) | `npm run test:unit -- --coverage`, coverage thresholds included |
+| Unit Tests (vitest, shard N/3) | `npm run test:unit -- --config vitest.shard.config.ts --shard N/3 --coverage --coverage.reportsDirectory=coverage-shard-N`, three shards in parallel |
+| Coverage Gate | `npx tsx scripts/merge-coverage.ts`, merges the three shard reports and applies the thresholds in `coverage-thresholds.json` |
 
 Every suite still runs on every pull request and every push to main; the shards only decide which job runs which
 suite. `scripts/test-suite-shards.ts` fails if the split stops covering the registered list exactly once, and
-`npx tsx scripts/suite-runner.ts --shard N/6` runs one shard locally. Read the workflow file for the exact steps.
+`npx tsx scripts/suite-runner.ts --shard N/6` runs one shard locally. The unit tests are sharded by test file the
+same way; `vitest.shard.config.ts` only switches the whole-suite coverage thresholds off for a shard, and the merged
+report is what has to meet them. Read the workflow file for the exact steps.
 
 ## 4. Adding a test
 

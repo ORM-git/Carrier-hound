@@ -16,6 +16,12 @@ permissions:
 # sharded across a matrix. The last job, "Build, Lint & Test Suite", runs no
 # checks of its own: it passes only when every job above it passed, so the
 # single check branch protection knows keeps its meaning.
+#
+# The unit tests are sharded as well, because the single vitest job was the
+# longest job left after the split (7m01s while everything else finished inside
+# 4m13s). Three shards run the same tests in parallel, and a coverage job merges
+# their reports and applies the whole-suite thresholds, so sharding does not
+# weaken the coverage gate.
 env:
   NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
   SUPABASE_URL: 'https://placeholder.supabase.co'
@@ -216,9 +222,18 @@ jobs:
         run: npm run test:suite -- --shard ${{ matrix.shard }}/6
 
   unit-tests:
-    name: Unit Tests (vitest)
+    name: Unit Tests (vitest, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
+    # vitest splits the collected test files across the shards, so every test
+    # still runs once per pull request: same files, same setup file, same
+    # config, nothing skipped and nothing excluded.
+    strategy:
+      # A red shard must not cancel the other two: the coverage job needs all
+      # three reports, and a cancelled shard would hide whether its tests pass.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - name: Checkout Code
@@ -233,18 +248,66 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Unit Tests (test:unit)
-        # Coverage thresholds are enforced here, on the whole suite, exactly as
-        # before; a sharded coverage run would compare partial coverage against
-        # whole-suite thresholds.
-        run: npm run test:unit -- --coverage
+      - name: Run Unit Tests (test:unit, shard ${{ matrix.shard }}/3)
+        # vitest.shard.config.ts is vitest.config.ts with the whole-suite
+        # thresholds switched off and the json reporter on: a third of the suite
+        # cannot meet the whole-suite numbers on its own, and the merged report
+        # in the coverage job below is where those numbers are checked.
+        run: >-
+          npm run test:unit --
+          --config vitest.shard.config.ts
+          --shard ${{ matrix.shard }}/3
+          --coverage
+          --coverage.reportsDirectory=coverage-shard-${{ matrix.shard }}
+
+      - name: Upload the shard's coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage-shard-${{ matrix.shard }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-gate:
+    name: Coverage Gate (merged from 3 shards)
+    # Needs the shards' reports. A failed shard leaves this job skipped, which
+    # fails the gate below instead of checking two thirds of the suite quietly.
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        # scripts/merge-coverage.ts merges through istanbul-lib-coverage, which
+        # npm ci brings in with @vitest/coverage-v8.
+        run: npm ci
+
+      - name: Download the shard coverage
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          path: coverage-shards
+
+      - name: Merge the shards and apply the coverage thresholds
+        # One report for the whole suite, compared against the same thresholds
+        # the unsharded run used: the gate keeps its meaning, not a third of it.
+        run: npx tsx scripts/merge-coverage.ts
 
   ci-gate:
     name: Build, Lint & Test Suite
     # Runs even when an upstream job failed or was cancelled, so the gate itself
     # is what turns red instead of being skipped and leaving the PR waiting.
     if: always()
-    needs: [static-checks, python-scraper, build, script-suites, unit-tests]
+    needs: [static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
