@@ -14,10 +14,19 @@ describe("a degraded search answer's total stays unknown", () => {
   });
 
   it("a degraded search body reaches the caller with a null total", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(
       JSON.stringify({ jobs: [], totalCount: null, degraded: true }), { status: 200 }
-    )));
-    const r = await getLiveJobs({ baseUrl: "http://t", query: "designer" });
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    // The option is `search`. It was `query` here, which type-checks as an unknown property on a fresh
+    // object literal but is ignored at runtime, so the call went out as an ordinary recommended request
+    // and this test proved nothing about the search path. The request assertions below are what keep it
+    // on that path if a name changes again.
+    const r = await getLiveJobs({ baseUrl: "http://t", search: "designer" });
     expect(r.totalCount).toBeNull();
+    const requested = String(fetchMock.mock.calls[0]?.[0] ?? "");
+    expect(requested).toContain("/api/jobs/search");
+    expect(requested).not.toContain("/api/jobs/recommended");
+    expect(requested).toContain("q=designer");
   });
 });
