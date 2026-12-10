@@ -82,7 +82,9 @@ async function verifyProUser(req: Request) {
   }
 
 
-  // Ban check (fails closed on lookup error)
+  // Ban check first and on its own: a banned account must never reach the entitlement read below
+  // (pinned by pro/__tests__/company-profile.test.ts), so this stays a serial hop rather than joining
+  // the parallel wave.
   const banCheck = await verifyUserNotBanned(supabaseAdmin, user.id, user.user_metadata);
   if (banCheck.isBlocked) {
     return {
@@ -115,6 +117,47 @@ function resolveDescription(jobDescription: any, descriptionText: any): string {
     return descriptionText;
   }
   return "";
+}
+
+/**
+ * One read of the preference row for the whole request: the display-score columns, the preferred-skill list
+ * and the salary currency all live on that row. Returns ok:false on any error so the caller can fall back to
+ * the three separate reads, which is what a schema missing one of these columns still needs.
+ */
+async function loadProPreferenceRow(supabaseAdmin: any, userId: string): Promise<{ ok: boolean; row: any }> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("user_preferences")
+      .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, preferred_skills")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return { ok: false, row: null };
+    return { ok: true, row: data };
+  } catch {
+    return { ok: false, row: null };
+  }
+}
+
+/** Same rule the route has always applied: ignore the default 'USD', otherwise upper-case the saved code. */
+function salaryCurrencyFromRow(row: any): string | undefined {
+  const value = row?.salary_currency;
+  if (typeof value !== "string") return undefined;
+  const upper = value.trim().toUpperCase();
+  return upper && upper !== "USD" ? upper : undefined;
+}
+
+/** The old salary-currency read, kept for the fallback path. */
+async function readSalaryCurrency(supabaseAdmin: any, userId: string): Promise<string | undefined> {
+  try {
+    const { data: prefs } = await supabaseAdmin
+      .from("user_preferences")
+      .select("salary_currency")
+      .eq("user_id", userId)
+      .maybeSingle();
+    return salaryCurrencyFromRow(prefs);
+  } catch {
+    return undefined;
+  }
 }
 
 async function loadJobDescriptionsMap(supabaseAdmin: any, ids: string[]): Promise<Map<string, string>> {
@@ -200,26 +243,27 @@ export async function GET(req: Request) {
     const countryCodeParam = searchParams.get("country_code") || searchParams.get("country");
 
     const supabaseAdmin = getSupabaseAdmin();
-    const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, await getCfEnv());
+    const cfEnv = await getCfEnv();
+    // One read of the preference row now serves the display answers, the preferred-skill list and the salary
+    // currency. It starts here and is awaited together with the jobs query below, so those two round trips
+    // overlap instead of stacking. A failed read falls back to the three separate reads, as before.
+    const preferenceRowPromise = loadProPreferenceRow(supabaseAdmin, authCheck.user.id);
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
 
-    // Fetch user preferences for preferred currency (convert only when explicitly set, not default 'USD')
-    let userSalaryCurrency: string | undefined;
-
-    try {
-      const { data: prefs } = await supabaseAdmin
-        .from("user_preferences")
-        .select("salary_currency")
-        .eq("user_id", authCheck.user.id)
-        .maybeSingle();
-
-      if (prefs?.salary_currency && prefs.salary_currency.trim().toUpperCase() !== "USD") {
-        userSalaryCurrency = prefs.salary_currency.trim().toUpperCase();
-      }
-    } catch {}
-
-    const preferredCurrency = searchParams.get("currency") || userSalaryCurrency || undefined;
+    // Filled from the single preference read, or from the fallback reads when that one failed.
+    const resolved: { answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>; currency: string | undefined } = {
+      answers: null,
+      currency: undefined,
+    };
+    const applyPreferences = async (preferenceRow: Awaited<ReturnType<typeof loadProPreferenceRow>>) => {
+      const fromRow = preferenceRow.ok
+        ? { answers: await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, cfEnv, { row: preferenceRow.row }), currency: salaryCurrencyFromRow(preferenceRow.row) }
+        : { answers: await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, cfEnv), currency: await readSalaryCurrency(supabaseAdmin, authCheck.user.id) };
+      resolved.answers = fromRow.answers;
+      // Convert only when the caller or the saved preference names a currency that is not the default 'USD'.
+      resolved.currency = searchParams.get("currency") || fromRow.currency || undefined;
+    };
 
     if (!id) {
       if (countryCodeParam) {
@@ -237,14 +281,23 @@ export async function GET(req: Request) {
           query = query.eq("country_code", countryClause.code);
         }
 
-        const { data: jobs, error } = await query.order("posted_at", { ascending: false, nullsFirst: false }).limit(50);
+        const [jobsResponse, preferenceRow] = await Promise.all([
+          query.order("posted_at", { ascending: false, nullsFirst: false }).limit(50),
+          preferenceRowPromise,
+        ]);
+        const { data: jobs, error } = jobsResponse as any;
         if (error) {
           return NextResponse.json({ error: "Failed to query jobs" }, { status: 500 });
         }
 
         const rawJobs = jobs || [];
-        const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
-        const profileMap = await loadCompanyProfiles(supabaseAdmin, rawJobs);
+        await applyPreferences(preferenceRow);
+        const displayAnswers = resolved.answers;
+        const preferredCurrency = resolved.currency;
+        const [descMap, profileMap] = await Promise.all([
+          loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id)),
+          loadCompanyProfiles(supabaseAdmin, rawJobs),
+        ]);
 
         const formattedJobs = rawJobs.map((j: any) => {
           const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;
@@ -278,18 +331,27 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Missing required query parameter: id" }, { status: 400 });
     }
 
-    const { data: job, error }: any = await (supabaseAdmin as any)
-      .from("jobs")
-      .select("id, company_id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
-      .eq("id", id)
-      .maybeSingle();
+    const [jobResponse, preferenceRow] = await Promise.all([
+      (supabaseAdmin as any)
+        .from("jobs")
+        .select("id, company_id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
+        .eq("id", id)
+        .maybeSingle(),
+      preferenceRowPromise,
+    ]);
+    const { data: job, error }: any = jobResponse;
 
     if (error || !job) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
 
-    const descMap = await loadJobDescriptionsMap(supabaseAdmin, [job.id]);
-    const profileMap = await loadCompanyProfiles(supabaseAdmin, [job], job.id);
+    await applyPreferences(preferenceRow);
+    const displayAnswers = resolved.answers;
+    const preferredCurrency = resolved.currency;
+    const [descMap, profileMap] = await Promise.all([
+      loadJobDescriptionsMap(supabaseAdmin, [job.id]),
+      loadCompanyProfiles(supabaseAdmin, [job], job.id),
+    ]);
 
     const row: any = job;
     const originalSalary = formatSalaryUnlessUnknown(row.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || null;

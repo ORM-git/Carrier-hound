@@ -185,7 +185,8 @@ export function resolveSearchTotal(json: { totalCount?: number | null; totalCoun
 
 export interface GetJobsResult {
   jobs: LiveJob[];
-  totalCount: number;
+  /** null means unknown (a degraded answer reported no total); never substitute a row count for it. */
+  totalCount: number | null;
   /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
   totalCountScope?: "matched" | "unfiltered_estimate";
   nextCursor?: string | null;
@@ -760,9 +761,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             return { retryable: true };
           }
           const json = await recRes.json();
-          const count = json.totalCount ?? (json.jobs?.length || 0);
           const rows = (json.jobs || []).map(normalizeLeanWireRow);
           const degraded = Boolean(json.degraded);
+          // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
+          // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
+          // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
+          const count: number | null = typeof json.totalCount === "number"
+            ? json.totalCount
+            : degraded ? null : (json.jobs?.length || 0);
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
@@ -777,7 +783,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               jobs: rows,
               totalCount: count,
               nextCursor: null,
-              hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : (page * pageSize) < count,
+              // With no total, a full page is the only honest evidence that more may follow.
+              hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
               isDegraded: degradedShort,
               ...(degradedShort ? { error: "degraded" } : {}),
               // The server's entitlement answer for this request, so the page never has to gate the feed on
