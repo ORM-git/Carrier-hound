@@ -2094,4 +2094,69 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
       expect(job.company).toBe(COMPANY);
     }
   });
+
+  it("budget expiry aborts the pool query instead of leaving it running", async () => {
+    // A timed-out pool query used to keep running server-side ("the underlying query is left to
+    // finish server-side"), so every retry added another query on top of the one already running.
+    // The watchdog now aborts the request itself.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "800";
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    const signals: AbortSignal[] = [];
+    let jobsQueries = 0;
+    const hangAndRecord = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "abortSignal") {
+            return (signal: AbortSignal) => {
+              signals.push(signal);
+              return hangAndRecord((t as any).abortSignal(signal));
+            };
+          }
+          if (p === "then") {
+            return (onF: any, onR: any) =>
+              new Promise((res2, rej2) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, 60000)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? hangAndRecord(r) : r;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const builder = db.from(table);
+        if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return hangAndRecord(builder);
+        return builder;
+      },
+    };
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.degraded).toBe("pool-timeout");
+      // A search that did not finish must not claim zero results: with no rows the total is
+      // unknown (null), never 0.
+      if (Array.isArray(body.jobs) && body.jobs.length === 0) expect(body.totalCount).toBeNull();
+      // The query must have been aborted, not merely abandoned.
+      expect(signals.length).toBeGreaterThan(0);
+      expect(signals.every((s) => s.aborted)).toBe(true);
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      delete (globalThis as any).__mockSupabaseClient;
+    }
+  }, 15000);
 });
