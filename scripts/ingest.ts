@@ -919,6 +919,27 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
 
 const UPDATE_RETRY_DELAY_MS = 500;
 
+/** Salary columns a job update may carry. A fetch that stated no salary must not send any of them. */
+const SALARY_COLUMNS = [
+  'salary_text',
+  'salary_min',
+  'salary_max',
+  'salary_period',
+  'currency',
+  'salary_annual_min',
+  'salary_annual_max',
+  'salary_period_inferred',
+  'salary_conversion_assumed',
+] as const;
+
+/** True only when the incoming fetch itself stated a salary amount or text. */
+export function hasStatedSalary(item: any): boolean {
+  return ['salary_text', 'salary_min', 'salary_max'].some((field) => {
+    const value = item?.[field];
+    return value !== null && value !== undefined && value !== '';
+  });
+}
+
 /**
  * Updates existing jobs row by row. A failed update is retried once (transient statement timeouts),
  * and only a second failure counts as a failed job. The first error message is returned so it can be logged.
@@ -944,6 +965,12 @@ export async function updateExistingJobs(
         else updateItem.posted_at = sourcePostedAt;
         // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
         delete updateItem.discovered_at;
+        // A fetch that stated no salary must not erase the salary an earlier run (or another adapter's
+        // description parse) wrote: spreading the whole item would send the salary columns as null.
+        // A fetch that does state a salary still overwrites, so salary is not write-once.
+        if (!hasStatedSalary(item)) {
+          for (const field of SALARY_COLUMNS) delete updateItem[field];
+        }
         const doUpdate = () =>
           supabase
             .from('jobs')
