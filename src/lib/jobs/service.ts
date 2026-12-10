@@ -180,8 +180,11 @@ export interface GetJobsOptions {
 }
 
 /** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
-export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; degraded?: boolean | string | null; jobs?: unknown[] }): { totalCount: number | null; totalCountScope: "matched" | "unfiltered_estimate" } {
   if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
+  // A degraded answer carries no total (owner, 10 Dec, the same rule the recommended path already applies):
+  // zero is a claim and unknown is the truth, and the rows we happen to hold are not a total either.
+  if (json.degraded) return { totalCount: null, totalCountScope: "matched" };
   return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
 }
 
@@ -494,7 +497,8 @@ export { capJobsPerCompany };
 
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
-  totalCount: 0,
+  // The terminal failed answer for every path in this module, the search path included: no total, not zero.
+  totalCount: null,
   nextCursor: null,
   hasNextPage: false,
   isDegraded: true,
@@ -847,7 +851,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (res.status === 403) {
         return {
           jobs: [],
-          totalCount: 0,
+          // A refusal is not an empty result: no total is known here, so none is claimed.
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
@@ -857,7 +862,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         await res.json().catch(() => ({}));
         return {
           jobs: [],
-          totalCount: 0,
+          // Same rule as resolveSearchTotal: a failed search has no total to report.
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           isDegraded: true,
