@@ -791,7 +791,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
             <p role="alert" className="border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-[13px] font-medium text-rose-700">{saveError}</p>
           )}
           {showErrors && !validation.ok && (
-            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-[13px] font-medium text-amber-800">{validation.errors.companies || "Fix the highlighted fields before updating."}</p>
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-[13px] font-medium text-amber-800">{validation.errors.companies || validation.errors.workModels || "Fix the highlighted fields before updating."}</p>
           )}
         </div>
 
@@ -799,6 +799,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
           roleList
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7]" data-testid="preferences-scroll-body" ref={scrollBodyRef} style={{ overflowAnchor: "none" }}>
+            {/* Clears the floating footer: the last inline hint used to sit under it and read as clipped. Nothing
+                moves; the scroll body simply has room to bring its own last line above the buttons. */}
+            <div className="h-14 shrink-0" aria-hidden="true" data-testid="preferences-scroll-tail" />
             <span className="sr-only">
               Update saves these to your account and refreshes Recommended.
               {isDirty && " Unsaved changes."}
