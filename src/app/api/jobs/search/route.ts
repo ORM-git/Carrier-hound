@@ -841,7 +841,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     let hasNextPage = false;
     let nextCursor: string | null = null;
     let appliedEligibility: { countries: string[]; filteredOut: number } | null = null;
-    let approximateTotalCount = 0;
+    // With FEED_NO_COUNT there is no total to report: null, never 0. The response line keeps its shape.
+    let approximateTotalCount: number | null = feedNoCount ? null : 0;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
@@ -882,6 +883,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     } else if (rowsCache.hit) {
       rows = rowsCache.hit.rows as any[];
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
+      if (feedNoCount) approximateTotalCount = null;
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
     } else if (isEligibilityFilterActive && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
@@ -1037,7 +1039,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       };
 
       // Never show an exact total when filtered; use estimated count from PostgreSQL
-      approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (!feedNoCount) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
       totalCountScope = "unfiltered_estimate";
     } else {
@@ -1226,12 +1228,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         rows = [...rows].sort((x: any, y: any) => Number(Boolean(y.verified)) - Number(Boolean(x.verified)));
       }
 
-      approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // A topped-up short page: the total is what we show, never the exact-match estimate.
-      if (relatedAppended) approximateTotalCount = rows.length;
+      if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
 
-    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });
+    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
 
     // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
     let sessionOpened: OpenedSearchSession | null = null;
@@ -1432,8 +1434,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     });
     return sharedCache.store(NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
-      // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
-      totalCount: feedNoCount ? null : approximateTotalCount,
+      totalCount: approximateTotalCount,
       totalCountScope,
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
