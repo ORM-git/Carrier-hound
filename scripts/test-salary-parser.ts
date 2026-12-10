@@ -125,6 +125,33 @@ Benefits:
     expected: null,
     desc: 'Competitive with no number',
   },
+  // 2d. A base figure stated next to an OTE number is real pay. Recover the labelled base only; never let the
+  // OTE number widen the range, and stay blank when a range sits next to "OTE" with no label saying it is base.
+  {
+    input: '$150K base; OTE: $200K',
+    expected: { min: 150000, max: 150000, curr: 'USD', period: 'yearly', text: '$150,000 /yr' },
+    desc: 'Base figure stated beside an OTE figure recovers the base, not the package',
+  },
+  {
+    input: 'Base: $150K, OTE: $200K',
+    expected: { min: 150000, max: 150000, curr: 'USD', period: 'yearly', text: '$150,000 /yr' },
+    desc: 'Prefix-labelled base beside an OTE figure',
+  },
+  {
+    input: '$150K - $180K base; OTE $200K',
+    expected: { min: 150000, max: 180000, curr: 'USD', period: 'yearly', text: '$150,000 - $180,000 /yr' },
+    desc: 'Base range beside an OTE figure keeps the base range and never widens to the OTE number',
+  },
+  {
+    input: '$200K OTE',
+    expected: null,
+    desc: 'OTE alone states no base',
+  },
+  {
+    input: '$150K - $180K + OTE',
+    expected: null,
+    desc: 'A range with no base label beside OTE is ambiguous and stays blank',
+  },
   {
     input: `About Figma:
 We are looking for a Recruiter based in Singapore.
