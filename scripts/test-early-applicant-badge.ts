@@ -115,6 +115,7 @@ const CARD_PRODUCERS = [
   "src/app/api/jobs/search/route.ts",
   "src/app/api/jobs/recommended/route.ts",
   "src/app/api/jobs/top10/route.ts",
+  "src/app/api/jobs/pro/route.ts",
 ];
 for (const rel of CARD_PRODUCERS) {
   const p = path.join(ROOT, rel);
