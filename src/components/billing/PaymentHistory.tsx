@@ -2,6 +2,7 @@
 import React, {useEffect,useState} from 'react';
 import {createClient} from '@/lib/supabase/client';
 import {getRazorpayKeyMode} from '@/lib/billing/mode';
+import {orderPriceNote} from '@/lib/billing/orderPriceNote';
 interface Order { id:string;provider_order_id:string|null;plan_code:string|null;addon_code:string|null;amount_paise:number;currency:string;status:string;created_at:string;paid_at:string|null;mode:string }
 interface Receipt { order_reference:string;provider_payment_id:string;item:{type:string;code:string};amount_paise:number;currency:string;paid_at:string|null;mode:string;status:string }
 type ReceiptState = 'loading'|'error'|Receipt;
@@ -37,6 +38,7 @@ export default function PaymentHistory({userId}:{userId:string}) {
     {loading?<p role="status" className="text-sm text-slate-500">Loading payment history...</p>:error?<p role="alert" className="text-sm text-red-700">{error}</p>:orders.length===0?<p className="text-sm text-slate-500">No payment orders found for this account.</p>:<ul className="space-y-3">{orders.map(order=><li key={order.id} className="rounded-xl border border-slate-200 p-4 text-sm space-y-2 break-words">
       <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{order.plan_code?`${order.plan_code} plan`:order.addon_code?`${order.addon_code} add-on`:'Payment order'}</span><span>{money(order.amount_paise,order.currency)}</span></div>
       <p className="font-medium">{order.mode==='test'?'Test order · ':''}{({created:'Not confirmed',paid:'Paid',failed:'Failed order',expired:'Expired order'} as Record<string,string>)[order.status]||'Status unavailable'}</p>
+      {(()=>{const note=orderPriceNote(order.plan_code,order.amount_paise);return note?<p className="text-xs text-slate-600" data-testid="order-price-note">{note}</p>:null})()}
       <p className="text-xs text-slate-500">Created: {new Date(order.created_at).toLocaleString()}{order.paid_at&&<> · Paid: {new Date(order.paid_at).toLocaleString()}</>}</p>
       <p className="text-xs break-all">Order reference: {order.provider_order_id||order.id}</p>
       {order.status==='created'&&<p className="text-xs text-slate-600">This order has no confirmed payment recorded. If debited, do not pay again. Refresh later or contact support with the reference.</p>}
