@@ -59,6 +59,24 @@ import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
+/**
+ * The body of every failed search: no rows, and no total either.
+ *
+ * `totalCount: 0` is a claim - "there are no jobs" - and it is the one thing a failed query cannot say. The
+ * client keeps an absent total unknown (null) and shows no count, exactly as the recommended route does
+ * (owner, 10 Dec: "a degraded answer carries no total, and the rows we happen to hold are not a total
+ * either"). A genuine empty result is a different shape on purpose: it answers 200 with totalCount 0 and
+ * totalCountScope "matched", and keeps claiming that zero honestly.
+ */
+const degradedAnswer = () => ({
+  degraded: true,
+  jobs: [] as unknown[],
+  totalCount: null,
+  hasNextPage: false,
+  hasMore: false,
+  nextCursor: null,
+});
+
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
 
@@ -285,7 +303,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedAnswer(),
           { status: 503 }
         );
       }
@@ -305,7 +323,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         } catch (groupErr: any) {
           log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
           return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedAnswer(),
           { status: 503 }
         );
         }
@@ -419,7 +437,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (!isPro) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedAnswer(),
         { status: 503 }
       );
     }
@@ -431,7 +449,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       : null;
     if (yearsBandsExpr && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedAnswer(),
         { status: 503 }
       );
     }
@@ -441,7 +459,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       : null;
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedAnswer(),
         { status: 503 }
       );
     }
@@ -480,7 +498,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
     if (industryActive && excludedSkillKeys.length > 0) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedAnswer(),
         { status: 503 }
       );
     }
@@ -935,7 +953,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
             return NextResponse.json(
-              { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+              degradedAnswer(),
               { status: 503 }
             );
           }
@@ -1081,7 +1099,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (error) {
         log.error("query error", { error: error.message || error });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedAnswer(),
           { status: 503 }
         );
       }
@@ -1273,7 +1291,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       } catch (groupErr: any) {
         log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedAnswer(),
           { status: 503 }
         );
       }
@@ -1454,4 +1472,4 @@ export async function GET(req: Request) {
   let cfEnv: Record<string, any> | undefined;
   try { cfEnv = getRequestContext()?.env as Record<string, any> | undefined; } catch {}
   return applyGuestEdgeCache(req, res, searchEdgeCacheEnabled(getRuntimeEnv(SEARCH_EDGE_CACHE_FLAG, cfEnv)));
-}
+          }
