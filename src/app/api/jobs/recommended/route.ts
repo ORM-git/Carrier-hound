@@ -486,14 +486,6 @@ async function getHandler(req: Request) {
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // Non-Pro requests cannot be filtered by employer: the predicate below is paid-only (owner, 6 Dec) because
-    // filtering by company unmasks a locked employer. Silently returning the whole corpus for such a request is worse
-    // than returning nothing: 585k rows that ignore the filter read as a working filter, and the client turns that
-    // into a broken page. An empty matched set is the honest answer, and it is deliberate, not a bug.
-    if (!isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
-      return respond({ jobs: [], totalCount: 0, totalCountScope: "matched", hasNextPage: false, degraded: false, isPro: false });
-    }
-
     // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): for guests
     // and Free the param is ignored - filtering by employer would unmask the locked company.
     if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
@@ -693,6 +685,14 @@ async function getHandler(req: Request) {
     };
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
+    // Owner, 10 Dec: the company filter is a paywall for non-Pro requests, not an ignored parameter. A request that
+    // carries ?company without Pro is refused with companyFilterGated, and the client renders the Pro lock for it
+    // instead of an empty feed. The empty set stays, because returning the whole corpus would read as a working
+    // filter and unmask employers; the flag is what tells the client this is a paywall rather than a zero-match.
+    if (!isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+      return respond({ jobs: [], totalCount: 0, totalCountScope: "matched", hasNextPage: false, degraded: false, isPro: false, companyFilterGated: true });
+    }
+
     const strictStart = Date.now();
     let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-// Owner, 6 Dec: the company filter (single `company` param) and `includeCompany` both unmask a
-// locked employer, so they are paid-only. Guests and Free users get them IGNORED server-side
-// (not an error: the feed just stays unfiltered); `excludeCompany` stays open to everyone.
+// Owner, 10 Dec: the single `company` param is a paywall for a non-Pro caller. The route refuses the
+// request with companyFilterGated and an empty matched set, and the client renders the Pro lock for it.
+// It is not the 6 Dec rule (that one ignored the param and returned the whole corpus, which reads as a
+// working filter and unmasks employers). `includeCompany` from saved preferences and `excludeCompany`
+// are unchanged, and the feed-side masking tests below still pin that.
 // Real handler, in-memory Supabase fake that evaluates the company ilike OR clause, the
 // include/exclude imatch filters, and the subscriptions entitlement lookup.
 
@@ -77,6 +79,7 @@ const req = (q: string, token?: string) =>
   new Request(`http://localhost/api/jobs/search${q}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 const ids = async (q: string, token?: string) =>
   ((await (await search(req(q, token))).json()).jobs as any[]).map((j) => j.id).sort();
+const body = async (q: string, token?: string) => (await search(req(q, token))).json();
 const BOTH = [ACME.id, OTHER.id].sort();
 
 beforeAll(async () => {
@@ -110,17 +113,31 @@ afterEach(() => {
   state.users = {};
 });
 
-describe("company filter plan gate (owner, 6 Dec)", () => {
-  it("guest: ?company is ignored, feed stays unfiltered", async () => {
-    expect(await ids("?company=Acme")).toEqual(BOTH);
+describe("company filter paywall gate (owner, 10 Dec)", () => {
+  it("guest: ?company is refused with the paywall signal and an empty set", async () => {
+    const json = await body("?company=Acme");
+    expect(json.companyFilterGated).toBe(true);
+    expect(json.jobs).toEqual([]);
+    expect(json.totalCount).toBe(0);
   });
 
-  it("Free user: ?company is ignored, feed stays unfiltered", async () => {
-    expect(await ids("?company=Acme", "tok-free")).toEqual(BOTH);
+  it("Free user: ?company is refused with the paywall signal and an empty set", async () => {
+    const json = await body("?company=Acme", "tok-free");
+    expect(json.companyFilterGated).toBe(true);
+    expect(json.jobs).toEqual([]);
+    expect(json.totalCount).toBe(0);
   });
 
-  it("Pro user: ?company filters to the named company", async () => {
-    expect(await ids("?company=Acme", "tok-pro")).toEqual([ACME.id]);
+  it("guest: a request without ?company carries no paywall signal", async () => {
+    const json = await body("");
+    expect(json.companyFilterGated).toBeUndefined();
+    expect((json.jobs as any[]).map((j) => j.id).sort()).toEqual(BOTH);
+  });
+
+  it("Pro user: ?company filters to the named company, with no paywall signal", async () => {
+    const json = await body("?company=Acme", "tok-pro");
+    expect(json.companyFilterGated).toBeUndefined();
+    expect((json.jobs as any[]).map((j) => j.id).sort()).toEqual([ACME.id]);
   });
 
   it("guest: includeCompany is ignored, feed stays unfiltered", async () => {

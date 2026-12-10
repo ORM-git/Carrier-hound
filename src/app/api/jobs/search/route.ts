@@ -504,6 +504,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       cleanQuery
     );
 
+    // Owner, 10 Dec: the company filter is a paywall for non-Pro requests, not an ignored parameter. A request that
+    // carries ?company without Pro is refused with companyFilterGated, and the client renders the Pro lock for it
+    // instead of an empty feed. The empty set stays, because returning the whole corpus would read as a working
+    // filter and unmask employers; the flag is what tells the client this is a paywall rather than a zero-match.
+    if (!isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+      return NextResponse.json({
+        jobs: [], totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: false, appliedEligibility: null, companyFilterGated: true,
+      });
+    }
+
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 
@@ -694,17 +705,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     query = applyRequiredYears(query, requiredYears);
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
-
-    // Non-Pro requests cannot be filtered by employer: the predicate below is paid-only (owner, 6 Dec) because
-    // filtering by company unmasks a locked employer. Silently returning the whole corpus for such a request is worse
-    // than returning nothing: 585k rows that ignore the filter read as a working filter, and the client turns that
-    // into a broken page. An empty matched set is the honest answer, and it is deliberate, not a bug.
-    if (!isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
-      return NextResponse.json({
-        jobs: [], totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
-        page, pageSize, isPro: false, appliedEligibility: null,
-      });
-    }
 
     // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
     // ignored - filtering by employer would unmask the locked company.

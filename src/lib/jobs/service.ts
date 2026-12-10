@@ -201,6 +201,9 @@ export interface GetJobsResult {
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
   isPro?: boolean;
+  /** The server refused a company filter for a non-Pro request (owner, 10 Dec). This is a paywall, not a
+   *  zero-match: the page renders the Pro lock instead of the empty state. */
+  companyFilterGated?: boolean;
 }
 
 /**
@@ -793,6 +796,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+              ...(json.companyFilterGated ? { companyFilterGated: true } : {}),
             },
           };
         };
@@ -875,6 +879,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           hasNextPage: Boolean(json.hasNextPage),
           isDegraded: Boolean(json.degraded),
           appliedEligibility: json.appliedEligibility || null,
+          ...(json.companyFilterGated ? { companyFilterGated: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };
       } else {
