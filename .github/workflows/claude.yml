@@ -5,9 +5,11 @@ name: Claude Code
 # agent or a person can start a run with no UI), or an @claude mention in an
 # issue, pull request or review comment.
 #
-# Claude opens branches and pull requests and comments on them. It never merges:
-# main is protected and this job gets no merge rights. Setup, which is one secret
-# and nothing else, is in docs/claude-code-action.md.
+# Claude opens branches and pull requests and comments on them. Nothing lands
+# without review because main is protected: the token itself carries merge rights,
+# since contents: write is what the merge endpoint needs, and the branch protection
+# is what stops a merge. Setup, which is one secret and nothing else, is in
+# docs/claude-code-action.md.
 
 on:
   workflow_dispatch:
@@ -26,9 +28,11 @@ permissions:
   contents: read
 
 # One run per pull request or issue: a second trigger queues behind the first
-# instead of pushing to the same branch while the first run is still working.
+# instead of pushing to the same branch while the first run is still working. A
+# dispatched run falls back to the ref, so two dispatches on the same branch also
+# queue rather than racing.
 concurrency:
-  group: claude-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  group: claude-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +50,6 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      id-token: write
       actions: read # so Claude can read this pull request's CI results
     steps:
       - name: Checkout repository
