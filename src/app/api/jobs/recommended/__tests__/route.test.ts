@@ -557,7 +557,66 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout");
         expect(body.jobs.length).toBeGreaterThan(0); // the plain pool, not the error state
+        // Owner 10 Dec: the degraded pool's size is not the matched total, so it is reported as unknown
+        // (null), never as a small number a client would trust and stop on.
+        expect(body.totalCount).toBeNull();
         expect(elapsed).toBeLessThan(10000); // well under the client abort
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 15000);
+
+    it("degraded page past the partial pool: no rows, no total, and no promised next page", async () => {
+      // Owner 10 Dec, the "two cards then end of list" window: a degraded page 2 returned 0 rows next to
+      // totalCount 5, so the client believed a 5-row list existed and stopped. A degraded answer must not
+      // report a total at all, and an empty page must never promise more.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hangFirst = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hangFirst(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return hangFirst(builder);
+          return builder;
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=99&pageSize=25", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout");
+        expect(body.jobs).toHaveLength(0);
+        expect(body.totalCount).toBeNull();
+        expect(body.hasNextPage).not.toBe(true);
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
         delete (globalThis as any).__mockSupabaseClient;
