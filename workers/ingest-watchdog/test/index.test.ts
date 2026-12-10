@@ -5,8 +5,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import worker, {
   checkAndReconcileIngestion,
+  checkAndDispatchHealthWorkflow,
+  clearHealthDispatchAttempts,
   inspectIngestionStatus,
   validateConfig,
+  validateHealthTargetConfig,
   sendAlert,
   fetchWithRetry,
   parseRetryAfter,
@@ -521,5 +524,127 @@ describe("Ingest Watchdog Worker", () => {
       const wrongRes = await worker.fetch(wrongReq, baseEnv, {});
       expect(wrongRes.status).toBe(401);
     });
+  });
+});
+
+describe("Secondary target: a scheduled workflow heartbeat", () => {
+  const now = new Date("2026-12-10T12:00:00Z").getTime();
+  const healthEnv: Env = {
+    GITHUB_TOKEN: "ghp_fake_token_for_testing_123",
+    REPO_OWNER: "ORM-git",
+    REPO_NAME: "Carrier-hound",
+    WORKFLOW_FILE: "python-ingest.yml",
+    TARGET_BRANCH: "main",
+    CADENCE_MINUTES: "240",
+    OVERDUE_GRACE_MINUTES: "45",
+    STALE_JOB_THRESHOLD_MINUTES: "120",
+    ATTEMPT_COOLDOWN_MINUTES: "45",
+    ALERT_WEBHOOK_URL: "https://alerts.example.com/webhook",
+    HEALTH_WORKFLOW_FILE: "source-health-cron.yml",
+    HEALTH_CADENCE_MINUTES: "1440",
+    HEALTH_OVERDUE_GRACE_MINUTES: "60",
+    HEALTH_ATTEMPT_COOLDOWN_MINUTES: "180",
+  };
+
+  const run = (id: number, createdAt: string, status = "completed") => ({
+    id,
+    head_branch: "main",
+    status,
+    created_at: createdAt,
+  });
+
+  /** Routes the runs read and records every dispatch POST. */
+  const makeFetch = (runs: any[], dispatchStatus = 204) => {
+    const posts: Array<{ url: string; body: any }> = [];
+    const fn = vi.fn(async (url: string, init?: any) => {
+      if (init?.method === "POST" && String(url).includes("/dispatches")) {
+        posts.push({ url: String(url), body: JSON.parse(init.body) });
+        return new Response(null, { status: dispatchStatus });
+      }
+      if (String(url).includes("/runs?")) {
+        return new Response(JSON.stringify({ total_count: runs.length, workflow_runs: runs }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 }); // alert webhook
+    });
+    return { fn, posts };
+  };
+
+  beforeEach(() => {
+    clearAlertCache();
+    clearHealthDispatchAttempts();
+    vi.restoreAllMocks();
+  });
+
+  it("reads the configured target with its own cadence, grace and cooldown", () => {
+    const cfg = validateHealthTargetConfig(healthEnv)!;
+    expect(cfg.workflow).toBe("source-health-cron.yml");
+    expect(cfg.overdueThresholdMinutes).toBe(1500);
+    expect(cfg.attemptCooldownMinutes).toBe(180);
+  });
+
+  it("is switched off, without touching GitHub, when HEALTH_WORKFLOW_FILE is off", async () => {
+    const { fn } = makeFetch([]);
+    const result = await checkAndDispatchHealthWorkflow({ ...healthEnv, HEALTH_WORKFLOW_FILE: "off" }, fn as any, now);
+    expect(result.action).toBe("disabled");
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("dispatches the target when its newest run is past cadence plus grace", async () => {
+    const { fn, posts } = makeFetch([run(700, "2026-12-09T00:30:00Z")]); // 35.5h old, threshold 25h
+    const result = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
+    expect(result.action).toBe("dispatched");
+    expect(result.runId).toBe(700);
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toContain("/actions/workflows/source-health-cron.yml/dispatches");
+    expect(posts[0].body).toEqual({ ref: "main" });
+  });
+
+  it("dispatches when the workflow has never run on the branch", async () => {
+    const { fn, posts } = makeFetch([]);
+    const result = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
+    expect(result.action).toBe("dispatched");
+    expect(result.reason).toContain("no completed run");
+    expect(posts).toHaveLength(1);
+  });
+
+  it("leaves a fresh run alone", async () => {
+    const { fn, posts } = makeFetch([run(701, "2026-12-10T04:30:00Z")]); // 7.5h old, threshold 25h
+    const result = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
+    expect(result.action).toBe("none");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("never dispatches over a run that is still queued or in progress", async () => {
+    const { fn, posts } = makeFetch([
+      run(702, "2026-12-10T11:55:00Z", "in_progress"),
+      run(701, "2026-12-08T04:30:00Z"),
+    ]);
+    const result = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
+    expect(result.action).toBe("none");
+    expect(result.reason).toContain("in_progress");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("holds the cooldown after a dispatch instead of POSTing every tick", async () => {
+    const { fn, posts } = makeFetch([run(700, "2026-12-08T00:30:00Z")]);
+    const first = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
+    const second = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now + 15 * 60 * 1000);
+    const third = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now + 181 * 60 * 1000);
+    expect(first.action).toBe("dispatched");
+    expect(second.action).toBe("cooldown_wait");
+    expect(third.action).toBe("dispatched");
+    expect(posts).toHaveLength(2);
+  });
+
+  it("alerts and holds the cooldown when the dispatch is refused", async () => {
+    const { fn, posts } = makeFetch([run(700, "2026-12-08T00:30:00Z")], 403);
+    const result = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now);
+    const again = await checkAndDispatchHealthWorkflow(healthEnv, fn as any, now + 60 * 1000);
+    expect(result.action).toBe("dispatch_failed");
+    expect(result.reason).toContain("HTTP 403");
+    expect(again.action).toBe("cooldown_wait");
+    expect(posts).toHaveLength(1);
+    const alerted = fn.mock.calls.some((c: any[]) => String(c[0]).includes("alerts.example.com"));
+    expect(alerted).toBe(true);
   });
 });
