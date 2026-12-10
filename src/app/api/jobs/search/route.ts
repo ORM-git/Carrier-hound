@@ -874,6 +874,28 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
       eligibilityActive: isEligibilityFilterActive,
     });
+    // A total budget for the DB-backed page fetches below, shared by both branches, not a per-query one. Either
+    // branch can stack a first query, an estimated-count fallback, a verified-first retry and up to three narrower
+    // retries, and each of those is a round trip to a slow query. Without a deadline the worst case is unbounded and
+    // the caller gets no status code at all. 8000ms and the same degraded body the recommended route already proves
+    // in production.
+    const searchBudgetMs = Math.max(
+      500,
+      parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
+    );
+    const searchDeadline = Date.now() + searchBudgetMs;
+    // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but the
+    // slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep holding a
+    // connection that everything else shares. AbortSignal.timeout fires the abort at the same moment, so the query
+    // is cancelled rather than abandoned.
+    const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
+    const budgetExpired = () => Date.now() >= searchDeadline;
+    const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+    const degradedSearchResponse = () =>
+      NextResponse.json(
+        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { status: 503 }
+      );
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
@@ -893,23 +915,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
       const scanSize = isEligibilityFilterActive ? Math.max(pageSize, 100) : pageSize; // this branch only runs when eligibility is active; the guard keeps any other caller at pageSize
-      // A total budget for this branch, not a per-query one. The window loop below can stack a first window, an
-      // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
-      // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
-      // and the same degraded body the recommended route already proves in production.
-      const searchBudgetMs = Math.max(
-        500,
-        parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
-      );
-      const searchDeadline = Date.now() + searchBudgetMs;
-      // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
-      // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
-      // holding a connection that everything else shares. AbortSignal.timeout fires the abort at the same moment,
-      // so the query is cancelled rather than abandoned.
-      const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
-      const budgetExpired = () => Date.now() >= searchDeadline;
-      const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
-
+      // Budget, deadline and abort signal are shared with the plain branch above.
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         if (budgetExpired()) {
           log.warn("search window budget expired; serving the degraded body instead of waiting");
@@ -1046,16 +1052,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
       const fetchPageRows = async (mode: "exact" | "estimated", postedAfter?: string | null) => {
-        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
+        // Every query here carries the request budget: the single pass, and both passes of the id-first shape.
+        if (!idFirstPage) return budgetQuery(buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter));
+        const idResult = await budgetQuery(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
-        const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
+        const rowResult = await budgetQuery(buildSearchQuery(null, null, 0, ids.length).in("id", ids));
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
       let queryResult = await fetchPageRows(initialCountMode);
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
+        if (budgetExpired()) {
+          log.warn("search budget expired before the FTS fallback; serving the degraded body");
+          return degradedSearchResponse();
+        }
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
         queryResult = await fetchPageRows(initialCountMode);
@@ -1073,6 +1084,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           ))
         )
       ) {
+        if (budgetExpired()) {
+          log.warn("search budget expired before the estimated-count fallback; serving the degraded body");
+          return degradedSearchResponse();
+        }
         log.warn("exact count query timed out (57014); falling back to estimated count");
         usedCountMode = "estimated";
         queryResult = await fetchPageRows("estimated");
@@ -1081,6 +1096,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
       // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
+        if (budgetExpired()) {
+          log.warn("search budget expired before the verified-first retry; serving the degraded body");
+          return degradedSearchResponse();
+        }
         log.warn("verified-first query timed out (57014); retrying once in posted_at order");
         verifiedOrderDropped = true;
         queryResult = await fetchPageRows("estimated");
@@ -1094,6 +1113,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // jobs flagged as windowed instead of an error screen. A normal search never reaches this code.
       if (queryResult.error && isStatementTimeout(queryResult.error)) {
         for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+          if (budgetExpired()) {
+            log.warn("search budget expired inside the timeout ladder; serving the degraded body");
+            return degradedSearchResponse();
+          }
           const after = new Date(Date.now() - days * 86_400_000).toISOString();
           log.warn("page query timed out (57014); retrying with a posted_at window", { days });
           queryResult = await fetchPageRows("estimated", after);
