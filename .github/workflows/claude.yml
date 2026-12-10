@@ -37,13 +37,15 @@ concurrency:
 
 jobs:
   claude:
-    # A comment has to mention @claude to start a run. Only someone with write
-    # access can start one; the action checks that itself on every comment and
-    # review event.
+    # A comment has to mention @claude to start a run, and the person writing it
+    # has to be an owner, a member or a collaborator. The action makes the same
+    # check again on every comment and review event; this one runs first, so a
+    # stranger's mention never costs a runner minute. A dispatch is left alone:
+    # GitHub already requires write access to start one.
     if: |
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude'))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -57,9 +59,12 @@ jobs:
         with:
           fetch-depth: 1
 
+      # Pinned to the commit behind v1.0.296 rather than the moving v1 tag: this job
+      # holds a write token and the long-lived OAuth token, so a retag must not
+      # silently hand new code both.
       - name: Run Claude Code
         id: claude
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
         with:
           # Runs on the owner's existing Claude plan. The alternative is
           # anthropic_api_key, which bills a separate API account.
@@ -80,5 +85,10 @@ jobs:
           # every run. The detail lives in docs/claude-code-scope.md and this makes
           # sure it gets read. Deliberately not a root CLAUDE.md, which would also
           # steer the other coding agents working in this repository.
+          #
+          # The deny rule is the enforcement for the one rule a prompt cannot hold:
+          # Claude Code refuses file edits under .github/ at the tool layer, so a
+          # steered run cannot rewrite this workflow or ci.yml.
           claude_args: |
             --append-system-prompt "Read docs/claude-code-scope.md before you start and follow it. Two things never happen without a human: never push to main, and never touch database migrations, the payment path, or CI and workflow configuration. Work on your own branch and open a pull request."
+            --disallowedTools "Edit(.github/**)"
