@@ -398,8 +398,15 @@ export default function JobDetailView({
   const roleSubScore = diagnostics ? subScore(diagnostics.breakdown.titleScore, 25) : null;
 
   // Preference-based parts of the same server score (role, location, level, job type, recency), each as % of its own maximum.
-  // Shown to resume-less viewers (Free or Pro); a viewer with a confirmed resume keeps the three resume sub-scores (masked while Free).
-  const prefParts = (!hasConfirmedResume || !diagnostics) && job.matchBreakdown
+  //
+  // Owner 10 Dec: the total and the bars beside it must come from ONE scorer. When the row carries the server score, the
+  // number at the top IS that score (displayMatchScore returns it as-is), so its bars must be that score's own parts, even
+  // for a viewer with a confirmed resume. The resume fit sub-scores below come from a different formula (skill/50, title/25,
+  // experience/15) and only belong on screen when the total itself came from them, which happens only when the row carries
+  // no server score and displayMatchScore fell back to the fit diagnostics. Locked viewers keep the masked tile row.
+  const serverScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore);
+  const showFitParts = !(isUnlocked && serverScore);
+  const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Role", value: job.matchBreakdown.role },
         { label: "Location", value: job.matchBreakdown.location },
@@ -1062,13 +1069,13 @@ export default function JobDetailView({
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
                   </div>
-                ) : (
+                ) : showFitParts ? (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
                   </div>
-                )}
+                ) : null}
                 {showResumeNudge && (
                   <MatchScorePrompt state={resumeState === "unconfirmed" ? "unconfirmed" : "none"} testId="desktop-match-resume-nudge" className="px-3.5 pt-1" />
                 )}
@@ -1105,7 +1112,7 @@ export default function JobDetailView({
               overall={matchScore}
               parts={prefParts}
             />
-          ) : (
+          ) : showFitParts ? (
           <MatchScoreTiles
             testId="mobile-match-score"
             className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
@@ -1118,7 +1125,7 @@ export default function JobDetailView({
               { label: "Role Match", value: roleSubScore },
             ]}
           />
-          )}
+          ) : null}
           {showResumeNudge && (
             <MatchScorePrompt state={resumeState === "unconfirmed" ? "unconfirmed" : "none"} testId="mobile-match-resume-nudge" className="lg:hidden mt-1" />
           )}
