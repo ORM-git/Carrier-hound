@@ -822,10 +822,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const jobTypeClause = jobTypeOrClause(jobType);
     const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    const buildBaseQuery = () => {
+    // withCount is opt-in: an exact count makes Postgres evaluate the filter over the whole matching corpus
+    // before the LIMIT can stop the scan, so only the call sites that read res.count ask for it.
+    const buildBaseQuery = (opts: { withCount?: boolean } = {}) => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      .select(PUBLIC_SELECT_COLUMNS, opts.withCount ? { count: "exact" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -955,7 +957,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     return query;
     };
-    const query = buildBaseQuery();
+    // The fallback, guest and newest branches below read res.count; the pool queries build their own
+    // query without it, because their totals come from the ranked pool instead.
+    const query = buildBaseQuery({ withCount: true });
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -964,7 +968,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     if (isMatchSort && candidate && relevanceTerms.length > 0) {
       // 1. Corpus-wide matching for candidate profile
       const matchClause = relevanceTerms.map((t) => `title.ilike.%${t}%`).join(",");
-      const matchQuery = query
+      // The shared builder still takes the match filter, exactly as on main: the empty-pool fallback below
+      // re-runs it against this same builder, and that pre-existing behaviour is not this PR's business.
+      query.or(matchClause);
+      // The pool request itself runs on its own builder without an exact count: the matched total is the
+      // ranked pool's own length (count = cappedPool.length below), so that count was paid for and discarded.
+      const matchQuery = buildBaseQuery()
         .or(matchClause)
         .order("posted_at", { ascending: false, nullsFirst: false })
         .range(0, CLIENT_MATCH_POOL - 1);
@@ -974,7 +983,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         return DEGRADED_JOBS_RESULT;
       }
       let candidatePool = res.data || [];
-      count = res.count;
 
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
@@ -1087,7 +1095,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const poolLimit = 1000;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
-        const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
+        // No count here either: this pool's total is the ranked length below, never res.count.
+        const poolBase = buildBaseQuery();
+        const poolQuery = (relevancePrefilter ? poolBase.or(relevancePrefilter.orClause) : poolBase)
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
           .range(0, poolLimit - 1);
