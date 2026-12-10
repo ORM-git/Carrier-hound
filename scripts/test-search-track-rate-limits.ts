@@ -4,7 +4,7 @@
  * Test suite for:
  * 1. GET /api/jobs/search per-IP rate limiting (60/min, 429 with Retry-After)
  * 2. GET /api/jobs/search query length capping at 100 characters
- * 3. POST /api/track per-IP rate limiting (30/min, 429 with Retry-After)
+ * 3. POST /api/track client rate limiting (TRACK_CLIENT_RATE_LIMIT budget, 429 with Retry-After)
  * 4. POST /api/track client-supplied userId ignored (derived from session only)
  * 5. Negative control verifying failure (non-zero exit) under legacy behavior
  */
@@ -112,7 +112,7 @@ async function main() {
     _resetSearchRateLimitStore,
     _resetTrackRateLimitStore,
     SEARCH_RATE_LIMIT,
-    TRACK_RATE_LIMIT,
+    TRACK_CLIENT_RATE_LIMIT,
   } = await import("../src/lib/api/sharedRateLimit");
 
   // ===========================================================================
@@ -212,13 +212,13 @@ async function main() {
   console.log("  [PASS] Query length exceeding 100 characters accepted and capped cleanly");
 
   // ---------------------------------------------------------------------------
-  // Test 3: Track route rate limiting (30/min, 429 with Retry-After)
+  // Test 3: Track route rate limiting (client budget from TRACK_CLIENT_RATE_LIMIT, 429 with Retry-After)
   // ---------------------------------------------------------------------------
-  console.log("\n[TEST 3] POST /api/track rate limiting (30 req/min)...");
+  console.log(`\n[TEST 3] POST /api/track rate limiting (${TRACK_CLIENT_RATE_LIMIT.maxRequests} req/min)...`);
   _resetTrackRateLimitStore();
   const trackIp = "198.51.100.10";
 
-  for (let i = 1; i <= TRACK_RATE_LIMIT.maxRequests; i++) {
+  for (let i = 1; i <= TRACK_CLIENT_RATE_LIMIT.maxRequests; i++) {
     const req = new Request("http://localhost:3000/api/track", {
       method: "POST",
       headers: {
@@ -235,7 +235,7 @@ async function main() {
     );
   }
 
-  // 31st request should be rate-limited with HTTP 429
+  // The next request past the budget must be rate-limited with HTTP 429
   const limitedTrackReq = new Request("http://localhost:3000/api/track", {
     method: "POST",
     headers: {
@@ -248,7 +248,7 @@ async function main() {
   assert.strictEqual(
     limitedTrackRes.status,
     429,
-    `Request #31 must return 429, got ${limitedTrackRes.status}`
+    `Request #${TRACK_CLIENT_RATE_LIMIT.maxRequests + 1} must return 429, got ${limitedTrackRes.status}`
   );
 
   const trackRetryHeader = limitedTrackRes.headers.get("Retry-After");
@@ -270,7 +270,9 @@ async function main() {
   });
   const differentTrackIpRes = await trackPost(differentTrackIpReq);
   assert.strictEqual(differentTrackIpRes.status, 200, "Different IP should not be rate-limited on track");
-  console.log("  [PASS] 30 requests allowed, 31st returned 429 with Retry-After, IP isolated");
+  console.log(
+    `  [PASS] ${TRACK_CLIENT_RATE_LIMIT.maxRequests} requests allowed, request #${TRACK_CLIENT_RATE_LIMIT.maxRequests + 1} returned 429 with Retry-After, IP isolated`
+  );
 
   // ---------------------------------------------------------------------------
   // Test 4: Track route ignores client-supplied userId (derives from session only)
