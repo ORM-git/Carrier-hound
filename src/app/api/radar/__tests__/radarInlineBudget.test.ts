@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   deferred: 0,
   cappedDelayMs: 0,
   fullDelayMs: 0,
+  failWith: "",
 }));
 
 const PAYLOAD = {
@@ -29,6 +30,7 @@ vi.mock("@/lib/jobs/radarAggregate", async () => {
     ...actual,
     buildRadarPayload: async (_sb: any, options: { maxPages?: number } = {}) => {
       h.builds.push({ ...options });
+      if (h.failWith) throw new Error(h.failWith);
       if (options.maxPages) {
         if (h.cappedDelayMs) await sleep(h.cappedDelayMs);
         throw new actual.RadarAggregateIncompleteError(
@@ -71,6 +73,7 @@ beforeEach(() => {
   h.deferred = 0;
   h.cappedDelayMs = 0;
   h.fullDelayMs = 0;
+  h.failWith = "";
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fixture.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-service-key";
 });
@@ -97,6 +100,15 @@ describe("/api/radar cold path page budget", () => {
     await get();
     expect(h.deferred).toBe(1);
     expect(h.builds.some((b) => b.maxPages === undefined)).toBe(true);
+  });
+
+  it("does not defer anything when the inline build fails for a reason that is not the budget", async () => {
+    // A plain failure is the route's error path: no payload, no deferred work, and no rejected promise left floating
+    // (vitest fails the whole run on an unhandled rejection, which is how this slipped past the suite the first time).
+    h.failWith = "boom";
+    const res = await get();
+    expect(res.status).toBe(500);
+    expect(h.deferred).toBe(0);
   });
 
   it("still defers an uncapped rebuild when the wall clock wins the race, not the page budget", { timeout: 15000 }, async () => {
