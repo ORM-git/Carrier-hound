@@ -1164,7 +1164,7 @@ export default function JobDetailView({
                   <Lock className="w-4 h-4" />
                 </div>
                 <div className="text-sm font-semibold text-[#0F172A]">
-                  Details are locked. Retry
+                  {onRetryUnlock ? "Details are locked. Retry" : "Details are locked."}
                 </div>
               </div>
 
@@ -1310,7 +1310,7 @@ export default function JobDetailView({
 
           {/* 5. Company facts and related listings use the existing card style. */}
           {/* The global floating back-to-top button would sit over Company content on phones. */}
-          {activeTab === "company" && <style>{`@media (max-width: 767px) { button[aria-label="Back to top"] { display: none; } }`}</style>}
+          {activeTab === "company" && <style>{`@media (max-width: 767px) { button[data-floating-back-to-top] { display: none; } }`}</style>}
           <div
             id="company-section"
             className="scroll-mt-44 md:scroll-mt-36 bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3"

@@ -29,7 +29,11 @@ vi.mock("@/lib/auth/session", async () => {
   const actual = await vi.importActual<typeof import("@/lib/auth/session")>("@/lib/auth/session");
   return { ...actual, getAuthUser: async () => user };
 });
-vi.mock("@/lib/billing/subscription", () => ({ getUserSubscription: async () => null, cancelAutoRenewSubscription: vi.fn() }));
+vi.mock("@/lib/billing/subscription", () => ({
+  readUserSubscription: async () => ({ subscription: null, status: "ready" }),
+  getUserSubscription: async () => null,
+  cancelAutoRenewSubscription: vi.fn(),
+}));
 vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => null, deleteCandidateProfile: vi.fn() }));
 vi.mock("@/lib/tracker/storage", () => ({ getTrackedApplications: async () => [] }));
 // Stable router object, like Next (Settings effects depend on it).

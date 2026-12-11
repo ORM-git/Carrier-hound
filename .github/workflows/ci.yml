@@ -137,6 +137,14 @@ jobs:
       - name: Build Application
         run: npm run build
 
+      - name: Admin Identity Not In the Client Bundle
+        # The admin allow-list address must never reach a browser. On 2026-12-11 it was inside the
+        # /admin client chunk, because a "use client" layout imported it. This step reads the build
+        # output, not the source, and fails on any form of the address it can decode (literal,
+        # escaped, percent-encoded, split across literals, base64). The self-test runs first so a
+        # green result cannot come from a detector that stopped detecting.
+        run: npm run check:admin-bundle -- --self-test
+
       - name: Upload the static export for the script suites
         # Two registered suites read the static export (test-zoom-reflow.ts,
         # test-url-state-assertions.ts) and hard-fail without out/. The old
