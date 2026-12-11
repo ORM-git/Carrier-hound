@@ -1,7 +1,8 @@
-// The saved country and job type used to be resolved inside the client pool alone, so on a category page the
-// title-list queries that actually run asked for nothing: the filter bar rendered "Country (saved): IN" while
-// the request went out global. This asserts the rule at the level that matters - every feed query a signed-in
-// request builds carries the resolved country and job type - so a builder added later cannot quietly skip it.
+// The filter bar says "Country (saved): IN" and "Full-time" while the request a category page builds asked for
+// nothing, so the feed came back global. Saved preferences are a hard filter on the browse path and a ranking
+// input on the recommended path (route.test.ts:1409), so this asserts the rule where it belongs: every query a
+// category browse builds carries the resolved country and job type, and a browse with an explicit chip still
+// wins over the saved row.
 import { describe, expect, it, vi } from "vitest";
 
 type Call = { query: number; m: string; a: any[] };
@@ -31,52 +32,51 @@ vi.mock("@/lib/supabase/client", () => ({
   },
 }));
 
-const run = async () => {
-  calls.length = 0;
-  queryNo = 0;
-  const { getLiveJobs } = await import("@/lib/jobs/service");
-  const candidate = { confirmedAt: "2026-12-01T00:00:00Z", name: "X", skills: ["product"], jobTitles: ["product manager"] } as any;
-  const preferences = { countryCode: "IN", employmentTypes: ["full-time"], roles: ["product manager"], experienceLevel: "senior" } as any;
-  await getLiveJobs({ sortBy: "match", candidate, preferences, category: "product", pageSize: 25 } as any);
+// The feed builders are the queries that filter on is_active and status. A category browse sorts by newest and
+// carries no resume, which is the page whose chips lie today.
+const feedQueries = () => {
   const groups = new Map<number, Call[]>();
   for (const c of calls) {
     if (!groups.has(c.query)) groups.set(c.query, []);
     groups.get(c.query)!.push(c);
   }
-  // Only the feed builders: the ones that filter on is_active and status.
   return Array.from(groups.values()).filter((g) =>
     g.some((c) => c.m === "eq" && c.a[0] === "is_active") && g.some((c) => c.m === "eq" && c.a[0] === "status")
   );
 };
 
-describe("every feed query a signed-in request builds", () => {
+const clausesOf = (g: Call[]) =>
+  g.filter((c) => c.m === "or" || c.m === "eq").map((c) => JSON.stringify(c.a)).join(" ");
+
+const browse = async (extra: Record<string, unknown>) => {
+  calls.length = 0;
+  queryNo = 0;
+  const { getLiveJobs } = await import("@/lib/jobs/service");
+  const preferences = {
+    countryCode: "IN", employmentTypes: ["full-time"], roles: ["product manager"], experienceLevel: "senior",
+  } as any;
+  await getLiveJobs({ sortBy: "newest", preferences, category: "product", pageSize: 25, ...extra } as any);
+  return feedQueries();
+};
+
+describe("every feed query a category browse builds", () => {
   it("asks for the reader's saved country and job type", async () => {
-    const feedQueries = await run();
-    expect(feedQueries.length).toBeGreaterThan(0);
-    for (const [i, g] of feedQueries.entries()) {
-      const clauses = g.filter((c) => c.m === "or" || c.m === "eq").map((c) => JSON.stringify(c.a)).join(" ");
-      expect(clauses, `feed query ${i + 1} must carry the country`).toContain("country_code");
-      expect(clauses, `feed query ${i + 1} must carry the job type`).toContain("job_type");
+    const queries = await browse({});
+    expect(queries.length).toBeGreaterThan(0);
+    for (const [i, g] of queries.entries()) {
+      const clauses = clausesOf(g);
+      expect(clauses, `browse query ${i + 1} must carry the saved country`).toContain("country_code");
+      expect(clauses, `browse query ${i + 1} must carry the saved job type`).toContain("job_type");
     }
   });
 
   it("an explicit country on screen still wins over the saved one", async () => {
-    calls.length = 0;
-    queryNo = 0;
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const candidate = { confirmedAt: "2026-12-01T00:00:00Z", name: "X", skills: ["product"], jobTitles: ["product manager"] } as any;
-    const preferences = { countryCode: "IN", employmentTypes: ["full-time"], roles: ["product manager"] } as any;
-    await getLiveJobs({ sortBy: "match", candidate, preferences, category: "product", countryCode: "US", pageSize: 25 } as any);
-    const groups = new Map<number, Call[]>();
-    for (const c of calls) {
-      if (!groups.has(c.query)) groups.set(c.query, []);
-      groups.get(c.query)!.push(c);
-    }
-    const feedQueries = Array.from(groups.values()).filter((g) => g.some((c) => c.m === "eq" && c.a[0] === "is_active"));
-    for (const g of feedQueries) {
-      const clauses = g.filter((c) => c.m === "or" || c.m === "eq").map((c) => JSON.stringify(c.a)).join(" ");
+    const queries = await browse({ countryCode: "US" });
+    expect(queries.length).toBeGreaterThan(0);
+    for (const g of queries) {
+      const clauses = clausesOf(g);
       expect(clauses).toContain("US");
-      expect(clauses).not.toContain("IN");
+      expect(clauses).not.toContain(".IN");
     }
   });
 });

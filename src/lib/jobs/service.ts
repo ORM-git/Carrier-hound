@@ -961,12 +961,22 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       : [];
 
     // What this request asks for, once the reader's explicit choice and their saved row are resolved. Resolved
-    // once here and used by every builder below: the base query, the category builder and the client pool. The
-    // saved country used to be resolved inside the pool alone, so the title-list queries that actually run on a
-    // category page asked for nothing and the chip said Country (saved) IN over a global request.
+    // once here and threaded into the browse path below. The saved country used to be resolved inside the pool
+    // alone, so the title-list queries that actually run on a category page asked for nothing and the chip said
+    // Country (saved) IN over a global request.
     const identity = feedRequestIdentity({ countryCode, jobType, workModel }, preferences as any);
-    const jobTypeClause = jobTypeOrClause(identity.jobTypes);
-    const workModelClause = workModelOrClause(identity.workModel);
+    // Saved preferences are a HARD filter on the browse path only - the page whose chips say "Country (saved):
+    // IN" and "Full-time" over a request that went global. The recommended path keeps explicit parameters and
+    // treats saved preferences as ranking inputs, which is its own contract (route.test.ts:1409): a
+    // resume-carrying reader is ranked by their saved country and job types, not intersected by them.
+    const browsing = !(isMatchSort && candidate && relevanceTerms.length > 0);
+    const browseCountry = browsing ? identity.country : countryCode;
+    // The resolved country and job type are therefore threaded per call site: the base query and the category
+    // builder take them on a browse, and only the explicit parameters on the recommended path. The saved work
+    // model stays out of the predicate on both, because a saved "remote" would drop every on-site row instead
+    // of ranking it - a filter the reader never asked for.
+    const jobTypeClause = jobTypeOrClause(browsing ? identity.jobTypes : jobType);
+    const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
     // `withCount` is false only for the client pool read: the exact count is the half that measured 25.7s on
     // jobs directly (a 594k-row index-only scan that goes to 30s while an autovacuum dirties the visibility
@@ -1032,8 +1042,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       query = query.eq("remote", true);
     }
 
-    if (identity.country && identity.country.trim()) {
-      const code = identity.country.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+    if (browseCountry && browseCountry.trim() && browseCountry.toLowerCase() !== "all") {
+      const code = browseCountry.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
         const countryClause = countryFilter(code, countryEquality);
         if (countryClause.kind === "or") {
@@ -1146,8 +1156,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (remoteOnly) {
           catQuery = catQuery.eq("remote", true);
         }
-        if (identity.country && identity.country.trim()) {
-          const code = identity.country.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+        if (browseCountry && browseCountry.trim() && browseCountry.toLowerCase() !== "all") {
+          const code = browseCountry.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
             const countryClause = countryFilter(code, countryEquality);
             if (countryClause.kind === "or") {
