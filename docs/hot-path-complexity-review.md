@@ -1,9 +1,9 @@
 # Hot-path complexity review (Backend sheet row: Big-O Hot-path Review)
 
 Status: a code-reading review of the job listing path (Paths 1-3), plus the admin and cron paths below
-(Paths 4-10). It changes no application code. Nothing here was measured, so no timing claim is made. The row stays
-PARTIAL: the AI routes (`src/app/api/ai/route.ts`, `src/app/api/ai/stream/route.ts`) and the other cron scripts are
-not reviewed, and no live `EXPLAIN` was run. Paths 1 and 2 described the browser branch of
+(Paths 4-10). It changes no application code. Nothing here was measured, so no timing claim is made.
+The row stays PARTIAL: the AI routes (`src/app/api/ai/route.ts`, `src/app/api/ai/stream/route.ts`) and the other
+cron scripts are not reviewed, and no live `EXPLAIN` was run. Paths 1 and 2 described the browser branch of
 `src/lib/jobs/service.ts`, which is deleted: the feed is route-only now and the ranking runs in
 `/api/jobs/recommended`.
 
