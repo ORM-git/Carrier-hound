@@ -831,13 +831,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
-        // A resume feed still has the browser pool below as a last resort: the slow read beats an error card,
-        // which is the report this change answers. Without a resume there is no pool to fall back to.
         // Resume feed: fall through to the search route rather than straight to the browser pool. Search answers
         // the same shape in ~2s off the jobs table, so a recommended-route failure still returns rows instead of
         // the error card; the pool below is then only the third resort, and it does not ask for a count.
-        if (isRecommendedWithCandidate) lastResortPool = true;
-        return DEGRADED_JOBS_RESULT;
+        // Without a resume there is no pool to fall back to, so the degraded state stands.
+        if (!isRecommendedWithCandidate) return DEGRADED_JOBS_RESULT;
+        lastResortPool = true;
       }
 
       const params = new URLSearchParams({
@@ -1115,11 +1114,29 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         .range(0, CLIENT_MATCH_POOL - 1);
 
       const res = await matchQuery;
+      let poolRows: any[] | null = res.data;
+      let poolCount: number | null = res.count;
       if (res.error && !isLegacyBehavior) {
-        return DEGRADED_JOBS_RESULT;
+        // Third resort (the route and the search route both failed): one small page, newest first, no count and no
+        // ranking. Unranked rows beat the error card the owner screenshotted, and this is the smallest read that
+        // can still answer. Only the last-resort path does it; a normal request keeps the degraded state.
+        const rescue = lastResortPool
+          ? await supabase
+              .from("jobs_public")
+              .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
+              .eq("is_active", true)
+              .eq("status", "active")
+              .order("posted_at", { ascending: false, nullsFirst: false })
+              .range(0, Math.max(0, pageSize - 1))
+          : null;
+        if (!rescue || rescue.error || (rescue.data || []).length === 0) {
+          return DEGRADED_JOBS_RESULT;
+        }
+        poolRows = rescue.data;
+        poolCount = null;
       }
-      let candidatePool = res.data || [];
-      count = res.count;
+      let candidatePool = poolRows || [];
+      count = poolCount;
 
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
@@ -1565,7 +1582,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       return {
         jobs: filteredJobs,
-        totalCount: count ?? 0,
+        // No count was asked for on a rescued last-resort page: unknown, not a false zero, once rows are shown.
+        totalCount: count ?? (filteredJobs.length > 0 ? null : 0),
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
         hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),

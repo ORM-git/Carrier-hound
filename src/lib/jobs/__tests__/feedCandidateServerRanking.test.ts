@@ -8,8 +8,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 
 // The browser pool must not run at all for a resume feed: any use of the supabase client here is the old path.
+// The one test that needs it (the last-resort rescue) installs a client through the same hoisted handle.
+const h = vi.hoisted(() => ({ client: null as any }));
 vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => { throw new Error("the browser jobs_public pool must not run for a resume feed"); },
+  createClient: () => {
+    if (!h.client) throw new Error("the browser jobs_public pool must not run for a resume feed");
+    return h.client;
+  },
 }));
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -59,5 +64,39 @@ describe("a resume feed ranks on the server, not in the browser", () => {
     stubFetch({ jobs: [], totalCount: null, hasNextPage: false });
     await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
     expect(new URL(urls[0]).searchParams.get("candidate")).toBeNull();
+  });
+});
+
+// Third resort: the recommended route and the search route both failed, and the browser pool read fails too.
+// The feed must not fall into the error card the owner screenshotted; one small unranked page is enough.
+describe("a double failure ends in rows, not the error card", () => {
+  const poolRow = (i: number) => ({
+    id: `rescue-${i}`, title: `Rescue ${i}`, location: "Remote", category: "engineering",
+    remote: true, country_code: "IN", job_type: "full-time", verified: true,
+    posted_at: "2026-12-10T00:00:00Z", created_at: "2026-12-10T00:00:00Z", first_seen_at: "2026-12-10T00:00:00Z",
+  });
+
+  const fakeClient = () => {
+    const query: any = {
+      select: () => query, or: () => query, eq: () => query, order: () => query,
+      range: (from: number, to: number) => Promise.resolve(
+        to >= 999
+          ? { data: null, error: { message: "canceling statement due to statement timeout" }, count: null }
+          : { data: [poolRow(1), poolRow(2)], error: null, count: null },
+      ),
+    };
+    return { auth: { getSession: async () => ({ data: { session: null } }) }, from: () => query };
+  };
+
+  it("returns the small page instead of a degraded feed", async () => {
+    h.client = fakeClient();
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 })));
+      const result = await getLiveJobs({ baseUrl: "http://t", sortBy: "match", candidate: candidate as any });
+      expect(result.jobs.length).toBe(2);
+      expect(result.isDegraded).toBeFalsy();
+    } finally {
+      h.client = null;
+    }
   });
 });
