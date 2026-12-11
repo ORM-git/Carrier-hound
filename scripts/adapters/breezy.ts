@@ -69,7 +69,10 @@ export class BreezyAdapter implements SourceAdapter {
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
         const description = cleanAndTruncateDescription(j.description, 4000);
-        const postedAt = normalizeDate(j.published_at || j.updated_at);
+        // published_at is the posting date. updated_at is the board's last-modified time and must not
+        // be used here: borrowing it made an edited old job look newly posted. When published_at is
+        // absent the date stays unknown rather than taking a different one. Same rule as greenhouse.
+        const postedAt = normalizeDate(j.published_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
         const countryCode = j.location?.country?.code
