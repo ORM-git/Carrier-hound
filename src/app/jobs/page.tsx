@@ -82,8 +82,10 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
+import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
   consumeFirstRunMarker,
@@ -288,6 +290,10 @@ function readScrollAnchor(): { id: string; top: number } | null {
   return null;
 }
 
+// Parent, 10 Dec (#1528): upper bound on the /jobs mount context. Env override is for tests, like the recommended
+// route's query budget; prod never sets it.
+const CONTEXT_BOOTSTRAP_CAP_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
+
 function JobsPageInner() {
   const { isExpanded } = useSidebarMode();
   const router = useRouter();
@@ -407,6 +413,10 @@ function JobsPageInner() {
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [accessContextReady, setAccessContextReady] = useState(false);
+  // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
+  // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
+  const [sessionResolved, setSessionResolved] = useState(false);
+  const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
@@ -497,6 +507,17 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
+  // The query the reader can see, without the version markers that re-key the feed when preferences or the
+  // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
+  const lastVisibleKeyRef = useRef<string>("");
+
+  // The id a cold load was asked for, held across the URL-init effect's re-runs on [isPro]. The URL-sync
+  // effect drops id= while the first detail read is still in flight (selectedJob is null and the read clears
+  // pendingJobIdRef), and the re-run must not read that as "there is no job to restore".
+  const urlJobIdRef = useRef<string | null>(null);
+  // A detail read that has been superseded by a later one must not write state: the locked read and the Pro
+  // read answer the same question and only the newest may decide.
+  const detailReadAttemptRef = useRef(0);
 
   // Static export safe: Read URL query parameters client-side via window.location.search
   useEffect(() => {
@@ -549,12 +570,17 @@ function JobsPageInner() {
       setActiveTab("recommended");
     }
 
-    if (qId) {
-      pendingJobIdRef.current = qId;
+    if (qId) urlJobIdRef.current = qId;
+    // Prefer the URL, then the id this load started with: the sync may already have deleted it.
+    const restoreId = qId || urlJobIdRef.current;
+    if (restoreId) {
+      const attempt = ++detailReadAttemptRef.current;
+      pendingJobIdRef.current = restoreId;
       setDetailLoading(true);
       setDetailStatus(null);
-      getLiveJobById(qId, isPro)
+      getLiveJobById(restoreId, isPro)
         .then((job) => {
+          if (attempt !== detailReadAttemptRef.current) return;
           pendingJobIdRef.current = null;
           setDetailLoading(false);
           if (job) {
@@ -567,6 +593,7 @@ function JobsPageInner() {
           }
         })
         .catch(() => {
+          if (attempt !== detailReadAttemptRef.current) return;
           pendingJobIdRef.current = null;
           setDetailLoading(false);
           setDetailStatus("not-found");
@@ -790,6 +817,7 @@ function JobsPageInner() {
         }
       } else {
         pendingJobIdRef.current = null;
+        urlJobIdRef.current = null;
         setSelectedJob(null);
         setDetailLoading(false);
         setDetailStatus(null);
@@ -827,34 +855,54 @@ function JobsPageInner() {
         return;
       }
       contextLoading = true;
+      // Parent, 10 Dec (#1528): the feed cannot fire until this context settles, so it settles on a timer whatever
+      // the reads do. A feed that fires with defaults is recoverable; a feed that never fires is not.
+      const contextCapTimer = setTimeout(() => {
+        if (!cancelled) setAccessContextReady(true);
+      }, CONTEXT_BOOTSTRAP_CAP_MS);
       try {
         // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
         // On a cold hard navigation the cookie session restore is the slowest read here, and one
         // rejection used to drop every setState below it (permanent guest render until remount).
-        const [authResult, proResult, candidateResult] = await Promise.allSettled([
+        const [authResult, candidateResult] = await Promise.allSettled([
           getAuthUser(),
-          getProAccessStatus(),
           getCandidateProfile(),
         ]);
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
-        const proRes = proResult.status === "fulfilled" ? proResult.value : null;
         const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
+        if (!cancelled) setSessionResolved(true);
 
-        // Preferences load beside the tracker and land in the same render as the account, so the feed
-        // query key changes once (one page-1 request) instead of again when preferences arrive later.
-        const [apps, prefs]: [TrackedApplication[], UserPreferences | null] = u
-          ? await Promise.all([getTrackedApplications(u.id), getUserPreferences(u.id).catch(() => null)])
-          : [[], null];
+        // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
+        // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
+        // resolve entitlement from the session themselves and gate the Pro fields on that answer, so a feed
+        // fired before either lands cannot unlock Pro data. They now run beside the feed instead of in front
+        // of it, which is what put two serial reads (billing, then tracker+prefs) on the first page's path.
+        const proRead = getProAccessStatus(u?.id).catch(() => null);
+        const trackerRead: Promise<{ apps: TrackedApplication[]; degraded: boolean }> = u
+          ? getTrackedApplications(u.id)
+              .then((apps) => ({ apps, degraded: false }))
+              .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
+          : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
+        // Preferences are part of the request itself (salary currency, saved filters), so they do gate it.
+        const prefs: UserPreferences | null = u ? await getUserPreferences(u.id).catch(() => null) : null;
         if (cancelled) return;
 
         setUser(u);
-        setIsPro(Boolean(proRes?.isPro));
-        setIsProDefinitive(Boolean(proRes?.isDefinitive));
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        if (u) setPreferences(prefs);
+
+        const proRes = await proRead;
+        if (cancelled) return;
+        setIsPro(Boolean(proRes?.isPro));
+        setIsProDefinitive(Boolean(proRes?.isDefinitive));
+
+        const trackerResult = await trackerRead;
+        if (cancelled) return;
+        const apps = trackerResult.apps;
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -862,7 +910,6 @@ function JobsPageInner() {
         const appliedIds = appliedApps.map((a) => a.jobId || "").filter(Boolean);
         setAppliedJobIds(appliedIds);
         setAppliedCount(appliedApps.length);
-        if (u) setPreferences(prefs);
       } catch (err) {
         console.warn("Failed to load initial context on jobs page:", err);
         if (!cancelled) setResumeState("none");
@@ -870,6 +917,7 @@ function JobsPageInner() {
         // strand the feed on skeletons, so the context counts as settled even here.
         if (!cancelled) setAccessContextReady(true);
       } finally {
+        clearTimeout(contextCapTimer);
         contextLoading = false;
         if (contextRerunRequested) {
           contextRerunRequested = false;
@@ -950,6 +998,18 @@ function JobsPageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The feed's key deliberately ignores the billing answer, so the first page is one request whatever order the
+  // context lands in. That makes a real downgrade the one transition that must still refetch: the rows on screen
+  // are the server's Pro rows, and a Free account must not keep reading them. Only a definitive true -> false
+  // does it, so the ordinary unknown -> answer path (either way) never fires a second request.
+  const prevDefinitiveProRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!isProDefinitive) return;
+    const previous = prevDefinitiveProRef.current;
+    prevDefinitiveProRef.current = isPro;
+    if (previous === true && isPro === false) setRetryNonce((n) => n + 1);
+  }, [isPro, isProDefinitive]);
+
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
@@ -971,6 +1031,10 @@ function JobsPageInner() {
   const refillTargetRef = useRef(1);
   const pendingRefillRef = useRef(false);
   const chainGenRef = useRef(0);
+  // Every first-page attempt gets a number, and only the newest may write feed state. A superseded attempt's
+  // late failure used to paint the degraded block over rows a newer attempt had already rendered, which reads
+  // to the user as "the site is broken" after a successful response.
+  const feedAttemptRef = useRef(0);
   // Cursors this query has consumed, to detect a server that repeats one instead of advancing.
   const seenCursorsRef = useRef<Set<string>>(new Set());
   // Reader progress: distinct cards that have actually been on screen for this query. Client re-ranking
@@ -1009,13 +1073,26 @@ function JobsPageInner() {
     return () => cancelAnimationFrame(id);
   }, [liveJobs]);
 
+  // The feed gate itself: open when the context settles, or on the deadline once the session is known. A read that
+  // never settles must not keep the page-1 request from being issued at all (cold deploy, 11 Dec).
+  useEffect(() => {
+    if (feedGateOpen) return;
+    if (accessContextReady) {
+      setFeedGateOpen(true);
+      return;
+    }
+    if (!sessionResolved) return;
+    const timer = setTimeout(() => setFeedGateOpen(true), FEED_BOOTSTRAP_GATE_MS);
+    return () => clearTimeout(timer);
+  }, [accessContextReady, sessionResolved, feedGateOpen]);
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     // Wait for the initial auth/account context before the first page-1 request. Firing as a
     // guest while the cookie session is still restoring dooms that request (owner report 6 Dec:
     // it aborts at ~1.6s and a second, personalized request does the real work, doubling feed
     // load). The skeleton stays up until the context settles; the stall guard bounds slow loads.
-    if (!accessContextReady) {
+    if (!feedGateOpen) {
       setLoadingJobs(true);
       return;
     }
@@ -1029,7 +1106,46 @@ function JobsPageInner() {
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
 
-    const queryKey = JSON.stringify({
+    // The Applied, Saved and Liked tabs list what the user already stored (trackedApplications, loaded with the
+    // account context above) and resolve card details per id in the effect below. None of them runs the feed
+    // pipeline (the 1000-row jobs_public pool plus the pro call), which is what made them take 12-22 s.
+    // Nothing in the feed query applies to a stored list, so no page-1 request is issued; the sentinel key makes
+    // a return to a feed tab fetch fresh instead of trusting a feed that was aborted here.
+    if (activeTab === "applied" || activeTab === "saved" || activeTab === "liked") {
+      lastQueryKeyRef.current = `tab:${activeTab}`;
+      pageLoaderRef.current.reset();
+      firstPageAbortRef.current?.abort();
+      chainGenRef.current++;
+      pendingRefillRef.current = false;
+      hasNextPageRef.current = false;
+      setHasNextPage(false);
+      setLoadingMore(false);
+      setLoadMoreError(false);
+      setAppliedEligibility(null);
+      setLoadingJobs(false);
+      return;
+    }
+
+    // The saved preferences the feed service folds into the request: the saved level, the saved date window,
+    // the saved company/skill/industry/exclusion predicates. They are not page state, so they are not among the
+    // filter fields below, but they narrow or widen the result set exactly like a filter does - a preference
+    // sheet save has to clear the rows. Gated the way the service gates them, so a deployment with the owner
+    // flag off does not clear rows for preferences the server ignores.
+    const savedFeedScope = savedFeedConstraintsEnforced() && effectiveSortBy === "match"
+      ? {
+          level: preferences?.experienceLevel ?? null,
+          datePosted: preferences?.datePosted ?? null,
+          excludedTitles: preferences?.excludedTitles ?? null,
+          includedCompanies: preferences?.includedCompanies ?? null,
+          excludedCompanies: preferences?.excludedCompanies ?? null,
+          excludedSkills: preferences?.excludedSkills ?? null,
+          industriesInclude: preferences?.preferredIndustries ?? null,
+          industriesExclude: preferences?.excludedIndustries ?? null,
+          exclusions: preferences?.preferenceExclusions ?? null,
+        }
+      : null;
+
+    const queryFields = {
       retryNonce,
       tab: activeTab,
       category: selectedCategory,
@@ -1051,11 +1167,21 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
-      isPro,
+      savedFeedScope,
+      // Not the billing answer: both routes resolve entitlement on the server and answer with the isPro they
+      // used, and the page adopts that answer below. Keying on it refired the feed the moment billing landed,
+      // which is the second request (and the race) this key exists to avoid.
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
-    });
+    };
+    const queryKey = JSON.stringify(queryFields);
+
+    // One object, two views. The query key above carries everything, including the retry counter and the two
+    // version markers, so a preferences or candidate version landing late refires the feed. The visible key
+    // carries only the fields that decide which rows come back (see visibleFeedKey), because that is the one
+    // allowed to take the rows off screen: a field that cannot change the rows must not be able to clear them.
+    const visibleKey = visibleFeedKey(queryFields);
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
@@ -1066,6 +1192,7 @@ function JobsPageInner() {
     const restored = readFeedSnapshot(queryKey);
     if (restored) {
       chainGenRef.current++;
+      feedAttemptRef.current += 1; // a restored snapshot supersedes any attempt still in flight
       pendingRefillRef.current = false;
       autoLoadArmedRef.current = false;
       reachedPageRef.current = restored.loadedPage;
@@ -1096,6 +1223,10 @@ function JobsPageInner() {
     const firstPage = new AbortController();
     firstPageAbortRef.current = firstPage;
     chainGenRef.current++;
+    const attempt = ++feedAttemptRef.current;
+    // The one test every response and failure goes through before it may touch the feed's state.
+    const isCurrentAttempt = () =>
+      attempt === feedAttemptRef.current && queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted;
     // The warm-up supplies the first pages; the tail sentinel waits for a real downward gesture.
     autoLoadArmedRef.current = false;
     pendingRefillRef.current = false;
@@ -1107,7 +1238,15 @@ function JobsPageInner() {
     setLoadingMore(false);
     setLoadMoreError(false);
     setAutoLoadPaused(false);
-    setLoadingJobs(true);
+    // Rows already on screen are the answer until a better one arrives. A re-attempt for the query the reader
+    // is looking at (a preferences or candidate version landing late) used to blank the list to skeletons and
+    // then repaint it, which is a flicker the reader reads as the site breaking. Skeletons are for a query with
+    // nothing to show; a re-attempt for the same query keeps what is there. A failed re-attempt keeps the rows
+    // too, and stops: the block is for when there is nothing to show.
+    const keepRowsOnScreen = liveJobsRef.current.length > 0 && visibleKey === lastVisibleKeyRef.current;
+    lastVisibleKeyRef.current = visibleKey;
+    setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
+    setLoadingJobs(!keepRowsOnScreen);
     setPage(1);
     loadedPageRef.current = 1;
     cursorRef.current = null;
@@ -1143,7 +1282,7 @@ function JobsPageInner() {
       signal: firstPage.signal,
     })
       .then((res) => {
-        if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
+        if (isCurrentAttempt()) {
           liveJobsRef.current = res.jobs;
           resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
@@ -1159,7 +1298,7 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
-          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded"));
+          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -1171,7 +1310,7 @@ function JobsPageInner() {
       })
       .catch((err) => {
         console.warn("Failed to fetch live jobs:", err);
-        if (queryKey !== lastQueryKeyRef.current || firstPage.signal.aborted) return;
+        if (!isCurrentAttempt()) return;
         // Owner P0 (6 Dec): a failed personalized call must not blank the feed behind the error state
         // when the plain list is fine - retry once without the personalization inputs and keep that
         // list on screen. Only the error state remains if the plain call fails too.
@@ -1205,7 +1344,7 @@ function JobsPageInner() {
             signal: firstPage.signal,
           })
             .then((res) => {
-              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted && !res.error && !res.isDegraded) {
+              if (isCurrentAttempt() && !res.error && !res.isDegraded) {
                 liveJobsRef.current = res.jobs;
                 resetUnresolvedLogos();
                 setLiveJobs(res.jobs);
@@ -1219,20 +1358,21 @@ function JobsPageInner() {
                 setAppliedEligibility(res.appliedEligibility || null);
                 setIsDegraded(false);
                 setLoadingJobs(false);
-              } else if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
-                setIsDegraded(true);
+              } else if (isCurrentAttempt()) {
+                setIsDegraded(!keepRowsOnScreen);
                 setLoadingJobs(false);
               }
             })
             .catch(() => {
-              if (queryKey === lastQueryKeyRef.current && !firstPage.signal.aborted) {
-                setIsDegraded(true);
+              if (isCurrentAttempt()) {
+                setIsDegraded(!keepRowsOnScreen);
                 setLoadingJobs(false);
               }
             });
           return;
         }
-        setIsDegraded(true);
+        if (!isCurrentAttempt()) return;
+        setIsDegraded(!keepRowsOnScreen);
         setLoadingJobs(false);
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.
@@ -1258,6 +1398,7 @@ function JobsPageInner() {
     effectiveYearsKey,
     isPro,
     isProDefinitive,
+    feedGateOpen,
     accessContextReady,
     user,
     sortBy,
@@ -1722,6 +1863,16 @@ function JobsPageInner() {
     const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
     return applyLogoHidePolicy(liveJobs, args).length < liveJobs.length;
   }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
+  // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
+  // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
+  // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
+  const showLoadMoreTail =
+    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused || hiddenFetchCapped || logoHidAny);
+  // A continuation that can still produce content is in flight while the column is still empty: the #44 policy hid
+  // the whole page, or a client-side filter did. The first-page skeleton stays up until that attempt settles, so an
+  // empty column never reads as "nothing here" while rows may still arrive.
+  const awaitingFirstRows =
+    displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
@@ -2078,6 +2229,8 @@ function JobsPageInner() {
   const handleBackToList = () => {
     jobSelectionGateRef.current!.cancel();
     pendingJobIdRef.current = null;
+    // Closing the detail ends the restore: a later re-run must not reopen it.
+    urlJobIdRef.current = null;
     setSelectedJob(null);
     setDetailLoading(false);
     setDetailStatus(null);
@@ -2677,7 +2830,7 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
-                  {loadingJobs ? (
+                  {loadingJobs || awaitingFirstRows ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
                       {[1, 2, 3, 4, 5].map((i) => (
@@ -2867,7 +3020,7 @@ function JobsPageInner() {
 
                       {/* Load More Pagination: strictly scoped to tabs with active server-side pagination.
                           Scrolling auto-loads via the sentinel; a button appears only for error or paused recovery. */}
-                      {canLoadMore && (
+                      {showLoadMoreTail && (
                         // overflow-anchor:none: otherwise scroll anchoring keeps this block in view as cards are
                         // inserted above it, the sentinel stays visible and pages chain-load.
                         <div className="pt-4 text-center [overflow-anchor:none]" aria-live="polite">

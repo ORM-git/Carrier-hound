@@ -11,7 +11,9 @@ import {
   fetchWithTimeout,
   recordSourceFailure,
   recordInsertFailure,
+  isFullRunForExpiry,
   shouldFailShard,
+  writeErrorBudget,
   updateExistingJobs,
   ABSOLUTE_MAX_SOURCE_TIMEOUT_MS,
   DEFAULT_SOURCE_TIMEOUT_MS,
@@ -415,9 +417,58 @@ async function runRegressionTests() {
   assert(firstErr === 'canceling statement due to statement timeout', 'First write error message is returned for logging (not swallowed)');
   assert(descUpserts.sort().join(',') === 'flaky,good', 'Descriptions are written only for successfully updated rows');
 
-  // Shard exit decision: warnings alone never fail a shard; real write failures do
+  // Shard exit decision: warnings alone never fail a shard, and neither does a failed row inside
+  // the budget; only a source crossing its budget fails the shard.
   assert(shouldFailShard({ totalFailed: 0 }) === false, 'Shard with only source warnings (0 write failures) exits successfully');
-  assert(shouldFailShard({ totalFailed: writeStats.failed }) === true, 'Shard with real job write failures exits non-zero');
+  assert(
+    shouldFailShard({ totalFailed: writeStats.failed, writeErrorBudgetExceeded: true }) === true,
+    'Shard whose source crossed its write-error budget exits non-zero'
+  );
+  assert(
+    shouldFailShard({ totalFailed: writeStats.failed, writeErrorBudgetExceeded: false }) === false,
+    'A failed row inside the budget does not fail the shard'
+  );
+
+  // Budget: 1% of a source's rows, floor of one row (owner decision 10 Dec 2026).
+  assert(writeErrorBudget(1) === 1, `One-row source survives its single bad write (budget=${writeErrorBudget(1)})`);
+  assert(writeErrorBudget(3) === 1, `Three-row source: 0.03 rounds down to the floor of one (budget=${writeErrorBudget(3)})`);
+  assert(writeErrorBudget(50) === 1, `Fifty-row source: 0.5 rounds down to the floor of one (budget=${writeErrorBudget(50)})`);
+  assert(writeErrorBudget(200) === 2, `Two hundred rows allow two failed writes (budget=${writeErrorBudget(200)})`);
+  assert(writeErrorBudget(1000) === 10, `One thousand rows allow ten failed writes (budget=${writeErrorBudget(1000)})`);
+
+  // Run-level expiry gate: a tolerated write failure must NOT cost the run its unseen/expiry check,
+  // or one failed row in one source would turn expiry off for every healthy source in the run.
+  // Only a source crossing its budget costs the run its expiry.
+  const fullRunFlags = {
+    isSeedRun: false,
+    isShardedRun: false,
+    sourceFilter: null as string | null,
+    maxSourcesLimit: null as number | null,
+    offset: 0,
+    maxPerSource: null as number | null,
+  };
+  const toleratedSummary = { totalFailed: 1, writeErrorBudgetExceeded: false };
+  const crossedSummary = { totalFailed: 2, writeErrorBudgetExceeded: true };
+  assert(
+    isFullRunForExpiry({ ...fullRunFlags, summary: toleratedSummary }) === true,
+    'A tolerated write failure leaves the run a full run, so unseen-based expiry still runs'
+  );
+  assert(
+    isFullRunForExpiry({ ...fullRunFlags, summary: crossedSummary }) === false,
+    'A source crossing its write-error budget costs the run its expiry'
+  );
+  assert(
+    isFullRunForExpiry({ ...fullRunFlags, summary: { totalFailed: 0, writeErrorBudgetExceeded: false } }) === true,
+    'A clean full run keeps expiry running'
+  );
+  assert(
+    isFullRunForExpiry({ ...fullRunFlags, isShardedRun: true, summary: toleratedSummary }) === false,
+    'A sharded run is still never a full run, budget or not'
+  );
+  assert(
+    isFullRunForExpiry({ ...fullRunFlags, sourceFilter: 'greenhouse:stripe', summary: toleratedSummary }) === false,
+    'A source-filtered run is still never a full run, budget or not'
+  );
 
   // Duplicate apply_url owned by another source_job_id (run 44529155668, SumUp): skipped, never a shard failure
   const dupStats: any = { sourceName: 'SumUp', failed: 0 };

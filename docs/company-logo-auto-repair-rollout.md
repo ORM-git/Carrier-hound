@@ -14,13 +14,21 @@ Only the owner runs SQL. Do not apply migrations automatically during deployment
 
 ## What the follow-up adds
 
-- `supabase/migrations/20261123_company_logo_review_state.sql` (NOT APPLIED): per-company owner decisions
+- `supabase/migrations/20261123_company_logo_review_state.sql` (applied): per-company owner decisions
   (`hold`, `initials`, `approved`) and rejected image fingerprints (sha256 + reason), enforced by the queue
   functions and by a trigger on `companies`, so no automatic path (TS ingest, Python ingest, sweep, manifest
   claim, retries, verification, late commits) can change a held / keep-initials company or re-select a
   rejected image. It seeds the two #698 review exclusions as holds:
   - Appen `c89af545-4a0d-463d-bcad-f15e796bdfe8`: "white mark invisible on light tile", rejected `57677de0…` (evidence 5f61f24b)
   - Glossier `44f03f3c-899b-488c-a589-cb20c4081cf7`: "faint white logo on light tile", rejected `186020c4…` (evidence 4be15678)
+  Evidence that it is applied (read-only, 10 Dec 2026): `company_logo_reviews` and
+  `company_logo_rejected_hashes` both exist in production with exactly these two holds and no cleared rows, and
+  the seed rows carry the statement timestamp of the run that wrote them, `2026-11-27T06:21:16Z`.
+  It is not in `public.schema_migrations` yet, so nothing records the application date but this line: add it with
+  `node scripts/record-migration.cjs 20261123_company_logo_review_state.sql` (checksum `642623a2…`, sha256 of the
+  file as applied). The checksum is of the file's bytes, so do not edit this migration file to change its header
+  comment, or the ledger entry stops matching the file. `20261122_company_logo_contract.sql`, which this file
+  requires, is missing from the ledger for the same reason.
 - The worker decodes every candidate and rejects transparent / all-white / faint / speck images before upload
   (`src/lib/companies/logoVisibility.ts`: ≥2% of the tile must have ≥1.5:1 contrast on white, slate-50 and
   #F4F4F5). Such companies get initials.

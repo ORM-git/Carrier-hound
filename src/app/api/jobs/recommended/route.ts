@@ -21,8 +21,11 @@ import {
 } from "@/lib/checklist/sharedCacheContract";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
+import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -292,6 +295,8 @@ async function getHandler(req: Request) {
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
     const dbPaging = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && hasExplicitFilterParams(searchParams);
+    // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
+    const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
@@ -304,12 +309,12 @@ async function getHandler(req: Request) {
     // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
     if (!isPro) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
-      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
     }
     // Required years: needs the jobs min/max_experience_years columns (not on jobs_public): fail rather than broaden.
     const requiredYears = requiredYearsFromParams(searchParams);
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
-      return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: 0 }, { status: 503 });
+      return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
     }
 
     // The explicit filter-bar choices as one strict set. Row 71 continuation (owner 9 Dec, reading B) relaxes ONE
@@ -322,11 +327,11 @@ async function getHandler(req: Request) {
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
     // other-countries guarantee: worldwide/open remote rows only, never restricted-region or on-site.
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
-      .select(selectCols, dbPaging && !excludedSkillKeys.length ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      .select(selectCols, dbPaging && !excludedSkillKeys.length && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
     if (hasServiceKey) {
@@ -545,6 +550,10 @@ async function getHandler(req: Request) {
       }
     }
 
+    // 13b. Last-resort posted_at floor. Only the windowed fallback below sets it: it narrows the range so the plan
+    // walks a bounded recent slice instead of the whole matching set. Every other filter still applies.
+    if (postedAfter) query = query.gte("posted_at", postedAfter);
+
     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
@@ -659,16 +668,25 @@ async function getHandler(req: Request) {
     // x-cm-degraded: pool-timeout - never a 5xx for a slow query.
     // Env override is for tests (slow-mock budget assertions); prod never sets it.
     const TOTAL_QUERY_BUDGET_MS = Math.max(500, parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+    // Reserve the tail of the budget for the windowed last resort. Without it the tiers can spend the whole budget
+    // and the request ends as 200-with-nothing (measured 10 Dec: 8.7s and 9.1s, {"jobs":[],"degraded":"pool-timeout"})
+    // when one cheap recent-slice query would have filled the page.
+    const FALLBACK_RESERVE_MS = Math.min(2500, Math.floor(TOTAL_QUERY_BUDGET_MS / 3));
+    const FALLBACK_WINDOW_DAYS = 14;
+    const TIER_BUDGET_MS = TOTAL_QUERY_BUDGET_MS - FALLBACK_RESERVE_MS;
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
-    const STRICT_SLOW_MS = Math.min(4000, Math.floor(TOTAL_QUERY_BUDGET_MS / 2));
+    const STRICT_SLOW_MS = Math.min(4000, Math.floor(TIER_BUDGET_MS / 2));
     const queryDeadline = Date.now() + TOTAL_QUERY_BUDGET_MS;
+    // Tiers stop here; the remainder belongs to the windowed last resort.
+    const tierDeadline = Date.now() + TIER_BUDGET_MS;
     const serverTiming: string[] = [];
     let poolDegraded = false;
-    const withQueryBudget = async (q: any, capMs?: number): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
-      const remaining = queryDeadline - Date.now();
+    let fallbackWindowDays: number | null = null;
+    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+      const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const query = Promise.resolve(q);
@@ -705,14 +723,31 @@ async function getHandler(req: Request) {
     const strictMs = Date.now() - strictStart;
     serverTiming.push(`strict;dur=${strictMs}`);
     if (poolOutcome.kind === "timeout") {
-      // Nothing fetched inside the budget: 200 + empty list + degraded header, never a 5xx for a slow query.
-      log.error("Recommended pool queries exceeded total budget; returning empty degraded", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
-      poolDegraded = true;
-      serverTiming.push(`total;dur=${Date.now() - strictStart}`);
-      return respond(
-        { jobs: [], totalCount: 0, degraded: "pool-timeout" },
-        { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
+      // Every budgeted pool query timed out. Before answering 200-with-nothing, spend the reserved slice on one
+      // windowed query: same filters, posted_at floor, so the plan walks a bounded recent range. A page of recent
+      // matching jobs with an honest flag beats an empty list.
+      const postedAfter = new Date(Date.now() - FALLBACK_WINDOW_DAYS * 86_400_000).toISOString();
+      log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
+      const fallbackOutcome = await withQueryBudget(
+        buildPoolQuery({} as OnboardingAnswers, true, false, undefined, strictFilters, false, postedAfter),
+        undefined,
+        queryDeadline
       );
+      const fallbackRows = fallbackOutcome.kind === "ok" ? fallbackOutcome.result?.data : null;
+      if (fallbackOutcome.kind === "ok" && !fallbackOutcome.result?.error && Array.isArray(fallbackRows) && fallbackRows.length > 0) {
+        poolOutcome = fallbackOutcome;
+        poolDegraded = true;
+        fallbackWindowDays = FALLBACK_WINDOW_DAYS;
+      } else {
+        // Nothing fetched inside the budget: 200 + empty list + degraded header, never a 5xx for a slow query.
+        log.error("Recommended pool and windowed pool both exceeded the budget; returning empty degraded", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
+        poolDegraded = true;
+        serverTiming.push(`total;dur=${Date.now() - strictStart}`);
+        return respond(
+          { jobs: [], totalCount: null, degraded: "pool-timeout" },
+          { headers: { "x-cm-degraded": "pool-timeout", "Server-Timing": serverTiming.join(", ") } }
+        );
+      }
     }
     const { data: rawJobs, error } = poolOutcome.result;
     timing.rows("candidateRows", rawJobs?.length ?? 0);
@@ -720,7 +755,7 @@ async function getHandler(req: Request) {
     if (error) {
       log.error("Failed to query candidate jobs for recommendations", { error: error.message || error });
       return respond(
-        { error: "Database service unavailable", jobs: [], totalCount: 0 },
+        { error: "Database service unavailable", jobs: [], totalCount: null },
         { status: 503 }
       );
     }
@@ -961,7 +996,7 @@ async function getHandler(req: Request) {
       if (detailError) {
         log.error("Failed to load details for recommended jobs", { error: detailError.message || detailError });
         return respond(
-          { error: "Database service unavailable", jobs: [], totalCount: 0 },
+          { error: "Database service unavailable", jobs: [], totalCount: null },
           { status: 503 }
         );
       }
@@ -986,7 +1021,7 @@ async function getHandler(req: Request) {
           error: groupErr?.message || groupErr,
         });
         return respond(
-          { error: "Database service unavailable", jobs: [], totalCount: 0 },
+          { error: "Database service unavailable", jobs: [], totalCount: null },
           { status: 503 }
         );
       }
@@ -1073,23 +1108,27 @@ async function getHandler(req: Request) {
 
     return respond({
       jobs: formattedJobs,
-      totalCount,
+      // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
+      totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,
       pageSize,
+      // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
       ...(poolDegraded ? { degraded: "pool-timeout" } : {}),
+      ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
       "X-CM-Guest-Cache": guestCacheOutcome,
       ...(poolDegraded ? { "x-cm-degraded": "pool-timeout" } : {}),
+      ...(fallbackWindowDays ? { "x-cm-windowed": String(fallbackWindowDays) } : {}),
       "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
     } });
   } catch (err: any) {
     baseLog.error("Unhandled error in /api/jobs/recommended", { error: err?.message || err });
     return respond(
-      { error: "Failed to generate recommended jobs", jobs: [], totalCount: 0 },
+      { error: "Failed to generate recommended jobs", jobs: [], totalCount: null },
       { status: 500 }
     );
   } finally {
@@ -1100,6 +1139,8 @@ async function getHandler(req: Request) {
 // Rows 45/74: the same route-level timing wrapper the search route has
 // (span + time-budget warning). The handler body is unchanged.
 export async function GET(req: Request) {
+  // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves the feed serving.
+  if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   return withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
     let waitUntil: ((p: Promise<unknown>) => void) | undefined;

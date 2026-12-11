@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
+import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
 
@@ -87,6 +88,8 @@ beforeAll(async () => {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
+  // A replay of recorded bodies, so FEED_NO_COUNT (on by default since #1627) is pinned off to keep them replayable.
+  __setFeedNoCountForTests(false);
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
 }, 30000);
 beforeEach(() => {

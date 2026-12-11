@@ -297,20 +297,23 @@ class TestWorkdaySharedBudget(unittest.TestCase):
                 patch.object(self.fetchers.time, "monotonic", self.clock.monotonic):
             return asyncio.run(_go())
 
-    def test_long_retry_after_fails_fast_and_cools_down_only_that_tenant(self) -> None:
+    def test_retry_after_above_the_ceiling_is_waited_once_then_defers_that_tenant_only(self) -> None:
         import httpx
         seeds = [{"slug": "a", "tenant": "t1", "site": "s1", "name": "A"}, {"slug": "b", "tenant": "t2", "site": "s2", "name": "B"},
                  {"slug": "a2", "tenant": "t1", "site": "s1", "name": "A"}]
         ok = httpx.Response(200, json={"jobPostings": [{"title": "Engineer", "externalPath": "/job/1", "bulletFields": ["R1"]}]})
-        out = self._run(lambda n: httpx.Response(429, headers={"Retry-After": "120"}) if n == 1 else ok, seeds)
+        # t1 answers 429 twice (so its first board is deferred), then recovers. A Retry-After above the ceiling is
+        # waited out to the ceiling and retried once before deferring, so t1 is asked twice, not 90000s/ceiling times.
+        out = self._run(lambda n: httpx.Response(429, headers={"Retry-After": "90000"}) if n in (1, 2) else ok, seeds)
         self.assertIsInstance(out[0], self.fetchers.WorkdayRateLimited)
         self.assertEqual(len(out[1]), 1, "t2 is not paused by t1's Retry-After")
-        self.assertIsInstance(out[2], self.fetchers.WorkdayRateLimited, "t1 stays cooled down for the rest of its 120s")
-        self.assertEqual(self.requests, [self.URL_HOST, "t2.wd5.myworkdayjobs.com"], "t1 was not requested again")
-        self.assertEqual(self.limiter_calls, [f"https://{self.URL_HOST}/wday/cxs/t1/s1/jobs",
-                                              "https://t2.wd5.myworkdayjobs.com/wday/cxs/t2/s2/jobs"])
+        self.assertEqual(len(out[2]), 1, "t1's second board waits out its cooldown, then the tenant recovers")
+        self.assertEqual(self.requests, [self.URL_HOST, self.URL_HOST, "t2.wd5.myworkdayjobs.com", self.URL_HOST])
+        self.assertEqual(self.limiter_calls, [f"https://{self.URL_HOST}/wday/cxs/t1/s1/jobs"] * 2 +
+                         ["https://t2.wd5.myworkdayjobs.com/wday/cxs/t2/s2/jobs",
+                          f"https://{self.URL_HOST}/wday/cxs/t1/s1/jobs"])
         self.assertEqual(sorted(self.fetchers._WORKDAY_COOLDOWN_UNTIL), [self.URL_HOST])
-        self.assertTrue(all(s <= 60.0 for s in self.clock.calls), self.clock.calls)
+        self.assertTrue(all(s <= self.fetchers.WORKDAY_MAX_COOLDOWN_SECONDS for s in self.clock.calls), self.clock.calls)
 
     def test_short_retry_after_is_waited_out_within_the_page_budget(self) -> None:
         import httpx
@@ -354,7 +357,10 @@ class TestWorkdaySharedBudget(unittest.TestCase):
         seed = {"slug": "a", "tenant": "t1", "site": "s1", "name": "A"}
         out = self._run(lambda n: httpx.Response(429, headers={"Retry-After": "25"}), [seed])
         self.assertIsInstance(out[0], self.fetchers.WorkdayRateLimited)
-        self.assertEqual(len(self.requests), 3, "25s + 25s + 25s exceeds the 60s page budget on the third 429")
+        # Each 25s wait is honoured and the page budget (180s) is what stops the board: eight paced attempts fit
+        # (seven 25s waits plus the per-tenant spacing), and the ninth wait would pass the deadline, so it is
+        # never sent. The old ceiling of three attempts came from a 60s budget, not from the retry rule.
+        self.assertEqual(len(self.requests), 8, self.requests)
         self.assertLessEqual(sum(self.clock.calls), self.fetchers.WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS)
 
     def test_mixed_timeout_and_429_waits_share_one_page_deadline(self) -> None:
@@ -369,8 +375,10 @@ class TestWorkdaySharedBudget(unittest.TestCase):
             return httpx.Response(200, json={"jobPostings": [{"title": "Engineer", "externalPath": "/job/1", "bulletFields": ["R1"]}]})
 
         out = self._run(handler, [seed])
-        self.assertIsInstance(out[0], self.fetchers.WorkdayRateLimited)
-        self.assertEqual(len(self.requests), 3, "2s + 30s + 30s passes the 60s deadline: request 4 must not be sent")
+        # 2s of network backoff + 30s + 30s fits inside the 180s page budget, so the fourth request is sent and
+        # the board recovers. One deadline covers the network wait and the source's own Retry-After.
+        self.assertEqual(len(out[0]), 1, out)
+        self.assertEqual(len(self.requests), 4)
         self.assertLessEqual(sum(self.clock.calls), self.fetchers.WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS)
 
     def test_inherited_cooldown_counts_against_the_page_deadline(self) -> None:
@@ -384,8 +392,10 @@ class TestWorkdaySharedBudget(unittest.TestCase):
             return httpx.Response(200, json={"jobPostings": [{"title": "Engineer", "externalPath": "/job/1", "bulletFields": ["R1"]}]})
 
         out = self._run(handler, [seed])
-        self.assertIsInstance(out[0], self.fetchers.WorkdayRateLimited)
-        self.assertEqual(len(self.requests), 2, "25s inherited + 30s + 30s passes the 60s deadline: request 3 must not be sent")
+        # The inherited 25s and both 30s waits are spent from the same 180s page budget, so the third request
+        # is sent and the board recovers rather than being deferred.
+        self.assertEqual(len(out[0]), 1, out)
+        self.assertEqual(len(self.requests), 3)
         self.assertLessEqual(sum(self.clock.calls), self.fetchers.WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS)
 
     def test_requests_are_spaced_per_tenant_not_across_tenants(self) -> None:
@@ -476,15 +486,25 @@ class TestMixedSuccessZeroWriteVeto(unittest.TestCase):
         self.assertEqual(db_calls, [])
         self.assertEqual(report["db"]["inserted"], 0)
 
-    def test_workday_rate_limited_board_is_reported_failed_and_withholds_writes(self) -> None:
+    def test_workday_rate_limited_board_is_deferred_and_the_run_is_a_no_op(self) -> None:
         import httpx
         report, writer, db_calls = self._run(
-            ["workday"], lambda r: httpx.Response(429, headers={"Retry-After": "120"}) if "myworkdayjobs.com" in r.url.host else httpx.Response(404))
+            ["workday"], lambda r: httpx.Response(429, headers={"Retry-After": "90000"}) if "myworkdayjobs.com" in r.url.host else httpx.Response(404))
         workday = [s for s in report["sources"] if s["source"].startswith("workday:")]
         self.assertTrue(workday)
         self.assertTrue(all(s["status"] == "failed" for s in workday), workday)
-        writer.assert_not_called()
-        self.assertEqual(db_calls, [])
+        # Deferred, not failed: the board is named in rate_limited_sources and the cohort does not go red for it.
+        self.assertEqual(report["failed_sources"], [])
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]],
+                         [s["source"] for s in workday])
+        # Nothing was fetched, so the run is a no-op (exit 3), never a green write.
+        # Nothing was fetched, so nothing is written and the cohort reports zero jobs written. (The cohort-level
+        # noop exit is asserted in test_cohorts.py, where a real cohort is selected.)
+        self.assertEqual(report["workday"]["rate_limited"], len(workday))
+        self.assertEqual(report["workday"]["jobs_written"], 0)
+        self.assertEqual(report["persisted_counts"]["inserted"], 0)
+        self.assertEqual(report["persisted_counts"]["updated"], 0)
+        self.assertEqual(db_calls, [], "a run with nothing to write still makes no database call here")
 
 
 if __name__ == "__main__":
