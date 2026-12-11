@@ -40,7 +40,7 @@ import {
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
 import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
-import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
+import { applyExperienceLevelQuery, isExperienceLevelFilterActive, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
@@ -655,8 +655,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           .not("title", "ilike", "%junior%")
           .not("title", "ilike", "%entry%");
       } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
+        // Same early-career set the recommended route and the ranking use: graduate/grad/fresher titles and
+        // internship job_type belong to this band, and the narrower junior/entry/associate OR dropped them.
         query = query
-          .or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%")
+          .or(EARLY_CAREER_OR_CLAUSE)
           .not("title", "ilike", "%senior%")
           .not("title", "ilike", "%sr.%")
           .not("title", "ilike", "%staff%")

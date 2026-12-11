@@ -111,6 +111,35 @@ export function isExperienceLevelFilterActive(raw?: string | string[] | null): b
  * gate) and the feed is the personalized one. With the gate off the saved level stays ranking-only.
  * Returns the raw value to filter by, or undefined for no filter from this source.
  */
+/**
+ * The early-career signal a CONFIRMED resume carries, read from the roles it already lists.
+ *
+ * Why this exists: the deleted browser branch kept a resume user's list relevant by matching the candidate's own
+ * title terms. Through the route nothing carried that signal, so a resume that says intern got the unfiltered pool
+ * and senior roles came back. This is the same title classification the Level facet uses, applied to the person
+ * instead of the posting: no parse, no I/O, O(roles) over a profile the caller already loaded.
+ *
+ * Deliberately narrow: it answers only "this resume says intern or entry". A mid or senior derivation would newly
+ * hard-filter most users' feeds, which is a product decision, not this one. No confirmed resume, or a resume whose
+ * recent roles read as mid/senior, returns undefined and the list stays unfiltered.
+ */
+export function deriveEarlyCareerLevelFromResume(
+  candidate?: { headline?: string | null; experience?: Array<{ role?: string | null; title?: string | null }> | null; confirmedAt?: string | null } | null
+): CanonicalExperienceLevel | undefined {
+  if (!candidate || !candidate.confirmedAt) return undefined;
+  const roles = (candidate.experience || [])
+    .map((e) => (e?.role || e?.title || "").trim())
+    .filter(Boolean);
+  // Most recent first, as the profile stores them; the headline is the fallback when no role was parsed.
+  for (const role of [...roles.slice(0, 3), (candidate.headline || "").trim()].filter(Boolean)) {
+    // A posting is an internship through job_type; a person's own role says it in the title.
+    if (/(?<![a-z0-9_])intern(ship)?(?![a-z0-9_])/i.test(role)) return "intern";
+    const level = classifyJobExperienceLevel(role, null);
+    if (level === "intern" || level === "entry") return level;
+  }
+  return undefined;
+}
+
 export function resolveEffectiveLevel(
   explicit: string | string[] | null | undefined,
   saved: string | string[] | null | undefined,

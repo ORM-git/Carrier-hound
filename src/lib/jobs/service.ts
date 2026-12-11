@@ -25,7 +25,7 @@ import {
   type CompanyCategory,
   type RoleCategory,
 } from "@/lib/jobs/highVolumeEnrichment";
-import { resolveEffectiveLevel, formatExperienceLevels, parseExperienceLevels } from "./experienceLevels";
+import { resolveEffectiveLevel, deriveEarlyCareerLevelFromResume, formatExperienceLevels, parseExperienceLevels } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 
@@ -614,6 +614,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // browse level overrides it (no intersection). Unknown job titles follow the existing level predicate.
   const effectiveLevelRaw = resolveEffectiveLevel(level, preferences?.experienceLevel, { enforced: savedFeedConstraintsEnforced(), personalized: isMatchSort });
   const effectiveLevel = Array.isArray(effectiveLevelRaw) ? effectiveLevelRaw.join(",") : effectiveLevelRaw;
+  // An explicit filter or a saved level wins. With neither, a CONFIRMED resume's own early-career signal decides what
+  // the list may contain, so a resume that says intern is never served senior roles just because no settings screen
+  // was opened. It travels as `experience` (the early-career clause: drops senior/lead titles, keeps internships and
+  // graduate roles), not as `level`: a hard level match would also drop the graduate rows an intern resume should see.
+  const resumeLevel = effectiveLevel ? "" : (deriveEarlyCareerLevelFromResume(candidate) || "");
   // Saved required-years range: same owner gate and personalized-feed scope; storage must exist.
   const savedYears = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
     ? normalizeRequiredYearsRange({ min: preferences?.requiredYearsMin, max: preferences?.requiredYearsMax })
@@ -674,6 +679,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendIndustryParams(recParams, industriesInclude, industriesExclude);
       appendPreferenceExclusionParams(recParams, prefExclusions);
       if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
+      else if (resumeLevel) recParams.set("experience", resumeLevel);
       if (salaryMin) recParams.set("salaryMin", String(salaryMin));
       if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
       if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
@@ -787,6 +793,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     appendPreferenceExclusionParams(params, prefExclusions);
     if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
     if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
+    else if (resumeLevel) params.set("experience", resumeLevel);
     if (salaryMin) {
       params.set("salaryMin", String(salaryMin));
       if (salaryCurrency && String(salaryCurrency).trim()) {

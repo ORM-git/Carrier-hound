@@ -1260,11 +1260,10 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expectEligibleMasked(res.jobs);
   });
 
-  // TODO(route-first): restored after the client ranking path was deleted. It now goes to /api/jobs/search, which
-  // serves the senior row (in-senior) that the deleted browser branch filtered out with the candidate's own
-  // seniority: the route reads a saved experience level, and this fixture has a confirmed resume but none saved.
-  // Skipped, not deleted: the difference is real and needs a decision, not a quiet removal.
-  it.skip("with a confirmed resume profile (client ranking path): eligible masked jobs, no restricted or foreign jobs", async () => {
+  // The deleted browser branch kept this list relevant by matching the candidate's own terms. Through the route
+  // the resume's own level carries it: a confirmed resume that reads as intern filters senior roles out, with no
+  // saved experience level anywhere.
+  it("with a confirmed resume profile (client ranking path): eligible masked jobs, no restricted or foreign jobs", async () => {
     const candidate: any = {
       headline: "Software Engineer",
       skills: ["Python", "SQL"],
