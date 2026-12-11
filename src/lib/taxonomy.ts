@@ -13,7 +13,9 @@ export const CANONICAL_CATEGORIES: CanonicalCategory[] = [
   {
     slug: "software",
     name: "Software Development",
-    aliases: ["engineering", "technology", "architecture", "dev", "developer"],
+    // "engineering-and-software" is the chip labelled "Engineering & Software" once a surface slugifies its label,
+    // the same way "marketing-and-growth" arrives for the marketing chip. Without it that chip answers 400.
+    aliases: ["engineering", "engineering-and-software", "technology", "architecture", "dev", "developer"],
   },
   {
     slug: "devops",
