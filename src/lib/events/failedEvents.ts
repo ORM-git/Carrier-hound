@@ -27,9 +27,15 @@ export type FailedEventStatus = "pending" | "replayed" | "dead";
  * Record-only sources: owner-review incidents with no replay handler. Re-recording refreshes the row in place,
  * broad replay never selects them, an explicit source request reports them as skips, and they never dead-letter.
  * razorpay_verify: verify-side fulfilment failures (#874). razorpay_payment_incident: provider refund/dispute/
- * payment.failed webhook flags.
+ * payment.failed webhook flags. razorpay_verify_rejected: the verify route's own refusal record, which is the
+ * only trace a buyer stuck on the pending panel leaves. A record-only source is never selected by broad replay,
+ * so routine replay cannot dead-letter the incident record or take a slot ahead of a real webhook fulfilment.
  */
-export const RECORD_ONLY_SOURCES: readonly string[] = ["razorpay_verify", "razorpay_payment_incident"];
+export const RECORD_ONLY_SOURCES: readonly string[] = [
+  "razorpay_verify",
+  "razorpay_payment_incident",
+  "razorpay_verify_rejected",
+];
 
 export interface FailedEventRecord {
   id?: string;

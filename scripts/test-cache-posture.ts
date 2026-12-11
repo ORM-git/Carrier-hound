@@ -411,6 +411,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: '"Cache-Control": "no-store"',
     needsRemediation: false,
   },
+  "src/app/api/billing/razorpay/order-status/route.ts": {
+    filePath: "src/app/api/billing/razorpay/order-status/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
   "src/app/api/billing/razorpay/receipt/route.ts": {
     filePath: "src/app/api/billing/razorpay/receipt/route.ts",
     authRequirement: "User Auth (Bearer)",
@@ -650,6 +659,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     hasCacheControl: false,
     directiveProvidesNoStore: false,
     needsRemediation: true,
+  },
+  "netlify/functions/billing-razorpay-order-status.ts": {
+    filePath: "netlify/functions/billing-razorpay-order-status.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
   },
   "netlify/functions/billing-razorpay-receipt.ts": {
     filePath: "netlify/functions/billing-razorpay-receipt.ts",
@@ -911,8 +929,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 80 total files (77 endpoints + 3 helpers)", entries.length === 80 && routableEndpoints.length === 77, `actual: ${entries.length} files, ${routableEndpoints.length} endpoints`);
-check("catalog records exact header presence counts (45 with Cache-Control, 32 none set)", sendingCacheControl.length === 45 && sendingNoneSet.length === 32, `actual: ${sendingCacheControl.length} with Cache-Control, ${sendingNoneSet.length} none set`);
+check("catalog contains 82 total files (79 endpoints + 3 helpers)", entries.length === 82 && routableEndpoints.length === 79, `actual: ${entries.length} files, ${routableEndpoints.length} endpoints`);
+check("catalog records exact header presence counts (47 with Cache-Control, 32 none set)", sendingCacheControl.length === 47 && sendingNoneSet.length === 32, `actual: ${sendingCacheControl.length} with Cache-Control, ${sendingNoneSet.length} none set`);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)

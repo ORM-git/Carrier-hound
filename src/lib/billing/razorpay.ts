@@ -177,8 +177,18 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
         checking = true;
         try {
           const {createClient} = await import("../supabase/client");
-          const {data:{session}} = await createClient().auth.getSession();
-          if (options.userId && session?.user?.id !== options.userId) {pending();return;}
+          const supabase = createClient();
+          // A UPI payment takes the buyer out of the app and back, and the session read can come back empty
+          // exactly then. That is not a reason to leave a paying user on the pending panel: re-read once, then
+          // send the verify anyway. The server is the one that can refuse it (it answers 401 and records why);
+          // a client-side session check must never be the thing that decides a paid order is stuck.
+          let {data:{session}} = await supabase.auth.getSession();
+          if (options.userId && session?.user?.id !== options.userId) {
+            ({data:{session}} = await supabase.auth.getSession());
+            if (session?.user?.id !== options.userId) {
+              log.warn("Verify sent without a matching client session; the server decides", {hasSession: Boolean(session)});
+            }
+          }
           const verifyRes = await fetch("/api/billing/razorpay/verify", {
             method: "POST",
             headers: {"Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || token}`},
@@ -187,8 +197,11 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
           const data = await verifyRes.json().catch(() => ({}));
           if (!verifyRes.ok || !(data.verified === true || data.success === true)) {pending(data.error);return;}
           if (options.userId) {
-            const {data:{session: current}} = await createClient().auth.getSession();
-            if (current?.user?.id !== options.userId) {pending();return;}
+            const {data:{session: current}} = await supabase.auth.getSession();
+            // Only a session that now belongs to a DIFFERENT user blocks the success screen: then the person
+            // looking at the screen is not the person who paid. A session that is simply gone does not block:
+            // the server has already verified this order for this user.
+            if (current?.user?.id && current.user.id !== options.userId) {pending();return;}
           }
           confirmed = true;
           options.onSuccess?.({orderId: response.razorpay_order_id, paymentId: response.razorpay_payment_id, verified: true});
