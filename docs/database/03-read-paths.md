@@ -22,12 +22,12 @@ are quoted in 02.
 
 | read path | what serves `jobs` | planner total cost |
 | --- | --- | --- |
-| 01-guest-feed-list.sql | seq scan on jobs | 223,901 |
-| 02-guest-feed-count.sql | jobs_active_country_type_posted_idx | 38,890 |
-| 03-signed-in-feed-pool.sql | seq scan on jobs | 236,334 |
+| 01-guest-feed-list.sql | seq scan on jobs | 223,699 |
+| 02-guest-feed-count.sql | jobs_active_country_type_posted_idx | 26,917 |
+| 03-signed-in-feed-pool.sql | jobs_active_posted_at_id_idx | 198,731 |
 | 04-job-detail.sql | jobs_pkey | 4 |
-| 05-radar-chunk.sql | seq scan on jobs | 183,438 |
-| 06-admin-job-search.sql | seq scan on jobs | 228,931 |
+| 05-radar-chunk.sql | seq scan on jobs | 183,389 |
+| 06-admin-job-search.sql | seq scan on jobs | 228,796 |
 | 07-subscription-lookup.sql | - | 1 |
 
 ## 01-guest-feed-list
@@ -47,10 +47,10 @@ LIMIT 1000;
 
 | depth | node | relation | index | cost |
 | --- | --- | --- | --- | --- |
-| 0 | Limit |  |  | 222,455 |
-| 1 | Sort |  |  | 223,901 |
-| 2 | Subquery Scan |  |  | 190,686 |
-| 3 | Seq Scan | jobs |  | 184,892 |
+| 0 | Limit |  |  | 222,259 |
+| 1 | Sort |  |  | 223,699 |
+| 2 | Subquery Scan |  |  | 190,609 |
+| 3 | Seq Scan | jobs |  | 184,838 |
 | 4 | Result |  |  | 0 |
 | 4 | Limit |  |  | 1 |
 | 5 | Result |  |  | 0 |
@@ -60,7 +60,7 @@ LIMIT 1000;
 | 4 | Limit |  |  | 1 |
 | 5 | Result |  |  | 0 |
 
-**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: the view is not flattened. `jobs_public` is defined with a `WITH viewer` CTE that the masking CASE expressions reference six more times, so the CTE cannot be inlined, the view cannot be flattened, and the Sort lands above the Subquery Scan. The limit then cannot stop the scan early and the planner has to produce every matching row. The same predicate written against `jobs` uses the index. No index fixes this; it is a change to the view or to where the masking happens.
+**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: the view is not flattened. `jobs_public` is defined with a `WITH viewer` CTE, and PostgreSQL does not flatten a view whose body contains a `WITH` clause, so the Sort lands above the Subquery Scan and the limit cannot stop the scan early. Marking the CTE `NOT MATERIALIZED` does not help; removing the CTE does. `07-the-view-that-costs-ten-seconds.md` has the three plans side by side, the measured seconds, and the rewrite.
 
 **Note:** the `viewer` subquery inside `jobs_public` is inlined into the plan and appears 6 times, once per masked column. Each copy looks up `subscriptions` for the caller.
 
@@ -76,14 +76,14 @@ WHERE (source_type IS NULL OR source_type <> 'jobspy')
 
 | depth | node | relation | index | cost |
 | --- | --- | --- | --- | --- |
-| 0 | Aggregate |  |  | 38,890 |
-| 1 | Index Only Scan | jobs | jobs_active_country_type_posted_idx | 31,647 |
+| 0 | Aggregate |  |  | 26,917 |
+| 1 | Index Only Scan | jobs | jobs_active_country_type_posted_idx | 19,703 |
 
 **Verdict:** served by jobs_active_country_type_posted_idx.
 
 ## 03-signed-in-feed-pool
 
-**Where:** src/app/api/jobs/recommended/route.ts: service-role client reads jobs directly, status active, visible-source filter, order posted_at desc nulls last then id desc, pool 1000.
+**Where:** src/app/api/jobs/recommended/route.ts: the service-key branch reads jobs directly (targetTable is "jobs" only when hasServiceKey, else "jobs_public"). It sends .eq("status","active") at :335 and .eq("is_active", true) at :338, the visible-source filter, order posted_at desc nulls last then id desc, range 0..999. Both predicates are in the statement, which is what lets the partial index apply.
 
 ```sql
 SELECT id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type,
@@ -91,19 +91,17 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE (source_type IS NULL OR source_type <> 'jobspy')
-  AND status = 'active'
+  AND status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
 
 | depth | node | relation | index | cost |
 | --- | --- | --- | --- | --- |
-| 0 | Limit |  |  | 193,631 |
-| 1 | Gather Merge |  |  | 236,334 |
-| 2 | Sort |  |  | 193,447 |
-| 3 | Seq Scan | jobs |  | 172,101 |
+| 0 | Limit |  |  | 330 |
+| 1 | Index Scan | jobs | jobs_active_posted_at_id_idx | 198,731 |
 
-**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: the query never states `is_active = true`. Every index that matches this feed order is partial on `(is_active = true AND status = 'active')`, and this read asks only for `status = 'active'`, so no index applies to it. Adding the predicate lets the planner use `jobs_active_posted_at_id_idx`; the appendix has the measured cost of both.
+**Verdict:** served by jobs_active_posted_at_id_idx.
 
 ## 04-job-detail
 
@@ -145,9 +143,9 @@ LIMIT 1000 OFFSET 0;
 
 | depth | node | relation | index | cost |
 | --- | --- | --- | --- | --- |
-| 0 | Limit |  |  | 318 |
-| 1 | Subquery Scan |  |  | 183,438 |
-| 2 | Seq Scan | jobs |  | 177,644 |
+| 0 | Limit |  |  | 319 |
+| 1 | Subquery Scan |  |  | 183,389 |
+| 2 | Seq Scan | jobs |  | 177,617 |
 | 3 | Result |  |  | 0 |
 | 3 | Limit |  |  | 1 |
 | 4 | Result |  |  | 0 |
@@ -172,10 +170,10 @@ LIMIT 50;
 
 | depth | node | relation | index | cost |
 | --- | --- | --- | --- | --- |
-| 0 | Limit |  |  | 184,108 |
-| 1 | Gather Merge |  |  | 228,931 |
-| 2 | Sort |  |  | 184,076 |
-| 3 | Seq Scan | jobs |  | 170,152 |
+| 0 | Limit |  |  | 184,071 |
+| 1 | Gather Merge |  |  | 228,796 |
+| 2 | Sort |  |  | 184,037 |
+| 3 | Seq Scan | jobs |  | 170,144 |
 
 **Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: nothing in the table can serve the order. There are forty indexes on `jobs` and not one of them includes `last_seen_at`, which is what this read sorts by, so the sort has to see every row. That is a missing index, not a planner choice, and it is the one finding here where a new index is the answer.
 

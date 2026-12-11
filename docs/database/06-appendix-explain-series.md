@@ -34,7 +34,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE (source_type IS NULL OR source_type <> 'jobspy')
-  AND status = 'active'
+  AND status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
@@ -48,7 +48,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at,
        category, country, country_code
 FROM jobs
-WHERE status = 'active'
+WHERE status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
@@ -63,7 +63,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE source_type IS DISTINCT FROM 'jobspy'
-  AND status = 'active'
+  AND status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
@@ -78,7 +78,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE source_type = 'jobspy'
-  AND status = 'active'
+  AND status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
@@ -95,7 +95,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE (source_type IS NULL OR source_type <> 'jobspy')
-  AND status = 'active'
+  AND status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ROLLBACK;
@@ -113,7 +113,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE source_type IS DISTINCT FROM 'jobspy'
-  AND status = 'active'
+  AND status = 'active' AND is_active = true
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ROLLBACK;

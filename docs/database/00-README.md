@@ -34,7 +34,8 @@ in `supabase/migrations` is a description of what someone intended to run. It is
 | `03-read-paths.md` | each user-facing read: the exact query shape the code issues and the index that serves it |
 | `04-drift.md` | every place where the migrations folder and production disagree |
 | `05-staying-true.md` | the generator, what it needs, and how to re-run it |
-| `06-appendix-explain-series.md` | the EXPLAIN series that settles why the feed reads sequentially, written to be run in one pass |
+| `06-appendix-explain-series.md` | the EXPLAIN series that settles why the feed reads sequentially, with its measured results |
+| `07-the-view-that-costs-ten-seconds.md` | `jobs_public`: why the guest feed scans 632k rows through it, what the repo says instead, and the rewrite in three pasteable blocks |
 
 ## The numbers at capture time
 

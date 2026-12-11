@@ -50,7 +50,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 | relation | kind | size | rows | code | in-database use | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jobs` | table | 3.8 GB | 662,496 | 5801 refs / 2699 mentions | function analyze_after_ingest, function archive_expired_jobs | code: 5801 refs in 387 production files |
+| `jobs` | table | 3.8 GB | 662,496 | 5841 refs / 2699 mentions | function analyze_after_ingest, function archive_expired_jobs | code: 5841 refs in 387 production files |
 | `job_descriptions` | table | 1.6 GB | 425,311 | 65 refs / 25 mentions | function analyze_after_ingest, function archive_expired_jobs | code: 65 refs in 11 production files |
 | `job_locations` | table | 141.0 MB | 668,608 | 7 refs / 4 mentions | - | code: 7 refs in 3 production files |
 | `job_fetch_evidence` | table | 107.2 MB | 299,119 | 28 refs / 5 mentions | function record_job_fetch_evidence, function record_job_seen_batch | code: 28 refs in 9 production files |
@@ -69,7 +69,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `row_change_history` | table | 272 KB | 417 | 1 refs / 2 mentions | function log_row_change, function purge_row_change_history | code: 1 ref in 1 production file |
 | `daily_digests` | table | 224 KB | withheld | 18 refs / 1 mentions | function purge_soft_deleted_account_data | code: 18 refs in 7 production files |
 | `candidate_profiles` | table | 152 KB | withheld | 65 refs / 17 mentions | function purge_soft_deleted_account_data | code: 65 refs in 11 production files |
-| `subscriptions` | table | 144 KB | withheld | 289 refs / 128 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 289 refs in 39 production files |
+| `subscriptions` | table | 144 KB | withheld | 292 refs / 128 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 292 refs in 39 production files |
 | `plan_usage_events` | table | 128 KB | withheld | 11 refs / 3 mentions | function consume_addon_set, function consume_plan_set | code: 11 refs in 5 production files |
 | `salary_backfill_20261210_undo` | table | 128 KB | 1,374 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `admin_audit_log` | table | 120 KB | 123 | 11 refs / 11 mentions | function prevent_admin_audit_log_mutation, function purge_operational_logs | code: 11 refs in 3 production files |
@@ -113,11 +113,11 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `jobs_country_backfill_snapshot` | table | 32 KB | 117 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `jobs_country_fix_iso3_20261202` | table | 32 KB | 15 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `outbox` | table | 32 KB | withheld | 22 refs / 12 mentions | function outbox_ack, function outbox_claim_batch | code: 22 refs in 6 production files |
-| `plans` | table | 32 KB | withheld | 173 refs / 96 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 173 refs in 23 production files |
+| `plans` | table | 32 KB | withheld | 175 refs / 96 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 175 refs in 23 production files |
 | `push_subscriptions` | table | 32 KB | withheld | 2 refs / 0 mentions | - | code: 2 refs in 1 production file |
 | `r21b_eur_period_repair_backup` | table | 32 KB | 37 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `resumes` | table | 32 KB | withheld | 139 refs / 37 mentions | function list_onboarding_resume_orphans, function purge_soft_deleted_account_data | code: 139 refs in 16 production files |
-| `schema_migrations` | table | 32 KB | 17 | 14 refs / 9 mentions | - | code: 14 refs in 2 production files |
+| `schema_migrations` | table | 32 KB | 17 | 15 refs / 9 mentions | - | code: 15 refs in 2 production files |
 | `user_addon_credits` | table | 32 KB | withheld | 29 refs / 9 mentions | function consume_addon_set, function fulfil_payment_order | code: 29 refs in 7 production files |
 | `webhook_events` | table | 32 KB | withheld | 78 refs / 16 mentions | function purge_operational_logs | code: 78 refs in 4 production files |
 | `ai_global_budget_daily` | table | 24 KB | withheld | 3 refs / 0 mentions | function ai_global_budget_reserve, function ai_global_budget_settle | code: 3 refs in 1 production file |
@@ -142,7 +142,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `search_alert_windows` | table | 8 KB | withheld | 3 refs / 0 mentions | function claim_search_alert_window, function release_search_alert_window | code: 3 refs in 1 production file |
 | `jobs_duplicate_roles` | view | 0 B | n/a | 0 refs / 4 mentions | - | name only: 4 mentions in 1 file |
 | `jobs_feed_public` | view | 0 B | n/a | 2 refs / 0 mentions | - | code: 2 refs in 1 production file |
-| `jobs_public` | view | 0 B | n/a | 190 refs / 98 mentions | - | code: 190 refs in 28 production files |
+| `jobs_public` | view | 0 B | n/a | 206 refs / 98 mentions | - | code: 206 refs in 28 production files |
 
 ## 2.2 What nothing uses
 
