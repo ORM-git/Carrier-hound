@@ -96,13 +96,18 @@ describe("the card and the detail view agree on a job's age", () => {
     for (const text of detail) expect(text).toBe("2 hours ago");
   });
 
-  it("no arrival: neither surface claims an age, so neither can disagree", async () => {
+  it("no arrival: both surfaces fall back to the feed date, so they still agree", async () => {
+    // Superseded rule: with no arrival, neither surface claimed an age. That left the detail view rendering nothing
+    // for a job whose feed date it has always shown, so main's header contract (an age label, and "Posted recently"
+    // for a feed literal) went missing on rows without first_seen_at. The rule now is one fallback for both surfaces:
+    // arrival where the row has one, the feed date where it does not. Agreement is the requirement, and it holds.
     const job = { ...fixtureJob(1), postedAt: hoursAgo(2), date: hoursAgo(2), firstSeenAt: null } as LiveJob;
 
     const card = await cardAgeText(job);
-    expect(card).toBeNull();
+    expect(card).toContain("2 hours ago");
 
     const detail = detailAgeTexts(job);
-    expect(detail).toEqual([]);
+    expect(detail.length).toBeGreaterThan(0);
+    expect(detail.every((t) => t.includes("2 hours ago"))).toBe(true);
   });
 });

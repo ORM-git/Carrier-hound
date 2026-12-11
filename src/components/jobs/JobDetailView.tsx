@@ -437,7 +437,12 @@ export default function JobDetailView({
   // two surfaces is the requirement, so both go through arrivalAgeLabel(cmArrivalAt(job)).
   // An unknown, unparseable or future arrival renders nothing at all: no dangling separator in the header and no
   // empty pill on mobile, the same rule the card follows.
-  const postedAge = arrivalAgeLabel(cmArrivalAt(job));
+  // An arrival is authoritative where the row has one. Where it has none - a fixture, an older row, a source that
+  // does not carry first_seen_at - fall back to the feed date rather than rendering nothing: the header's age label
+  // and main's wording for a feed literal ("Posted recently", never a bare "Today") are contracts this header already
+  // had, and absent arrival data is not a reason to drop them.
+  const arrivalAt = cmArrivalAt(job);
+  const postedAge = arrivalAt ? arrivalAgeLabel(arrivalAt) : formatRelativeTime(job.postedAt || job.date);
 
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);
