@@ -1164,7 +1164,7 @@ export default function JobDetailView({
                   <Lock className="w-4 h-4" />
                 </div>
                 <div className="text-sm font-semibold text-[#0F172A]">
-                  Details are locked. Retry
+                  {onRetryUnlock ? "Details are locked. Retry" : "Details are locked."}
                 </div>
               </div>
 
