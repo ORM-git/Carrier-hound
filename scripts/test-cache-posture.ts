@@ -68,6 +68,15 @@ export interface RouteCacheBaseline {
 
 export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   // --- Next.js API Routes (src/app/api/**) ---
+  "src/app/api/resume/profile/route.ts": {
+    filePath: "src/app/api/resume/profile/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
   "src/app/api/account/delete/route.ts": {
     filePath: "src/app/api/account/delete/route.ts",
     authRequirement: "User Auth (Bearer)",
@@ -911,8 +920,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 80 total files (77 endpoints + 3 helpers)", entries.length === 80 && routableEndpoints.length === 77, `actual: ${entries.length} files, ${routableEndpoints.length} endpoints`);
-check("catalog records exact header presence counts (45 with Cache-Control, 32 none set)", sendingCacheControl.length === 45 && sendingNoneSet.length === 32, `actual: ${sendingCacheControl.length} with Cache-Control, ${sendingNoneSet.length} none set`);
+check("catalog contains 81 total files (78 endpoints + 3 helpers)", entries.length === 81 && routableEndpoints.length === 78, `actual: ${entries.length} files, ${routableEndpoints.length} endpoints`);
+check("catalog records exact header presence counts (46 with Cache-Control, 32 none set)", sendingCacheControl.length === 46 && sendingNoneSet.length === 32, `actual: ${sendingCacheControl.length} with Cache-Control, ${sendingNoneSet.length} none set`);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
