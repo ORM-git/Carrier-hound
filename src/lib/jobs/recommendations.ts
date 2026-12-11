@@ -58,7 +58,10 @@ export interface ResumeRankingSignals {
 export interface JobScoreBreakdown {
   roleScore: number;
   locationScore: number;
-  /** 0 - 20: experienceLevelScore + experienceSkillsScore (industry is not scored; see experienceSkillsPoints). */
+  /**
+   * 0 - 20: max(experienceLevelScore, the level part's 0-12 share + experienceSkillsScore), never below the level
+   * part alone. Industry is not scored; see experienceSkillsPoints.
+   */
   experienceScore: number;
   /** Level part of experienceScore, 0 - EXPERIENCE_LEVEL_MAX. */
   experienceLevelScore?: number;
@@ -996,17 +999,17 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // skills, industry. Level keeps the level-against-title lookup, now one part instead of the whole component.
   // Skills is the shared canonical-alias comparison. Industry is not scored, because the job side has no industry
   // data (see experienceSkillsPoints). Both parts are named on the breakdown so the panel can show them.
+  const levelFlags = { isJuniorOrEntry, isSenior, isLeadOrPrincipal, isDirector: isDirectorTitle(job.title) };
+  // Level keeps its full 0-20 shape as one candidate value; the skills path is the level part on its 0-12 share
+  // plus the skills part, capped at 20. The component is the LARGER of the two, never the smaller.
+  // By construction the result is never below the old component, because the old component was exactly the level
+  // lookup on its full 0-20 shape: experienceScore = min(20, max(levelFull, levelShare + skills)) >= levelFull,
+  // and the total is non-decreasing in this component (plain sum, then factors <= 1 and a cap at 100). So no row
+  // can score lower than it did before this change, whatever the inputs.
+  const levelScore = experienceLevelPoints(userExp, levelFlags, 20);
   const skillsScore = experienceSkillsPoints(job, p);
-  // The level part only yields part of the component to the skills part when there is real skill evidence to
-  // measure. With none (no listed skills, no parsed resume, no preferred skills) the level part keeps its full
-  // 0-20 shape, so this change can never lower a row's score: it only lifts rows that have skill evidence or a
-  // seniority stretch that used to be a hard zero.
-  const levelScore = experienceLevelPoints(
-    userExp,
-    { isJuniorOrEntry, isSenior, isLeadOrPrincipal, isDirector: isDirectorTitle(job.title) },
-    skillsScore > 0 ? EXPERIENCE_LEVEL_MAX : 20
-  );
-  const experienceScore = Math.min(20, levelScore + skillsScore);
+  const levelWithSkills = experienceLevelPoints(userExp, levelFlags, EXPERIENCE_LEVEL_MAX);
+  const experienceScore = Math.min(20, Math.max(levelScore, levelWithSkills + skillsScore));
   // Keep the explanations the old component produced, so the "why you fit" reasons do not lose seniority.
   const levelReason =
     userExp === "entry" || userExp === "intern"
