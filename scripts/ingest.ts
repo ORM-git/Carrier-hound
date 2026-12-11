@@ -1846,6 +1846,7 @@ async function main() {
         status: summary.writeErrorBudgetExceeded
           ? (summary.totalInserted > 0 ? 'warning' : 'failed')
           : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
+        error: (summary.sources.find((s: any) => s.error)?.error as string | undefined) ?? null,
       };
 
       if (hasCoverageColumn) {
