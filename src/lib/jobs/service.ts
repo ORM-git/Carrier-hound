@@ -18,6 +18,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
@@ -1329,7 +1330,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         let poolBase = relevancePrefilter ? query.or(relevancePrefilter.orClause) : query;
         const poolCountry = (countryCode && countryCode !== "all" ? String(countryCode) : "") || preferences?.countryCode || preferences?.country || "";
         if (poolCountry) {
-          const clause = countryFilter(String(poolCountry).toUpperCase().slice(0, 2), countryEqualityOnly());
+          // Resolve a name the way the eligibility code does ("Germany" -> DE, "United States" -> US). Truncating the
+          // first two letters turned Germany into GE, which is Georgia, and the United States into UN, which is
+          // nothing (QA, 11 Dec).
+          const poolCodes = normalizeUserCountries([String(poolCountry)]).codes;
+          const clause = countryFilter(poolCodes[0] ?? "", countryEqualityOnly());
           if (clause.kind === "or") poolBase = poolBase.or(clause.expr);
           else if (clause.code) poolBase = poolBase.eq("country_code", clause.code);
         }
