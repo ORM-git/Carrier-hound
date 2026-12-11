@@ -1,8 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-// Rows 5/9/10: the netlify jobs-search function and the client service fallback must give guest/Free
-// title-only keywords (stored top_keywords derive from the locked description) and no numeric score.
+// Rows 5/9/10: the netlify jobs-search function must give guest/Free title-only keywords (stored top_keywords
+// derive from the locked description) and no numeric score. The client service fallback this file also covered
+// is gone: getLiveJobs is route-only, so the route's own gating is what decides.
 // Same in-memory Supabase fake shape as paidGatingMatrix (#786); synthetic data only.
 
 const db = vi.hoisted(() => ({
@@ -128,43 +129,5 @@ describe("netlify jobs-search: non-Pro keywords are title-only", () => {
   it("Pro control: stored keywords still served", async () => {
     const { handler } = await import("../../../../netlify/functions/jobs-search");
     expect((await handler(event("tok-pro", { limit: "10" }) as any)).body).toContain(SENTINEL);
-  });
-});
-
-describe("service.getLiveJobs masked fallback: title-only keywords, no numeric score", () => {
-  const ranked = () => ({ pageSize: 10, sortBy: "match" as const, preferences: prefs });
-
-  it("guest: browser-ranked rows carry no score and no description keyword", async () => {
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const res = await getLiveJobs(ranked());
-    expect(res.jobs.map((j) => j.id)).toEqual([ID]);
-    expect(res.jobs[0].matchScore).toBeNull();
-    expect(JSON.stringify(res)).not.toContain(SENTINEL);
-  });
-
-  it("client-claimed isPro with a Free session: unlock refused, no keyword; the Free-tier score (non-paid inputs) is not carried because isPro was claimed", async () => {
-    db.sessionToken = "tok-free";
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const res = await getLiveJobs({ ...ranked(), isPro: true });
-    expect(res.jobs.map((j) => j.id)).toEqual([ID]);
-    expect(res.jobs[0].matchScore).toBeNull();
-    expect(JSON.stringify(res)).not.toContain(SENTINEL);
-  });
-
-  it("signed-in Free: masked rows carry a Free-tier score (.f. revision) and still no description keyword", async () => {
-    db.sessionToken = "tok-free";
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const res = await getLiveJobs(ranked());
-    expect(typeof res.jobs[0].matchScore).toBe("number");
-    expect(String(res.jobs[0].scoreRevision)).toContain(".f.");
-    expect(JSON.stringify(res)).not.toContain(SENTINEL);
-  });
-
-  it("Pro control: server unlock restores a numeric score and the stored keywords", async () => {
-    db.sessionToken = "tok-pro";
-    const { getLiveJobs } = await import("@/lib/jobs/service");
-    const res = await getLiveJobs({ ...ranked(), isPro: true });
-    expect(typeof res.jobs[0].matchScore).toBe("number");
-    expect(res.jobs[0].top_keywords).toContain(SENTINEL);
   });
 });

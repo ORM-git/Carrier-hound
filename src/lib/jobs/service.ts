@@ -2,23 +2,22 @@ import { trackFeedImpression } from "@/lib/analytics/userEvents";
 import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
-import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
+import { normalizeLeanWireRow } from "@/lib/jobs/leanList";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
-import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
+import { appendPreferenceExclusionParams } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
-import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
-import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
+import { normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
+import { appendFeedConstraintParams, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
 import type { MatchBreakdown } from "./displayScore";
-import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, remapMatchScore, displayScoreFromRankedRow } from "../matcher/scoring";
+import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision } from "../matcher/scoring";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
-import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
-import { singleFlight } from "@/lib/cache/singleFlight";
+import { displayCountry } from "@/lib/countries";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
   detectRoleCategory,
@@ -26,24 +25,9 @@ import {
   type CompanyCategory,
   type RoleCategory,
 } from "@/lib/jobs/highVolumeEnrichment";
-import {
-  rankJobsByRecommendation,
-  rankContinuation,
-  scoreJobRecommendation,
-  hasOnboardingAnswers,
-  buildRelevancePrefilter,
-  answersFromCandidate,
-} from "./recommendations";
-import {
-  applyExperienceLevelQuery,
-  resolveEffectiveLevel,
-  formatExperienceLevels,
-  parseExperienceLevels,
-  EARLY_CAREER_OR_CLAUSE,
-} from "./experienceLevels";
+import { resolveEffectiveLevel, formatExperienceLevels, parseExperienceLevels } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
-import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
 export interface LiveJob {
   id: string;
@@ -484,9 +468,6 @@ export function extractCandidateRelevanceTerms(
   return [...phrases, ...skills, ...pairs, ...words].slice(0, CANDIDATE_MATCH_TERM_CAP);
 }
 
-const PUBLIC_SELECT_COLUMNS =
-  "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at";
-
 import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
@@ -536,72 +517,9 @@ export function mergeFeedConstraints(
 }
 
 /**
- * Fetches live active jobs from Supabase with strict server/payload-level Pro gating.
- * When isPro is false, gated fields (company, salary, apply_url, description, skills)
- * are NEVER queried or included in the network response.
- * When sortBy is "match", computes fit across the full corpus on the server/DB.
+ * Fetches live active jobs from the route, with strict server/payload-level Pro gating: when isPro is false,
+ * gated fields (company, salary, apply_url, description, skills) are never in the network response.
  */
-const CLIENT_MATCH_POOL = 1000;
-
-/**
- * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
- * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
- * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
- * into an unfiltered browser of every active job.
- */
-export const CONTINUATION_CARD_BUDGET = 200;
-
-/** Where the feed tail stopped: the (posted_at, id) of the last tail card served. */
-export interface FeedTailCursor {
-  at: string | null;
-  id: string;
-}
-
-const FEED_TAIL_TAG = "t1";
-const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
-const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-
-/** Cursor is a plain delimited string, not base64: it is read in the browser bundle too, and every part is
- *  validated on the way back in before it reaches a PostgREST filter. */
-export function encodeFeedTailCursor(c: FeedTailCursor): string {
-  return [FEED_TAIL_TAG, c.at ?? "", c.id].join("|");
-}
-
-export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
-  if (!raw || typeof raw !== "string") return null;
-  const parts = raw.split("|");
-  if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
-  const at = parts[1] ? parts[1] : null;
-  if (at !== null && !FEED_TAIL_TS.test(at)) return null;
-  if (!FEED_TAIL_ID.test(parts[2])) return null;
-  return { at, id: parts[2] };
-}
-
-/** The row the next page continues after: the oldest row this page actually served. */
-function oldestFeedKey(rows: any[]): FeedTailCursor | null {
-  let oldest: FeedTailCursor | null = null;
-  for (const row of rows) {
-    const at = row?.posted_at ?? null;
-    const id = String(row?.id ?? "");
-    if (!id) continue;
-    if (!oldest) { oldest = { at, id }; continue; }
-    const older =
-      (at === null && oldest.at !== null) ||
-      (at !== null && oldest.at !== null && (at < oldest.at || (at === oldest.at && id < oldest.id)));
-    if (older) oldest = { at, id };
-  }
-  return oldest;
-}
-
-/** Everything strictly older than the anchor row, in the tail's own order (posted_at desc, nulls last, id desc). */
-function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: string }): T {
-  const q = query as any;
-  if (!anchor.at) return q.is("posted_at", null).lt("id", anchor.id);
-  return q.or(
-    `posted_at.lt.${anchor.at},and(posted_at.eq.${anchor.at},id.lt.${anchor.id}),posted_at.is.null`
-  );
-}
-
 /**
  * How long the feed waits for the stored session before going on without it.
  *
@@ -642,9 +560,6 @@ export async function readSessionToken(timeoutMs: number = sessionReadTimeoutMs)
 export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
-  const isLegacyBehavior =
-    process.env.NODE_ENV === "test" &&
-    process.env.__CAREERMONKE_LEGACY_JOBS_SERVICE === "true";
   const {
     page = 1,
     pageSize = 25,
@@ -715,885 +630,249 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
-  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
-  if (shouldUseServer) {
-    try {
-      const token = await readSessionToken();
-      const headers: Record<string, string> = {};
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
+  try {
+    const token = await readSessionToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
 
-      // Wire recommendations into the real production path:
-      // When user requests match/recommended jobs without an uploaded resume, call /api/jobs/recommended
-      if (isRecommendedWithoutResume) {
-        const recParams = new URLSearchParams({
-          page: String(page),
-          pageSize: String(pageSize),
-        });
-        if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
-        if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
-        if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
-        if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
-        if (preferences?.employmentTypes?.length) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
-        const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
-        if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
-        const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
-        if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
-        if (category && category !== "all") recParams.set("category", category);
-        if (remoteOnly) recParams.set("remoteOnly", "true");
-        if (location && location !== "all") recParams.set("location", location);
-        if (effectiveLevel && effectiveLevel !== "all") {
-          const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
-          if (normLevel) recParams.set("level", normLevel);
-        }
-        if (jobType && jobType !== "all") recParams.set("jobType", jobType);
-        if (workModel && workModel !== "all") recParams.set("workModel", workModel);
-        if (countryCode && countryCode !== "all") recParams.set("country_code", countryCode);
-        if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
-        appendFeedConstraintParams(recParams, feedConstraints);
-        appendRequiredYearsParams(recParams, requiredYears);
-        appendExcludedSkillParams(recParams, excludedSkills);
-        appendIndustryParams(recParams, industriesInclude, industriesExclude);
-        appendPreferenceExclusionParams(recParams, prefExclusions);
-        if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
-        if (salaryMin) recParams.set("salaryMin", String(salaryMin));
-        if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
-        if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
-        if (search && search.trim()) recParams.set("search", search.trim());
-
-        // A failed request is a retryable error, never a silently unpersonalized or empty feed.
-        // The stall guard bounds the wait: a hung request becomes the same retryable degraded
-        // result instead of infinite skeletons (owner report 6 Dec). Owner report 9 Dec: a cold
-        // page that answers in 15s must land, not render as an error, so a stall or transport
-        // failure now gets one bounded retry before the degraded state.
-        const recommendedUrl = `${baseUrl}/api/jobs/recommended?${recParams.toString()}`;
-        const fetchRecommended = (signal: AbortSignal) => fetch(recommendedUrl, { headers, signal });
-
-        // One attempt at the personalized page.
-        //
-        // Owner report 9 Dec (signed-in first load, saved filters): the route's pool watchdog answers
-        // 200 + degraded:"pool-timeout" + an empty list when its pool budget is spent. That is not a
-        // stall (nothing aborts, so the stall guard never fires) and not a 503 (the only status that
-        // used to retry), so a single request became "Couldn't load jobs" at ~10s with no second
-        // attempt. The condition is as transient as a 503 (the route says so itself: a second request
-        // usually gets a plain pool), so it is retryable here too. One retry, then the degraded state.
-        const attemptRecommended = async (retryStalls: boolean): Promise<{ retryable: true } | { retryable: false; result: GetJobsResult }> => {
-          let recRes: Response | null = null;
-          try {
-            recRes = retryStalls
-              ? await withStallGuardRetry(options.signal, fetchRecommended)
-              : await withStallGuard(options.signal, fetchRecommended);
-          } catch {
-            recRes = null;
-          }
-          if (!recRes) return { retryable: true };
-          if (recRes.status === 403) {
-            return {
-              retryable: false,
-              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
-            };
-          }
-          if (!recRes.ok) {
-            log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
-            return { retryable: true };
-          }
-          const json = await recRes.json();
-          const rows = (json.jobs || []).map(normalizeLeanWireRow);
-          const degraded = Boolean(json.degraded);
-          // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
-          // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
-          // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
-          // An explicit null is the server saying the total is unknown (FEED_NO_COUNT): keep it null rather than
-          // substituting the rows we hold, which would claim the whole result is one page long. An absent field
-          // keeps the older fallback below.
-          const count: number | null = typeof json.totalCount === "number"
-            ? json.totalCount
-            : json.totalCount === null ? null : degraded ? null : (json.jobs?.length || 0);
-          // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
-          // carry rows is a real list and renders (owner: never blank rows we already have), marked
-          // degraded so the notice shows.
-          if (degraded && rows.length === 0) return { retryable: true };
-          // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
-          // a degraded full page is a plain-pool fallback and renders as a normal list.
-          // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
-          // The recommended route answers 200 with x-cm-degraded and a full page when the pool query runs long,
-          // and the page was painting the failure block over 25 real rows. The block is for zero rows only; a
-          // degraded answer with no rows is still retried below, and the retryable state stays where it was.
-          const degradedShort = degraded && rows.length === 0;
-          trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
-          return {
-            retryable: false,
-            result: {
-              jobs: rows,
-              totalCount: count,
-              nextCursor: null,
-              // With no total, a full page is the only honest evidence that more may follow.
-              hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
-              isDegraded: degradedShort,
-              ...(degradedShort ? { error: "degraded" } : {}),
-              // The server's entitlement answer for this request, so the page never has to gate the feed on
-              // the client's own billing read.
-              ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
-            },
-          };
-        };
-
-        const firstRecommended = await attemptRecommended(true);
-        if (!firstRecommended.retryable) return firstRecommended.result;
-        // A parent abort is the caller changing its mind: no retry, and no second request.
-        if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
-        const secondRecommended = await attemptRecommended(false);
-        if (!secondRecommended.retryable) return secondRecommended.result;
-        return DEGRADED_JOBS_RESULT;
-      }
-
-      const params = new URLSearchParams({
-        q: (search || '').trim(),
+    // Wire recommendations into the real production path:
+    // When user requests match/recommended jobs without an uploaded resume, call /api/jobs/recommended
+    if (isRecommendedWithoutResume) {
+      const recParams = new URLSearchParams({
         page: String(page),
         pageSize: String(pageSize),
       });
-      if (category && category !== "all") params.set("category", category);
-      if (remoteOnly) params.set("remoteOnly", "true");
-      if (location && location !== "all") params.set("location", location);
+      if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
+      if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
+      if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
+      if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
+      if (preferences?.employmentTypes?.length) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+      const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
+      if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
+      const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
+      if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
+      if (category && category !== "all") recParams.set("category", category);
+      if (remoteOnly) recParams.set("remoteOnly", "true");
+      if (location && location !== "all") recParams.set("location", location);
       if (effectiveLevel && effectiveLevel !== "all") {
         const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
-        if (normLevel) params.set("level", normLevel);
+        if (normLevel) recParams.set("level", normLevel);
       }
-      if (jobType && jobType !== "all") params.set("jobType", jobType);
-      if (workModel && workModel !== "all") params.set("workModel", workModel);
-      if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
-      appendFeedConstraintParams(params, feedConstraints);
-      appendRequiredYearsParams(params, requiredYears);
-      appendExcludedSkillParams(params, excludedSkills);
-      appendIndustryParams(params, industriesInclude, industriesExclude);
-      appendPreferenceExclusionParams(params, prefExclusions);
-      if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
-      if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
-      if (salaryMin) {
-        params.set("salaryMin", String(salaryMin));
-        if (salaryCurrency && String(salaryCurrency).trim()) {
-          params.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
-        }
-      }
-      if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
-      if (company && company !== "all") params.set("company", company);
-      if (cursor) params.set("cursor", cursor);
-      if (sortBy) params.set("sortBy", sortBy);
-      if (options.eligibility) params.set("eligibility", options.eligibility);
-      if (options.currency) params.set("currency", options.currency);
+      if (jobType && jobType !== "all") recParams.set("jobType", jobType);
+      if (workModel && workModel !== "all") recParams.set("workModel", workModel);
+      if (countryCode && countryCode !== "all") recParams.set("country_code", countryCode);
+      if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
+      appendFeedConstraintParams(recParams, feedConstraints);
+      appendRequiredYearsParams(recParams, requiredYears);
+      appendExcludedSkillParams(recParams, excludedSkills);
+      appendIndustryParams(recParams, industriesInclude, industriesExclude);
+      appendPreferenceExclusionParams(recParams, prefExclusions);
+      if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
+      if (salaryMin) recParams.set("salaryMin", String(salaryMin));
+      if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
+      if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
+      if (search && search.trim()) recParams.set("search", search.trim());
 
-      // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
-      const sessionToken = sessionTokenFor(params);
-      const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
-      const requestSearch = () =>
-        fetch(searchUrl, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
-      let res = await requestSearch();
-      let json: any = null;
-      let bodyUnreadable = false;
-      if (res.ok) {
+      // A failed request is a retryable error, never a silently unpersonalized or empty feed.
+      // The stall guard bounds the wait: a hung request becomes the same retryable degraded
+      // result instead of infinite skeletons (owner report 6 Dec). Owner report 9 Dec: a cold
+      // page that answers in 15s must land, not render as an error, so a stall or transport
+      // failure now gets one bounded retry before the degraded state.
+      const recommendedUrl = `${baseUrl}/api/jobs/recommended?${recParams.toString()}`;
+      const fetchRecommended = (signal: AbortSignal) => fetch(recommendedUrl, { headers, signal });
+
+      // One attempt at the personalized page.
+      //
+      // Owner report 9 Dec (signed-in first load, saved filters): the route's pool watchdog answers
+      // 200 + degraded:"pool-timeout" + an empty list when its pool budget is spent. That is not a
+      // stall (nothing aborts, so the stall guard never fires) and not a 503 (the only status that
+      // used to retry), so a single request became "Couldn't load jobs" at ~10s with no second
+      // attempt. The condition is as transient as a 503 (the route says so itself: a second request
+      // usually gets a plain pool), so it is retryable here too. One retry, then the degraded state.
+      const attemptRecommended = async (retryStalls: boolean): Promise<{ retryable: true } | { retryable: false; result: GetJobsResult }> => {
+        let recRes: Response | null = null;
         try {
-          json = await res.json();
-        } catch (readErr) {
-          // An abort is the caller changing its mind, never a damaged body: no re-request, and no fall-through
-          // to the direct query, which would turn a cancelled page into a degraded one.
-          if (options.signal?.aborted) throw readErr;
-          // The server answered 200 and the body did not survive the trip. That is a failed read of THIS
-          // response, not a failed search, so read the same URL once more before calling the search failed.
-          // Exactly one re-request per attempt: a second damaged body ends the search as degraded, honestly.
-          res = await requestSearch();
-          if (res.ok) {
-            try {
-              json = await res.json();
-            } catch (readErr2) {
-              if (options.signal?.aborted) throw readErr2;
-              bodyUnreadable = true;
-            }
-          }
+          recRes = retryStalls
+            ? await withStallGuardRetry(options.signal, fetchRecommended)
+            : await withStallGuard(options.signal, fetchRecommended);
+        } catch {
+          recRes = null;
         }
-      }
-      if (res.status === 403) {
+        if (!recRes) return { retryable: true };
+        if (recRes.status === 403) {
+          return {
+            retryable: false,
+            result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
+          };
+        }
+        if (!recRes.ok) {
+          log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
+          return { retryable: true };
+        }
+        const json = await recRes.json();
+        const rows = (json.jobs || []).map(normalizeLeanWireRow);
+        const degraded = Boolean(json.degraded);
+        // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
+        // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
+        // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
+        // An explicit null is the server saying the total is unknown (FEED_NO_COUNT): keep it null rather than
+        // substituting the rows we hold, which would claim the whole result is one page long. An absent field
+        // keeps the older fallback below.
+        const count: number | null = typeof json.totalCount === "number"
+          ? json.totalCount
+          : json.totalCount === null ? null : degraded ? null : (json.jobs?.length || 0);
+        // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
+        // carry rows is a real list and renders (owner: never blank rows we already have), marked
+        // degraded so the notice shows.
+        if (degraded && rows.length === 0) return { retryable: true };
+        // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
+        // a degraded full page is a plain-pool fallback and renders as a normal list.
+        // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
+        // The recommended route answers 200 with x-cm-degraded and a full page when the pool query runs long,
+        // and the page was painting the failure block over 25 real rows. The block is for zero rows only; a
+        // degraded answer with no rows is still retried below, and the retryable state stays where it was.
+        const degradedShort = degraded && rows.length === 0;
+        trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
         return {
-          jobs: [],
-          totalCount: null,
-          nextCursor: null,
-          hasNextPage: false,
-          error: "forbidden",
+          retryable: false,
+          result: {
+            jobs: rows,
+            totalCount: count,
+            nextCursor: null,
+            // With no total, a full page is the only honest evidence that more may follow.
+            hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
+            isDegraded: degradedShort,
+            ...(degradedShort ? { error: "degraded" } : {}),
+            // The server's entitlement answer for this request, so the page never has to gate the feed on
+            // the client's own billing read.
+            ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+          },
         };
-      }
-      if (res.status === 503) {
-        await res.json().catch(() => ({}));
-        return {
-          jobs: [],
-          totalCount: null,
-          nextCursor: null,
-          hasNextPage: false,
-          isDegraded: true,
-          error: "degraded",
-        };
-      }
-      if (res.ok && !bodyUnreadable) {
-        rememberSearchSession(params, json);
-        trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
-        return {
-          jobs: (json.jobs || []).map(normalizeLeanWireRow),
-          ...resolveSearchTotal(json),
-          nextCursor: json.nextCursor ?? null,
-          hasNextPage: Boolean(json.hasNextPage),
-          // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
-          isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
-          appliedEligibility: json.appliedEligibility || null,
-          ...(json.degraded ? { error: "degraded" } : {}),
-        };
-      } else if (res.ok) {
-        // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
-        // failed, but there is nothing to show, so the degraded state is now the honest one.
-        log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
-      } else {
-        log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
-      }
-    } catch (searchErr) {
+      };
+
+      const firstRecommended = await attemptRecommended(true);
+      if (!firstRecommended.retryable) return firstRecommended.result;
+      // A parent abort is the caller changing its mind: no retry, and no second request.
       if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
-      log.warn("Server search failed, falling back to public preview query:", { error: searchErr });
-    }
-  }
-
-  // The direct jobs_public query cannot express saved title/company constraints or a required-years range
-  // (the view may lack the columns): a retryable error, never a silently broadened personalized feed.
-  if (feedConstraints.excludedTitles.length || companyConstraintsActive(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive) {
-    return DEGRADED_JOBS_RESULT;
-  }
-
-  try {
-    const supabase = createClient();
-    const isMatchSort = sortBy === "match";
-    const relevanceTerms = isMatchSort
-      ? extractCandidateRelevanceTerms(candidate, preferences)
-      : [];
-
-    const jobTypeClause = jobTypeOrClause(jobType);
-    const workModelClause = workModelOrClause(workModel);
-    // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    const buildBaseQuery = () => {
-    let query = supabase
-      .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
-      .eq("is_active", true)
-      .eq("status", "active");
-
-    if (category && category !== "all") {
-      const c = category.toLowerCase().trim();
-      if (c === "trending") {
-        query = query.in("category", ["ai", "engineering", "devops"]);
-      } else if (c === "tech") {
-        query = query.in("category", ["engineering", "devops", "ai", "software"]);
-      } else if (c === "ai" || c === "ai-ml" || c === "ai-machine-learning" || c === "machine-learning") {
-        query = query.or("category.eq.ai,category.eq.ai-ml,title.ilike.%machine learning%,title.ilike.%deep learning%,title.ilike.%llm%,title.ilike.%nlp%,title.imatch.\\yAI\\y,title.ilike.ai %,title.ilike.% ai %,title.ilike.% ai,title.ilike.ai");
-      } else if (c === "data" || c === "data-analytics" || c === "data-science") {
-        query = query.or("category.eq.data,category.eq.data-analytics,title.ilike.%data %,title.ilike.%analytics%,title.ilike.%database%");
-      } else if (c === "engineering" || c === "software") {
-        query = query.in("category", ["engineering", "software"]);
-      } else if (c === "internships") {
-        query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
-      } else if (c === "remote") {
-        query = query.eq("remote", true);
-      } else if (c === "fresher") {
-        query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
-      } else if (c === "operations") {
-        query = query.or("category.eq.operations,title.ilike.%operation%,title.ilike.%ops%");
-      } else if (c === "cyber-security") {
-        query = query.or("category.eq.cyber-security,title.ilike.%security%,title.ilike.%cyber%");
-      } else if (c === "customer-support") {
-        query = query.or("category.eq.customer-support,title.ilike.%support%,title.ilike.%customer%,title.ilike.%success%");
-      } else if (c === "legal") {
-        query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
-      } else if (c === "healthcare") {
-        query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
-      } else if (c === "education") {
-        query = applyCategoryFallback(query, "education");
-      } else if (c === "logistics") {
-        query = applyCategoryFallback(query, "logistics");
-      } else if (c === "construction-trades") {
-        query = applyCategoryFallback(query, "construction-trades");
-      } else if (c === "hospitality") {
-        query = applyCategoryFallback(query, "hospitality");
-      } else if (c === "retail") {
-        query = applyCategoryFallback(query, "retail");
-      } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
-      } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
-      }
-    }
-
-    if (remoteOnly) {
-      query = query.eq("remote", true);
-    }
-
-    if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-      const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
-      if (code) {
-        const countryClause = countryFilter(code, countryEqualityOnly());
-        if (countryClause.kind === "or") {
-          query = query.or(countryClause.expr);
-        } else {
-          query = query.eq("country_code", countryClause.code);
-        }
-      }
-    }
-
-    if (location && location.trim() && location.toLowerCase() !== "all") {
-      const loc = location.trim().replace(/[%_(),\"'`;\\$*]/g, " ").trim();
-      if (loc.toLowerCase() === "remote") {
-        query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
-      }
-    }
-
-    if (jobTypeClause) query = query.or(jobTypeClause);
-
-    if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
-      query = applyExperienceLevelQuery(query, effectiveLevel);
-    }
-
-    if (experience && experience.trim() && experience.toLowerCase() !== "all" && experience.toLowerCase() !== "all experience") {
-      const exp = experience.trim().toLowerCase();
-      if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
-        query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
-      } else if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
-        query = query
-          .not("title", "ilike", "%senior%")
-          .not("title", "ilike", "%sr.%")
-          .not("title", "ilike", "%staff%")
-          .not("title", "ilike", "%principal%")
-          .not("title", "ilike", "%lead%")
-          .not("title", "ilike", "%junior%")
-          .not("title", "ilike", "%entry%");
-      } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
-        query = query
-          .or(EARLY_CAREER_OR_CLAUSE)
-          .not("title", "ilike", "%senior%")
-          .not("title", "ilike", "%sr.%")
-          .not("title", "ilike", "%staff%")
-          .not("title", "ilike", "%principal%")
-          .not("title", "ilike", "%lead%");
-      } else if (exp.includes("5") || exp.includes("senior") || exp.includes("sr")) {
-        query = query.or("title.ilike.%senior%,title.ilike.%sr.%");
-      }
-    }
-
-    if (workModelClause) query = query.or(workModelClause);
-
-    // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
-    const postedCutoff = datePostedCutoff(effectiveDatePosted);
-    if (postedCutoff) query = query.gte("posted_at", postedCutoff);
-
-    // Note: company, salaryMin, and sourceType columns are not present in jobs_public view.
-    // They are guarded here and safely resolved via server search (/api/jobs/search).
-
-    if (search && search.trim()) {
-      const q = search.trim().replace(/[%_(),"'`;\\$*]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
-      const parts = q.split(" ").filter((p) => p.length >= 2);
-      if (parts.length > 1) {
-        for (const p of parts) {
-          query = query.or(`title.ilike.%${p}%,location.ilike.%${p}%,category.ilike.%${p}%`);
-        }
-      } else {
-        query = query.or(`title.ilike.%${q}%,location.ilike.%${q}%,category.ilike.%${q}%`);
-      }
-    }
-
-    return query;
-    };
-    const query = buildBaseQuery();
-
-    let data: any[] | null = null;
-    let count: number | null = null;
-    let moreAfterMatches: boolean | null = null;
-    let nextTailCursor: string | null = null;
-
-    if (isMatchSort && candidate && relevanceTerms.length > 0) {
-      // 1. Corpus-wide matching for candidate profile
-      const matchClause = relevanceTerms.map((t) => `title.ilike.%${t}%`).join(",");
-      const matchQuery = query
-        .or(matchClause)
-        .order("posted_at", { ascending: false, nullsFirst: false })
-        .range(0, CLIENT_MATCH_POOL - 1);
-
-      const res = await matchQuery;
-      if (res.error && !isLegacyBehavior) {
-        return DEGRADED_JOBS_RESULT;
-      }
-      let candidatePool = res.data || [];
-      count = res.count;
-
-      if (candidatePool.length === 0 && preferences?.categories?.length) {
-        let catQuery = supabase
-          .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
-          .eq("is_active", true)
-          .eq("status", "active")
-          .in("category", preferences.categories);
-
-        if (remoteOnly) {
-          catQuery = catQuery.eq("remote", true);
-        }
-        if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-          const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
-          if (code) {
-            const countryClause = countryFilter(code, countryEqualityOnly());
-            if (countryClause.kind === "or") {
-              catQuery = catQuery.or(countryClause.expr);
-            } else {
-              catQuery = catQuery.eq("country_code", countryClause.code);
-            }
-          }
-        }
-        if (location && location.trim() && location.toLowerCase() !== "all") {
-          const loc = location.trim().replace(/[%_(),\"'`;\\$*]/g, " ").trim();
-          if (loc.toLowerCase() === "remote") {
-            catQuery = catQuery.or("remote.eq.true,location.ilike.%remote%");
-          } else if (loc) {
-            catQuery = catQuery.ilike("location", "%" + loc + "%");
-          }
-        }
-        if (jobTypeClause) catQuery = catQuery.or(jobTypeClause);
-        if (workModelClause) catQuery = catQuery.or(workModelClause);
-        if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
-          catQuery = applyExperienceLevelQuery(catQuery, effectiveLevel);
-        }
-
-        if (experience && experience.trim() && experience.toLowerCase() !== "all" && experience.toLowerCase() !== "all experience") {
-          const exp = experience.trim().toLowerCase();
-          if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
-            catQuery = catQuery.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
-          } else if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
-            catQuery = catQuery
-              .not("title", "ilike", "%senior%")
-              .not("title", "ilike", "%sr.%")
-              .not("title", "ilike", "%staff%")
-              .not("title", "ilike", "%principal%")
-              .not("title", "ilike", "%lead%")
-              .not("title", "ilike", "%junior%")
-              .not("title", "ilike", "%entry%");
-          } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
-            catQuery = catQuery
-              .or(EARLY_CAREER_OR_CLAUSE)
-              .not("title", "ilike", "%senior%")
-              .not("title", "ilike", "%sr.%")
-              .not("title", "ilike", "%staff%")
-              .not("title", "ilike", "%principal%")
-              .not("title", "ilike", "%lead%");
-          } else if (exp.includes("5") || exp.includes("senior") || exp.includes("sr")) {
-            catQuery = catQuery.or("title.ilike.%senior%,title.ilike.%sr.%");
-          }
-        }
-
-        catQuery = catQuery
-          .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(0, CLIENT_MATCH_POOL - 1);
-        const catRes = await catQuery;
-        if (catRes.error && !isLegacyBehavior) {
-          return DEGRADED_JOBS_RESULT;
-        }
-        candidatePool = catRes.data || [];
-        count = catRes.count;
-      }
-
-      if (candidatePool.length === 0) {
-        const fallbackRes = await query
-          .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(from, to);
-        if (fallbackRes.error && !isLegacyBehavior) {
-          return DEGRADED_JOBS_RESULT;
-        }
-        data = fallbackRes.data;
-        count = fallbackRes.count;
-      } else {
-        // Shared recommendation scorer (relevance gate, seniority/location/salary filters, score, order),
-        // with the resume's titles, headline and skills added to the saved preferences.
-        const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt);
-        const cappedPool = capJobsPerCompany(ranked, 3, 30);
-        // Option A: the list does not end at the last match.
-        // 1. The same filtered pool without the relevance gate follows the ranked rows, exactly as on main:
-        //    role misses are kept, and a row the scorer zeroes on seniority, country, location or salary stays
-        //    out. That gate is the user's own filter and /api/jobs/recommended shares it.
-        // 2. Past that pool, the tail fills from the visible corpus, keyset-paged on (posted_at, id) from the
-        //    last row served, so a later page never re-reads the window an earlier one already returned.
-        // 3. A tail that cannot run is a degraded feed, never an end of list.
-        const answers = answersFromCandidate(candidate, preferences);
-        let continuation: any[] = [];
-        if (to + 1 >= cappedPool.length) {
-          const contRes = await buildBaseQuery()
-            .order("posted_at", { ascending: false, nullsFirst: false })
-            .order("id", { ascending: false })
-            .range(0, CLIENT_MATCH_POOL - 1);
-          if (!contRes.error) {
-            const seenIds = new Set<string>(cappedPool.map((j: any) => String(j.id)));
-            continuation = rankContinuation(
-              (contRes.data || []).filter((j: any) => !seenIds.has(String(j.id))),
-              answers,
-              scoredAt
-            );
-          }
-        }
-        // Same per-company cap over the whole composed list: continuation rows never flood a company.
-        const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
-        const matchedSlice = composedPool.slice(from, to + 1);
-        const need = Math.max(0, pageSize - matchedSlice.length);
-        // The budget bounds the cards served past the composed pool, so the pool's own length is exactly what
-        // it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
-        const tailServed = Math.max(0, from - composedPool.length);
-        const tailRemaining = Math.max(0, CONTINUATION_CARD_BUDGET - tailServed);
-        const prevTail = parseFeedTailCursor(tailCursor);
-        let tailRows: any[] = [];
-        let tailExhausted = false;
-        let lastBatchRows = 0;
-        // Rows read for this page but not shown, because the page was already full. They sit below the cursor
-        // and the next page re-reads them, so they are proof the tail is not finished.
-        let tailUnserved = 0;
-        if (need > 0 && tailRemaining > 0) {
-          const want = Math.min(need, tailRemaining);
-          const seen = new Set<string>(composedPool.map((j: any) => String(j.id)));
-          // The tail starts at the newest row of the corpus, not below the composed pool: the pool is the newest
-          // block of the title-match set, not of the corpus, so anything newer than its oldest row that did not
-          // match a title would never be served.
-          let anchor: FeedTailCursor | null = prevTail ? { ...prevTail } : null;
-          const read: any[] = [];
-          // The first window of a fresh walk asks for the page plus the composed pool, because the pool's own
-          // rows come back as duplicates. Later windows scale by the duplicate ratio below.
-          let ask = prevTail ? want : Math.min(want + composedPool.length, CLIENT_MATCH_POOL);
-          // The window grows only while it comes back entirely as rows the composed pool already holds, which
-          // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
-          // for; a window of duplicates says nothing about the end.
-          for (let attempt = 0; read.length < want && !tailExhausted && attempt < 60; attempt++) {
-            let q = buildBaseQuery()
-              .order("posted_at", { ascending: false, nullsFirst: false })
-              .order("id", { ascending: false });
-            if (anchor) q = applyFeedTailKeyset(q, anchor);
-            const tailRes = await q.range(0, ask - 1);
-            if (tailRes.error) {
-              if (!isLegacyBehavior) {
-                log.error("[jobs] feed tail query failed", { error: tailRes.error.message ?? String(tailRes.error) });
-                return DEGRADED_JOBS_RESULT;
-              }
-              tailExhausted = true;
-              break;
-            }
-            const rows = tailRes.data || [];
-            lastBatchRows = rows.length;
-            if (rows.length < ask) tailExhausted = true;
-            if (rows.length === 0) break;
-            const last = rows[rows.length - 1];
-            anchor = { at: last.posted_at ?? null, id: String(last.id) };
-            // Gate the window exactly as the composed pool is gated: a row the relaxed scorer zeroes on
-            // seniority, country, location or salary is never shown, and the page keeps reading for rows that
-            // do pass instead of coming back empty.
-            const allowed = new Set<string>(
-              rankContinuation(rows, answers, scoredAt).map((j: any) => String(j.id))
-            );
-            const readBefore = read.length;
-            for (const row of rows) {
-              if (seen.has(String(row.id))) continue;
-              seen.add(String(row.id));
-              if (!allowed.has(String(row.id))) continue;
-              read.push(row);
-            }
-            const survivors = read.length - readBefore;
-            if (survivors === 0) {
-              ask = Math.min(ask * 2, CLIENT_MATCH_POOL);
-            } else {
-              // Scale the next window by this window's ratio of rows read to rows usable. Asking for exactly
-              // the shortfall costs a round trip per row when the pool is interleaved through the corpus.
-              const remaining = Math.max(1, want - read.length);
-              ask = Math.min(Math.max(remaining, Math.ceil((remaining * rows.length) / survivors)), CLIENT_MATCH_POOL);
-            }
-          }
-          if (read.length === 0 && anchor && (anchor.id !== prevTail?.id || anchor.at !== prevTail?.at)) {
-            // Rows came back and none of them passed the gate, so this page has nothing to show. Continue below
-            // the last row read rather than from the previous anchor: the next request must not scan the same
-            // rows again. A row the gate declines is declined on every page, so skipping it costs nothing.
-            nextTailCursor = encodeFeedTailCursor({ at: anchor.at ?? null, id: anchor.id });
-          }
-          if (read.length > 0) {
-            // Take the newest rows the page can show, in corpus order, and anchor on the oldest of those. Any
-            // row read below it is older than the anchor, so the next page reads it again rather than losing it.
-            const served = read.slice(0, want);
-            tailUnserved = read.length - served.length;
-            const boundary = served[served.length - 1];
-            tailRows = capJobsPerCompany(rankContinuation(served, answers, scoredAt), 3, 30);
-            nextTailCursor = encodeFeedTailCursor({ at: boundary.posted_at ?? null, id: String(boundary.id) });
-          }
-        }
-        data = [...matchedSlice, ...tailRows];
-        // The total keeps its old meaning: the number of scored matches. The declined rows and the corpus
-        // tail are not matches and are never counted as one.
-        count = cappedPool.length;
-        const composedHasMore = from + matchedSlice.length < composedPool.length;
-        const tailServedAfter = tailServed + tailRows.length;
-        // Never report no next page while the budget is unspent and the corpus still returned rows below the
-        // anchor: a window of duplicates that ran into the attempt cap is not the end of the corpus.
-        // Exhaustion is not the same as finished: a page that read past what it could show still has rows
-        // waiting below its cursor. Only a spent budget, an empty window or the end of the corpus ends the list.
-        const tailHasMore = tailUnserved > 0 || (!tailExhausted && lastBatchRows > 0);
-        const corpusHasMore = need > 0 && tailRows.length === 0 && !tailExhausted && lastBatchRows > 0;
-        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && tailHasMore) || corpusHasMore;
-      }
-    } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
-      if (hasOnboardingAnswers(preferences)) {
-        const poolLimit = 1000;
-        // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
-        const relevancePrefilter = buildRelevancePrefilter(preferences);
-        const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
-          .order("posted_at", { ascending: false, nullsFirst: false })
-          .order("id", { ascending: false })
-          .range(0, poolLimit - 1);
-        const poolRes = await poolQuery;
-        if (poolRes.error && !isLegacyBehavior) {
-          return DEGRADED_JOBS_RESULT;
-        }
-        const ranked = rankJobsByRecommendation(poolRes.data || [], preferences, scoredAt);
-        const capped = capJobsPerCompany(ranked, 3, 30);
-        data = capped.slice(from, to + 1);
-        count = capped.length;
-      } else {
-        // Guest or profile without confirmed resume or preferences: sensible global relevance (verified roles first, then newest)
-        const res = await query
-          .order("verified", { ascending: false })
-          .order("posted_at", { ascending: false, nullsFirst: false })
-          .range(from, to);
-        if (res.error && !isLegacyBehavior) {
-          return DEGRADED_JOBS_RESULT;
-        }
-        data = capJobsPerCompany(res.data || [], 3, 30);
-        count = res.count;
-      }
-    } else {
-      // Default newest first
-      const res = await query
-        .order("posted_at", { ascending: false, nullsFirst: false })
-        .range(from, to);
-      if (res.error && !isLegacyBehavior) {
-        return DEGRADED_JOBS_RESULT;
-      }
-      data = res.data;
-      count = res.count;
-    }
-
-    if (!data && !isLegacyBehavior) {
+      const secondRecommended = await attemptRecommended(false);
+      if (!secondRecommended.retryable) return secondRecommended.result;
       return DEGRADED_JOBS_RESULT;
     }
 
-    if (data) {
-      if (data.length === 0) {
-        // A page the gate allowed nothing in is not the end of the list. The tail cursor points below the rows
-        // this request already read, so the client asks again and the walk continues from there instead of the
-        // feed stopping on an empty page and rescanning the same rows on the next load.
-        return {
-          jobs: [],
-          totalCount: count ?? 0,
-          nextCursor: null,
-          ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
-          hasNextPage: moreAfterMatches ?? false,
-        };
+    const params = new URLSearchParams({
+      q: (search || '').trim(),
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (category && category !== "all") params.set("category", category);
+    if (remoteOnly) params.set("remoteOnly", "true");
+    if (location && location !== "all") params.set("location", location);
+    if (effectiveLevel && effectiveLevel !== "all") {
+      const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
+      if (normLevel) params.set("level", normLevel);
+    }
+    if (jobType && jobType !== "all") params.set("jobType", jobType);
+    if (workModel && workModel !== "all") params.set("workModel", workModel);
+    if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
+    appendFeedConstraintParams(params, feedConstraints);
+    appendRequiredYearsParams(params, requiredYears);
+    appendExcludedSkillParams(params, excludedSkills);
+    appendIndustryParams(params, industriesInclude, industriesExclude);
+    appendPreferenceExclusionParams(params, prefExclusions);
+    if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
+    if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
+    if (salaryMin) {
+      params.set("salaryMin", String(salaryMin));
+      if (salaryCurrency && String(salaryCurrency).trim()) {
+        params.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
       }
-      // Browser-ranked scores, applied only to rows the server unlocks as Pro (below).
-      // Rows here come from rankJobsByRecommendation (raw ranker score in matchScore/_matchScore), never from a wire response: remap once.
-      const rankedScores = new Map<string, number>(data.flatMap((r: any) => { const v = displayScoreFromRankedRow(r); return v === null ? [] : [[r.id, v] as [string, number]]; }));
-      // Free score needs a real signed-in session; a guest (or a client-only claim) never gets one.
-      let signedInSession = false;
-      if (!isPro) {
-        try { signedInSession = Boolean((await supabase.auth.getSession())?.data?.session?.access_token); } catch { signedInSession = false; }
-      }
-      const freeCardScore = (row: any): number | null => {
-        if (!signedInSession) return null;
-        const ranked = rankedScores.get(row.id);
-        if (typeof ranked === "number") return ranked;
-        if (!preferences || !hasOnboardingAnswers(preferences as any)) return null;
-        const masked = { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-        const r = scoreJobRecommendation(masked, preferences as any, scoredAt);
-        return typeof r?.score === "number" && Number.isFinite(r.score) ? remapMatchScore(r.score) : null;
-      };
-      const mappedJobs: LiveJob[] = data.map((row: any) => {
-        const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
-          ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
-          : null;
-        // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
-        const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
-        return {
-          id: row.id,
-          title: row.title || "Untitled Position",
-          company: (isPro && row.company && row.company !== "Verified Employer")
-            ? row.company
-            : "Verified Employer",
-          companyId: row.company_id || row.companyId || null,
-          company_id: row.company_id || row.companyId || null,
-          location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
-          date: formatPostedDate(row.posted_at || row.created_at),
-          salary: "",
-          comp_masked: row.comp_masked === true,
-          category: row.category || "other",
-          role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
-          top_keywords: resolvedKeywords,
-          remote: Boolean(row.remote),
-          is_remote: Boolean(row.is_remote ?? row.remote),
-          remoteScope: row.remote_scope || undefined,
-          remoteEligibility: row.remote_eligibility || undefined,
-          country: displayCountry(row.country_code, row.country),
-          type: wireJobType(row.job_type),
-          directSource: Boolean(row.verified),
-          applyUrl: "",
-          applyDestination: classifyApplyDestination(""),
-          description: "",
-          skills: [],
-          postedAt: row.posted_at || row.created_at,
-          firstSeenAt: row.first_seen_at ?? null,
-          logoUrl: resolvedLogo,
-          logo_url: resolvedLogo,
-          scoreRevision: scoreInputRevision(row, isPro, scoredAt),
-          // Pro: set by the server unlock below. Free (owner, 28 Nov): the onboarding/filter score from the same shared scorer
-          // on these masked rows (no description, skills or salary), clamped like the server. Never a browser fit/resume score.
-          matchScore: isPro ? null : freeCardScore(row),
-        };
-      });
+    }
+    if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
+    if (company && company !== "all") params.set("company", company);
+    if (cursor) params.set("cursor", cursor);
+    if (sortBy) params.set("sortBy", sortBy);
+    if (options.eligibility) params.set("eligibility", options.eligibility);
+    if (options.currency) params.set("currency", options.currency);
 
-      // If user is verified as Pro on the client, fetch unlocked details from server endpoint
-      if (isPro && mappedJobs.length > 0) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const token = session?.access_token;
-          if (token) {
-            let proRes: Response | null = null;
-            try {
-              proRes = await fetch("/api/jobs/pro", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id), lean: true }),
-              });
-            } catch (netErr: any) {
-              log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
-              mappedJobs.forEach((j) => {
-                j.proUnlockError = { isNetworkError: true, message: "Network connection error while unlocking Pro job details." };
-              });
-            }
-
-            if (proRes) {
-              if (proRes.ok) {
-                const proData = await proRes.json();
-                if (Array.isArray(proData.jobs)) {
-                  const unlockedMap = new Map<string, any>(
-                    proData.jobs.map((pj: any) => [pj.id, pj])
-                  );
-                  mappedJobs.forEach((job) => {
-                    const u = unlockedMap.get(job.id);
-                    if (u) {
-                      job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores.get(job.id) ?? null;
-                      if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
-                      if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
-                      if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
-                      if (u.salary_text || u.salary_min != null) {
-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
-                        job.salary_display = u.salary_display || null;
-                        job.salary_original = u.salary_original || null;
-                      }
-                      job.comp_masked = u.comp_masked === true;
-                      if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
-                      job.applyDestination = classifyApplyDestination(job.applyUrl);
-                      // Lean batch (requested above): the server omits the description and sends the Experience buckets.
-                      // An older server that still sends it is handled the same way: buckets derived here, description dropped.
-                      if (u.lean === true && Array.isArray(u.experienceBuckets)) {
-                        job.experienceBuckets = u.experienceBuckets;
-                        if (Array.isArray(u.evidencedSkills)) {
-                          job.evidencedSkills = u.evidencedSkills;
-                        } else {
-                          // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
-                          // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
-                          job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
-                        }
-                        job.lean = true;
-                        job.description = "";
-                      } else if (u.description || u.skills) {
-                        job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
-                        job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
-                        job.lean = true;
-                        job.description = "";
-                      }
-                      // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
-                      if (u.skills && !job.lean) job.skills = u.skills;
-                      if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
-                        job.top_keywords = u.top_keywords.slice(0, 8);
-                      } else if (u.description || u.skills) {
-                        job.top_keywords = extractTopKeywords(job.title, u.description, u.skills, 8);
-                      }
-                      if (u.role_category) job.role_category = u.role_category;
-                      // Same resolution as the search / recommended serializers: job logo, then companies.*.
-                      const unlockedLogo = u.logo_url || u.logoUrl || u.companies?.logo_url || null;
-                      if (unlockedLogo) {
-                        job.logoUrl = unlockedLogo;
-                        job.logo_url = unlockedLogo;
-                      }
-                      if (u.companies?.logo_url) job.companyLogoUrl = u.companies.logo_url;
-                      if (u.companies?.domain) job.companyDomain = u.companies.domain;
-                    }
-                  });
-                }
-              } else {
-                log.error(`[API /jobs/pro error]: Pro batch unlock failed with status ${proRes.status}`);
-                if (proRes.status === 401) {
-                  // Only redirect if getSession shows no session (prevents redirect loop)
-                  const { data: { session: currentSession } } = await supabase.auth.getSession();
-                  if (!currentSession && typeof window !== "undefined") {
-                    const returnTo = window.location.pathname + window.location.search;
-                    window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
-                  }
-                }
-                mappedJobs.forEach((j) => {
-                  j.proUnlockError = {
-                    status: proRes.status,
-                    message: `Pro unlock request failed with status ${proRes.status}`,
-                  };
-                });
-              }
-            }
+    // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
+    const sessionToken = sessionTokenFor(params);
+    const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
+    const requestSearch = () =>
+      fetch(searchUrl, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+    let res = await requestSearch();
+    let json: any = null;
+    let bodyUnreadable = false;
+    if (res.ok) {
+      try {
+        json = await res.json();
+      } catch (readErr) {
+        // An abort is the caller changing its mind, never a damaged body: no re-request, and no fall-through
+        // to the direct query, which would turn a cancelled page into a degraded one.
+        if (options.signal?.aborted) throw readErr;
+        // The server answered 200 and the body did not survive the trip. That is a failed read of THIS
+        // response, not a failed search, so read the same URL once more before calling the search failed.
+        // Exactly one re-request per attempt: a second damaged body ends the search as degraded, honestly.
+        res = await requestSearch();
+        if (res.ok) {
+          try {
+            json = await res.json();
+          } catch (readErr2) {
+            if (options.signal?.aborted) throw readErr2;
+            bodyUnreadable = true;
           }
-        } catch (proErr: any) {
-          log.error(`[API /jobs/pro error]: Unexpected batch Pro unlock error (${proErr?.message || "error"})`);
         }
       }
-
-      const isInternCat = category && category.toLowerCase().trim() === "internships";
-      const filteredJobs = isInternCat
-        ? mappedJobs.filter((j) => isGenuineInternshipJob(j.title, j.type))
-        : mappedJobs;
-
+    }
+    if (res.status === 403) {
       return {
-        jobs: filteredJobs,
-        totalCount: count ?? 0,
+        jobs: [],
+        totalCount: null,
         nextCursor: null,
-        ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
-        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+        hasNextPage: false,
+        error: "forbidden",
       };
     }
-  } catch (err) {
-    log.warn("Supabase live jobs fetch error, falling back:", { error: err });
-    if (!isLegacyBehavior) {
-      return DEGRADED_JOBS_RESULT;
+    if (res.status === 503) {
+      await res.json().catch(() => ({}));
+      return {
+        jobs: [],
+        totalCount: null,
+        nextCursor: null,
+        hasNextPage: false,
+        isDegraded: true,
+        error: "degraded",
+      };
     }
+    if (res.ok && !bodyUnreadable) {
+      rememberSearchSession(params, json);
+      trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
+      return {
+        jobs: (json.jobs || []).map(normalizeLeanWireRow),
+        ...resolveSearchTotal(json),
+        nextCursor: json.nextCursor ?? null,
+        hasNextPage: Boolean(json.hasNextPage),
+        // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
+        isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
+        appliedEligibility: json.appliedEligibility || null,
+        ...(json.degraded ? { error: "degraded" } : {}),
+      };
+    } else if (res.ok) {
+      // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
+      // failed, but there is nothing to show, so the degraded state is now the honest one.
+      log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
+    } else {
+      log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
+    }
+  } catch (searchErr) {
+    if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
+    log.warn("Server search failed: the feed answers degraded instead of reading the public table itself.", { error: searchErr });
   }
 
-
-  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs). No total: the
-  // query never completed, so reporting 0 would claim there are none.
-  return {
-    jobs: [],
-    totalCount: null,
-  };
+  // The route is the only read path now. A search read that failed is the degraded state, never a second,
+  // different query against the public table.
+  return DEGRADED_JOBS_RESULT;
 }
 
 /**
@@ -1828,93 +1107,6 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
 
 
   return null;
-}
-
-let cachedAllActiveJobs: LiveJob[] | null = null;
-let cacheTimestamp = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000;
-
-/**
- * Loads the full active live dataset across all pages in parallel chunks.
- */
-export async function getAllActiveJobs(): Promise<LiveJob[]> {
-  const now = Date.now();
-  if (cachedAllActiveJobs && now - cacheTimestamp < CACHE_TTL_MS) {
-    return cachedAllActiveJobs;
-  }
-
-  // Cache stampede guard: concurrent callers on an expired cache share one load.
-  return singleFlight("jobs:getAllActiveJobs", loadAllActiveJobs);
-}
-
-async function loadAllActiveJobs(): Promise<LiveJob[]> {
-  const now = Date.now();
-  try {
-    const supabase = createClient();
-    const { count } = await supabase
-      .from("jobs_public")
-      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
-      .eq("is_active", true)
-      .eq("status", "active");
-
-    const total = count || 1000;
-    const CHUNK_SIZE = 1000;
-    const numChunks = Math.min(Math.ceil(total / CHUNK_SIZE), 3); // Load up to 3000 rows max for active pool
-
-    const chunkPromises = [];
-    for (let i = 0; i < numChunks; i++) {
-      const from = i * CHUNK_SIZE;
-      const to = from + CHUNK_SIZE - 1;
-      chunkPromises.push(
-        supabase
-          .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
-          .eq("is_active", true)
-          .eq("status", "active")
-          .range(from, to)
-      );
-    }
-
-    const results = await Promise.all(chunkPromises);
-    const allRows: any[] = [];
-    for (const res of results) {
-      if (res.data) {
-        allRows.push(...res.data);
-      }
-    }
-
-    if (allRows.length > 0) {
-      const mapped: LiveJob[] = allRows.map((row: any) => ({
-        id: row.id,
-        title: row.title || "Untitled Position",
-        company: "Verified Employer",
-        location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatPostedDate(row.posted_at || row.created_at),
-        salary: "",
-        category: row.category || "other",
-        remote: Boolean(row.remote),
-        remoteScope: row.remote_scope || undefined,
-        remoteEligibility: row.remote_eligibility || undefined,
-        country: displayCountry(row.country_code, row.country),
-        type: wireJobType(row.job_type),
-        directSource: Boolean(row.verified),
-        applyUrl: "",
-        applyDestination: classifyApplyDestination(""),
-        description: "",
-        skills: [],
-        postedAt: row.posted_at || row.created_at,
-        firstSeenAt: row.first_seen_at ?? null,
-      }));
-
-      cachedAllActiveJobs = mapped;
-      cacheTimestamp = now;
-      return mapped;
-    }
-  } catch (err) {
-    log.warn("getAllActiveJobs error:", { error: err });
-  }
-
-  return [];
 }
 
 /**

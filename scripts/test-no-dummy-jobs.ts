@@ -2,7 +2,7 @@
  * scripts/test-no-dummy-jobs.ts
  *
  * Verification suite proving that DUMMY_JOBS and "sample-" job IDs are completely
- * unreachable from getLiveJobs, getLiveJobById, getAllActiveJobs, and all user-facing
+ * unreachable from getLiveJobs, getLiveJobById and all user-facing
  * routes, ensuring fail-closed empty states when Supabase or network queries fail.
  *
  * Supports --negative-control to verify non-zero exit on corrupted expectations.
@@ -33,7 +33,7 @@ async function run() {
   delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   try {
-    const { getLiveJobs, getLiveJobById, getAllActiveJobs } = await import("../src/lib/jobs/service");
+    const { getLiveJobs, getLiveJobById } = await import("../src/lib/jobs/service");
 
     const scenarios = [
       { name: "Default paging", opts: { page: 1, pageSize: 25 } },
@@ -63,25 +63,15 @@ async function run() {
     }
 
     // ---------------------------------------------------------------------------
-    // 2. Runtime getLiveJobById & getAllActiveJobs Fallback Behavior
+    // 2. Runtime getLiveJobById Fallback Behavior
     // ---------------------------------------------------------------------------
-    console.log("\nTEST 2: Verifying getLiveJobById and getAllActiveJobs return null / empty list...");
+    console.log("\nTEST 2: Verifying getLiveJobById returns null...");
 
     const sampleDetail = await getLiveJobById("sample-openai-01", false);
     if (sampleDetail !== null) {
       failures.push(`getLiveJobById('sample-openai-01') returned a sample job object instead of null: ${sampleDetail.id}`);
     } else {
       console.log("  [PASS] getLiveJobById('sample-openai-01') safely returned null");
-    }
-
-    const allActive = await getAllActiveJobs();
-    const hasSampleInAll = (allActive || []).some((j) => j.id.startsWith("sample-"));
-    if (hasSampleInAll) {
-      failures.push("getAllActiveJobs returned items with 'sample-' IDs!");
-    } else if (allActive.length > 0) {
-      failures.push(`getAllActiveJobs returned ${allActive.length} jobs on offline environment; expected 0`);
-    } else {
-      console.log(`  [PASS] getAllActiveJobs returned empty array (count: ${allActive.length})`);
     }
   } catch (err: any) {
     failures.push(`Runtime service invocation error: ${err?.message || err}`);

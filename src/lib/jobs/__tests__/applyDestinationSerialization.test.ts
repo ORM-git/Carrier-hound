@@ -176,15 +176,10 @@ describe("apply destination is independent of ingestion provenance and paid-URL 
       for(const j of rows) expect(j.applyDestination).toEqual({kind:"aggregator_platform",domain:"www.indeed.com"});
     }
   });
-  it("service masks claimed-Pro Free fallback and classifies only successful Pro unlock", async () => {
+  it("service classifies the unlocked detail only; the list no longer classifies anything itself", async () => {
     db.tables.jobs[0].apply_url = "https://www.indeed.com/viewjob?jk=private";
-    const { getLiveJobs, getLiveJobById } = await import("@/lib/jobs/service");
-    db.sessionToken = "tok-free";
-    const free = await getLiveJobs({ pageSize:10, isPro:true, sortBy:"match", preferences:prefs });
-    expect(free.jobs[0].applyDestination).toEqual(UNKNOWN);
+    const { getLiveJobById } = await import("@/lib/jobs/service");
     db.sessionToken = "tok-pro";
-    const pro = await getLiveJobs({ pageSize:10, isPro:true, sortBy:"match", preferences:prefs });
-    expect(pro.jobs[0].applyDestination).toEqual({ kind:"aggregator_platform", domain:"www.indeed.com" });
-    expect((await getLiveJobById(ID,true))!.applyDestination).toEqual({ kind:"aggregator_platform", domain:"www.indeed.com" });
+    expect((await getLiveJobById(ID, true))!.applyDestination).toEqual({ kind:"aggregator_platform", domain:"www.indeed.com" });
   });
 });
