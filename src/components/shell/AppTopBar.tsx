@@ -24,6 +24,9 @@ interface AppTopBarProps {
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
   user?: User | null;
+  /** The account's plan. `undefined` means the plan is not known yet (or could not be read): the bar then shows
+   * no plan at all rather than claiming Free, and no upgrade CTA. Owner report 11 Dec: a billing read that had not
+   * answered, or a session read that timed out, used to paint "Free" and "Upgrade to Pro" on a paying account. */
   isPro?: boolean;
   /** Hides the desktop "Free"/"Pro" plan pill next to the avatar. Default false (shown), so
    * other pages using AppTopBar are unaffected; Jobs passes this true. */
@@ -40,7 +43,7 @@ export default function AppTopBar({
   onSearchChange,
   searchPlaceholder = "Search by title or company",
   user,
-  isPro = false,
+  isPro,
   hidePlanPill = false,
   mobileTabs,
 }: AppTopBarProps) {
@@ -194,7 +197,7 @@ export default function AppTopBar({
               </span>
             )}
           </Link>
-          {user && !hidePlanPill && (
+          {user && !hidePlanPill && isPro !== undefined && (
             <span data-testid="app-mobile-plan-pill" className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
               {isPro ? "Pro" : "Free"}
             </span>
@@ -323,7 +326,7 @@ export default function AppTopBar({
           {user ? (
             <div className={`${mobileHide} items-center gap-2.5 sm:gap-3 shrink-0`}>
               {/* Promo pill matching signed-in reference */}
-              {!isPro && (
+              {isPro === false && (
                 <Link
                   href="/pricing"
                   aria-label="Upgrade to Pro"
@@ -418,7 +421,7 @@ export default function AppTopBar({
               </div>
 
               {/* Plan Pill ("Free" or "Pro") with neutral outline */}
-              {!hidePlanPill && (
+              {!hidePlanPill && isPro !== undefined && (
                 <span className="max-md:hidden px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
                   {isPro ? "Pro" : "Free"}
                 </span>
@@ -593,9 +596,11 @@ export default function AppTopBar({
                     {user?.email || "Signed in"}
                   </p>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shrink-0">
-                  {isPro ? "Pro" : "Free"}
-                </span>
+                {isPro !== undefined && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shrink-0">
+                    {isPro ? "Pro" : "Free"}
+                  </span>
+                )}
               </div>
 
               <button

@@ -7,7 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import UserActions from "./UserActions";
 
 type Row = Record<string, unknown>;
-interface Section { status: "ok" | "unavailable"; count: number; rows: Row[]; error?: string }
+interface Section { status: "ok" | "unavailable"; count: number; rows: Row[]; error?: string; unavailableColumns?: string[] }
 interface Detail {
   user: Row | null;
   sections: Record<string, Section>;
@@ -107,6 +107,7 @@ function UserDetailInner() {
             <section key={key} className="bg-white border border-slate-200 rounded-lg p-4">
               <h2 className="text-base font-bold text-slate-900 mb-2">{LABELS[key] ?? key} <span className="text-xs font-normal text-slate-500">({sec.count})</span></h2>
               {sec.status === "unavailable" ? <p className="text-sm text-amber-700">Not available in this environment: {sec.error}</p> : <Table rows={sec.rows} />}
+              {sec.unavailableColumns?.length ? <p className="text-xs text-slate-500">This database has no {sec.unavailableColumns.join(", ")} column{sec.unavailableColumns.length > 1 ? "s" : ""}, so those fields are not shown.</p> : null}
             </section>
           ))}
 
