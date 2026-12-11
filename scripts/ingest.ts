@@ -54,6 +54,7 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
   }
 }
 
+import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
@@ -1454,6 +1455,10 @@ async function main() {
                 currency: j.currency || 'USD',
                 category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
+                // Skills at write time: the adapter's own list, else a deterministic match of this row's
+                // title and description against SKILLS_TAXONOMY (src/lib/ingest/rowSkills.ts). The text is
+                // the same in-memory string that is offloaded to job_descriptions below, so no table read.
+                skills: rowSkillsForIngest(j),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
                 ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
                 last_seen_at: new Date().toISOString(),
