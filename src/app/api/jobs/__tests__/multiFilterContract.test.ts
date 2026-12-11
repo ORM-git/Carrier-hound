@@ -482,6 +482,33 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(new Set(ids).size).toBe(TOTAL);
     expect(last.hasNextPage).toBe(false);
   });
+  // QA, 11 Dec: the probe row is counted BEFORE the id filter. A tail probe that happens to be a row this list
+  // already served is still proof that the query had more rows; filtering first and then comparing reported the end of
+  // the list one page early - the lying end the owner photographed. This seed makes that probe a duplicate on purpose:
+  // 1000 dated rows fill the pool, one more row carries an id the pool already holds (the duplicate a join or an
+  // upsert race leaves behind) and is older than the pool's last row, so the tail query returns it, and 50 genuinely
+  // older rows follow it. Counted first, the 51 raw rows keep the list open; filtered first, the page sees 50 fresh
+  // rows against take=50 and calls that the end.
+  it("a tail probe row that duplicates a served row still proves there is more (count before filter)", async () => {
+    const rows = Array.from({ length: 1000 }, (_, k) => job(2000 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
+    // Same id as the pool's oldest row (2000 + 999), dated older: the tail query returns it, the page already has it.
+    rows.push(job(2999, { title: "Engineer 999", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1200), created_at: day(1200) } as any));
+    for (let k = 0; k < 50; k++) {
+      rows.push(job(5000 + k, { title: `Older Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1000 + k), created_at: day(1000 + k) } as any));
+    }
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+
+    const served = new Set<string>();
+    for (let p = 1; p <= 20; p++) for (const j of (await getPage(p)).jobs) served.add(j.id);
+    expect(served.size).toBe(1000); // the pool
+
+    const tail = await getPage(21);
+    expect(tail.hasNextPage).toBe(true); // the probe was a row page 20 already served, and there is still one more
+    expect(tail.jobs).toHaveLength(50);
+    for (const j of tail.jobs) expect(served.has(j.id)).toBe(false); // the page serves fresh rows, never the duplicate
+  });
 });
 
 // Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
