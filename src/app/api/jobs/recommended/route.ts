@@ -926,7 +926,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // country_code=IN request (QA, 11 Dec: country_code=IN returned ww-grad).
       const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
         salary: { filters: { salaryMin: "" } },
-        date: { filters: { date: "" } },
+        // No `date` entry: nothing declares the rung any more (owner, 11 Dec), and a loaded entry here is a loaded gun
+        // for whoever finds it in six months and re-enables it.
         work_model: { filters: { workModel: "", remoteOnly: false } },
         job_type: { filters: { jobType: "" } },
         seniority: { filters: { level: "", experience: "" } }, // Level + Experience together are one seniority filter.

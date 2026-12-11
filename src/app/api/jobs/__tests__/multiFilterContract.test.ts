@@ -636,18 +636,32 @@ describe("For You free-text search: Pro matches title+company first, description
 // row is served twice. Signed in, on both routes, because that is the only place the ladder runs.
 describe("relaxed rows are marked and come last", () => {
   it("every relaxed row names its rung and none precedes a strict row", async () => {
-    const q = "jobType=full-time&workModel=hybrid";
+    // Seeded so the strict query misses on purpose: every job is on-site and the request asks for remote only, so the
+    // ladder has a rung to relax. Without this the case skipped when it found no relaxed row and would have passed
+    // forever while the marking was gone.
+    const rows = JOBS.map((j) => ({ ...j, remote: false, remote_scope: "onsite" }));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+
+    let relaxedSeen = 0;
     for (const [route, body] of [
-      ["recommended", await viaRecommended(q, "tok-pro")],
-      ["search", await viaNext(`${q}&sortBy=match`, "tok-pro")],
+      ["recommended", await viaRecommended("remoteOnly=true&pageSize=10", "tok-pro")],
+      ["search", await viaNext("remoteOnly=true&sortBy=match&pageSize=10", "tok-pro")],
     ] as const) {
       const jobs = (body.jobs as any[]) ?? [];
       const firstRelaxed = jobs.findIndex(isRelaxed);
-      if (firstRelaxed === -1) continue; // no relaxation needed for this shape
+      // Per route, before any early exit: this seed must make each route relax a row. Without this the case skipped
+      // when it found nothing and passed while the marking was gone.
+      expect(firstRelaxed, `${route} must relax at least one row in this case`).toBeGreaterThanOrEqual(0);
+      if (firstRelaxed === -1) continue;
       expect(jobs.slice(firstRelaxed).every(isRelaxed), route).toBe(true); // strict first, relaxed after
       for (const j of jobs.slice(firstRelaxed)) expect(isRelaxed(j), route).toBe(true); // and every one names a rung
       const ids = jobs.map((j: any) => j.id);
       expect(new Set(ids).size, route).toBe(ids.length); // no row served twice
+      relaxedSeen += jobs.length - firstRelaxed;
+      // Each route on its own: one route relaxing must not mask the other's marking going missing.
+      expect(jobs.length - firstRelaxed, `${route} relaxed rows`).toBeGreaterThan(0);
     }
+    expect(relaxedSeen, "this case must actually relax a row, or it passes while the marking is gone").toBeGreaterThan(0);
   });
 });

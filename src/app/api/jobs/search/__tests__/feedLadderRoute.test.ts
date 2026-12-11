@@ -18,14 +18,20 @@ const state = vi.hoisted(() => ({
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
+    // `gte` is honoured so a date window can be tested: without it the mock ignores the posted_at cutoff entirely and
+    // a "the window is never relaxed" case would pass for the wrong reason.
+    const atLeast: Array<[string, any]> = [];
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then")
           return (res: any, rej: any) => {
-            const data = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
+            const data = (state.tables[table] || []).filter(
+              (r) => filters.every(([c, v]) => r[c] === v) && atLeast.every(([c, v]) => r[c] != null && r[c] >= v)
+            );
             return Promise.resolve({ data, count: data.length, error: null }).then(res, rej);
           };
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
+        if (prop === "gte") return (c: string, v: any) => (atLeast.push([c, v]), b);
         if (prop === "abortSignal") return () => (state.aborts++, b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
         return () => b;
@@ -122,6 +128,18 @@ describe("the feed ladder on /api/jobs/search", () => {
     const body = await res.json();
     expect(body.relaxed).toContain("work_model"); // the ladder ran
     expect(state.aborts).toBeGreaterThan(guest);
+  });
+
+  it("an explicit date window is never relaxed on this route either", async () => {
+    // Same exemption as the recommended route (owner, 11 Dec). The fixture rows are about three days old, so a 24h
+    // window matches nothing; the ladder may relax other rungs but must keep the window, so the page stays empty.
+    const narrow = await (await get("datePosted=24h&remoteOnly=true&pageSize=25")).json();
+    expect(narrow.jobs).toEqual([]);
+    expect(narrow.relaxed ?? []).not.toContain("date");
+    // And the ladder does run here when the window is absent, so the empty page is the window's doing, not a dead ladder.
+    const wide = await (await get("remoteOnly=true&pageSize=25")).json();
+    expect(wide.jobs.length).toBeGreaterThan(0);
+    expect(wide.relaxed).toContain("work_model");
   });
 
   it("an explicit off value gives today's behaviour: no rows, no relaxed field", async () => {
