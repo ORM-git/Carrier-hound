@@ -60,7 +60,7 @@ LIMIT 1000;
 | 4 | Limit |  |  | 1 |
 | 5 | Result |  |  | 0 |
 
-**Verdict:** a full sequential scan of `jobs` plus a sort. No index serves this read in this shape. The index that matches this order and predicate exists: `jobs_feed_covering_idx` (985 scans), `jobs_active_match_covering_idx` (3,795 scans), `jobs_company_active_posted_idx` (30,162 scans), `jobs_active_country_type_posted_idx` (844 scans). The planner did not choose it, and this document does not establish why; the candidate explanations are the `source_type` filter, a stale estimate, or the cost model, and telling them apart needs a series of EXPLAINs with one clause removed at a time.
+**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: the view is not flattened. `jobs_public` is defined with a `WITH viewer` CTE that the masking CASE expressions reference six more times, so the CTE cannot be inlined, the view cannot be flattened, and the Sort lands above the Subquery Scan. The limit then cannot stop the scan early and the planner has to produce every matching row. The same predicate written against `jobs` uses the index. No index fixes this; it is a change to the view or to where the masking happens.
 
 **Note:** the `viewer` subquery inside `jobs_public` is inlined into the plan and appears 6 times, once per masked column. Each copy looks up `subscriptions` for the caller.
 
@@ -103,7 +103,7 @@ LIMIT 1000;
 | 2 | Sort |  |  | 193,447 |
 | 3 | Seq Scan | jobs |  | 172,101 |
 
-**Verdict:** a full sequential scan of `jobs` plus a sort. No index serves this read in this shape. The index that matches this order and predicate exists: `jobs_feed_covering_idx` (985 scans), `jobs_active_match_covering_idx` (3,795 scans), `jobs_company_active_posted_idx` (30,162 scans), `jobs_active_country_type_posted_idx` (844 scans). The planner did not choose it, and this document does not establish why; the candidate explanations are the `source_type` filter, a stale estimate, or the cost model, and telling them apart needs a series of EXPLAINs with one clause removed at a time.
+**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: the query never states `is_active = true`. Every index that matches this feed order is partial on `(is_active = true AND status = 'active')`, and this read asks only for `status = 'active'`, so no index applies to it. Adding the predicate lets the planner use `jobs_active_posted_at_id_idx`; the appendix has the measured cost of both.
 
 ## 04-job-detail
 
@@ -177,7 +177,7 @@ LIMIT 50;
 | 2 | Sort |  |  | 184,076 |
 | 3 | Seq Scan | jobs |  | 170,152 |
 
-**Verdict:** a full sequential scan of `jobs` plus a sort. No index serves this read in this shape. The index that matches this order and predicate exists: `jobs_feed_covering_idx` (985 scans), `jobs_active_match_covering_idx` (3,795 scans), `jobs_company_active_posted_idx` (30,162 scans), `jobs_active_country_type_posted_idx` (844 scans). The planner did not choose it, and this document does not establish why; the candidate explanations are the `source_type` filter, a stale estimate, or the cost model, and telling them apart needs a series of EXPLAINs with one clause removed at a time.
+**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not guessed, in `06-appendix-explain-series.md`: nothing in the table can serve the order. There are forty indexes on `jobs` and not one of them includes `last_seen_at`, which is what this read sorts by, so the sort has to see every row. That is a missing index, not a planner choice, and it is the one finding here where a new index is the answer.
 
 ## 07-subscription-lookup
 

@@ -63,6 +63,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE source_type IS DISTINCT FROM 'jobspy'
+  AND status = 'active'
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
@@ -77,6 +78,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE source_type = 'jobspy'
+  AND status = 'active'
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ```
@@ -111,6 +113,7 @@ SELECT id, title, company, company_id, location, remote, remote_scope, remote_el
        category, country, country_code
 FROM jobs
 WHERE source_type IS DISTINCT FROM 'jobspy'
+  AND status = 'active'
 ORDER BY posted_at DESC NULLS LAST, id DESC
 LIMIT 1000;
 ROLLBACK;
@@ -160,6 +163,7 @@ SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, 
        company, salary_text, salary_min, salary_max, currency, salary_period, top_keywords, is_remote
 FROM jobs_public
 WHERE source_type IS DISTINCT FROM 'jobspy'
+  AND is_active = true AND status = 'active'
 ORDER BY posted_at DESC NULLS LAST
 LIMIT 1000;
 ```
@@ -174,6 +178,7 @@ SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, 
        company, salary_text, salary_min, salary_max, currency, salary_period, top_keywords, is_remote
 FROM jobs_public
 WHERE source_type = 'jobspy'
+  AND is_active = true AND status = 'active'
 ORDER BY posted_at DESC NULLS LAST
 LIMIT 1000;
 ```
@@ -208,6 +213,7 @@ SELECT id, title, location, remote, remote_scope, remote_eligibility, job_type, 
        company, salary_text, salary_min, salary_max, currency, salary_period, top_keywords, is_remote
 FROM jobs_public
 WHERE source_type IS DISTINCT FROM 'jobspy'
+  AND is_active = true AND status = 'active'
 ORDER BY posted_at DESC NULLS LAST
 LIMIT 1000;
 ROLLBACK;
@@ -278,3 +284,31 @@ candidates.
   plan. If a variant's answer matters to a decision, repeat that variant inside the same transaction with
   `SET LOCAL ROLE authenticated;` and compare. Row-level security then applies, so the plan can legitimately differ.
 - It says nothing about write cost. Every index it might justify is paid for on ingest, which runs hourly.
+
+
+## Results
+
+Run 2026-12-11T03:49:55Z (UTC), eight statements plus four single-statement probes, `EXPLAIN (FORMAT JSON)` only, no `ANALYZE`, nothing executed.
+
+| stmt | WHERE after the change | node on `jobs` | index | Plan Rows | node cost | top cost | sort above | `subscriptions` scans |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A0 | `(source_type IS NULL OR source_type <> 'jobspy') AND status = 'active'` | Seq Scan | none | 372,220 | 172,103 | 193,627 | yes | 0 |
+| A1 | `status = 'active'` | Seq Scan | none | 372,966 | 171,128 | 192,693 | yes | 0 |
+| A2 | `source_type IS DISTINCT FROM 'jobspy' AND status = 'active'` | Seq Scan | none | 372,220 | 172,103 | 193,627 | yes | 0 |
+| A3 | `source_type = 'jobspy' AND status = 'active'` | Seq Scan | none | 746 | 172,103 | 173,225 | yes | 0 |
+| B0 | `(source_type IS NULL OR source_type <> 'jobspy') AND is_active = true AND status = 'active'` | Seq Scan | none | 578,719 | 184,886 | 222,406 | yes | 6 |
+| B1 | `is_active = true AND status = 'active'` | Seq Scan | none | 579,878 | 183,246 | 220,841 | yes | 6 |
+| B2 | `source_type IS DISTINCT FROM 'jobspy' AND is_active = true AND status = 'active'` | Seq Scan | none | 578,719 | 184,886 | 222,406 | yes | 6 |
+| B3 | `source_type = 'jobspy' AND is_active = true AND status = 'active'` | Seq Scan | none | 1,157 | 176,197 | 176,269 | yes | 6 |
+
+### What the three candidates came to
+
+- **Not the clause.** A1 and B1 delete the `source_type` clause and still end in a sequential scan on `jobs` (A1 cost 171,128, B1 cost 183,246).
+- **Not the estimate.** A3 and B3 ask for the small side of the same column, estimated at 746 and 1,157 rows, and still scan. A plan that seq-scans for 746 rows is not a selectivity decision.
+- **The null-safe rewrite changes nothing.** B0 and B2 are identical in estimate and cost (222,406), so `IS DISTINCT FROM 'jobspy'` is a readability change, not a plan change, and a partial index built to carry it would not be used.
+
+### The two causes
+
+**Signed-in pool: the query never states `is_active = true`.** Every index that matches this feed order is partial on `(is_active = true AND status = 'active')`, and the signed-in pool asks only for `status = 'active'`, so no index applies. Add the predicate and the planner uses `jobs_active_posted_at_id_idx` at a top cost of 326 against 193,627 for the query as written. The data makes the predicate free: `status = 'active'` and `is_active = true` describe exactly the same rows today.
+
+**Guest feed: the view stops the limit reaching the table.** The same predicate against `jobs` plans as Limit then Index Only Scan at a top cost of 29. Through `jobs_public` it plans as Limit, Sort, Subquery Scan, Index Only Scan at 55,316, with a Sort above the Subquery Scan. That Sort means the limit cannot stop the scan early: the planner has to produce every matching row and sort it, so an index that serves the order is worthless here. `jobs_public` is defined with `WITH viewer AS (...)` and `CROSS JOIN viewer`, and `viewer.is_paid` is referenced six more times inside the masking CASE expressions. Seven references means the CTE is not inlined, the view is not flattened, and nothing is pushed through it. No index fixes that; it is a change to the view or to where the masking happens.

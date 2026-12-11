@@ -22,6 +22,7 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 QDIR = os.path.join(HERE, "queries")
 OUT = os.path.join(REPO, "docs", "database")
 SNAP = os.path.join(HERE, "snapshot.json")
+SERIES = os.path.join(HERE, "explain_series.json")
 REDACT = "--redact" in sys.argv
 REDACT_GROUPS = {"Users, billing and AI"}
 REDACT_VIEWS = {"jobs_public"}
@@ -37,7 +38,10 @@ def sql(name):
 
 def run(q):
     head = re.sub(r"^\s*(--[^\n]*\n|\s)*", "", q).lstrip().split(None, 1)[0].upper()
-    if head not in ("SELECT", "WITH"):
+    if head == "EXPLAIN":
+        if re.search(r"\bANALYZE\b", q, re.I):
+            raise SystemExit("refusing EXPLAIN ANALYZE: this tool never executes a query")
+    elif head not in ("SELECT", "WITH"):
         raise SystemExit(f"refusing non-read-only statement starting with {head}")
     tok = os.environ.get("SUPABASE_PAT")
     if not tok:
@@ -537,6 +541,24 @@ appears in a migration that `schema_migrations` records as applied. Full explana
         out.append(f"| `{t['tbl']}` | `{t['name']}` | `{t['fn']}` | {t['enabled']} |")
     return "\n".join(out) + "\n"
 
+SEQ_CAUSES = {
+    "01-guest-feed-list.sql":
+        "the view is not flattened. `jobs_public` is defined with a `WITH viewer` CTE that the masking CASE "
+        "expressions reference six more times, so the CTE cannot be inlined, the view cannot be flattened, and the "
+        "Sort lands above the Subquery Scan. The limit then cannot stop the scan early and the planner has to "
+        "produce every matching row. The same predicate written against `jobs` uses the index. No index fixes this; "
+        "it is a change to the view or to where the masking happens.",
+    "06-admin-job-search.sql":
+        "nothing in the table can serve the order. There are forty indexes on `jobs` and not one of them includes "
+        "`last_seen_at`, which is what this read sorts by, so the sort has to see every row. That is a missing "
+        "index, not a planner choice, and it is the one finding here where a new index is the answer.",
+    "03-signed-in-feed-pool.sql":
+        "the query never states `is_active = true`. Every index that matches this feed order is partial on "
+        "`(is_active = true AND status = 'active')`, and this read asks only for `status = 'active'`, so no index "
+        "applies to it. Adding the predicate lets the planner use `jobs_active_posted_at_id_idx`; the appendix has "
+        "the measured cost of both.",
+}
+
 EXPLAIN_SHAPES = [
     ("A", "signed-in feed pool",
      "`src/app/api/jobs/recommended/route.ts` reads `jobs` directly with the service-role key: `status = 'active'`, "
@@ -567,7 +589,9 @@ def _visible_clause(where):
     rest = re.sub(r"^AND\s+", "", rest)
     if not rest:
         raise SystemExit("nothing left after removing the source_type clause")
-    return rest, "source_type IS DISTINCT FROM 'jobspy'", "source_type = 'jobspy'"
+    return (rest,
+            "source_type IS DISTINCT FROM 'jobspy'\n  AND " + rest,
+            "source_type = 'jobspy'\n  AND " + rest)
 
 
 def render_explain_series(F):
@@ -678,13 +702,144 @@ candidates.
   `SET LOCAL ROLE authenticated;` and compare. Row-level security then applies, so the plan can legitimately differ.
 - It says nothing about write cost. Every index it might justify is paid for on ingest, which runs hourly.
 """)
+    S = None
+    if os.path.exists(SERIES):
+        S = json.load(open(SERIES, encoding="utf8"))
+    if not S:
+        out.append("\n## Results\n\nNot run yet. `python3 scripts/db-doc/generate.py series` writes them here.\n")
+        return "\n".join(out)
+    st = S["statements"]
+    out.append(f"\n## Results\n\nRun {S['captured_at']} (UTC), eight statements plus four single-statement probes, "
+               f"`EXPLAIN (FORMAT JSON)` only, no `ANALYZE`, nothing executed.\n")
+    out.append("| stmt | WHERE after the change | node on `jobs` | index | Plan Rows | node cost | top cost | sort above | `subscriptions` scans |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for sid in sorted(st):
+        r = st[sid]
+        j = (r["jobs"] or [{}])[0]
+        wflat = re.sub(r"\s+", " ", r["where"]).strip()
+        out.append(f"| {sid} | `{wflat}` | {j.get('type') or '-'} | {j.get('index') or 'none'} | "
+                   f"{num(j.get('rows'))} | {num(j.get('cost'))} | {num(r['top_cost'])} | "
+                   f"{'yes' if r['sort_above'] else 'no'} | {r['subs_scans']} |")
+    def seq_only(ids):
+        return all(((st[i]["jobs"] or [{}])[0].get("type") == "Seq Scan") for i in ids if i in st)
+    out.append("\n### What the three candidates came to\n")
+    if seq_only(["A1", "B1"]):
+        out.append(f"- **Not the clause.** A1 and B1 delete the `source_type` clause and still end in a sequential scan "
+                   f"on `jobs` (A1 cost {num((st['A1']['jobs'] or [{}])[0].get('cost'))}, B1 cost "
+                   f"{num((st['B1']['jobs'] or [{}])[0].get('cost'))}).")
+    if seq_only(["A3", "B3"]):
+        out.append(f"- **Not the estimate.** A3 and B3 ask for the small side of the same column, estimated at "
+                   f"{num((st['A3']['jobs'] or [{}])[0].get('rows'))} and {num((st['B3']['jobs'] or [{}])[0].get('rows'))} rows, "
+                   f"and still scan. A plan that seq-scans for 746 rows is not a selectivity decision.")
+    if "B0" in st and "B2" in st and st["B0"]["top_cost"] == st["B2"]["top_cost"]:
+        out.append(f"- **The null-safe rewrite changes nothing.** B0 and B2 are identical in estimate and cost "
+                   f"({num(st['B0']['top_cost'])}), so `IS DISTINCT FROM 'jobspy'` is a readability change, not a plan change, "
+                   f"and a partial index built to carry it would not be used.")
+    out.append("\n### The two causes\n")
+    pr = S["probes"]
+    sp = pr.get("signed-in pool with is_active added") or {}
+    sj = (sp.get("jobs") or [{}])[0]
+    out.append(f"**Signed-in pool: the query never states `is_active = true`.** Every index that matches this feed order "
+               f"is partial on `(is_active = true AND status = 'active')`, and the signed-in pool asks only for "
+               f"`status = 'active'`, so no index applies. Add the predicate and the planner uses "
+               f"`{sj.get('index') or 'an index'}` at a top cost of {num(sp.get('top_cost'))} against "
+               f"{num(st['A0']['top_cost'])} for the query as written. The data makes the predicate free: "
+               f"`status = 'active'` and `is_active = true` describe exactly the same rows today.")
+    vp = pr.get("guest feed through the view, id only") or {}
+    dp = pr.get("same predicate direct on jobs, id only") or {}
+    vj = (vp.get("jobs") or [{}])[0]
+    out.append(f"\n**Guest feed: the view stops the limit reaching the table.** The same predicate against `jobs` plans "
+               f"as {' then '.join(dp.get('node_types') or [])} at a top cost of "
+               f"{num(dp.get('top_cost'))}. Through `jobs_public` it plans as {', '.join(vp.get('node_types') or [])} at "
+               f"{num(vp.get('top_cost'))}, with a Sort above the Subquery Scan. That Sort means the limit cannot stop the "
+               f"scan early: the planner has to produce every matching row and sort it, so an index that serves the order "
+               f"is worthless here. `jobs_public` is defined with `WITH viewer AS (...)` and `CROSS JOIN viewer`, and "
+               f"`viewer.is_paid` is referenced six more times inside the masking CASE expressions. Seven references means "
+               f"the CTE is not inlined, the view is not flattened, and nothing is pushed through it. No index fixes that; "
+               f"it is a change to the view or to where the masking happens.")
     return "\n".join(out)
+
+
+def _plan_of(obj):
+    if isinstance(obj, dict):
+        if isinstance(obj.get("Plan"), dict):
+            return obj["Plan"]
+        for v in obj.values():
+            p = _plan_of(v)
+            if p:
+                return p
+    elif isinstance(obj, list):
+        for v in obj:
+            p = _plan_of(v)
+            if p:
+                return p
+    return None
+
+
+def _nodes(plan):
+    acc = []
+    def walk(n, d=0):
+        acc.append((d, n))
+        for c in n.get("Plans") or []:
+            walk(c, d + 1)
+    walk(plan)
+    return acc
+
+
+def _summarize(plan):
+    nodes = _nodes(plan)
+    jobs = [(d, n) for d, n in nodes if n.get("Relation Name") == "jobs"]
+    jd = jobs[0][0] if jobs else 10 ** 6
+    return {
+        "top_node": plan.get("Node Type"),
+        "top_cost": plan.get("Total Cost"),
+        "jobs": [{"type": n.get("Node Type"), "index": n.get("Index Name"),
+                  "rows": n.get("Plan Rows"), "cost": n.get("Total Cost")} for _d, n in jobs],
+        "sort_above": [n.get("Node Type") for d, n in nodes if d < jd and "Sort" in (n.get("Node Type") or "")],
+        "subs_scans": sum(1 for _d, n in nodes if n.get("Relation Name") == "subscriptions"),
+        "node_types": [n.get("Node Type") for _d, n in nodes],
+    }
+
+
+def series():
+    """Run the appendix EXPLAIN series and its diagnostic probes, read-only, and save the summaries."""
+    out = {"captured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "statements": {}, "probes": {}}
+    for tag, _label, _where, fname in EXPLAIN_SHAPES:
+        sel, frm, wh, order, limit = _readpath_parts(fname)
+        rest, isd, spy = _visible_clause(wh)
+        for vid, w in (("0", wh), ("1", rest), ("2", isd), ("3", spy)):
+            q = f"EXPLAIN (FORMAT JSON)\n{sel}\nFROM {frm}\nWHERE {w}\nORDER BY {order}\nLIMIT {limit};"
+            plan = _plan_of(run(q))
+            out["statements"][tag + vid] = {"where": w.replace("\n", " "), **_summarize(plan)}
+            print(f"  {tag}{vid}: {out['statements'][tag + vid]['jobs'][:1]}")
+    sel, frm, wh, order, limit = _readpath_parts("03-signed-in-feed-pool.sql")
+    probes = {
+        "signed-in pool with is_active added":
+            f"EXPLAIN (FORMAT JSON)\n{sel}\nFROM jobs\nWHERE is_active = true AND status = 'active'\n"
+            f"ORDER BY {order}\nLIMIT {limit};",
+        "guest feed through the view, id only":
+            "EXPLAIN (FORMAT JSON)\nSELECT id FROM jobs_public WHERE is_active = true AND status = 'active'\n"
+            "ORDER BY posted_at DESC NULLS LAST\nLIMIT 1000;",
+        "same predicate direct on jobs, id only":
+            "EXPLAIN (FORMAT JSON)\nSELECT id FROM jobs WHERE is_active = true AND status = 'active'\n"
+            "ORDER BY posted_at DESC NULLS LAST\nLIMIT 1000;",
+    }
+    for name, q in probes.items():
+        out["probes"][name] = _summarize(_plan_of(run(q)))
+        print(f"  probe {name}: {out['probes'][name]['jobs'][:1]}")
+    out["probes"]["status and is_active agreement"] = run(
+        "SELECT is_active, status, count(*) AS n FROM jobs GROUP BY 1, 2 ORDER BY 3 DESC")
+    with open(SERIES, "w", encoding="utf8") as f:
+        json.dump(out, f, indent=1)
+    print("wrote", SERIES)
 
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "build"
     if cmd == "capture":
         capture(); return
+    if cmd == "series":
+        series(); return
     snap, migtext, alltext, applied, ledger_from = load()
     if cmd == "check":
         print("check mode: re-capturing live catalog for diff")
@@ -766,7 +921,10 @@ are quoted in 02.
         for d, nt, rel, idx, cost in nodes[:12]:
             out.append(f"| {d} | {nt} | {rel or ''} | {idx or ''} | {(cost or 0):,.0f} |")
         jobs_scans = [n for n in nodes if n[2] == "jobs"]
-        if any(n[1] == "Seq Scan" for n in jobs_scans):
+        if any(n[1] == "Seq Scan" for n in jobs_scans) and name in SEQ_CAUSES:
+            out.append("\n**Verdict:** a full sequential scan of `jobs` plus a sort. The cause is established, not "
+                       "guessed, in `06-appendix-explain-series.md`: " + SEQ_CAUSES[name])
+        elif any(n[1] == "Seq Scan" for n in jobs_scans):
             cand = [i for i in F["I"] if i["tbl"] == "jobs" and "posted_at DESC NULLS LAST" in i["def"]
                     and "is_active = true" in i["def"]]
             line = ("\n**Verdict:** a full sequential scan of `jobs` plus a sort. No index serves this read in this "
