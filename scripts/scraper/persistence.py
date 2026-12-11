@@ -31,6 +31,25 @@ ALLOWED: dict[str, frozenset[Any]] = {
 
 SALARY_PERIOD_ALIASES = {"year": "yearly", "month": "monthly", "hour": "hourly"}
 
+# A moderation hide sets status 'hidden' (and is_active false). Ingest must never write such a row back to
+# live: the row builder always says is_active true / status 'active', so an unguarded update relives the hide.
+HIDDEN_JOB_STATUS = "hidden"
+MODERATION_COLUMNS = ("status", "is_active")
+
+
+def is_moderation_hidden(row: dict[str, Any] | None) -> bool:
+    """True for a row moderation hid. Mirrors isModerationHidden in src/lib/jobs/moderationWrite.ts."""
+    return str((row or {}).get("status") or "") == HIDDEN_JOB_STATUS
+
+
+def strip_moderation_columns(payload: dict[str, Any]) -> None:
+    """Drop the two liveness columns from a payload, in place, so a hidden row stays hidden while its content
+    still updates. The full-payload and the diff-writes update path read the same dict, so neither carries
+    them, and a hide that lands after the identity lookup still wins."""
+    for column in MODERATION_COLUMNS:
+        payload.pop(column, None)
+
+
 # The only unique violation that is a row-level duplicate (another row already owns this apply URL).
 APPLY_URL_CONSTRAINT = "jobs_apply_url_unique"
 
