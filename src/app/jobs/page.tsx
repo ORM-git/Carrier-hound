@@ -82,6 +82,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -412,6 +413,10 @@ function JobsPageInner() {
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [accessContextReady, setAccessContextReady] = useState(false);
+  // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
+  // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
+  const [sessionResolved, setSessionResolved] = useState(false);
+  const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
@@ -867,6 +872,7 @@ function JobsPageInner() {
         const u = authResult.status === "fulfilled" ? authResult.value : null;
         const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
+        if (!cancelled) setSessionResolved(true);
 
         // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
         // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
@@ -1067,13 +1073,26 @@ function JobsPageInner() {
     return () => cancelAnimationFrame(id);
   }, [liveJobs]);
 
+  // The feed gate itself: open when the context settles, or on the deadline once the session is known. A read that
+  // never settles must not keep the page-1 request from being issued at all (cold deploy, 11 Dec).
+  useEffect(() => {
+    if (feedGateOpen) return;
+    if (accessContextReady) {
+      setFeedGateOpen(true);
+      return;
+    }
+    if (!sessionResolved) return;
+    const timer = setTimeout(() => setFeedGateOpen(true), FEED_BOOTSTRAP_GATE_MS);
+    return () => clearTimeout(timer);
+  }, [accessContextReady, sessionResolved, feedGateOpen]);
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     // Wait for the initial auth/account context before the first page-1 request. Firing as a
     // guest while the cookie session is still restoring dooms that request (owner report 6 Dec:
     // it aborts at ~1.6s and a second, personalized request does the real work, doubling feed
     // load). The skeleton stays up until the context settles; the stall guard bounds slow loads.
-    if (!accessContextReady) {
+    if (!feedGateOpen) {
       setLoadingJobs(true);
       return;
     }
@@ -1379,6 +1398,7 @@ function JobsPageInner() {
     effectiveYearsKey,
     isPro,
     isProDefinitive,
+    feedGateOpen,
     accessContextReady,
     user,
     sortBy,
