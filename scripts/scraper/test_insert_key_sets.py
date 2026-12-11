@@ -17,7 +17,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from scripts.scraper import engine, fetchers, run_ingestion
-from scripts.scraper.persistence import KEY_MISMATCH_MESSAGE, db_error_diagnostic, key_set_summary
+from scripts.scraper.persistence import (DUPLICATE_SKIP_ALERT_THRESHOLD, KEY_MISMATCH_MESSAGE, db_error_diagnostic,
+                                         duplicate_skip_alerts, key_set_summary)
 
 FAKE_URL = "https://unit-test-project.supabase.co"
 FAKE_KEY = "fake-service-role-key-for-tests-0123456789"
@@ -245,6 +246,78 @@ class ExpiryVetoTests(unittest.TestCase):
         self.assertEqual(pg.patches, [], "no expiry request after a failed write")
         self.assertTrue(engine.ingestion_has_errors(report))
         self.assertNotIn("SECRET", json.dumps(report.get("write_errors") or report.get("db_stats", {}).get("write_errors") or []))
+
+
+# Run 48710019307: PostgREST's real body for the constraint that hard-stopped 12 boards.
+SOURCE_KEY_CONFLICT = {"code": "23505",
+                       "message": 'duplicate key value violates unique constraint "jobs_source_source_job_id_unique"',
+                       "details": "Key (source, source_job_id)=(greenhouse, SECRET-VALUE) already exists.", "hint": None}
+APPLY_URL_CONFLICT = {"code": "23505",
+                      "message": 'duplicate key value violates unique constraint "jobs_apply_url_unique"',
+                      "details": "Key (apply_url)=(https://SECRET) already exists.", "hint": None}
+
+
+class DuplicateKeySkipTests(unittest.TestCase):
+    """A duplicate key means the row already exists, so it skips that row and the source keeps writing.
+
+    Production shape: one 23505 on jobs_source_source_job_id_unique hard-stopped its whole source and vetoed
+    its expiry, losing 2,435 rows across 12 boards in run 48710019307.
+    """
+
+    def test_source_key_conflict_skips_one_row_and_writes_the_rest(self):
+        conflict = httpx.Response(409, json=SOURCE_KEY_CONFLICT)
+        pg = Pg(on_post=lambda i, rows: conflict if any(r["source_job_id"] == "g2" for r in rows) else None)
+        stats = sync([gh(1), gh(2), gh(3)], pg)
+        self.assertFalse(stats["persistence_failed"], stats["write_errors"])
+        self.assertEqual(pg.sent_ids(), ["g1", "g2", "g3", "g1", "g2", "g3"], "batch isolated, then g2 skipped")
+        self.assertEqual(stats["inserted"], 2, "the other two rows are still written")
+        self.assertEqual(stats["failed_writes"], 0, "a duplicate is not a lost write")
+        self.assertEqual([d["source_key"] for d in stats["duplicate_skipped"]], ["greenhouse:acme/g2"])
+        skip = stats["duplicate_skipped"][0]
+        self.assertEqual(skip["code"], "23505")
+        self.assertIn("jobs_source_source_job_id_unique", skip["reason"], "the constraint is named with the skip")
+        self.assertNotIn("SECRET", json.dumps(stats["duplicate_skipped"]), "never the failing row's values")
+        self.assertEqual(keys(stats, "persisted_source_keys"),
+                         sorted([["greenhouse:acme", "g1"], ["greenhouse:acme", "g3"]]))
+
+    def test_apply_url_conflict_still_behaves_as_before(self):
+        conflict = httpx.Response(409, json=APPLY_URL_CONFLICT)
+        pg = Pg(on_post=lambda i, rows: conflict if any(r["source_job_id"] == "g2" for r in rows) else None)
+        stats = sync([gh(1), gh(2), gh(3)], pg)
+        self.assertFalse(stats["persistence_failed"], stats["write_errors"])
+        self.assertEqual(stats["inserted"], 2)
+        self.assertEqual([d["source_key"] for d in stats["duplicate_skipped"]], ["greenhouse:acme/g2"])
+        self.assertIn("jobs_apply_url_unique", stats["duplicate_skipped"][0]["reason"])
+
+    def test_single_row_source_key_conflict_does_not_stop_the_source(self):
+        conflict = httpx.Response(409, json=SOURCE_KEY_CONFLICT)
+        pg = Pg(on_post=lambda i, rows: conflict if rows[0]["source_job_id"] == "g1" else None)
+        stats = sync([gh(1), gh(2)], pg)
+        self.assertFalse(stats["persistence_failed"], stats["write_errors"])
+        self.assertEqual(stats["inserted"], 1)
+        self.assertEqual([d["source_key"] for d in stats["duplicate_skipped"]], ["greenhouse:acme/g1"])
+
+    def test_other_write_errors_still_stop_the_source(self):
+        unknown = httpx.Response(400, json=SECRET_BODY)
+        pg = Pg(on_post=lambda i, rows: unknown if any(r["source_job_id"] == "g2" for r in rows) else None)
+        stats = sync([gh(1), gh(2), gh(3)], pg)
+        self.assertTrue(stats["persistence_failed"], "duplicates are skipped; every other error still stops writes")
+        self.assertEqual(stats["duplicate_skipped"], [])
+
+
+class DuplicateSkipAlertTests(unittest.TestCase):
+    def dup(self, sid="greenhouse:acme", constraint="jobs_source_source_job_id_unique"):
+        return {"source_id": sid, "source_key": f"{sid}/x", "stage": "insert", "code": "23505",
+                "reason": f"HTTP 409 code 23505 constraint {constraint}"}
+
+    def test_a_handful_is_quiet_and_more_than_a_handful_is_loud_per_source(self):
+        self.assertEqual(duplicate_skip_alerts([self.dup()] * DUPLICATE_SKIP_ALERT_THRESHOLD), [])
+        self.assertEqual(duplicate_skip_alerts([self.dup()] * (DUPLICATE_SKIP_ALERT_THRESHOLD + 1)),
+                         [{"source_id": "greenhouse:acme", "count": DUPLICATE_SKIP_ALERT_THRESHOLD + 1,
+                           "constraints": ["jobs_source_source_job_id_unique"]}])
+        mixed = [self.dup("a")] * 3 + [self.dup("b")] * 7
+        self.assertEqual([a["source_id"] for a in duplicate_skip_alerts(mixed)], ["b"], "per source, not per run")
+        self.assertEqual(duplicate_skip_alerts([self.dup("a"), self.dup("b", "jobs_apply_url_unique")]), [])
 
 
 if __name__ == "__main__":

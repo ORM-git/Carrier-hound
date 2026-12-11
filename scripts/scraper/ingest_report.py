@@ -99,6 +99,12 @@ def cohort_summary(report: dict[str, Any] | None, exit_code: str | int | None, c
             {k: str(r.get(k) or "")[:160] for k in ("source_key", "stage", "code", "reason")}
             for r in (report.get("duplicate_skipped") or [])[:10] if isinstance(r, dict)
         ],
+        # Loud when one source skipped more duplicate-key rows than a duplicate explains: identity is wrong then.
+        "duplicate_skip_alerts": [
+            {"source_id": str(a.get("source_id") or "")[:120], "count": int(a.get("count") or 0),
+             "constraints": [str(c)[:63] for c in (a.get("constraints") or [])]}
+            for a in (report.get("duplicate_skip_alerts") or []) if isinstance(a, dict)
+        ],
         "per_source": [
             {k: src.get(k) for k in PER_SOURCE_COLUMNS}
             for src in (report.get("sources") or []) if isinstance(src, dict)
@@ -149,7 +155,7 @@ def render_cohort(s: dict[str, Any]) -> str:
         ("fetched (not new jobs)", s.get("fetched")), ("unique after dedupe", s.get("deduped")),
         ("validated / rejected", f"{s.get('validated')} / {s.get('rejected', 0)}"),
         ("salary sanitized (non-finite -> null, job kept)", s.get("salary_sanitized", 0)),
-        ("duplicate apply_url skipped (existing job kept; not a failure)", s.get("duplicate_skipped", 0)),
+        ("duplicate key skipped (apply_url or source key; existing job kept, not a failure)", s.get("duplicate_skipped", 0)),
     ]
     wd = s.get("workday")
     if isinstance(wd, dict):
@@ -195,9 +201,18 @@ def render_cohort(s: dict[str, Any]) -> str:
                   "|" + "---|" * len(WORKDAY_BOARD_COLUMNS)]
         lines += ["| " + " | ".join(("-" if k == "deferred_reason" else "unknown") if b.get(k) is None else json.dumps(b[k]) if isinstance(b[k], (dict, list)) else str(b[k])
                                     for k in WORKDAY_BOARD_COLUMNS) + " |" for b in s["workday_boards"]]
+    dup_sources = [p for p in (s.get("per_source") or []) if p.get("duplicate_skipped")]
+    if dup_sources:
+        # Visible on every run, not only above the alert threshold: one skip a run for a week is a pattern.
+        lines += ["", f"**Duplicate-key rows skipped per source ({s.get('duplicate_skipped', 0)} total; existing row kept):**", ""]
+        lines += [f"- `{p['source']}`: {p['duplicate_skipped']}" for p in dup_sources]
     if s.get("duplicate_samples"):
-        lines += ["", f"**Duplicate apply_url rows skipped ({s.get('duplicate_skipped', 0)}; existing job kept):**", ""]
+        lines += ["", f"**Duplicate-key skip samples ({s.get('duplicate_skipped', 0)} total; existing job kept):**", ""]
         lines += [f"- `{r['source_key']}` [{r['stage']}] {r['reason']}" for r in s["duplicate_samples"]]
+    if s.get("duplicate_skip_alerts"):
+        lines += ["", "**Duplicate-key skips above the handful that a duplicate explains (identity model needs fixing):**", ""]
+        lines += [f"- `{a['source_id']}`: {a['count']} row(s) skipped on {', '.join(a['constraints']) or 'unknown'}"
+                  for a in s["duplicate_skip_alerts"]]
     if s.get("enrichment_warnings"):
         lines += ["", "**Pay detail warnings (rows withheld, affected board expiry skipped):**", ""]
         lines += [f"- `{w['source_id']}/{w['source_job_id']}`: {w['reason']}" for w in s["enrichment_warnings"]]
@@ -215,6 +230,7 @@ def annotations(s: dict[str, Any]) -> list[str]:
     out += [f"::error title=Ingestion write error [{s['cohort']}]::{e}" for e in s.get("write_errors") or []]
     out += [f"::error title=Ingestion row rejected [{s['cohort']}]::{r['source_key']}: {r['reason']}" for r in s.get("rejected_samples") or []]
     out += [f"::warning title=Ingestion pay detail unavailable [{s['cohort']}]::{w['source_id']}/{w['source_job_id']}: {w['reason']}; row withheld, board expiry skipped" for w in s.get("enrichment_warnings") or []]
+    out += [f"::warning title=Ingestion duplicate-key skips [{s['cohort']}]::{a['source_id']}: {a['count']} rows skipped on {', '.join(a['constraints']) or 'unknown'}; more than a duplicate explains, identity model needs fixing" for a in s.get("duplicate_skip_alerts") or []]
     if s["status"] == "deferred_noop":
         out.append(f"::warning title=Ingestion no-op [{s['cohort']}]::every selected Workday board was deferred; nothing written")
     if s["status"] == "no_report":

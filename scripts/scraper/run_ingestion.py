@@ -58,7 +58,7 @@ from .fetchers import (
 )
 from . import conditional_state, raw_snapshots, fetch_evidence_live
 from .conditional_state import BoardUnchanged, ConditionalContext
-from .persistence import prevalidate_jobs, sanitize_salaries
+from .persistence import DUPLICATE_SKIP_ALERT_THRESHOLD, duplicate_skip_alerts, prevalidate_jobs, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 
 PARTIAL_COVERAGE_SOURCES: frozenset[str] = frozenset({"workday", "amazon", "microsoft", "arbeitnow", "smartrecruiters", "jobspy"})
@@ -637,6 +637,11 @@ async def run_master_ingestion(
         expiry_reports: list[dict[str, Any]] = []
         rejected += list(db_stats.get("rejected") or [])
         duplicates = list(db_stats.get("duplicate_skipped") or [])
+        duplicate_alerts = duplicate_skip_alerts(duplicates)
+        for alert in duplicate_alerts:
+            print(f"duplicate-key skips: {alert['source_id']} skipped {alert['count']} row(s) on "
+                  f"{', '.join(alert['constraints'])}; more than {DUPLICATE_SKIP_ALERT_THRESHOLD} in one run means "
+                  f"the identity model is wrong, not that the rows already existed", file=sys.stderr)
         row_key = lambda j: f"{j.get('source_id') or j.get('source_type') or '?'}/{j.get('source_job_id') or '?'}"[:160]
         # A board with any rejected or duplicate-skipped (unpersisted) row is not fully persisted: never
         # expire on its behalf (its live job may sit on another row). Mapped through the board's own rows.
@@ -954,6 +959,7 @@ async def run_master_ingestion(
             "salary_sanitized_count": len(sanitized),
             "duplicate_skipped": duplicates[:200],
             "duplicate_skipped_count": len(duplicates),
+            "duplicate_skip_alerts": duplicate_alerts,
             "skipped_by_cap": max(0, len(unique_jobs) - selected_count),
             "projected_counts": projected_counts,
             "persisted_counts": None if dry_run else {

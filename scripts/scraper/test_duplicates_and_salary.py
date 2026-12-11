@@ -114,9 +114,8 @@ class DuplicateTests(unittest.TestCase):
                 self.assertEqual(sorted(map(tuple, stats["persisted_source_keys"])), [("greenhouse:acme", "1"), ("greenhouse:acme", "3")])
                 self.assertNotIn("SECRET", json.dumps(stats))
 
-    def test_unknown_409_or_other_unique_constraint_still_stops_writes(self):
+    def test_unknown_409_or_non_duplicate_error_still_stops_writes(self):
         cases = {
-            "409 other constraint": lambda *_: httpx.Response(409, text=body("23505", "idx_jobs_source_id_source_job_id_uniq")),
             "409 no code": lambda *_: httpx.Response(409, text="conflict"),
             "503 with 23505 body": lambda *_: httpx.Response(503, text=DUP),
         }
@@ -128,6 +127,21 @@ class DuplicateTests(unittest.TestCase):
                 self.assertTrue(stats["persistence_failed"])
                 self.assertEqual(stats["duplicate_skipped"], [])
                 self.assertEqual(stats["inserted"], 0)
+
+    def test_source_key_unique_violation_is_a_duplicate_and_writes_continue(self):
+        """public.jobs enforces (source, source_job_id) and (source_id, source_job_id); the writer's identity is
+        only the second, so the first can fire on a row the writer planned as an insert. A duplicate key means
+        the row already exists: skip it and keep writing (run 48710019307 lost 2,435 rows to the opposite)."""
+        for constraint in ("jobs_source_source_job_id_unique", "idx_jobs_source_id_source_job_id_uniq"):
+            with self.subTest(constraint):
+                db = Db(post=lambda *_, c=constraint: httpx.Response(409, text=body("23505", c)))
+                stats = write(db, [row("greenhouse:acme", n) for n in (1, 2, 3)])
+                self.assertFalse(stats["persistence_failed"], stats["write_errors"])
+                self.assertEqual(stats["failed_writes"], 0, "a duplicate is not a lost write")
+                self.assertEqual([d["source_key"] for d in stats["duplicate_skipped"]],
+                                 [f"greenhouse:acme/{n}" for n in (1, 2, 3)])
+                self.assertTrue(all(constraint in d["reason"] for d in stats["duplicate_skipped"]))
+                self.assertNotIn("SECRET", json.dumps(stats["duplicate_skipped"]))
 
     def test_update_hitting_apply_url_unique_is_skipped_and_writes_continue(self):
         existing = [{**row("greenhouse:acme", n), "id": f"ex-{n}", "title": "Old"} for n in (1, 2)]
@@ -319,12 +333,23 @@ class RunTests(unittest.TestCase):
         s = ingest_report.cohort_summary(report, 0, "non-workday")
         self.assertEqual((s["status"], s["duplicate_skipped"], s["salary_sanitized"]), ("ok", 1, 0))
         text = ingest_report.render_cohort(s)
-        self.assertIn("duplicate apply_url skipped (existing job kept; not a failure) | 1", text)
+        self.assertIn("duplicate key skipped (apply_url or source key; existing job kept, not a failure) | 1", text)
         self.assertIn("| greenhouse:acme | ok | 2 | 2 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |", text)
 
     def test_clean_board_still_expires(self):
         report, _ = self.run_cohort([row("greenhouse:acme", 1), row("greenhouse:acme", 2)], [])
         self.assertEqual(report["expiry_reports"][0]["status"], "completed")
+
+    def test_one_duplicate_is_visible_per_source_every_run_and_is_not_an_alert(self):
+        """Five is the line where a skip becomes a warning, not the line where it becomes visible: one skip a
+        run for a week is a pattern nobody should have to go looking for."""
+        report, _ = self.run_cohort([row("greenhouse:acme", 1), row("greenhouse:acme", 2)], [], duplicates_for={"2"})
+        s = ingest_report.cohort_summary(report, 0, "non-workday")
+        self.assertEqual(s["duplicate_skip_alerts"], [], "one skip is a duplicate, not an identity signal")
+        text = ingest_report.render_cohort(s)
+        self.assertIn("Duplicate-key rows skipped per source (1 total; existing row kept)", text)
+        self.assertIn("- `greenhouse:acme`: 1", text)
+        self.assertNotIn("identity model needs fixing", text)
 
 
 if __name__ == "__main__":
