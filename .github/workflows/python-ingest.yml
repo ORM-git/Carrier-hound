@@ -192,6 +192,10 @@ jobs:
         env:
           COHORT: ${{ matrix.cohort }}
           MODE: ${{ needs.plan.outputs.mode }}
+          # Owner order 11 Dec: the python writer sends only the columns whose stored value changed, so an
+          # update that touches no indexed column is a HOT update. Read from a repository variable, not
+          # hardcoded, so turning it off is a variable change and needs no deploy.
+          INGEST_DIFF_WRITES: ${{ vars.INGEST_DIFF_WRITES }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
