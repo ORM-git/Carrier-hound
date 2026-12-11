@@ -692,7 +692,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // measured 15.1s WITH an exact count and 11.9s without it, against a 15s statement timeout: the count is what
   // pushed a last-resort load over the edge, and nothing in this path reads it, so the fallback does not ask.
   let lastResortPool = false;
-  serverPath: if (shouldUseServer) {
+  if (shouldUseServer) {
     try {
       let token: string | undefined;
       try {
@@ -833,7 +833,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!secondRecommended.retryable) return secondRecommended.result;
         // A resume feed still has the browser pool below as a last resort: the slow read beats an error card,
         // which is the report this change answers. Without a resume there is no pool to fall back to.
-        if (isRecommendedWithCandidate) { lastResortPool = true; break serverPath; }
+        // Resume feed: fall through to the search route rather than straight to the browser pool. Search answers
+        // the same shape in ~2s off the jobs table, so a recommended-route failure still returns rows instead of
+        // the error card; the pool below is then only the third resort, and it does not ask for a count.
+        if (isRecommendedWithCandidate) lastResortPool = true;
         return DEGRADED_JOBS_RESULT;
       }
 

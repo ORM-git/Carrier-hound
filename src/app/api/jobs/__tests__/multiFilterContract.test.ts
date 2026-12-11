@@ -442,6 +442,41 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect((await getPage(8)).jobs).toHaveLength(50);
     expect((await getPage(9)).jobs).toHaveLength(0);
   });
+  // Continuation on (production shape): the pool is the newest RELEVANT rows, so it is a strict subset of the
+  // corpus and the continuation query (role gate relaxed) adds rows the ranked set never held. That is what makes
+  // "past the pool" reachable, and it is what this pins: rows keep coming, and no row is served twice.
+  it("continuation on: a page past the ranked pool returns rows the ranked set never held, with no repeats", async () => {
+    seed();
+    // Half the corpus is off-role in a different category, so the relevance pre-filter (title or category) cannot
+    // pull it into the pool; the relaxed continuation query can.
+    const mix = (rows: any[]) => rows.map((r, i) => (i % 2
+      ? { ...r, title: `Designer ${i}`, category: "design" }
+      : { ...r, title: `Nurse ${i}`, category: "healthcare" }));
+    state.tables.jobs = mix(state.tables.jobs);
+    state.tables.jobs_public = mix(state.tables.jobs_public);
+    process.env.CONTINUATION_POOL_ENABLED = "true";
+    try {
+      const get = async (p: number) => {
+        const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?page=${p}&pageSize=50&roles=nurse`));
+        expect(res.status).toBe(200);
+        return res.json();
+      };
+      expect((await get(1)).jobs).toHaveLength(50);
+      const past = await get(9); // rows 401-450: past the 400-row ranked pool
+      expect(past.jobs.length).toBeGreaterThan(0);
+      const seen = new Set<string>();
+      for (let p = 1; p <= 9; p++) {
+        const body = await get(p);
+        for (const j of body.jobs) {
+          expect(seen.has(j.id), `row ${j.id} served twice by page ${p}`).toBe(false);
+          seen.add(j.id);
+        }
+      }
+      expect(seen.size).toBe(450);
+    } finally {
+      delete process.env.CONTINUATION_POOL_ENABLED;
+    }
+  });
   it("flag on: pages continue to the end of inventory with no duplicates", async () => {
     seed();
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
