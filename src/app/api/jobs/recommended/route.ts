@@ -27,7 +27,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
-import { resolveCategoryParam, UNKNOWN_CATEGORY_ERROR } from "@/lib/jobs/categoryParam";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -268,7 +268,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // explicit 400 instead of a wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
     const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(categoryParam));
     if (categoryResolution.kind === "unknown") {
-      return respond({ ...UNKNOWN_CATEGORY_ERROR, category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
+      return respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
     }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const countryCodeParam = searchParams.get("country_code") || "";
