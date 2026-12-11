@@ -1231,6 +1231,12 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 /**
  * Classifies job role into category tags compatible with CareerMonke frontend pills.
  */
+/**
+ * "hr" as a whole word: not a pay rate ("/hr", "$17/hr", "$55-$85/hr") and not the letters inside another word
+ * ("Jahr", "EHR", "Chris"). Owner, 11 Dec - the substring form labelled a slice of the hr column from pay rates alone.
+ */
+const HR_WORD = /(?<![/\-\d])\bhr\b/i;
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
@@ -1259,7 +1265,10 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'devops';
   }
   if (
-    combined.includes('design') ||
+    // Owner, 11 Dec: was combined.includes('design') - matched inside a word, so "Designated Hitter Coach" and
+    // "Designed Structures Engineer" were design. Whole word, and the -er form is spelled out because \bdesign\b
+    // does not reach "Designer".
+    /\bdesign(?:ers?)?\b/i.test(combined) ||
     /\b(ui|ux)\b/i.test(combined) ||
     combined.includes('product design') ||
     combined.includes('graphic design') ||
@@ -1299,7 +1308,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'marketing';
   }
   if (
-    combined.includes('data ') ||
+    // Owner, 11 Dec: was combined.includes('data ') - the trailing space matched inside a word, so "Metadata
+    // Specialist" was data. Whole word only.
+    /\bdata\b/i.test(combined) ||
     combined.includes('data engineer') ||
     combined.includes('analytics') ||
     combined.includes('database') ||
@@ -1308,7 +1319,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'data';
   }
   if (
-    combined.includes('qa') ||
+    // Owner, 11 Dec: was combined.includes('qa') - two letters, no boundary, no space needed, so "Qatar Operations
+    // Manager" was qa-testing. Whole word only.
+    /\bqas?\b/i.test(combined) ||
     combined.includes('quality assurance') ||
     combined.includes('test engineer') ||
     combined.includes('sdit')
@@ -1341,7 +1354,13 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('recruiting') ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
-    combined.includes('hr ')
+    // Owner, 11 Dec: this was `combined.includes('hr ')`, and `combined` is built as `${title} ${tags}` (line 1235),
+    // so the trailing space was always there. That matched any title ending in "hr" ("$55-$85/hr", "$29/hr",
+    // "$17/Hr") and any title containing "hr " inside a word (German "Jahr ", "EHR ", "Chris "). Whole word only, and
+    // not behind a slash, hyphen or digit: a pay rate is not a person's job. HRBP is added because \bhr\b cannot
+    // reach the glued form.
+    HR_WORD.test(combined) ||
+    /\bhrbp\b/i.test(combined)
   ) {
     return 'hr';
   }
