@@ -61,6 +61,20 @@ describe("/api/track batched page load", () => {
     expect(h.vitals.map((v) => v.name)).toEqual(["LCP"]);
   });
 
+  // One rate-limit unit buys one body, not a tree of bodies. A nested envelope re-entered the batch path and each
+  // level got its own MAX_TRACK_BATCH_EVENTS, so { events: [ { events: [10 page views] } ] } wrote 10 page views for
+  // a single rate-limit unit. Rejecting the nested shape is the only bound that holds at any depth: a cap per level
+  // still multiplies by the nesting depth.
+  it("does not treat a nested events envelope as a batch", async () => {
+    const leaf = Array.from({ length: 10 }, () => ({ path: "/jobs", referrer: null }));
+    const res = await post({ events: [{ events: leaf }] });
+    // 25 is MAX_TRACK_BATCH_EVENTS: a nested body may never write more than one flat batch, and today it writes none.
+    expect(h.pageViews.length).toBeLessThanOrEqual(25);
+    expect(h.pageViews.length).toBe(0);
+    expect(h.rateLimitCalls).toBe(1);
+    expect(res.status).toBe(400);
+  });
+
   it("still accepts a single event body exactly as before", async () => {
     const res = await post({ path: "/jobs", referrer: null });
     expect(res.status).toBe(200);

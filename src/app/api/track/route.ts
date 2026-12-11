@@ -169,8 +169,16 @@ async function handlePost(req: Request, inner: boolean) {
       return new NextResponse(null, { status: 204 });
     }
 
+    // One rate-limit unit buys one body, not a tree of bodies. A nested envelope would re-enter this batch path and
+    // give each level its own MAX_TRACK_BATCH_EVENTS, so { events: [ { events: [ ... ] } ] } could write a batch per
+    // level for a single rate-limit unit. Only a flat envelope is a batch; a nested one falls through as a lone body
+    // and fails validation on the missing path.
+    const nestedEnvelope =
+      Array.isArray(body.events) &&
+      body.events.some((e: any) => e && typeof e === "object" && Array.isArray(e.events));
+
     // Batched page load: process each event with the same rules as a lone body, and answer once.
-    if (Array.isArray(body.events)) {
+    if (!nestedEnvelope && Array.isArray(body.events)) {
       const events = body.events.slice(0, MAX_TRACK_BATCH_EVENTS);
       // content-length belongs to the batch, not to the single-event body rebuilt below.
       const headers = new Headers(req.headers);
