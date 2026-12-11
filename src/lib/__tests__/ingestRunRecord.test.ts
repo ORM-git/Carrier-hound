@@ -137,6 +137,45 @@ describe("recordIngestRun", () => {
     mod.__setDegradedFeatureForTests("job locations", null);
   });
 
+  it("a summary with warnings is recorded as warning, not success", async () => {
+    // The chain the commit message cites, asserted as a value: warnings -> totalWarnings -> status.
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    mod.__setSchemaDetectionErrorForTests(null);
+    const { supabase, inserted } = makeSupabase();
+    await mod.recordIngestRun(supabase as any, summary({ totalWarnings: 1 }) as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(inserted[0].status).toBe("warning");
+  });
+
+  it("a preload that throws reports the degradation on the source, not just in a log line", async () => {
+    // Deleting the reporting line used to leave every suite green while detail reuse fell back silently.
+    const mod = await load();
+    mod.__setSourceIdColumnForTests(true);
+    const throwing = { from: () => { throw new Error("boom"); } };
+    const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+    const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
+    const known = await mod.preloadKnownJobs(throwing as any, source, stats as any);
+    expect(known.size).toBe(0);
+    expect(stats.warnings).toBe(1);
+    expect(String(stats.error)).toContain("boom");
+  });
+
+  it("a preload that works leaves the source untouched", async () => {
+    const mod = await load();
+    mod.__setSourceIdColumnForTests(true);
+    const rows = [{ source_job_id: "a1", description: "x" }];
+    const ok = { from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ limit: () => Promise.resolve({ data: rows, error: null }) }) }) }) }) };
+    const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+    const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
+    const known = await mod.preloadKnownJobs(ok as any, source, stats as any);
+    expect(known.size).toBe(1);
+    expect(stats.warnings).toBeUndefined();
+  });
+
   it("does not write anything on a dry run", async () => {
     const mod = await load();
     mod.__setIngestRunsCapabilityForTests(true);

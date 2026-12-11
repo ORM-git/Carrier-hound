@@ -331,6 +331,11 @@ export function __setSchemaDetectionErrorForTests(value: string | null): void {
   schemaDetectionError = value;
 }
 
+/** Test seam: the source_id capability is set by the real probe. */
+export function __setSourceIdColumnForTests(value: boolean): void {
+  hasSourceIdColumn = value;
+}
+
 /** Test seam: the degraded-feature collector is module-level state. */
 export function __setDegradedFeatureForTests(feature: string, reason: string | null): void {
   if (reason === null) degradedFeatures.delete(feature);
@@ -920,7 +925,7 @@ const KNOWN_JOB_REUSE_HOURS = 24;
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
 // silently disabled detail reuse.
-async function loadKnownJobsForSource(
+export async function loadKnownJobsForSource(
   supabase: SupabaseClient,
   source: SourceConfig
 ): Promise<{ known: Map<string, KnownJob>; degraded: string | null }> {
@@ -950,6 +955,22 @@ async function loadKnownJobsForSource(
     return { known, degraded: why };
   }
   return { known, degraded: null };
+}
+
+/**
+ * Load a board's stored rows and record the degradation if the preload could not run.
+ *
+ * The two halves are deliberately one call: when they were separate, deleting the reporting line left
+ * every test green while detail reuse silently fell back to fetching everything.
+ */
+export async function preloadKnownJobs(
+  supabase: SupabaseClient,
+  source: SourceConfig,
+  stats: SourceStats
+): Promise<Map<string, KnownJob>> {
+  const { known, degraded } = await loadKnownJobsForSource(supabase, source);
+  if (degraded) recordSourceFailure(stats, new Error(degraded));
+  return known;
 }
 
 /** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
@@ -1489,11 +1510,8 @@ async function main() {
 
       const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
       if (supabase && (adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
-        const preload = await loadKnownJobsForSource(supabase, source);
-        fetchCtx.knownJobs = preload.known;
-        // Detail reuse falling back to "fetch every detail" is a degraded source, not a silent one: it lands
-        // in the same counter a source failure uses, so the run reports warning instead of success.
-        if (preload.degraded) recordSourceFailure(stats, new Error(preload.degraded));
+        // Degradation is reported inside preloadKnownJobs, so the two cannot drift apart.
+        fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
       }
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
