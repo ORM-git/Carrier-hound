@@ -39,7 +39,7 @@ type Outcome<T> = { kind: "settled"; value: T } | { kind: "expired" };
  * `onExpire(elapsedMs)` - which must return the same type, normally a degraded answer the client handles.
  * The timer is always cleared, and a rejection from the losing branch is swallowed rather than left dangling.
  */
-export function withResponseDeadline<T>(
+export async function withResponseDeadline<T>(
   work: () => Promise<T>,
   budgetMs: number,
   onExpire: (elapsedMs: number) => T,
@@ -54,18 +54,19 @@ export function withResponseDeadline<T>(
   const expiry = new Promise<Outcome<T>>((resolve) => {
     timer = setTimeout(() => resolve({ kind: "expired" }), budgetMs);
   });
-  return Promise.race([settled, expiry])
-    .then((outcome) => {
-      if (outcome.kind === "settled") return outcome.value;
-      const elapsedMs = Date.now() - started;
-      try {
-        log.error("RESPONSE_DEADLINE_EXCEEDED", { budgetMs, elapsedMs });
-      } catch {
-        // Telemetry never changes the response.
-      }
-      return onExpire(elapsedMs);
-    })
-    .finally(() => {
-      if (timer) clearTimeout(timer);
-    });
+  // try/finally, not .finally(): the timer is acquired and cleared in this function's own scope, so
+  // the cleanup cannot outlive the deadline and a lifecycle guard can pair the two by binding.
+  try {
+    const outcome = await Promise.race([settled, expiry]);
+    if (outcome.kind === "settled") return outcome.value;
+    const elapsedMs = Date.now() - started;
+    try {
+      log.error("RESPONSE_DEADLINE_EXCEEDED", { budgetMs, elapsedMs });
+    } catch {
+      // Telemetry never changes the response.
+    }
+    return onExpire(elapsedMs);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
