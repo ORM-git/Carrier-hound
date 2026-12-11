@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLogoHidePolicy, hasEmployerLogoSource } from "../logoDisplayPolicy";
+import { applyLogoHidePolicy, hasEmployerLogoSource, sortUnresolvedLast } from "../logoDisplayPolicy";
 
 const jobs = [
   { id: "a", companyLogoUrl: "https://cdn.x/a.png" },
@@ -27,11 +27,15 @@ describe("logo hide policy (#44)", () => {
     for (const activeTab of ["saved", "liked", "applied"]) expect(applyLogoHidePolicy(jobs, { ...pro, activeTab })).toHaveLength(6);
     expect(applyLogoHidePolicy(jobs, { ...pro, viewingHidden: true })).toHaveLength(6);
   });
-  it("jobs whose logo failed to load (unresolvedIds) are hidden on the Pro feed only", () => {
-    const u = new Set(["a"]);
-    expect(applyLogoHidePolicy(jobs, { ...pro, unresolvedIds: u }).map((j) => j.id)).toEqual(["b", "c"]);
-    expect(applyLogoHidePolicy(jobs, { ...pro, isPro: false, unresolvedIds: u })).toHaveLength(6);
-    expect(applyLogoHidePolicy(jobs, { ...pro, activeTab: "saved", unresolvedIds: u })).toHaveLength(6);
+  it("a logo that failed to LOAD never removes the row", () => {
+    // A load failure is a network fault, not a missing employer logo. Hiding on it withheld rows the server had
+    // already returned: on a slow connection every image on page one times out, the list hits zero, and the page
+    // fetches three more pages behind a loading label with nothing to show for them.
+    const u = new Set(["a", "b", "c"]);
+    expect(applyLogoHidePolicy(jobs, { ...pro, unresolvedIds: u }).map((j) => j.id)).toEqual(["a", "b", "c"]);
+    // The no-source hide is unchanged, and the views the policy never applied to still are not thinned.
+    expect(applyLogoHidePolicy(jobs, { ...pro, unresolvedIds: u, isPro: false })).toHaveLength(6);
+    expect(applyLogoHidePolicy(jobs, { ...pro, unresolvedIds: u, activeTab: "saved" })).toHaveLength(6);
   });
   it("welcome count: no number is claimed once the policy has hidden anything", async () => {
     const { welcomeRecommendedCount } = await import("../logoDisplayPolicy");
@@ -45,5 +49,19 @@ describe("logo hide policy (#44)", () => {
     expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 0, loaded: 25, totalCountScope: "unfiltered_estimate" })).toBeNull();
     expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 584, loaded: 25, totalCountScope: "unfiltered_estimate" })).toBeNull();
     expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 584, loaded: 25, totalCountScope: "matched" })).toBe(30);
+  });
+});
+
+describe("a failed logo sorts to the bottom of a batch (#44, owner 11 Dec)", () => {
+  const rows = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  it("resolved cards stay above unresolved ones, and nothing is removed", () => {
+    expect(sortUnresolvedLast(rows, new Set(["b", "d"])).map((j) => j.id)).toEqual(["a", "c", "b", "d"]);
+  });
+  it("is stable inside each group", () => {
+    expect(sortUnresolvedLast([{ id: "x" }, { id: "y" }, { id: "z" }], new Set(["x", "z"])).map((j) => j.id)).toEqual(["y", "x", "z"]);
+  });
+  it("leaves the list untouched when nothing failed to load", () => {
+    expect(sortUnresolvedLast(rows, new Set())).toBe(rows);
+    expect(sortUnresolvedLast(rows)).toBe(rows);
   });
 });

@@ -37,7 +37,7 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
-import { applyLogoHidePolicy, isLogoHidden, logoHideAwaitsProData, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { applyLogoHidePolicy, isLogoHidden, logoHideAwaitsProData, shouldApplyLogoHidePolicy, sortUnresolvedLast, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
@@ -1672,6 +1672,10 @@ function JobsPageInner() {
 
   // #44: jobs whose logo has nothing left to show (every candidate failed to load), reported by the rendered cards.
   const [unresolvedLogoIds, setUnresolvedLogoIds] = useState<ReadonlySet<string>>(() => new Set());
+  // The unresolved set as it stood when the current batch was composed, and the batch it belongs to. Ordering reads
+  // this, never the live set, so a late image failure cannot move a card the reader is already looking at.
+  const orderingUnresolvedRef = useRef<ReadonlySet<string>>(new Set());
+  const orderingBatchRef = useRef<unknown[] | null>(null);
   const autoHiddenFetchesRef = useRef(0);
   const [hiddenFetchCapped, setHiddenFetchCapped] = useState(false);
   // Expiry time per unresolved job, drained by ONE sweep timer (kept in a ref and cleared on reset and unmount).
@@ -1748,8 +1752,17 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
-    // #44 hide policy: display-only, Pro (employer visible) feed tabs only.
-    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds });
+    // #44 hide policy: display-only, Pro (employer visible) feed tabs only. Hides only rows with no logo source.
+    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) });
+    // A logo that failed to LOAD sorts to the bottom of the batch instead of removing the card. The set is frozen
+    // when the batch is composed: a card already on screen never moves because its image timed out afterwards.
+    if (shouldApplyLogoHidePolicy({ isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) })) {
+      if (orderingBatchRef.current !== liveJobs) {
+        orderingBatchRef.current = liveJobs;
+        orderingUnresolvedRef.current = unresolvedLogoIds;
+      }
+      result = sortUnresolvedLast(result, orderingUnresolvedRef.current);
+    }
 
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
@@ -1933,7 +1946,7 @@ function JobsPageInner() {
     // Row 44 rollout: the Similar rail is a discovery feed, never the viewer's own records, so the settled hide
     // policy applies on it wherever the employer is shown (Pro with a working unlock), on any list tab.
     const visible = isPro && !selectedJob.proUnlockError
-      ? merged.filter((j) => !isLogoHidden(j, { isPro: true, activeTab: "similar", viewingHidden: false, unresolvedIds: unresolvedLogoIds }))
+      ? merged.filter((j) => !isLogoHidden(j))
       : merged;
     return visible.slice(0, 5);
   }, [selectedJob, liveJobs, apiSimilarJobs, isPro, unresolvedLogoIds]);

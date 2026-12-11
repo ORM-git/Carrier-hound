@@ -86,7 +86,7 @@ describe("row 44 rollout: Similar jobs rail hide policy", () => {
     expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 
-  it("a render-time logo failure reported from a Similar card hides that job (shared unresolved memory)", async () => {
+  it("a render-time logo failure reported from a Similar card leaves it in the rail (a load failure is ordering, not hiding)", async () => {
     h.isPro = true;
     h.transport = async () => page([fixtureJob(1), fixtureJob(2), fixtureJob(3)], false, 3);
     render(<JobsPage />);
@@ -96,6 +96,7 @@ describe("row 44 rollout: Similar jobs rail hide policy", () => {
     expect(typeof captured.onSimilarLogoUnresolved).toBe("function");
     act(() => captured.onSimilarLogoUnresolved("fx-2"));
     await flush();
-    expect(simIds()).toEqual(["fx-3"]);
+    // #44's render-time clause is ordering now, not visibility (owner, 11 Dec): the rail keeps the card.
+    expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 });
