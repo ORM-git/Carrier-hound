@@ -23,6 +23,8 @@ export default function AdminUsersPage() {
   const [filter, setFilter] = useState<"all" | "pro" | "free" | "blocked">("all");
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  // The list is empty both before a read lands and after one fails; the table must tell those apart.
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   // User activity modal state
   const [selectedUser, setSelectedUser] = useState<UserManagementItem | null>(null);
@@ -69,6 +71,7 @@ export default function AdminUsersPage() {
   const fetchUsers = useCallback(async (q: string = "") => {
     const seq = ++fetchSeqRef.current;
     setLoading(true);
+    setStatus("loading");
     try {
       const authHeader = await getAuthHeader();
       const res = await fetch(`/api/admin/users?q=${encodeURIComponent(q)}`, {
@@ -76,11 +79,19 @@ export default function AdminUsersPage() {
       });
       const data = await res.json();
       if (seq !== fetchSeqRef.current) return; // a newer request owns the list
-      if (data.ok && Array.isArray(data.users)) {
+      if (res.ok && data.ok && Array.isArray(data.users)) {
         setUsers(data.users);
+        setStatus("ready");
+      } else {
+        setStatus("error");
+        setFeedbackMsg({
+          type: "error",
+          text: data?.error || `Failed to load users list (HTTP ${res.status}).`,
+        });
       }
     } catch (_) {
       if (seq !== fetchSeqRef.current) return;
+      setStatus("error");
       setFeedbackMsg({ type: "error", text: "Failed to load users list." });
     } finally {
       if (seq === fetchSeqRef.current) setLoading(false);
@@ -296,6 +307,22 @@ export default function AdminUsersPage() {
                 <tr>
                   <td colSpan={7} className="px-5 py-12 text-center text-slate-400 text-sm">
                     Loading users...
+                  </td>
+                </tr>
+              ) : status === "error" ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-12 text-center text-sm">
+                    <div className="text-red-700 font-medium">Failed to load users list.</div>
+                    <div className="text-slate-500 mt-1">
+                      The list could not be read, so it is not shown. This is not an empty result.
+                    </div>
+                    <button
+                      onClick={() => fetchUsers(searchQuery)}
+                      className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
