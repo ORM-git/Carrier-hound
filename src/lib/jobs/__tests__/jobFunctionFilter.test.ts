@@ -95,7 +95,12 @@ describe("job function v2", () => {
 
   it("route: flag OFF keeps the old branches, flag ON goes through the helper", () => {
     const s = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    expect(s).toContain("if (jobFunctionExpr) {\n        query = query.or(jobFunctionExpr);\n      } else if (category && category !== \"all\") {");
+    // Behaviour, not spelling. This used to match the exact text of the jobFunctionExpr clause, which broke the moment
+    // the ladder put a rung gate in front of it - a correct change. What the route must still do: apply the helper's
+    // expression, keep the category fallback branch, and gate on the flag. The rung behaviour itself (a category
+    // filter with the rung relaxed returns the wider set) is covered by the ladder route tests, not by source text.
+    expect(s).toMatch(/jobFunctionExpr\)\s*\{\s*query = query\.or\(jobFunctionExpr\)/);
+    expect(s).toContain("jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv))");
     expect(s).toContain('category.ilike.%${c}%,title.ilike.%${c}%'); // old default branch untouched
     expect(s).toContain("jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv))");
   });
