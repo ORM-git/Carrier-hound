@@ -36,7 +36,6 @@ import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
-import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
 import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
@@ -2446,11 +2445,8 @@ function JobsPageInner() {
     (effectiveYears.mode !== "inherit" ? 1 : 0) +
     (effectiveViewHiddenJobs ? 1 : 0);
   const hasActiveFilters = activeFiltersCount > 0;
-  // Phone + saved preferences: Filters is the saved-preferences sheet (as in the reference video); its badge counts them.
-  const phoneSavedFilters = Boolean(isPhone && user && preferences);
-  const savedPreferenceCount = preferences
-    ? activePreferenceCount(draftFromPreferences(preferences), preferences.feedConstraintsAvailable !== false && savedFeedConstraintsEnforced())
-    : 0;
+  // Saved preferences are shown as selected on the filter controls on every width, from this one derivation, so a
+  // phone and a laptop show the same state instead of each deriving its own (owner, 11 Dec).
 
   // Onboarding choices shown as pre-selected on the existing controls: display only (never sent as filters, not
   // counted, no pills). A control with its own value (URL or manual) or one cleared by the user shows that instead.
@@ -2468,6 +2464,18 @@ function JobsPageInner() {
     for (const k of SAVED_CONTROL_KEYS) if (all[k] && !dismissedSaved.includes(k)) out[k] = all[k];
     return out;
   }, [user, preferences, activeTab, dismissedSaved]);
+
+  // How many saved values are currently shown as selected (a control with its own value shows that instead). The
+  // badge adds this on every width, so the number a phone shows is the number a laptop shows.
+  const savedShownCount = useMemo(() => {
+    if (!savedDisplay) return 0;
+    return SAVED_CONTROL_KEYS.filter((k) => {
+      if (!savedDisplay[k]) return false;
+      if (k === "countryCode") return !selectedCountryCode && !selectedLocation;
+      if (k === "jobType") return !selectedJobType;
+      return !selectedWorkModel && !remoteOnly;
+    }).length;
+  }, [savedDisplay, selectedCountryCode, selectedLocation, selectedJobType, selectedWorkModel, remoteOnly]);
 
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
@@ -2774,7 +2782,7 @@ function JobsPageInner() {
                     onClose={() => setPreferencesOpen(false)}
                     committed={preferences}
                     accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
-                    triggerRef={phoneSavedFilters ? filtersTriggerRef : preferencesTriggerRef}
+                    triggerRef={preferencesTriggerRef}
                     onSave={async (next) => {
                       // Persist once; the saved-event re-reads the row, which changes the feed query key
                       // and resets pagination through the existing loader. A failure rejects to the sheet.
@@ -2790,11 +2798,11 @@ function JobsPageInner() {
                   filters={filterValues}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
+                  activeCount={activeFiltersCount + savedShownCount}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
-                  onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
-                  isMobileFiltersOpen={phoneSavedFilters ? preferencesOpen : mobileFiltersOpen}
+                  onOpenMobileFilters={() => setMobileFiltersOpen(true)}
+                  isMobileFiltersOpen={mobileFiltersOpen}
                   mobileFiltersTriggerRef={filtersTriggerRef}
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
@@ -2841,6 +2849,19 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   triggerRef={filtersTriggerRef}
                   isPro={isPro}
+                  savedDisplay={savedDisplay}
+                  onDismissSaved={(key) => dismissSaved([key])}
+                  savedPriorities={
+                    savedSummary
+                      ? {
+                          summary: savedSummary,
+                          onEdit: () => {
+                            setMobileFiltersOpen(false);
+                            setPreferencesOpen(true);
+                          },
+                        }
+                      : undefined
+                  }
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}

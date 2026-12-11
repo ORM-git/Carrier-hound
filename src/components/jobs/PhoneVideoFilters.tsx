@@ -13,6 +13,7 @@ import {
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import type { JobFilterValues } from "./JobFilterBar";
 import { useSheetPresence } from "./hooks/useSheetPresence";
+import SavedPrioritiesNote from "./SavedPrioritiesNote";
 import "./phone-video-filters.css";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 
@@ -86,7 +87,12 @@ const reset = (sort: JobFilterValues["sort"]): JobFilterValues => ({
   sort,
 });
 
-/** Phone-only browse filters. Update uses the existing transient Jobs callback, never profile storage. */
+/**
+ * Browse filters for the phone layout. Update uses the existing transient Jobs callback, never profile storage.
+ * It shows the saved preferences the desktop bar shows, from the same derivation, so the two widths agree on which
+ * filters are selected (owner, 11 Dec). A saved value is marked as saved and is not sent as a hard filter; choosing
+ * a value on a control is what makes it strict for this visit.
+ */
 export default function PhoneVideoFilters({
   isOpen,
   onClose,
@@ -94,6 +100,9 @@ export default function PhoneVideoFilters({
   onApply,
   triggerRef,
   isPro = true,
+  savedDisplay,
+  onDismissSaved,
+  savedPriorities,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -102,6 +111,12 @@ export default function PhoneVideoFilters({
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   /** Owner, 6 Dec: the company filter (single + include list) is paid-only. False shows a lock note. */
   isPro?: boolean;
+  /** Saved preferences shown as pre-selected on these controls only. Display only: never sent, never counted twice. */
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  /** The reader cleared a saved value on this visit: hide it here too. */
+  onDismissSaved?: (key: "countryCode" | "jobType" | "workModel") => void;
+  /** Same row the All Filters drawer shows, so the saved-preferences editor is one tap away on a phone. */
+  savedPriorities?: { summary: string; onEdit: () => void };
 }) {
   const { present, exiting } = useSheetPresence(isOpen);
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
@@ -147,15 +162,24 @@ export default function PhoneVideoFilters({
   if (!present) return null;
   const set = <K extends keyof JobFilterValues>(key: K, value: JobFilterValues[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
+  // An explicit value wins; otherwise the saved preference shows selected. An explicit location text also wins over
+  // the saved country, so opening this sheet cannot submit both.
+  const savedKeys = (["countryCode", "jobType", "workModel"] as const).filter(
+    (k) => !draft[k] && savedDisplay?.[k] && !(k === "countryCode" && draft.location)
+  );
+  const shown: JobFilterValues = { ...draft };
+  for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
+  const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
+  const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
   const toggle = (key: "jobType" | "workModel" | "level", value: string) =>
-    setDraft((d) => ({
-      ...d,
-      [key]: split(d[key]).includes(value)
-        ? split(d[key])
-            .filter((v) => v !== value)
-            .join(", ")
-        : [...split(d[key]), value].join(", "),
-    }));
+    setDraft((d) => {
+      // A saved value starts selected; touching the control makes it an explicit filter for this visit.
+      const base = split(d[key] || (key === "level" ? "" : savedDisplay?.[key]) || "");
+      return {
+        ...d,
+        [key]: base.includes(value) ? base.filter((v) => v !== value).join(", ") : [...base, value].join(", "),
+      };
+    });
   const closePicker = () => {
     setPicker(null);
     setQuery("");
@@ -182,7 +206,7 @@ export default function PhoneVideoFilters({
           <label key={id}>
             <input
               type="checkbox"
-              checked={split(draft[key]).includes(id)}
+              checked={split(String(shown[key] || "")).includes(id)}
               onChange={() => toggle(key, id)}
             />
             {label}
@@ -193,7 +217,7 @@ export default function PhoneVideoFilters({
   );
   const picked = (key: Picker) =>
     key === "countryCode"
-      ? SUPPORTED_COUNTRIES.find((c) => c.code === draft.countryCode)?.name || draft.countryCode
+      ? SUPPORTED_COUNTRIES.find((c) => c.code === shown.countryCode)?.name || shown.countryCode
       : key === "category"
         ? CATEGORIES.find((c) => c[0] === draft.category)?.[1] || draft.category
         : draft[key];
@@ -257,7 +281,7 @@ export default function PhoneVideoFilters({
       </form>
     </div>
   );
-  const chips: Array<{ key: keyof JobFilterValues; value: string; label: string }> = [];
+  const chips: Array<{ key: keyof JobFilterValues; value: string; label: string; saved?: boolean }> = [];
   for (const key of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const)
     for (const value of draft[key] ?? []) chips.push({ key, value, label: LIST_CHIP[key] + value });
   for (const key of [
@@ -273,7 +297,7 @@ export default function PhoneVideoFilters({
     "company",
     "experience",
   ] as const) {
-    const raw = String(draft[key] || "");
+    const raw = String(shown[key] || "");
     if (!raw || raw === "all") continue;
     const values = ["jobType", "workModel", "level"].includes(key) ? split(raw) : [raw];
     for (const value of values) {
@@ -295,7 +319,8 @@ export default function PhoneVideoFilters({
                       : key === "salaryMin"
                         ? `USD ${Number(value).toLocaleString()}+`
                         : value;
-      chips.push({ key, value, label });
+      const saved = (key === "countryCode" || key === "jobType" || key === "workModel") && isSaved(key);
+      chips.push({ key, value, label, saved });
     }
   }
   const removeChip = (key: keyof JobFilterValues, value: string) => {
@@ -465,12 +490,12 @@ export default function PhoneVideoFilters({
           <>
             <div className="cm-vf-summary">
               {chips.slice(0, 6).map((c) => (
-                <span key={`${c.key}-${c.value}`}>
+                <span key={`${c.key}-${c.value}`} data-saved={c.saved ? "true" : undefined} title={c.saved ? savedTitle : undefined}>
                   {c.label}
                   <button
                     type="button"
-                    aria-label={`Remove filter ${c.label}`}
-                    onClick={() => removeChip(c.key, c.value)}
+                    aria-label={c.saved ? `Hide saved filter ${c.label}` : `Remove filter ${c.label}`}
+                    onClick={() => (c.saved ? onDismissSaved?.(c.key as "countryCode" | "jobType" | "workModel") : removeChip(c.key, c.value))}
                   >
                     <X size={10} />
                   </button>
@@ -479,6 +504,9 @@ export default function PhoneVideoFilters({
               {chips.length > 6 && <span>+{chips.length - 6}</span>}
             </div>
             <div className="cm-vf-scroll">
+              {savedPriorities && (
+                <SavedPrioritiesNote where="phone" summary={savedPriorities.summary} onEdit={savedPriorities.onEdit} />
+              )}
               {GROUPS.map(([id, title, summary]) => (
                 <section className="cm-vf-group" key={id}>
                   <h3>
