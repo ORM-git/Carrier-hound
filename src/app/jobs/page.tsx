@@ -82,6 +82,7 @@ import {
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
+import { sortRemoteConfirmedFirst } from "@/lib/jobs/remoteOrdering";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
@@ -1932,6 +1933,13 @@ function JobsPageInner() {
       result = capJobsPerCompany(result, 3, 30);
     }
 
+    // Remote filter ordering (owner's spec, 11 Dec): one list, confirmed remote data first, rows whose remote
+    // information is unknown after them. Nothing is hidden and the partition is stable, so the ranking and the
+    // per-company cap above both survive inside each group. It runs last so neither of them can undo it.
+    if (remoteOnly || selectedWorkModel === "remote") {
+      result = sortRemoteConfirmedFirst(result);
+    }
+
     return result;
   }, [
     liveJobs,
@@ -1954,6 +1962,7 @@ function JobsPageInner() {
     sortBy,
     candidate,
     preferences,
+    remoteOnly,
   ]);
 
   const displayedJobs = filteredJobs;
