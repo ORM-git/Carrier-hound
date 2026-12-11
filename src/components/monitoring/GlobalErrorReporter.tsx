@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect } from "react";
-import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 
 /**
  * Catches client errors that never reach a React error boundary - notably
@@ -13,32 +12,9 @@ import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
  * Renders nothing.
  */
 
-const DEDUPE_WINDOW_MS = 10_000;
-const recentFingerprints = new Map<string, number>();
+import { reportClientError } from "@/lib/monitoring/clientErrorReporter";
 
-function fingerprint(error: unknown): string {
-  if (error instanceof Error) return `${error.name}:${error.message}`;
-  return String(error);
-}
-
-function shouldSkipDuplicate(fp: string, now: number): boolean {
-  const last = recentFingerprints.get(fp);
-  if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return true;
-  recentFingerprints.set(fp, now);
-  // Bound the map so a long-lived tab cannot grow it without limit.
-  if (recentFingerprints.size > 100) {
-    recentFingerprints.forEach((ts, key) => {
-      if (now - ts >= DEDUPE_WINDOW_MS) recentFingerprints.delete(key);
-    });
-  }
-  return false;
-}
-
-/** Exported for tests. */
-export function reportClientError(error: unknown, now: number = Date.now()): void {
-  if (shouldSkipDuplicate(fingerprint(error), now)) return;
-  reportErrorToSentry(error);
-}
+export { reportClientError };
 
 export default function GlobalErrorReporter() {
   useEffect(() => {

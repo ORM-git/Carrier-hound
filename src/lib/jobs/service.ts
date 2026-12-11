@@ -491,6 +491,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { reportClientError } from "@/lib/monitoring/clientErrorReporter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
@@ -687,8 +688,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const supabase = createClient();
         const { data: { session } } = await supabase.auth.getSession();
         token = session?.access_token;
-      } catch {
-        // Unauthenticated guest or testing environment
+      } catch (sessionLookupError) {
+        // A guest is not a failure: a real guest gets no session back, it does not throw.
+        // A throw here is a broken lookup, and continuing unauthenticated would serve a signed-in
+        // reader the guest feed - no salary, no location, guest ranking - with no trace of why.
+        // Reported so it reaches /admin/errors instead of only a browser console nobody reads.
+        log.warn("Feed session lookup failed; continuing unauthenticated", { error: sessionLookupError instanceof Error ? sessionLookupError.message : String(sessionLookupError) });
+        reportClientError(new Error(
+          `Feed session lookup failed: ${sessionLookupError instanceof Error ? sessionLookupError.message : String(sessionLookupError)}`
+        ));
       }
       const headers: Record<string, string> = {};
       if (token) {
@@ -755,8 +763,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             recRes = retryStalls
               ? await withStallGuardRetry(options.signal, fetchRecommended)
               : await withStallGuard(options.signal, fetchRecommended);
-          } catch {
+          } catch (requestError) {
+            // Fail closed (the caller retries once, then shows the degraded state), never blind:
+            // a stall, a transport failure and a caller abort all used to collapse into one null
+            // with no line anywhere. The reason is kept, including the stall guard's own message,
+            // so a stall stops looking like a transport error. A caller abort is the reader changing
+            // their mind, not a failure: it is not reported, matching the search path's rule.
             recRes = null;
+            if (!options.signal?.aborted) {
+              reportClientError(requestError instanceof Error
+                ? requestError
+                : new Error(`Recommended feed request failed: ${String(requestError)}`));
+            }
           }
           if (!recRes) return { retryable: true };
           if (recRes.status === 403) {
@@ -1737,7 +1755,15 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         const supabase = createClient();
         const { data: { session } } = await supabase.auth.getSession();
         token = session?.access_token;
-      } catch {}
+      } catch (sessionLookupError) {
+        // Same distinction as the feed path: a guest returns no session, it does not throw. A throw
+        // means the lookup broke, and the request then goes out unauthenticated - which can turn a
+        // job that exists into a 403 and then a null, so it reads as not found.
+        log.warn("Job detail session lookup failed; continuing unauthenticated", { error: sessionLookupError instanceof Error ? sessionLookupError.message : String(sessionLookupError) });
+        reportClientError(new Error(
+          `Job detail session lookup failed: ${sessionLookupError instanceof Error ? sessionLookupError.message : String(sessionLookupError)}`
+        ));
+      }
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
