@@ -10,7 +10,8 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { afterCleared, parseClearedSaved } from "@/lib/preferences/clearedSaved";
+import { parseClearedSaved } from "@/lib/preferences/clearedSaved";
+import { buildRecommendedAnswers } from "@/lib/jobs/recommendedAnswers";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
@@ -240,20 +241,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
-    const answers: OnboardingAnswers = {
-      roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
-      experienceLevel: queryExperience ? queryExperience.trim() : afterCleared(dbAnswers.experienceLevel, clearedSaved, "level"),
-      remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
-      locations: queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || []),
-      employmentTypes: queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || []),
-      categories: dbAnswers.categories || [],
-      minSalary: queryMinSalary ? Number(queryMinSalary) : afterCleared(dbAnswers.minSalary, clearedSaved, "minSalary"),
-      salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
-      country: queryCountry || dbAnswers.country || null,
-      countryCode: queryCountryCode || afterCleared(dbAnswers.countryCode, clearedSaved, "countryCode"),
-      resumeProfile: dbAnswers.resumeProfile ?? null,
-      preferredSkills: dbAnswers.preferredSkills ?? [],
-    };
+    // Built in one tested place: a saved value the reader cleared must not come back from the saved row.
+    const answers: OnboardingAnswers = buildRecommendedAnswers({
+      queryRoles,
+      queryExperience,
+      queryRemote,
+      queryLocations,
+      queryEmployment,
+      queryMinSalary,
+      querySalaryCurrency,
+      queryCountry,
+      queryCountryCode,
+      clearedSaved,
+      dbAnswers,
+    });
 
     const isPersonalized = hasOnboardingAnswers(answers);
 
