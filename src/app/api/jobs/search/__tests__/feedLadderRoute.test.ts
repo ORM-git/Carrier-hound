@@ -11,6 +11,8 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
   tables: {} as Record<string, any[]>,
+  // Every query builder that had an AbortSignal attached. Counted so a test can prove the ladder's queries carry one.
+  aborts: 0,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -24,6 +26,7 @@ vi.mock("@supabase/supabase-js", () => {
             return Promise.resolve({ data, count: data.length, error: null }).then(res, rej);
           };
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
+        if (prop === "abortSignal") return () => (state.aborts++, b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
         return () => b;
       },
@@ -67,11 +70,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
   delete process.env.TIER_CONTINUATION_ENABLED;
+  // The ladder is signed-in only (owner's ask was his own feed; a guest's page is unchanged).
+  state.users = { "tok-signed": { id: "u_signed", email: "signed@example.com", user_metadata: {} } };
   const jobs = [mk(1), mk(2), mk(3)];
   state.tables = { jobs, jobs_public: jobs, subscriptions: [], user_preferences: [] };
 });
 
-const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`));
+const get = (qs: string, token: string | null = "tok-signed") =>
+  search(new Request(`http://localhost/api/jobs/search?${qs}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {}));
 
 describe("the feed ladder on /api/jobs/search", () => {
   it("strict filters return nothing: the ladder fills the page and names the rung", async () => {
@@ -92,6 +98,30 @@ describe("the feed ladder on /api/jobs/search", () => {
     const body = await res.json();
     expect(body.jobs.length).toBeGreaterThan(0);
     for (const job of body.jobs) expect(job.relaxation).toBeUndefined();
+  });
+
+  it("a guest gets no ladder: the strict miss stays empty and says nothing", async () => {
+    // Signed-in only (main's ruling): the owner's ask was his own feed, and a guest already gets a full page signed
+    // out. Red if the gate is dropped - the guest would get the same work_model rows the signed-in case above gets.
+    const res = await get("remoteOnly=true&pageSize=25", null);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs).toEqual([]);
+    expect(body.relaxed).toBeUndefined();
+    expect(res.headers.get("x-cm-relaxed")).toBeNull();
+  });
+
+  it("the ladder's own queries run under an abort signal", async () => {
+    // A guest runs the route's window query and no ladder; a signed-in reader runs the window and then one query per
+    // rung. If the ladder's query goes back to running bare, the two counts match and this goes red.
+    state.aborts = 0;
+    await get("remoteOnly=true&pageSize=25", null);
+    const guest = state.aborts;
+    state.aborts = 0;
+    const res = await get("remoteOnly=true&pageSize=25");
+    const body = await res.json();
+    expect(body.relaxed).toContain("work_model"); // the ladder ran
+    expect(state.aborts).toBeGreaterThan(guest);
   });
 
   it("an explicit off value gives today's behaviour: no rows, no relaxed field", async () => {

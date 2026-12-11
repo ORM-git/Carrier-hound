@@ -1300,8 +1300,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Which rung put each relaxed row on the page. Carried per row so a client can label it, and so a test can prove
     // which rows came from a relaxation rather than from the reader's own filters. Strict rows carry nothing.
     const relaxedByJobId = new Map<string, string>();
-    if (ladderOn && !cursorParam && page === 1 && rows.length < pageSize && ladderRungs.length > 0) {
+    // Signed-in only, the same condition the recommended route's ladder carries. The owner's ask was about his own
+    // feed; a guest already gets 25-50 cards in 1-3 seconds signed out, and changing what a guest sees (and caches) is
+    // an unasked change.
+    if (ladderOn && Boolean(userId) && !cursorParam && page === 1 && rows.length < pageSize && ladderRungs.length > 0) {
       const ladderDeadline = Date.now() + FEED_LADDER_BUDGET_MS;
+      // Every other read in this route runs under an abort signal (budgetQuery above). The ladder's queries are the
+      // ones that run exactly when a page came up short, on a database that has been at 91-94% CPU all night, and the
+      // only bound here was a Date.now() check between rungs: one slow rung ran to the statement timeout with no
+      // abort, holding a connection everything else shares. One signal for the ladder's own budget, same treatment.
+      const ladderSignal = AbortSignal.timeout(FEED_LADDER_BUDGET_MS);
+      const underLadderBudget = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(ladderSignal) : q);
       const seenIds = new Set(rows.map((r: any) => String(r.id)));
       const relaxed = new Set<FeedRung>();
       for (const rung of ladderRungs) {
@@ -1309,7 +1318,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         relaxed.add(rung);
         let data: any[] = [];
         try {
-          const outcome: any = await buildSearchQuery(null, null, 0, pageSize, undefined, undefined, undefined, relaxed);
+          const outcome: any = await underLadderBudget(buildSearchQuery(null, null, 0, pageSize, undefined, undefined, undefined, relaxed));
           data = (outcome?.data as any[]) || [];
         } catch {
           continue;
