@@ -40,6 +40,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 
 | Route / File Path | Methods | Auth Requirement | Current `Cache-Control` Header | Target Classification (Split if Dual-Mode) | Posture Assessment & Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| `src/app/api/resume/profile/route.ts` | POST | User Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Service-role write of the caller's own confirmed profile, session re-read server-side, `private, no-store` on every response. |
 | `src/app/api/account/delete/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authenticated account deletion lacks explicit `no-store`. |
 | `src/app/api/account/export/route.ts` | POST | User Auth (`Bearer`) | `"no-store"` (via handler) | `private/no-store` | ✅ **Compliant**: Sends `no-store` with `attachment` disposition for personal data export. |
 | `src/app/api/account/signout-all/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authenticated global session invalidation lacks explicit `no-store`. |

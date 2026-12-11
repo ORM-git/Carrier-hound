@@ -13,7 +13,10 @@ Safe & Truthful Guarantees:
 5. Tracks both cohorts independently (non-workday and workday); dry-runs, skip-only,
    and other-branch runs are strictly excluded from production freshness.
 6. Enforces bounded attempt cooldown (45m) separate from success freshness (285m = 240m cadence + 45m grace).
-7. A 200-minute-old successful cohort is fresh (< 285m) and is NEVER rewritten.
+7. A 200-minute-old successful cohort is fresh (< 285m) and is NEVER rewritten - unless its most recent
+   attempt failed. A failure resets the freshness clock: freshness measured only from the last success turns
+   one failed run into a hole the length of the threshold, and the green run that follows it looks healthy
+   while having done nothing.
 8. Paginates with explicit bounds (max 3 pages); fails closed if bounds block verification.
 """
 
@@ -37,6 +40,20 @@ DEFAULT_ATTEMPT_COOLDOWN_SECONDS = 45 * 60  # 45 minutes = 2,700s
 class GateVerificationError(Exception):
     """Raised when credentials, history, or job reports cannot be verified."""
     pass
+
+
+def attempt_failed(prod_job: Dict[str, Any]) -> bool:
+    """True when this cohort's ingest step failed, not merely when the job did.
+
+    The ingest step ("Run ingestion") is the one that fetches, persists and expires. The steps after it
+    (rate-limit report, cooldown state, cohort summary, artifact upload) can fail without the data being
+    stale, and a job that was cancelled never produced data at all. Steps are used when the API returns
+    them; otherwise the job conclusion is the only signal there is.
+    """
+    for step in prod_job.get("steps") or []:
+        if step.get("name") == "Run ingestion":
+            return step.get("conclusion") != "success"
+    return prod_job.get("conclusion") != "success"
 
 
 def parse_iso8601(dt_str: Optional[str]) -> Optional[datetime]:
@@ -239,9 +256,10 @@ def evaluate_watchdog_admission(
 
     now = current_time or datetime.now(timezone.utc)
 
-    # Track independent latest success and latest attempt per cohort
+    # Track independent latest success and latest attempt per cohort, and whether each attempt failed
     latest_success_time: Dict[str, datetime] = {}
     latest_attempt_time: Dict[str, datetime] = {}
+    attempts_by_cohort: Dict[str, List[Tuple[datetime, bool]]] = {}
 
     for run in runs:
         # Strict scope: head_branch must be main
@@ -271,6 +289,7 @@ def evaluate_watchdog_admission(
                 # Track attempt
                 if c not in latest_attempt_time or run_dt > latest_attempt_time[c]:
                     latest_attempt_time[c] = run_dt
+                attempts_by_cohort.setdefault(c, []).append((run_dt, attempt_failed(prod_job)))
 
                 # Track success
                 if prod_job.get("conclusion") == "success":
@@ -287,22 +306,31 @@ def evaluate_watchdog_admission(
     for c in requested_cohorts:
         last_success = latest_success_time.get(c)
         last_attempt = latest_attempt_time.get(c)
+        attempts = sorted(attempts_by_cohort.get(c, []), key=lambda a: a[0])
+        last_attempt_failed = bool(attempts) and attempts[-1][1]
+        # Two failures in a row is a retry loop worth holding back; one failure after a success is not.
+        consecutive_failures = last_attempt_failed and len(attempts) > 1 and attempts[-2][1]
 
         is_fresh = False
-        if last_success:
+        if last_success and not last_attempt_failed:
             success_age_sec = (now - last_success).total_seconds()
             if 0 <= success_age_sec <= success_cooldown_seconds:
                 is_fresh = True
                 cooldown_min = int(success_cooldown_seconds // 60)
                 age_min = int(success_age_sec // 60)
                 reasons.append(f"Cohort '{c}' succeeded {age_min}m ago (within {cooldown_min}m threshold).")
+        elif last_success and last_attempt_failed:
+            success_age_min = int((now - last_success).total_seconds() // 60)
+            reasons.append(
+                f"Cohort '{c}' last attempt FAILED, so its success {success_age_min}m ago does not make it fresh."
+            )
 
         # A cohort that succeeded recently (e.g. 200m ago < 285m threshold) is fresh and never rewritten!
         if is_fresh:
             continue
 
-        # Cohort is not fresh: check attempt cooldown
-        if last_attempt:
+        # Cohort is not fresh: hold back a rapid retry only when the previous attempt failed too
+        if last_attempt and consecutive_failures:
             attempt_age_sec = (now - last_attempt).total_seconds()
             if 0 <= attempt_age_sec < attempt_cooldown_seconds:
                 cooldown_min = int(attempt_cooldown_seconds // 60)
@@ -340,6 +368,11 @@ def main() -> int:
                 escaped_reason = reason.replace("\n", " ").replace("\r", "")
                 f.write(f"skip_reason={escaped_reason}\n")
                 f.write(f"admitted_cohorts={json.dumps(admitted_cohorts)}\n")
+        if skip:
+            # A run that skips every cohort reports green on the run list, which is how the 2026-12-11 hole
+            # went unnoticed. The conclusion still cannot say "skipped" without a workflow change, but the
+            # annotation puts the reason on the run page where a person reads it.
+            print(f"::warning title=Ingest skipped::{reason.replace(chr(10), ' ')[:900]}")
 
     if not is_watchdog:
         all_c = ["non-workday", "workday"] if target_cohort == "both" else [target_cohort]
