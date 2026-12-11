@@ -440,38 +440,6 @@ paths:
         "422": { description: Code cannot be applied }
         "429": { description: Rate limited }
         "503": { description: Billing off or promo codes unavailable }
-  /api/billing/entitlement:
-    get:
-      tags: [billing]
-      summary: The signed-in user's entitlement, decided server-side
-      description: >-
-        Read-only. The single server answer to "is this user Pro", from the subscriptions row only:
-        isPro, status, the plan name, the grace window and the stored period end. Never reads a client
-        claim, never writes, never charges. Every response sends Cache-Control: no-store; errors are
-        { error, code }.
-      security: [{ bearerAuth: [] }]
-      responses:
-        "200":
-          description: The entitlement answer for the caller
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [isPro, status, isDefinitive]
-                properties:
-                  isPro: { type: boolean }
-                  status:
-                    type: string
-                    enum: [none, active, trialing, in_grace_period, past_due, canceled, unpaid, loading, unknown]
-                  planName: { type: string }
-                  inGracePeriod: { type: boolean }
-                  graceDaysLeft: { type: integer }
-                  expirationDate: { type: string, format: date-time, nullable: true }
-                  isDefinitive: { type: boolean }
-        "401":
-          description: Missing or invalid bearer token
-        "500":
-          description: Configuration missing or the read failed
   /api/billing/offer:
     get:
       tags: [billing]
