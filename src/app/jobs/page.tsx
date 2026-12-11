@@ -1902,17 +1902,19 @@ function JobsPageInner() {
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
   // entry, so the page looks exactly like one that is still loading. Measured on a signed-in profile 11 Dec, the
   // first card landed at 10.4s and at 22.0s, so the ceiling sits above that band and a slow page still paints.
-  // Past it, show the honest error card (it carries Retry) instead of skeletons that never resolve. Rows on screen
-  // disarm it: a re-attempt behind cards is a flicker, not a stall.
+  // Past it, show the honest error card (it carries Retry) instead of skeletons that never resolve. No length
+  // check disarms it: rows held in memory are not rows on screen (the #44 logo policy can hide every one of them,
+  // and a filter change keeps the old rows while the list shows skeletons), and in both of those states a request
+  // that never returns must end in the error card rather than in skeletons forever.
   useEffect(() => {
-    if (isDegraded || liveJobs.length > 0) return;
+    if (isDegraded) return;
     if (!loadingJobs && !awaitingFirstRows) return;
     const stallTimer = setTimeout(() => {
       setIsDegraded(true);
       setLoadingJobs(false);
     }, FEED_STALL_DEADLINE_MS);
     return () => clearTimeout(stallTimer);
-  }, [isDegraded, liveJobs.length, loadingJobs, awaitingFirstRows]);
+  }, [isDegraded, loadingJobs, awaitingFirstRows]);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
