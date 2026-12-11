@@ -1863,6 +1863,16 @@ function JobsPageInner() {
     const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
     return applyLogoHidePolicy(liveJobs, args).length < liveJobs.length;
   }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
+  // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
+  // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
+  // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
+  const showLoadMoreTail =
+    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused || hiddenFetchCapped || logoHidAny);
+  // A continuation that can still produce content is in flight while the column is still empty: the #44 policy hid
+  // the whole page, or a client-side filter did. The first-page skeleton stays up until that attempt settles, so an
+  // empty column never reads as "nothing here" while rows may still arrive.
+  const awaitingFirstRows =
+    displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
@@ -2820,7 +2830,7 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
-                  {loadingJobs ? (
+                  {loadingJobs || awaitingFirstRows ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
                       {[1, 2, 3, 4, 5].map((i) => (
@@ -3010,7 +3020,7 @@ function JobsPageInner() {
 
                       {/* Load More Pagination: strictly scoped to tabs with active server-side pagination.
                           Scrolling auto-loads via the sentinel; a button appears only for error or paused recovery. */}
-                      {canLoadMore && (
+                      {showLoadMoreTail && (
                         // overflow-anchor:none: otherwise scroll anchoring keeps this block in view as cards are
                         // inserted above it, the sentinel stays visible and pages chain-load.
                         <div className="pt-4 text-center [overflow-anchor:none]" aria-live="polite">
