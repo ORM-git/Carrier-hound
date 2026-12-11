@@ -6,6 +6,10 @@
  * silently because nothing fails. Three of them were found that way (Dapster on ashby, Exadel on
  * greenhouse with a placeholder board token, Liberate on greenhouse).
  *
+ * The scheduled list itself requires every entry to be enabled (scripts/test-ingest-board-scale.ts),
+ * so the fix for a dead target is to remove its entry, not to leave it in the list switched off:
+ * a disabled entry in a list that is supposed to be enabled is a trap for the next person.
+ *
  * The evidence is already collected: job_fetch_evidence records one row per board fetch with a
  * completeness_reason, and a failed fetch lands as "page_error" with zero mapped jobs. The HTTP
  * code is not stored, so this guard keys on the outcome, which is the thing that matters: an
@@ -40,8 +44,8 @@ export const DEAD_TARGET_MIN_FAILURES = 2;
 const keyOf = (source: string, board: string) => `${String(source).trim()}:${String(board).trim()}`.toLowerCase();
 
 /**
- * Enabled targets whose fetches kept failing. A disabled target is not reported: turning it off is
- * the fix, and the guard should go quiet once that is done.
+ * Enabled targets whose fetches kept failing. A disabled target is not reported: the entry should be
+ * removed instead, and until it is, a switched-off entry must not page anyone.
  */
 export function findDeadEnabledTargets(
   evidence: FetchEvidenceRow[],

@@ -18025,13 +18025,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-dapster",
-    "name": "Dapster",
-    "type": "ashby",
-    "target": "Dapster",
-    "enabled": false
-  },
-  {
     "id": "ashby-delphina",
     "name": "Delphina",
     "type": "ashby",
@@ -71610,13 +71603,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-exadel",
-    "name": "Exadel",
-    "type": "greenhouse",
-    "target": "externaljobboards",
-    "enabled": false
-  },
-  {
     "id": "greenhouse-willamette-dental",
     "name": "Willamette Dental",
     "type": "greenhouse",
@@ -79840,13 +79826,6 @@
     "type": "greenhouse",
     "target": "mavenclinicproviders",
     "enabled": true
-  },
-  {
-    "id": "greenhouse-liberate",
-    "name": "Liberate",
-    "type": "greenhouse",
-    "target": "liberate",
-    "enabled": false
   },
   {
     "id": "greenhouse-kid-s-country",
