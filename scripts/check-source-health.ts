@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import * as fs from "fs";
 import * as path from "path";
 import { findDeadEnabledTargets, findNewDeadTargets, type DeadTarget } from "./lib/dead-targets";
+import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateSourceFreshness, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
@@ -35,8 +36,13 @@ async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise
  *
  * Evidence is already collected: job_fetch_evidence records one row per board fetch, and a failed
  * fetch lands as completeness_reason = "page_error". A board that failed at least twice in the
- * window AND produced no successful fetch at all is dead. The second half matters: one bad minute
- * on a healthy board must not page anyone.
+ * window AND produced no successful fetch at all is a candidate. The second half matters: one bad
+ * minute on a healthy board must not page anyone.
+ *
+ * Being a candidate is not being dead. The evidence row carries no HTTP code, so a 404 and a 60s
+ * per-board timeout look identical in it; 141 SmartRecruiters boards sat in exactly that state
+ * while their APIs answered 200. So each candidate is probed once against the provider's own list
+ * endpoint, and only a 404 or 410 fails the gate.
  */
 const DEAD_TARGET_WINDOW_HOURS = 24;
 
@@ -68,7 +74,20 @@ async function findDeadTargets(client: ReturnType<typeof createClient>): Promise
   if (aliveError) throw new Error(`job_fetch_evidence liveness query failed: ${aliveError.message}`);
 
   const aliveKeys = new Set((alive ?? []).map((r: { source: string; board: string }) => `${String(r.source).toLowerCase()}:${String(r.board).toLowerCase()}`));
-  return candidates.filter((c) => !aliveKeys.has(`${c.source.toLowerCase()}:${c.board.toLowerCase()}`));
+  const failing = candidates.filter((c) => !aliveKeys.has(`${c.source.toLowerCase()}:${c.board.toLowerCase()}`));
+  if (failing.length === 0) return [];
+
+  // Only a gone board is dead. A timeout, a 5xx, a 429 or no answer at all is not evidence of
+  // death, and calling a slow board dead is worse than no guard: it pages about a working source.
+  const probed = await probeTargets(failing.map((c) => ({ id: c.id, type: c.source, target: c.board })));
+  const counts = { dead: 0, alive: 0, unknown: 0 };
+  for (const r of probed) counts[r.outcome] += 1;
+  console.log(
+    `[DEAD-TARGETS] probed ${failing.length} failing enabled target(s): ${counts.dead} gone (404/410), ` +
+      `${counts.alive} answered, ${counts.unknown} unknown or unprobed.`
+  );
+  const deadIds = new Set(deadFromProbe(probed).map((s) => s.id));
+  return failing.filter((c) => deadIds.has(c.id));
 }
 
 /** The set that was already dead when the guard landed; only targets outside it fail the gate. */
