@@ -152,12 +152,14 @@ async function run() {
   // ============================================================================
   console.log("\nTEST 3: Verifying 'Explain with AI' button gating...");
 
-  const hasAiButtonGating =
-    panelCode.includes("isPro && candidate?.confirmedAt") ||
-    panelCode.includes("isPro && candidate && candidate.confirmedAt");
+  // The gate variable is the Pro answer or a derived Pro view: isProView is "Pro, or the plan is not
+  // known yet", the fail-open shape the owner approved so an unanswered billing read cannot strip a
+  // paying user's Pro surface. What the gate must still require is both halves - a Pro answer AND a
+  // confirmed resume - so either variable name is accepted and the confirmedAt half is not optional.
+  const hasAiButtonGating = /(?<![!\w])(isPro|isProView)\s*&&\s*candidate(\?\.|\s*&&\s*candidate\.)confirmedAt/.test(panelCode);
 
   if (!hasAiButtonGating) {
-    failures.push("GATING FAIL: 'Explain with AI' button must be strictly gated by isPro && candidate?.confirmedAt.");
+    failures.push("GATING FAIL: 'Explain with AI' button must be gated by a Pro flag (isPro or isProView) && candidate?.confirmedAt.");
   } else {
     console.log("  [PASS] 'Explain with AI' button strictly gated for Pro users with confirmed resume");
   }

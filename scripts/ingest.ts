@@ -18,7 +18,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
-import type { FetchContext } from './adapters/types';
+import type { FetchContext, KnownJob } from './adapters/types';
 
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
@@ -866,6 +866,36 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
   }
 }
 
+/**
+ * Rows already stored for one source, for an adapter that can reuse a detail instead of refetching it.
+ * Bounded and best-effort: a failed preload leaves the adapter on its old path rather than failing a fetch.
+ */
+const KNOWN_JOB_REUSE_HOURS = 24;
+
+async function loadKnownJobsForSource(source: SourceConfig): Promise<Map<string, KnownJob>> {
+  const known = new Map<string, KnownJob>();
+  if (!hasSourceIdColumn) return known; // legacy schema: no reliable per-target key, so no reuse
+  const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
+  try {
+    const { data, error } = await supabase
+      .from('jobs')
+      .select('source_job_id, description, salary_min, salary_max, currency, salary_period, salary_text')
+      .eq('source_id', buildSourceId(source.type, source.target))
+      .gte('last_seen_at', since)
+      .limit(2000);
+    if (error) {
+      console.warn(`   ⚠️ [Detail Reuse] ${source.name}: known-job preload failed (${error.message}); fetching every detail.`);
+      return known;
+    }
+    for (const row of (data || []) as Array<{ source_job_id: string | null } & KnownJob>) {
+      if (row.source_job_id) known.set(row.source_job_id, row);
+    }
+  } catch (err) {
+    console.warn(`   ⚠️ [Detail Reuse] ${source.name}: known-job preload threw (${err instanceof Error ? err.message : String(err)}); fetching every detail.`);
+  }
+  return known;
+}
+
 /** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
 async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
   const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
@@ -1303,7 +1333,10 @@ async function main() {
       const capture = snapshotsOn ? createRawCapture() : null;
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
-      const fetchCtx: FetchContext = {};
+      const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
+      if ((adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
+        fetchCtx.knownJobs = await loadKnownJobsForSource(source);
+      }
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
         rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
