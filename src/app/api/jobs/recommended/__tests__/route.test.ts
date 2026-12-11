@@ -2343,8 +2343,11 @@ describe("category chips with their own branch: the predicate matches the catego
     const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=hr&pageSize=25", "tok-user-no-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    const ids = body.jobs.map((j: any) => j.id).sort();
-    expect(ids).toEqual(["hr-1", "hr-4", "hr-5"]);
+    // QA, 11 Dec: assert ORDER, not the set. The category's own rows come first; anything after them came from the
+    // category rung and says so. The set alone cannot tell a correct filter from a ladder row that happens to match.
+    const ids = body.jobs.map((j: any) => j.id);
+    expect(ids.slice(0, 3).sort()).toEqual(["hr-1", "hr-4", "hr-5"]);
+    for (const j of body.jobs.slice(3)) expect(j.tierProvenance.relaxations).toContain("role");
   });
 
   it("category=product excludes production roles", async () => {
@@ -2357,6 +2360,8 @@ describe("category chips with their own branch: the predicate matches the catego
     const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=product&pageSize=25", "tok-user-no-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
+    // Order again: the category's own row first, and any row after it is a rung row that names itself.
+    expect(body.jobs[0].id).toBe("pr-1");
+    for (const j of body.jobs.slice(1)) expect(j.tierProvenance.relaxations).toContain("role");
   });
 });
