@@ -2808,6 +2808,7 @@ function JobsPageInner() {
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
+                  onClearSaved={(key) => dismissSaved([key])}
                   isPro={isPro}
                 />
 

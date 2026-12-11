@@ -80,11 +80,17 @@ interface JobFilterBarProps {
   /** Owner, 6 Dec: the company filter is paid-only (it unmasks a locked employer). False shows a lock. */
   isPro?: boolean;
   /**
-   * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
-   * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
-   * Recommended feed; selecting here and confirming makes it an explicit strict filter.
+   * Onboarding/saved values shown as pre-selected on these controls. They are NOT in `filters`: the pool reads
+   * them when the control has no explicit value, so a saved country or job type narrows the Recommended feed.
+   * They are listed in the Active strip with their own remove control so a reader can see what is narrowing
+   * their results; selecting a value here and confirming makes it an explicit strict filter and a normal chip.
    */
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  /**
+   * Remove a saved value from the Active strip. The page stops showing it and the feed stops using it, which is
+   * the only way a reader can undo a saved choice that narrowed their results to nothing.
+   */
+  onClearSaved?: (key: "countryCode" | "jobType" | "workModel") => void;
 }
 
 // Format multi-select label with (+N) extra count
@@ -113,6 +119,7 @@ export default function JobFilterBar({
   hasConfirmedResume,
   isPro = true,
   savedDisplay,
+  onClearSaved,
 }: JobFilterBarProps) {
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
@@ -210,7 +217,15 @@ export default function JobFilterBar({
   const shown: JobFilterValues = { ...filters };
   for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
   const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
-  const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
+  const savedTitle = "From your saved preferences. It narrows your results; set it here to change it.";
+
+  // One chip per saved value in the Active strip. Dashed like the saved controls, and removable: a saved value
+  // that emptied the feed has to be visible and clearable, or the empty state cannot name its cause.
+  const SAVED_CHIP_LABEL: Record<"countryCode" | "jobType" | "workModel", (v: string) => string> = {
+    countryCode: (v) => `Country: ${v}`,
+    jobType: (v) => `Job type: ${filterValuesLabel(JOB_TYPE_FILTER_LABELS, v)}`,
+    workModel: (v) => `Work model: ${filterValuesLabel(WORK_MODEL_FILTER_LABELS, v)}`,
+  };
 
   // Formatted labels for chips
   const levelInfo = formatMultiLabel(filters.level, "Level", EXPERIENCE_LEVEL_LABELS);
@@ -1238,11 +1253,36 @@ export default function JobFilterBar({
       {/* =================================================================== */}
       {/* 3. ACTIVE FILTERS STRIP (When activeCount > 0)                       */}
       {/* =================================================================== */}
-      {activeCount > 0 && (
+      {(activeCount > 0 || savedKeys.length > 0) && (
         // Real touch targets stay inside each chip, including when rows wrap.
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
           <span className="font-bold text-[#64748B]">Active:</span>
+
+          {savedKeys.map((k) => {
+            const label = SAVED_CHIP_LABEL[k](shown[k] as string);
+            return (
+              <span
+                key={`saved-${k}`}
+                data-testid={`saved-chip-${k}`}
+                className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-dashed border-[#93B4F8] text-[#1D4ED8] font-medium text-[11px]"
+                title={savedTitle}
+              >
+                <span>
+                  {label} <span className="font-normal text-[#3B5BA9]">(saved)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onClearSaved?.(k)}
+                  data-testid={`saved-chip-clear-${k}`}
+                  aria-label={`Remove saved ${label}`}
+                  className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            );
+          })}
 
           {search && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
@@ -1426,14 +1466,17 @@ export default function JobFilterBar({
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={onClearAll}
-            // Keep Clear all in flow as a real target too, without an overlapping extension.
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline ml-1"
-          >
-            Clear all
-          </button>
+          {/* Clear all only when there is an explicit filter to clear: with saved chips alone it would do nothing. */}
+          {activeCount > 0 && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              // Keep Clear all in flow as a real target too, without an overlapping extension.
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 text-xs font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline ml-1"
+            >
+              Clear all
+            </button>
+          )}
         </div>
       )}
     </div>
