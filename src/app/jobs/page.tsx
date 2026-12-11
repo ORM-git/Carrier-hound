@@ -83,6 +83,7 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { continuationTailVisible, endOfListVisible } from "@/lib/jobs/continuationTail";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -1866,8 +1867,12 @@ function JobsPageInner() {
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
+  // A failed continuation always offers its Retry: canLoadMore is hasNextPage, and gating the tail on it stranded a
+  // reader with rows on screen and no way to ask for more. continuationTailVisible owns that rule (see its header);
+  // the rest of this stays the "is there anything to put in the tail" test.
   const showLoadMoreTail =
-    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused || hiddenFetchCapped || logoHidAny);
+    continuationTailVisible({ canLoadMore, loadMoreError }) &&
+    (displayedJobs.length > 0 || loadMoreError || autoLoadPaused || hiddenFetchCapped || logoHidAny);
   // A continuation that can still produce content is in flight while the column is still empty: the #44 policy hid
   // the whole page, or a client-side filter did. The first-page skeleton stays up until that attempt settles, so an
   // empty column never reads as "nothing here" while rows may still arrive.
@@ -3041,7 +3046,7 @@ function JobsPageInner() {
                           )}
                         </div>
                       )}
-                      {activeTab === "recommended" && !canLoadMore && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
+                      {activeTab === "recommended" && endOfListVisible({ canLoadMore, loadMoreError }) && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>
