@@ -70,6 +70,7 @@ import {
   type CanonicalExperienceLevel,
 } from "@/lib/jobs/experienceLevels";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { reportClientError } from "@/components/monitoring/GlobalErrorReporter";
 import {
   DATE_POSTED_FILTER_LABELS,
   JOB_TYPE_FILTER_LABELS,
@@ -1205,8 +1206,8 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: queryJobType,
-      countryCode: queryCountryCode,
+      jobType: queryJobType || requestIdentity.jobTypes,
+      countryCode: queryCountryCode || requestIdentity.country,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1326,8 +1327,8 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: queryJobType,
-      countryCode: queryCountryCode,
+      jobType: queryJobType || requestIdentity.jobTypes,
+      countryCode: queryCountryCode || requestIdentity.country,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1365,6 +1366,21 @@ function JobsPageInner() {
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          // A rejected request is not a load failure and not an empty result: it goes to the surface
+          // that already answers it. Suspended accounts get the app's blocked-account notice (the same
+          // stored flag the auth layer sets), everything else gets the page's own paywall.
+          if (res.error === "forbidden") {
+            if (res.forbiddenSurface === "suspended") {
+              try {
+                localStorage.setItem("careermonke_blocked_notice", "true");
+                window.dispatchEvent(new Event("careermonke_auth_updated"));
+              } catch {
+                /* storage blocked: the paywall is the recoverable answer */
+              }
+            } else {
+              setIsPaywallOpen(true);
+            }
+          }
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -1381,6 +1397,12 @@ function JobsPageInner() {
         // when the plain list is fine - retry once without the personalization inputs and keep that
         // list on screen. Only the error state remains if the plain call fails too.
         if (isRecommended && (effectivePreferences || effectiveCandidate)) {
+          // The retry is the same request with the personalisation inputs dropped: it must still ask for the
+          // reader's saved country and job type, or a retry would quietly widen the feed.
+          const retryIdentity = feedRequestIdentity(
+            { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+            effectivePreferences
+          );
           getLiveJobs({
             page: 1,
             pageSize: FEED_PAGE_SIZE,
@@ -1389,8 +1411,8 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: queryJobType,
-            countryCode: queryCountryCode,
+            jobType: queryJobType || retryIdentity.jobTypes,
+            countryCode: queryCountryCode || retryIdentity.country,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -1489,6 +1511,13 @@ function JobsPageInner() {
     const effectiveSortBy = sortBy;
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
+    // The same identity the first page uses. Without this the load-ahead asks for a second page with no country
+    // and no job type while the first page is filtered to the reader's saved ones: page 1 of their jobs, page 2 of
+    // everyone's, and nothing on screen would say so.
+    const continuationIdentity = feedRequestIdentity(
+      { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+      effectivePreferences
+    );
     setLoadingMore(true);
     setLoadMoreError(false);
     let outcome: PageLoadOutcome = "applied";
@@ -1513,8 +1542,8 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: queryJobType,
-            countryCode: queryCountryCode,
+            jobType: queryJobType || continuationIdentity.jobTypes,
+            countryCode: queryCountryCode || continuationIdentity.country,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -1558,7 +1587,10 @@ function JobsPageInner() {
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
           if (res.totalCountScope) setTotalCountScope(res.totalCountScope);
-        }
+        },
+        // The tail shows Retry in place of Load More, which reads as the end of the list; without this the
+        // failure is invisible in the dashboards and a broken feed looks like a short one.
+        (error) => reportClientError(error instanceof Error ? error : new Error(`jobs continuation failed: ${String(error)}`))
       );
       if (outcome !== "applied") break;
     }

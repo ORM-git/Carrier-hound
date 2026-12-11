@@ -295,6 +295,18 @@ async function runTests() {
   assert(workableJobs[0].country_code === 'DE', 'Workable country code parsed');
   assert(workableJobs[0].remote === true, 'Workable telecommuting mapped to remote');
   assert(workableJobs[0].apply_url.includes('apply.workable.com'), 'Workable apply_url well-formed');
+  // The live widget endpoint sends published_on / created_at in snake_case. Without reading them every Workable row
+  // stored posted_at null, so it sorted to the bottom of the feed and never reached a reader (found 11 Dec 2026 on 64
+  // live boards: 885 postings, 0 dated). This asserts the snake_case shape, so dropping that mapping fails here.
+  {
+    const saved = WORKABLE_FIXTURE;
+    WORKABLE_FIXTURE.jobs = [{ ...(saved.jobs as any)[0], publishedOn: undefined, published: undefined, published_on: '2026-11-25', created_at: '2026-11-25' }];
+    const snakeJobs = await new WorkableAdapter().fetchJobs(workableSource);
+    assert(snakeJobs.length === 1, 'Workable snake_case fixture returns 1 job');
+    assert(Boolean(snakeJobs[0].posted_at), 'Workable maps published_on/created_at to posted_at');
+    assert(String(snakeJobs[0].posted_at).startsWith('2026-11-25'), 'Workable posted_at is the published_on date');
+    WORKABLE_FIXTURE.jobs = saved.jobs;
+  }
 
   // ---------------------------------------------------------------------------
   // 2. SmartRecruiters Adapter Test
@@ -363,6 +375,17 @@ async function runTests() {
   const breezyNoPay = breezySalaryColumns(undefined, 'DevOps Lead', 'Toronto');
   assert(breezyNoPay.salary_min === null && breezyNoPay.salary_max === null, 'Breezy with no published pay stays empty');
   assert(breezyNoPay.salary_period === undefined, 'Breezy with no published pay does not assert a period');
+  // The live feed sends published_date, not published_at: on 11 Dec 2026 one real board returned 2,760 jobs and every
+  // one stored posted_at null, so they sorted to the bottom of the feed. This fails if that mapping is removed.
+  {
+    const saved = BREEZY_FIXTURE[0] as any;
+    const { published_at, ...withoutAt } = saved;
+    BREEZY_FIXTURE[0] = { ...withoutAt, published_date: '2026-12-06T10:48:12.128Z' } as any;
+    const dated = await new BreezyAdapter().fetchJobs(breezySource);
+    assert(Boolean(dated[0].posted_at), 'Breezy maps published_date to posted_at');
+    assert(String(dated[0].posted_at).startsWith('2026-12-06'), 'Breezy posted_at is the published_date');
+    BREEZY_FIXTURE[0] = saved;
+  }
   const breezyWordsOnly = breezySalaryColumns('Competitive', 'DevOps Lead', 'Toronto');
   assert(breezyWordsOnly.salary_min === null, 'Breezy pay word with no amount is not a salary');
 

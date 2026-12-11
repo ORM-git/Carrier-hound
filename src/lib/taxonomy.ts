@@ -13,7 +13,9 @@ export const CANONICAL_CATEGORIES: CanonicalCategory[] = [
   {
     slug: "software",
     name: "Software Development",
-    aliases: ["engineering", "technology", "architecture", "dev", "developer"],
+    // "engineering-and-software" is the chip labelled "Engineering & Software" once a surface slugifies its label,
+    // the same way "marketing-and-growth" arrives for the marketing chip. Without it that chip answers 400.
+    aliases: ["engineering", "engineering-and-software", "technology", "architecture", "dev", "developer"],
   },
   {
     slug: "devops",
@@ -169,6 +171,35 @@ export function normalizeCategorySlug(rawSlug: string): string {
     }
   }
   return clean;
+}
+
+/** One key for slug, name and alias comparison: case, spaces, underscores, "&" and "and" all fold together. */
+export function normalizeCategoryKey(raw: string): string {
+  return (raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Resolve a category as the UI sends it to a canonical slug: by slug, then by display name, then by alias.
+ *
+ * The UI sends slugified DISPLAY names ("marketing-and-growth" for the chip labelled "Marketing & Growth"), and the
+ * taxonomy's slug is "marketing". Before this, an unrecognised value fell through to a wildcard ILIKE on category and
+ * title, which matched almost nothing (7 rows for marketing-and-growth, 0 with country IN + full-time) and looked to
+ * the reader like "no jobs". Returns null when the value is not a category at all.
+ */
+export function resolveCategorySlug(raw: string): string | null {
+  const key = normalizeCategoryKey(raw);
+  if (!key) return null;
+  for (const cat of CANONICAL_CATEGORIES) {
+    if (normalizeCategoryKey(cat.slug) === key) return cat.slug;
+    if (normalizeCategoryKey(cat.name) === key) return cat.slug;
+    if (cat.aliases.some((a) => normalizeCategoryKey(a) === key)) return cat.slug;
+  }
+  return null;
 }
 
 /** Expand an array of category slugs (handling aliases and pill groupings) to all matching DB slugs */
