@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
+import { buildRadarPayload, RadarAggregateIncompleteError } from "@/lib/jobs/radarAggregate";
 
 /**
  * The Radar aggregate reads every active job. It used to page with `range(from, to)` (OFFSET), which made each page
@@ -111,6 +111,24 @@ describe("radar aggregate paging", () => {
     const payload = await buildRadarPayload(db);
     expect(calls).toHaveLength(1);
     expect(payload.header.totalActive).toBe(999);
+  });
+
+  it("throws instead of publishing a partial read when a page budget runs out", async () => {
+    // QA's case: cap 2 against 2500 rows. This used to return a 2000-row aggregate as if it were complete.
+    const { db, calls } = makeDb(2500);
+    await expect(buildRadarPayload(db, { maxPages: 2 })).rejects.toBeInstanceOf(RadarAggregateIncompleteError);
+    expect(calls.map((c) => c.rows)).toEqual([1000, 1000]);
+  });
+
+  it("names the page budget and the row count it stopped at", async () => {
+    const { db } = makeDb(2500);
+    await expect(buildRadarPayload(db, { maxPages: 2 })).rejects.toThrow(/stopped after 2 pages \(2000 rows\)/);
+  });
+
+  it("still succeeds when the budget is exactly enough", async () => {
+    const { db } = makeDb(2500);
+    const payload = await buildRadarPayload(db, { maxPages: 3 });
+    expect(payload.header.totalActive).toBe(2500);
   });
 
   it("surfaces a statement timeout as an error that names the page it happened on", async () => {

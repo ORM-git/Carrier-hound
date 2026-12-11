@@ -7,8 +7,20 @@ import { radarCompanyName } from "@/lib/jobs/radarCompanies";
  * the refresh script. Reads the masked jobs_public view only.
  */
 const RADAR_PAGE_SIZE = 1000;
-// Hard stop. A paging bug must not hold the cron job for its full 20-minute limit.
+// Hard stop for a full read. A paging bug must not hold the cron job for its full 20-minute limit, and reaching it
+// is an error, never a quiet partial: a short aggregate would publish as a healthy but shrinking radar.
 const RADAR_MAX_PAGES = 2000;
+
+/**
+ * The read stopped before the end of jobs_public. Callers must treat this as "not ready", never as a payload: a
+ * partial aggregate looks exactly like a real one, only with fewer jobs in it.
+ */
+export class RadarAggregateIncompleteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RadarAggregateIncompleteError";
+  }
+}
 const RADAR_JOB_COLUMNS = 'id, company, location, country_code, remote_scope, remote_eligibility, verified';
 
 /**
@@ -33,10 +45,11 @@ function radarPageQuery(supabase: any, afterId: string | null) {
   return query;
 }
 
-async function fetchAllJobs(supabase: any): Promise<{ jobs: any[]; totalActive: number }> {
+async function fetchAllJobs(supabase: any, maxPages: number = RADAR_MAX_PAGES): Promise<{ jobs: any[]; totalActive: number }> {
   const jobs: any[] = [];
   let afterId: string | null = null;
-  for (let page = 0; page < RADAR_MAX_PAGES; page++) {
+  let reachedEnd = false;
+  for (let page = 0; page < maxPages; page++) {
     const { data, error } = await radarPageQuery(supabase, afterId);
     if (error) {
       throw new Error(`Failed to fetch jobs page after ${afterId ?? 'start'}: ${error.message || JSON.stringify(error)}`);
@@ -44,13 +57,28 @@ async function fetchAllJobs(supabase: any): Promise<{ jobs: any[]; totalActive: 
     const rows: any[] = data || [];
     jobs.push(...rows);
     const lastId = rows.length ? rows[rows.length - 1].id : null;
-    if (rows.length < RADAR_PAGE_SIZE || !lastId) break;
+    if (rows.length < RADAR_PAGE_SIZE || !lastId) {
+      reachedEnd = true;
+      break;
+    }
     afterId = lastId;
+  }
+  // The loop only ends cleanly on a short page. Anything else means there are rows we never read, and publishing
+  // that would silently shrink the radar instead of failing.
+  if (!reachedEnd) {
+    throw new RadarAggregateIncompleteError(
+      `Radar aggregate read stopped after ${maxPages} pages (${jobs.length} rows) before the end of jobs_public`,
+    );
   }
   return { jobs, totalActive: jobs.length };
 }
 
-export async function buildRadarPayload(supabase: any): Promise<any> {
+export interface RadarBuildOptions {
+  /** Stop after this many pages and throw RadarAggregateIncompleteError. Used by the route's inline cold path. */
+  maxPages?: number;
+}
+
+export async function buildRadarPayload(supabase: any, options: RadarBuildOptions = {}): Promise<any> {
     // 1. Latest ingest_run metadata and the first jobs page (which carries the exact total) in parallel
     const [runRes, aggregateRows] = await Promise.all([
       supabase
@@ -59,7 +87,7 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
         .order('started_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
-      fetchAllJobs(supabase),
+      fetchAllJobs(supabase, options.maxPages),
     ]);
     const latestRun = runRes?.data;
 

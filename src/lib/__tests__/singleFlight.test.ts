@@ -74,7 +74,7 @@ describe("singleFlight adoption on the shared TTL-miss paths", () => {
     const src = read("src/app/api/radar/route.ts");
     expect(src).toContain('import { singleFlight } from "@/lib/cache/singleFlight";');
     expect(src).toContain('singleFlight("radar:aggregate", async () => {');
-    expect(src).toContain("await computeRadarPayload(supabase, Date.now())");
+    expect(src).toContain("await computeRadarPayload(supabase, Date.now(), options)");
     const get = src.slice(src.indexOf("export async function GET"));
     // HIT path, MISS path and the 500 catch stay in GET
     expect(get).toContain("'X-Cache': 'HIT'");
