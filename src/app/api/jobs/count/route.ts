@@ -1,11 +1,11 @@
 /**
  * GET /api/jobs/count — the exact number of jobs behind the Radar globe drawer's current filters.
  *
- * Why this route exists: the drawer used to ask PostgREST for `count: "exact"` inline. Measured on
- * 2026-12-11 with the service-role identity, twice in a row per filter set: London 10,477 / 10,080 ms,
- * Bangalore 3,396 / 3,743 ms, worldwide-remote 3,653 / 3,461 ms. The repeat run is no cheaper, so the
- * page was paying that on every city click. The number is displayed, so it cannot be dropped; it can
- * be shared, and it can be moved off the request path.
+ * Why this route exists: the drawer used to ask PostgREST for `count: "exact"` inline, and that count is
+ * an index-only scan of the whole active set (490,000-520,000 buffers, 59,000-67,000 heap fetches for
+ * 634,000 rows) which measured between 1.4 s and 43 s server-side on 2026-12-11 depending on the filter
+ * and the cache state. The page was paying that on every city click. The number is displayed, so it
+ * cannot be dropped; it can be shared, and it can be moved off the request path.
  *
  * Behaviour:
  *  - JOB_COUNT_CACHE_ENABLED off (default): compute synchronously and answer, exactly as the drawer

@@ -3,12 +3,14 @@
  * (server, strict "true", default OFF).
  *
  * Why: the globe drawer asks PostgREST for an exact count on every city click. Measured against the live
- * database on 2026-12-11, running the drawer's exact predicate twice in a row under the service-role
- * identity (so `location` is not masked): London 10,477 ms then 10,080 ms (16,878 rows), Bangalore
- * 3,396 ms then 3,743 ms (3,708), worldwide-remote 3,653 ms then 3,461 ms (37,885). A repeat run is not
- * cheaper, so the cost is a scan every time rather than a plan or buffer warmup: the predicate is an
- * unindexed `location ILIKE '%city%'` on top of the base one. The number is displayed ("Showing 10 of
- * 4,318 roles"), so it cannot simply be dropped, and it cannot be made to fit in a request either.
+ * database on 2026-12-11 under the service-role identity (so `location` is not masked), the drawer's
+ * exact predicate is an index-only scan of the whole active set: 490,000-520,000 buffers and
+ * 59,000-67,000 heap fetches to count 634,000 rows, whatever the filter selects. Server-side that took
+ * between 1.4 s and 43 s across filter sets and cache states (London, Bangalore and worldwide-remote
+ * each measured warm and cold), and a repeat run is not cheaper. The predicate is an unindexed
+ * `location ILIKE '%city%'` on top of the base one, so the cost tracks the corpus and not the match.
+ * The number is displayed ("Showing 10 of 4,318 roles"), so it cannot simply be dropped, and it cannot
+ * be made to fit in a request either.
  *
  * What is stored: one entry per filter set, holding the exact count and when Postgres produced it.
  *  - Key:    cc:v1:jobcount:{signature}, signature = "c" + fnv1a32 of the canonical params.
