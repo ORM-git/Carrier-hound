@@ -32,7 +32,14 @@ export function createNextPageLoader<R>() {
       inFlight = null;
       generation++;
     },
-    async load(run: (signal: AbortSignal) => Promise<R>, apply: (result: R) => void): Promise<PageLoadOutcome> {
+    async load(
+      run: (signal: AbortSignal) => Promise<R>,
+      apply: (result: R) => void,
+      /** Called with the thrown reason when a page really fails, so a failed continuation can be recorded
+       *  rather than only shown as a Retry in place of Load More. Aborted and superseded requests are not
+       *  failures and are not reported. */
+      onError?: (error: unknown) => void
+    ): Promise<PageLoadOutcome> {
       if (inFlight) return "busy";
       const controller = new AbortController();
       const gen = generation;
@@ -42,8 +49,10 @@ export function createNextPageLoader<R>() {
         if (controller.signal.aborted || gen !== generation) return "stale";
         apply(result);
         return "applied";
-      } catch {
-        return controller.signal.aborted || gen !== generation ? "stale" : "error";
+      } catch (error) {
+        if (controller.signal.aborted || gen !== generation) return "stale";
+        onError?.(error);
+        return "error";
       } finally {
         if (inFlight === controller) inFlight = null;
       }
