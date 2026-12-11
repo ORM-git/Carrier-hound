@@ -232,21 +232,26 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const queryLocations = searchParams.get("locations") || searchParams.get("location") || "";
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
     const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
+    // Saved values the reader cleared on this visit (the filter chips they turned off). The route reads the profile
+    // itself, so without this a cleared saved floor or level would come straight back from the saved row.
+    const clearedSaved = new Set(
+      (searchParams.get("clearedSaved") || "").split(",").map((s) => s.trim()).filter(Boolean)
+    );
     const querySalaryCurrency = searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || "";
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
-      experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
+      experienceLevel: queryExperience ? queryExperience.trim() : clearedSaved.has("level") ? null : (dbAnswers.experienceLevel || null),
       remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
       locations: queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || []),
       employmentTypes: queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || []),
       categories: dbAnswers.categories || [],
-      minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
+      minSalary: queryMinSalary ? Number(queryMinSalary) : clearedSaved.has("minSalary") ? null : (dbAnswers.minSalary ?? null),
       salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
       country: queryCountry || dbAnswers.country || null,
-      countryCode: queryCountryCode || dbAnswers.countryCode || null,
+      countryCode: queryCountryCode || (clearedSaved.has("countryCode") ? null : dbAnswers.countryCode) || null,
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };

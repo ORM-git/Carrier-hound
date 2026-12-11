@@ -1,23 +1,39 @@
 /**
  * What the Jobs filter controls show as pre-selected from the saved (onboarding) preferences.
  *
- * Display only. The Recommended feed already uses the saved row to RANK (and, for country, widen to
- * remote/worldwide); these values are never sent as hard filters, never counted as active filters and never
- * listed as removable filter pills. Only controls whose saved value has the same vocabulary are covered:
- * job type, work model (multi-value kept in full) and country. Roles and skills have no matching control.
+ * Display only, and one derivation for every width. The Recommended feed already uses the saved row to RANK
+ * (and, for country, widen to remote/worldwide); these values are never sent as hard filters by being shown, and
+ * they are not listed as removable filter pills until the reader clears one, which clears it for the visit only
+ * (see the page's dismissedSaved). Only controls whose saved value has the same vocabulary are covered: job type,
+ * work model (multi-value kept in full), country, level and the posting-date window. Roles and skills have no
+ * matching control; they are counted in the "saved filters are narrowing this" line instead.
  */
 import type { UserPreferences } from "@/lib/auth/types";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
-import { normalizeWorkModels, workModelsFromLegacy } from "./feedConstraints";
+import { formatExperienceLevels, parseExperienceLevels } from "@/lib/jobs/experienceLevels";
+import { parseDatePosted, normalizeWorkModels, workModelsFromLegacy } from "./feedConstraints";
 
 export interface SavedControlDisplay {
   countryCode?: string;
   jobType?: string;
   workModel?: string;
+  /** The saved Level filter. Applied to the feed as a title heuristic, so it is the one most worth showing. */
+  level?: string;
+  /** The saved posting-date window, AND-ed with any browsing window (the narrower one wins). */
+  datePosted?: string;
+  /** The saved minimum salary, sent on every signed-in feed request. Shown so it can be seen and cleared. */
+  minSalary?: string;
 }
 
 export type SavedControlKey = keyof SavedControlDisplay;
-export const SAVED_CONTROL_KEYS: SavedControlKey[] = ["countryCode", "jobType", "workModel"];
+export const SAVED_CONTROL_KEYS: SavedControlKey[] = [
+  "countryCode",
+  "jobType",
+  "workModel",
+  "level",
+  "datePosted",
+  "minSalary",
+];
 
 const JOB_TYPE_IDS = ["full-time", "contract", "part-time", "internship"];
 
@@ -30,6 +46,12 @@ export function savedControlDisplay(prefs: UserPreferences | null | undefined): 
   if (models.length) out.workModel = models.join(",");
   const code = (prefs.countryCode || "").toUpperCase();
   if (code && SUPPORTED_COUNTRIES.some((c: { code: string }) => c.code === code)) out.countryCode = code;
+  const levels = parseExperienceLevels(prefs.experienceLevel);
+  if (levels.length) out.level = formatExperienceLevels(levels);
+  const window = parseDatePosted(prefs.datePosted);
+  if (window) out.datePosted = window;
+  const floor = Number(prefs.minSalary);
+  if (Number.isFinite(floor) && floor > 0) out.minSalary = String(floor);
   return out;
 }
 
@@ -45,5 +67,8 @@ export function savedPrioritiesSummary(d: SavedControlDisplay): string {
     d.countryCode ? `Country ${d.countryCode}` : "",
     part(d.jobType, (v) => v),
     part(d.workModel, (v) => MODEL_LABEL[v] || v),
+    d.level ? `Level ${d.level}` : "",
+    d.datePosted ? `Posted ${d.datePosted}` : "",
+    d.minSalary ? `Min salary ${d.minSalary}` : "",
   ].filter(Boolean).join(", ");
 }

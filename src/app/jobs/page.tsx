@@ -1190,6 +1190,8 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
+      // Saved values the reader cleared on this visit. In the key because they change which rows come back.
+      clearedSaved: [...dismissedSaved].sort(),
       savedFeedScope,
       // Not the billing answer: both routes resolve entitlement on the server and answer with the isPro they
       // used, and the page adopts that answer below. Keying on it refired the feed the moment billing landed,
@@ -1298,6 +1300,7 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
+      clearedSaved: dismissedSaved,
       isPro,
       sortBy: effectiveSortBy,
       candidate: effectiveCandidate,
@@ -1360,6 +1363,7 @@ function JobsPageInner() {
             includedCompanies: selectedIncludedCompanies,
             excludedCompanies: selectedExcludedCompanies,
             requiredYears: effectiveYears,
+            clearedSaved: dismissedSaved,
             isPro,
             sortBy: effectiveSortBy,
             candidate: null,
@@ -1483,6 +1487,7 @@ function JobsPageInner() {
             includedCompanies: selectedIncludedCompanies,
             excludedCompanies: selectedExcludedCompanies,
             requiredYears: effectiveYears,
+            clearedSaved: dismissedSaved,
             isPro,
             sortBy: effectiveSortBy,
             candidate: effectiveCandidate,
@@ -2469,13 +2474,26 @@ function JobsPageInner() {
   // badge adds this on every width, so the number a phone shows is the number a laptop shows.
   const savedShownCount = useMemo(() => {
     if (!savedDisplay) return 0;
-    return SAVED_CONTROL_KEYS.filter((k) => {
-      if (!savedDisplay[k]) return false;
-      if (k === "countryCode") return !selectedCountryCode && !selectedLocation;
-      if (k === "jobType") return !selectedJobType;
-      return !selectedWorkModel && !remoteOnly;
-    }).length;
-  }, [savedDisplay, selectedCountryCode, selectedLocation, selectedJobType, selectedWorkModel, remoteOnly]);
+    const explicit: Record<SavedControlKey, boolean> = {
+      countryCode: Boolean(selectedCountryCode || selectedLocation),
+      jobType: Boolean(selectedJobType),
+      workModel: Boolean(selectedWorkModel || remoteOnly),
+      level: Boolean(selectedLevel),
+      datePosted: Boolean(selectedDatePosted),
+      minSalary: Boolean(selectedSalaryMin),
+    };
+    return SAVED_CONTROL_KEYS.filter((k) => savedDisplay[k] && !explicit[k]).length;
+  }, [
+    savedDisplay,
+    selectedCountryCode,
+    selectedLocation,
+    selectedJobType,
+    selectedWorkModel,
+    remoteOnly,
+    selectedLevel,
+    selectedDatePosted,
+    selectedSalaryMin,
+  ]);
 
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
@@ -2554,7 +2572,16 @@ function JobsPageInner() {
   };
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
-    dismissSaved(SAVED_CONTROL_KEYS);
+    // Applying the sheet must not silently switch off a saved value the reader did not touch: only a value that
+    // came back empty or changed stops applying for this visit.
+    dismissSaved(
+      SAVED_CONTROL_KEYS.filter((k) => {
+        const saved = savedDisplay?.[k];
+        if (!saved) return false;
+        const submitted = String((updated as Record<string, unknown>)[k] ?? "").trim();
+        return submitted !== saved;
+      })
+    );
     phCapture("filter_changed", { path: "/jobs" });
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
@@ -2836,6 +2863,7 @@ function JobsPageInner() {
                       ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
                       : undefined
                   }
+                  savedDisplay={savedDisplay}
                   isPro={isPro}
                 />
 
@@ -2876,6 +2904,7 @@ function JobsPageInner() {
                   hiddenCount={hiddenJobIds.length}
                   hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
+                  savedDisplay={savedDisplay}
                 />
               </div>
 

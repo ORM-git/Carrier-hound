@@ -12,7 +12,7 @@ describe("jobs page saved preselection is display only", () => {
     // (display-only there too) + the count of what is shown: never in filterValues, query params or the feed call.
     for (const l of lines) {
       expect(l).toMatch(
-        /const savedDisplay = useMemo|savedDisplay=\{savedDisplay\}|Onboarding choices|savedControlDisplay\(|display only|savedDisplay\?\.|savedDisplay\[|if \(!savedDisplay\)|\[savedDisplay,/
+        /const savedDisplay = useMemo|savedDisplay=\{savedDisplay\}|Onboarding choices|savedControlDisplay\(|display only|savedDisplay\?\.|savedDisplay\[|if \(!savedDisplay\)|\[savedDisplay,|^\s*savedDisplay,$/
       );
     }
     expect(src).toContain("savedDisplay={savedDisplay}");
@@ -21,10 +21,12 @@ describe("jobs page saved preselection is display only", () => {
     expect(src).not.toContain('<SavedPrioritiesNote where="bar"');
     expect(src).toMatch(/savedPriorities=\{[\s\S]{0,200}setPreferencesOpen\(true\)/);
   });
-  it("dismisses saved display on patch, reset and apply-all", () => {
-    expect(src).toMatch(/handleFilterChange[\s\S]{0,120}dismissSaved\(/);
+  it("dismisses saved display on patch and reset, and on apply only for a value the reader changed", () => {
+    expect(src).toMatch(/handleFilterChange[\s\S]{0,160}dismissSaved\(/);
     expect(src).toMatch(/handleResetFilters = \(\) => \{\s*dismissSaved\(SAVED_CONTROL_KEYS\)/);
-    expect(src).toMatch(/handleApplyAllFilters[\s\S]{0,120}dismissSaved\(SAVED_CONTROL_KEYS\)/);
+    // Apply submits the whole sheet, so dismissing every saved key would switch off a value nobody touched.
+    expect(src).toMatch(/handleApplyAllFiltersNow[\s\S]{0,600}SAVED_CONTROL_KEYS\.filter/);
+    expect(src).toMatch(/submitted !== saved/);
   });
 });
 

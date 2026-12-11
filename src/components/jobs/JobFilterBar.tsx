@@ -74,10 +74,11 @@ interface JobFilterBarProps {
   isPro?: boolean;
   /**
    * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
-   * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
-   * Recommended feed; selecting here and confirming makes it an explicit strict filter.
+   * not sent as hard filters by being shown, and they are not listed as active filter pills. Saved values rank
+   * the Recommended feed; selecting here and confirming makes it an explicit strict filter, and clearing one
+   * clears it for this visit only (the page records that and stops sending it).
    */
-  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin">>;
 }
 
 // Format multi-select label with (+N) extra count
@@ -197,14 +198,16 @@ export default function JobFilterBar({
 
   // Controls show an explicit (manual/URL) value first, else the saved preference. An explicit location text also
   // wins over the saved country (otherwise opening/Confirm would submit both and make the saved country strict).
-  const savedKeys = (["countryCode", "jobType", "workModel"] as const).filter((k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location));
+  const savedKeys = (["countryCode", "jobType", "workModel", "level", "datePosted", "salaryMin"] as const).filter(
+    (k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location)
+  );
   const shown: JobFilterValues = { ...filters };
   for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
-  const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
+  const isSaved = (k: "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
 
   // Formatted labels for chips
-  const levelInfo = formatMultiLabel(filters.level, "Level", EXPERIENCE_LEVEL_LABELS);
+  const levelInfo = formatMultiLabel(shown.level, "Level", EXPERIENCE_LEVEL_LABELS);
   const jobTypeInfo = formatMultiLabel(shown.jobType, "Job type", JOB_TYPE_FILTER_LABELS);
   const workModelInfo = formatMultiLabel(shown.workModel, "Work model", WORK_MODEL_FILTER_LABELS);
 
@@ -451,16 +454,18 @@ export default function JobFilterBar({
             </div>
 
             {/* 3. LEVEL CHIP & POPOVER (Multi-select) */}
-            <div className={`relative chip-level ${filters.level ? "chip-active" : ""}`}>
+            <div className={`relative chip-level ${shown.level ? "chip-active" : ""}`}>
               <button
                 ref={(el) => { triggerRefs.current["level"] = el; }}
                 type="button"
                 onClick={() => handleOpenPopover("level")}
                 aria-expanded={activePopover === "level"}
-                aria-label={`Level filter: ${filters.level || "All"}`}
+                aria-label={`Level filter: ${shown.level || "All"}`}
+                data-saved-preference={isSaved("level") ? "true" : undefined}
+                title={isSaved("level") ? savedTitle : undefined}
                 className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.level
-                    ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                  shown.level
+                    ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("level") ? "border-dashed" : ""}`
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
@@ -775,20 +780,22 @@ export default function JobFilterBar({
             )}
           </div>
           {/* 6. DATE POSTED CHIP & POPOVER */}
-          <div className={`relative chip-date ${filters.datePosted && filters.datePosted !== "all" ? "chip-active" : ""}`}>
+          <div className={`relative chip-date ${shown.datePosted && shown.datePosted !== "all" ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["date"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("date")}
               aria-expanded={activePopover === "date"}
-              aria-label={`Date posted filter: ${filters.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted) : "Any time"}`}
+              aria-label={`Date posted filter: ${shown.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, shown.datePosted) : "Any time"}`}
+              data-saved-preference={isSaved("datePosted") ? "true" : undefined}
+              title={isSaved("datePosted") ? savedTitle : undefined}
               className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                filters.datePosted && filters.datePosted !== "all"
-                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                shown.datePosted && shown.datePosted !== "all"
+                  ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("datePosted") ? "border-dashed" : ""}`
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.datePosted && filters.datePosted !== "all" ? filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted) : "Date Posted"}</span>
+              <span className="whitespace-nowrap">{shown.datePosted && shown.datePosted !== "all" ? filterValueLabel(DATE_POSTED_FILTER_LABELS, shown.datePosted) : "Date Posted"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -932,20 +939,22 @@ export default function JobFilterBar({
           </div>
 
           {/* 8. Min Salary Chip & Popover */}
-          <div className={`relative chip-salary ${filters.salaryMin ? "chip-active" : ""}`}>
+          <div className={`relative chip-salary ${shown.salaryMin ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["salaryMin"] = el; }}
               type="button"
               onClick={() => handleOpenPopover("salaryMin")}
               aria-expanded={activePopover === "salaryMin"}
-              aria-label={`Min Salary filter: ${filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "All"}`}
+              aria-label={`Min Salary filter: ${shown.salaryMin ? `${parseInt(String(shown.salaryMin), 10) / 1000}k+` : "All"}`}
+              data-saved-preference={isSaved("salaryMin") ? "true" : undefined}
+              title={isSaved("salaryMin") ? savedTitle : undefined}
               className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                filters.salaryMin
-                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
+                shown.salaryMin
+                  ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("salaryMin") ? "border-dashed" : ""}`
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "Min Salary"}</span>
+              <span className="whitespace-nowrap">{shown.salaryMin ? `${parseInt(String(shown.salaryMin), 10) / 1000}k+` : "Min Salary"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 

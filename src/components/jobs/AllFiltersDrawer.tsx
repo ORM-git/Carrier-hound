@@ -50,6 +50,8 @@ interface AllFiltersDrawerProps {
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   /** Saved-priorities context (display only; never merged into the draft or Apply). */
   savedPriorities?: { summary: string; onEdit: () => void };
+  /** Saved preferences the bar shows pre-selected. Seeded into the draft so the sheet and the bar agree. */
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin">>;
   /**
    * Required-years control state, supplied by the page. Absent = unavailable (control disabled, nothing applied).
    * ready: server says the years predicate can run. tabSupported: only the Recommended feed applies it.
@@ -71,6 +73,7 @@ export default function AllFiltersDrawer({
   activeCount,
   triggerRef,
   savedPriorities,
+  savedDisplay,
   yearsControl,
   onYearsRecheck,
   isPro = true,
@@ -128,12 +131,13 @@ export default function AllFiltersDrawer({
     if (isOpen) recheckRef.current?.();
   }, [isOpen]);
 
-  // Initialize draft when drawer opens
+  // Initialize draft when drawer opens. The saved preferences the bar shows dashed are seeded the same way, so the
+  // sheet cannot say "All" while the bar says "Full-time", and a tap on one control submits what the boxes show.
   useEffect(() => {
     if (isOpen) {
-      setDraft({ ...filters });
+      setDraft({ ...filters, ...(savedDisplay as Partial<JobFilterValues> | undefined) });
     }
-  }, [isOpen, filters]);
+  }, [isOpen, filters, savedDisplay]);
 
   // Move focus into the dialog on open; give it back on every close path (confirm, Esc, X, backdrop, parent close).
   useEffect(() => {

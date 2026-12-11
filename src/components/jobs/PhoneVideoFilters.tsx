@@ -112,9 +112,9 @@ export default function PhoneVideoFilters({
   /** Owner, 6 Dec: the company filter (single + include list) is paid-only. False shows a lock note. */
   isPro?: boolean;
   /** Saved preferences shown as pre-selected on these controls only. Display only: never sent, never counted twice. */
-  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
-  /** The reader cleared a saved value on this visit: hide it here too. */
-  onDismissSaved?: (key: "countryCode" | "jobType" | "workModel") => void;
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin">>;
+  /** The reader cleared a saved value on this visit: hide it here too, and stop sending it. */
+  onDismissSaved?: (key: "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin") => void;
   /** Same row the All Filters drawer shows, so the saved-preferences editor is one tap away on a phone. */
   savedPriorities?: { summary: string; onEdit: () => void };
 }) {
@@ -164,12 +164,12 @@ export default function PhoneVideoFilters({
     setDraft((d) => ({ ...d, [key]: value }));
   // An explicit value wins; otherwise the saved preference shows selected. An explicit location text also wins over
   // the saved country, so opening this sheet cannot submit both.
-  const savedKeys = (["countryCode", "jobType", "workModel"] as const).filter(
+  const savedKeys = (["countryCode", "jobType", "workModel", "level", "datePosted", "salaryMin"] as const).filter(
     (k) => !draft[k] && savedDisplay?.[k] && !(k === "countryCode" && draft.location)
   );
   const shown: JobFilterValues = { ...draft };
   for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
-  const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
+  const isSaved = (k: "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
   const toggle = (key: "jobType" | "workModel" | "level", value: string) =>
     setDraft((d) => {
@@ -319,7 +319,14 @@ export default function PhoneVideoFilters({
                       : key === "salaryMin"
                         ? `USD ${Number(value).toLocaleString()}+`
                         : value;
-      const saved = (key === "countryCode" || key === "jobType" || key === "workModel") && isSaved(key);
+      const saved =
+        (key === "countryCode" ||
+          key === "jobType" ||
+          key === "workModel" ||
+          key === "level" ||
+          key === "datePosted" ||
+          key === "salaryMin") &&
+        isSaved(key);
       chips.push({ key, value, label, saved });
     }
   }
@@ -495,7 +502,7 @@ export default function PhoneVideoFilters({
                   <button
                     type="button"
                     aria-label={c.saved ? `Hide saved filter ${c.label}` : `Remove filter ${c.label}`}
-                    onClick={() => (c.saved ? onDismissSaved?.(c.key as "countryCode" | "jobType" | "workModel") : removeChip(c.key, c.value))}
+                    onClick={() => (c.saved ? onDismissSaved?.(c.key as "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin") : removeChip(c.key, c.value))}
                   >
                     <X size={10} />
                   </button>
@@ -578,7 +585,7 @@ export default function PhoneVideoFilters({
                                     <input
                                       type="radio"
                                       name="phone-filter-date"
-                                      checked={draft.datePosted === v}
+                                      checked={String(shown.datePosted || "") === v}
                                       onChange={() => set("datePosted", v)}
                                     />
                                     {label}
@@ -594,6 +601,20 @@ export default function PhoneVideoFilters({
                         )}
                         {id === "compensation" && (
                           <>
+                            {isSaved("salaryMin") && (
+                              <div className="cm-vf-tags">
+                                <span className="cm-vf-tag" data-saved="true" title={savedTitle}>
+                                  {`From your saved preferences: ${Number(shown.salaryMin) / 1000}k+`}
+                                  <button
+                                    type="button"
+                                    aria-label="Hide saved minimum salary"
+                                    onClick={() => onDismissSaved?.("salaryMin")}
+                                  >
+                                    <X size={12} />
+                                  </button>
+                                </span>
+                              </div>
+                            )}
                             <label className="cm-vf-field">
                               Minimum annual salary (USD)
                               <input
