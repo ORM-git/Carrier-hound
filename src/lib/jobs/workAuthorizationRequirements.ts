@@ -35,6 +35,13 @@ export type WorkAuthRequirements = { version: string } & Record<WorkAuthField, W
 // Hedges turn any match in the same sentence into "ambiguous" (never a yes or a no).
 const HEDGE = /\b(may|might|could|possibly|potentially|case[- ]by[- ]case|in (?:the )?future|preferred|a plus|nice to have|ideally|depending|subject to|considered)\b/i;
 
+/**
+ * A citizenship sentence that offers an alternative route is not a citizenship-only requirement:
+ * "must be a US citizen or green card holder" admits non-citizens, so excluding on it would hide jobs the
+ * candidate could take. Treated as ambiguous rather than as a requirement (never a guess in either direction).
+ */
+const CITIZENSHIP_ALTERNATIVE = /\b(?:green\s*card|permanent\s+resident|work\s+permit|\bEAD\b|or\s+(?:be\s+)?(?:legally\s+)?authori[sz]ed)\b/i;
+
 type Rule = { status: WorkAuthStatus; re: RegExp };
 const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
   sponsorship: {
@@ -47,7 +54,7 @@ const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
   citizenship: {
     topic: /\bcitizen(?:s|ship)?\b/i,
     rules: [
-      { status: "requirement_stated", re: /\b(?:must|need to|required to|have to|shall)\s+(?:be|hold|have)\s+(?:a\s+|an\s+)?(?:[\w.]+\s+){0,3}citizen(?:ship)?\b|\bcitizenship\s+(?:is\s+)?(?:required|mandatory)\b|\bonly\s+(?:\w+\s+){0,2}citizens\b|\bcitizens\s+only\b|\brestricted\s+to\s+(?:\w+\s+){0,2}citizens\b/i },
+      { status: "requirement_stated", re: /\b(?:must|need to|required to|have to|shall)\s+(?:be|hold|have)\s+(?:a\s+|an\s+)?(?:[\w.]+\s+){0,3}citizen(?:ship)?\b|\bcitizenship\s+(?:is\s+)?(?:required|mandatory)\b|\bonly\s+(?:\w+\s+){0,2}citizens\b|\bcitizens\s+only\b|\brestricted\s+to\s+(?:\w+\s+){0,2}citizens\b|\brequires?\s+(?:a\s+|an\s+)?(?:[\w.]+\s+){0,2}citizenship\b|\b(?:[\w.]+\s+){0,2}citizenship\s+(?:is\s+)?(?:required|mandatory)\b/i },
     ],
   },
   clearance: {
@@ -76,7 +83,8 @@ function findField(field: WorkAuthField, lines: string[]): WorkAuthFinding {
     if (!topic.test(line)) continue;
     const rule = rules.find((r) => r.re.test(line));
     if (!rule) { hits.push({ status: "ambiguous", quote: line }); continue; } // on topic, no explicit statement
-    hits.push({ status: HEDGE.test(line) ? "ambiguous" : rule.status, quote: line });
+    const alternative = field === "citizenship" && CITIZENSHIP_ALTERNATIVE.test(line);
+    hits.push({ status: HEDGE.test(line) || alternative ? "ambiguous" : rule.status, quote: line });
   }
   if (!hits.length) return { status: null, quotes: [], reason: "not stated", ambiguous: false };
   const quotes = hits.map((h) => h.quote);

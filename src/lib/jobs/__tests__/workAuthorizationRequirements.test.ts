@@ -26,7 +26,14 @@ const FIXTURES: Array<[string, WorkAuthField, Expect]> = [
   ["Must be a US citizen.", "citizenship", "requirement_stated"],
   ["US citizenship is required due to government contract requirements.", "citizenship", "requirement_stated"],
   ["This position is open to US citizens only.", "citizenship", "requirement_stated"],
-  ["Applicants must be a U.S. citizen or permanent resident.", "citizenship", "requirement_stated"],
+  // Changed deliberately on 2026-12-11: "citizen or permanent resident" admits non-citizens, so treating it as a
+  // citizenship-only requirement would let excludeCitizenOnly hide jobs the candidate could take. Ambiguous is the
+  // honest outcome; the owner's rule is that a filter must never over-exclude.
+  ["Applicants must be a U.S. citizen or permanent resident.", "citizenship", "ambiguous"],
+  ["This role requires US citizenship.", "citizenship", "requirement_stated"],
+  ["US citizenship is required.", "citizenship", "requirement_stated"],
+  ["Must be a US citizen or green card holder.", "citizenship", "ambiguous"],
+  ["You must be authorised to work in the United States.", "workAuthorization", "requirement_stated"],
   ["We welcome applications from citizens of the EU.", "citizenship", "ambiguous"], // trap: not a requirement
   ["US citizenship preferred.", "citizenship", "ambiguous"],
   ["Active TS/SCI clearance required.", "clearance", "requirement_stated"],
@@ -50,7 +57,7 @@ const outcome = (s: string, f: WorkAuthField): Expect => {
 };
 
 describe("row 29: 30 real-shaped statements", () => {
-  it("has 30 fixtures", () => expect(FIXTURES).toHaveLength(30));
+  it("has 34 fixtures", () => expect(FIXTURES).toHaveLength(34));
   for (const [s, f, e] of FIXTURES) {
     it(`${f}: ${s} -> ${e}`, () => {
       const r = extract({ description: s })[f];
