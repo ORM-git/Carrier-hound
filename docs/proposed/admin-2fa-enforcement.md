@@ -11,11 +11,12 @@ the enrolment deadline; that is the owner's call and is the last section.
 
 ## What exists today, and where the check would go
 
-- Admin identity: `isVerifiedAdminUser` (`src/lib/admin/constants.ts`) needs the address in the allow-list,
+- Admin identity: `isVerifiedAdminUser` (`src/lib/admin/allowList.server.ts:54`) needs the address in the allow-list,
   a confirmed email, and a Google identity. Sign-in is Google-only.
 - Every admin API route calls `verifyAdminSession` (`src/lib/admin/auth.ts:141`), which validates the bearer
   token or the same-origin session cookie with `adminClient.auth.getUser(candidate)` and then applies the
-  identity rules. `src/middleware.ts` and `src/app/admin/layout.tsx` apply the same identity rules to pages.
+  identity rules. `src/middleware.ts` applies the same rules to page requests; the admin layout is a client
+  component and asks `/api/admin/me` for the verdict, because the allow-list is server-only.
 - The assurance level is in the access token itself: Supabase issues `aal1` after a first factor and `aal2`
   after a verified second factor. `getUser` validates the token but returns the user, not the claims, so the
   check is one decode of the same token the function has already validated, read next to the identity check.
