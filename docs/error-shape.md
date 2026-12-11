@@ -31,6 +31,7 @@ Runtime builder and offline tests:
 | `error, message, access, jobs` | `/api/jobs/search` 403 with payload. |
 | `error, message, access, jobs, total` | `/api/jobs/search` 403 variant with total. |
 | `error, isPro, code` | `/api/jobs/top10` 403 carrying pro status. |
+| `error, hasNextPage, jobs, nextCursor, totalCount` | `/api/jobs/search` 400 when a stale client asks for `page > 1` without a keyset cursor: the body keeps the list shape so the client can render the empty page it asked for. |
 | `error, jobs` | `/api/jobs/top10` 400 with payload. |
 | `error, jobs, totalCount` | `/api/jobs/search` 500 with payload. |
 | `error, parameter` | `/api/jobs/pro` 400 naming the bad parameter. |
