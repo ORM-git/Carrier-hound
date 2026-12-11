@@ -412,6 +412,14 @@ function JobsPageInner() {
 
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
+  // Pro shape (no locks, no upgrade CTA) instead of telling a paying user they are on the Free plan.
+  // That shape is safe for company, applyUrl, description and skills: the job routes gate those on the
+  // session's own entitlement, so an unknown read can only render what the server already sent. It is
+  // NOT a withhold for salary or location: /api/jobs/search sends both to any signed-in user, and
+  // LOCK_LOCATION_SALARY_ENABLED defaults off. An unknown read can therefore show a paying user's
+  // salary and location to someone whose plan we could not confirm.
+  const proFieldsVisible = isPro || !isProDefinitive;
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
@@ -2698,7 +2706,7 @@ function JobsPageInner() {
                 candidate={candidate}
                 resumeState={resumeState}
                 user={user}
-                isPro={isPro}
+                isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}
                 isApplied={Boolean(selectedJobTrackedApp && selectedJobTrackedApp.stage !== "saved")}
                 trackedStage={selectedJobTrackedApp?.stage || null}
@@ -2708,7 +2716,15 @@ function JobsPageInner() {
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
                   phCapture("job_apply_clicked", { jobId: selectedJob?.id });
-                  if (!isPro || selectedJob?.proUnlockError) {
+                  if (
+                    shouldShowUpgradeOnTap({
+                      contextReady: accessContextReady,
+                      isPro,
+                      isProDefinitive,
+                      signedIn: Boolean(user),
+                    }) ||
+                    selectedJob?.proUnlockError
+                  ) {
                     handleLockedAction(e);
                   }
                 }}
@@ -2991,9 +3007,9 @@ function JobsPageInner() {
                             <JobCardContent
                               job={job}
                               index={index}
-                              isPro={isPro}
-                              locationVisible={isPro}
-                              salaryVisible={isPro}
+                              isPro={proFieldsVisible}
+                              locationVisible={proFieldsVisible}
+                              salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}
