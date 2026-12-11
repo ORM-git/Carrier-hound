@@ -87,6 +87,38 @@ describe("recordIngestRun", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("ingest_runs record NOT written"));
   });
 
+  it("does not claim success when schema detection failed", async () => {
+    // One thrown probe leaves every capability flag false: no ingest_runs row, no source_id keys, no
+    // employer identity. The run used to report success anyway. This is the test that pins the fix.
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    mod.__setSchemaDetectionErrorForTests("probe threw: connection reset");
+    const { supabase, inserted } = makeSupabase();
+    const ok = await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(ok).toBe(true);
+    expect(inserted[0].status).toBe("warning");
+    expect(inserted[0].error).toContain("schema detection failed");
+    mod.__setSchemaDetectionErrorForTests(null);
+  });
+
+  it("reports success when detection was clean", async () => {
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    mod.__setSchemaDetectionErrorForTests(null);
+    const { supabase, inserted } = makeSupabase();
+    await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(inserted[0].status).toBe("success");
+    expect(inserted[0].error).toBeUndefined();
+  });
+
   it("does not write anything on a dry run", async () => {
     const mod = await load();
     mod.__setIngestRunsCapabilityForTests(true);

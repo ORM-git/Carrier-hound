@@ -299,9 +299,21 @@ let hasCoverageColumn = false;
 // for a run that throws. A run that throws used to write nothing at all, which is indistinguishable from
 // a run that never started.
 let activeRunRecord: (() => Promise<void>) | null = null;
+/**
+ * Why schema detection failed, if it did. One thrown probe leaves every capability flag false and drops the
+ * pipeline into its most degraded mode - no ingest_runs row, no source_id keys, no employer identity - while
+ * the run still reported success. Recorded here because detection runs before the run summary exists, and
+ * read when the record is written so the run cannot claim success while its capabilities are unknown.
+ */
+let schemaDetectionError: string | null = null;
 /** Test seam: the real capability probe needs a live Supabase client. */
 export function __setIngestRunsCapabilityForTests(value: boolean): void {
   hasIngestRunsTable = value;
+}
+
+/** Test seam: the real detection needs a live client that throws. */
+export function __setSchemaDetectionErrorForTests(value: string | null): void {
+  schemaDetectionError = value;
 }
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
@@ -426,7 +438,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       if (waErr) console.warn('[WorkAuth] flag is on but the 20261204e column is missing; nothing extra is written.');
     }
   } catch (err: any) {
-    console.warn(`[Schema Detection Warning]: ${err.message}`);
+    // Loud and recorded, not a console line: this catch disables every capability flag at once.
+    schemaDetectionError = err instanceof Error ? err.message : String(err);
+    console.warn(`[Schema Detection Warning]: ${schemaDetectionError}`);
+    console.warn('   ⚠️ Schema capabilities are UNKNOWN for this run: ingest_runs recording, source_id keys, employer identity and every optional column fall back to off.');
   }
 
   // 20261116d adds jobs.source_id; once present every write must carry it (see assertCanonicalSourceIds).
@@ -1136,8 +1151,13 @@ export async function recordIngestRun(
         ? 'failed'
         : summary.writeErrorBudgetExceeded
           ? (summary.totalInserted > 0 ? 'warning' : 'failed')
-          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
+          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 || schemaDetectionError
+            ? 'warning'
+            : 'success'),
     };
+    if (schemaDetectionError) {
+      runRecord.error = `schema detection failed: ${schemaDetectionError}`.slice(0, 500);
+    }
     if (hasCoverageColumn) {
       runRecord.coverage = coverageData;
     }
