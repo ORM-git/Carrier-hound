@@ -1037,6 +1037,16 @@ def python_run_coverage(cohort: str | None, run_id: str | None) -> dict[str, Any
     }
 
 
+def ingest_run_status(report: dict[str, Any]) -> str:
+    """The terminal status for a finished run, in the vocabulary the source-health gate reads."""
+    if ingestion_has_errors(report):
+        return "failed"
+    if (report.get("failed_sources") or report.get("rate_limited_sources")
+            or report.get("duplicate_skipped_count") or report.get("write_race_skipped_count")):
+        return "warning"
+    return "success"
+
+
 def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = None) -> bool:
     """Write this cohort's row into ingest_runs, the table the source-health gate reads.
 
@@ -1047,13 +1057,7 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
         return False
     base_url, service_key = credentials[0], credentials[1]
     coverage = python_run_coverage(report.get("cohort"), os.environ.get("GITHUB_RUN_ID"))
-    if ingestion_has_errors(report):
-        status = "failed"
-    elif (report.get("failed_sources") or report.get("rate_limited_sources")
-          or report.get("duplicate_skipped_count") or report.get("write_race_skipped_count")):
-        status = "warning"
-    else:
-        status = "success"
+    status = ingest_run_status(report)
     sources = report.get("sources") or []
     per_source: dict[str, Any] = {}
     for src in sources:
@@ -1315,8 +1319,17 @@ def main() -> None:
     # source-health gate reads; a failure here is announced and never changes the exit code.
     if not dry_run:
         try:
-            record_ingest_run(resolve_write_credentials(), report, row_id=run_state["row"])
-            run_state["closed"] = True
+            if record_ingest_run(resolve_write_credentials(), report, row_id=run_state["row"]):
+                run_state["closed"] = True
+            else:
+                # The finished report could not be written. Close the row anyway, with the status the run
+                # earned, so it does not sit "running" until the next run's sweep: the gate should judge this
+                # run, not a stale open attempt. It carries no per-source counts, and the error says so.
+                _close_run(
+                    run_state,
+                    ingest_run_status(report),
+                    "the finished report could not be written; closed without per-source counts",
+                )
         except Exception as exc:
             print(f"::warning::ingest: ingest_runs record skipped: {type(exc).__name__}", file=sys.stderr)
     code = exit_code_for(report)
