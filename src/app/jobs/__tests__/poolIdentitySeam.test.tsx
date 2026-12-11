@@ -85,21 +85,21 @@ describe("the identity the page hands the feed request", () => {
     }
   });
 
-  it("carries the same resolved values on a retry after a failed first request", async () => {
+  it("carries the same resolved values on the fallback request after a failed first one", async () => {
+    // The .catch() fallback is its own call site: it drops the personalisation inputs and retries. Rejecting the
+    // first transport is the only way to run it - resolving an error object leaves the catch branch untouched and
+    // makes the Retry button look like coverage it is not.
     let call = 0;
     h.transport = async () => {
       call += 1;
-      if (call === 1) return { jobs: [], totalCount: null, hasNextPage: false, nextCursor: null, error: "degraded" } as any;
+      if (call === 1) throw new Error("network");
       return page([fixtureJob(1)], false, 1);
     };
     render(<JobsPage />);
     await flush();
-    const retry = screen.queryByText("Retry");
-    expect(retry, "the failed first request must offer a Retry to test").not.toBeNull();
-    fireEvent.click(retry!);
-    await flush();
-    const last = h.calls[h.calls.length - 1];
-    expect(last.countryCode, "the retry must carry the saved country").toBe("IN");
-    expect(last.jobType, "the retry must carry the saved job type").toBe("full-time");
+    expect(h.calls.length, "the fallback must issue a second request").toBeGreaterThan(1);
+    const fallback = h.calls[1];
+    expect(fallback.countryCode, "the fallback must carry the saved country").toBe("IN");
+    expect(fallback.jobType, "the fallback must carry the saved job type").toBe("full-time");
   });
 });
