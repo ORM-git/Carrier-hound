@@ -8,7 +8,8 @@
 //   - every widened row carries the rung that produced it, by name;
 //   - each rung is its own LIMIT-ed query, sized to what the page still needs;
 //   - the source filter is never relaxed, and an explicit datePosted window is never overridden;
-//   - endOfList is true only when every rung was consulted and none had another row.
+//   - the ladder's exhaustion is observable as paging (hasNextPage), not as a body field: the end-of-list copy is
+//     being deleted from page.tsx, so the API reports no end state at all.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -197,8 +198,8 @@ describe("flag on", () => {
     expect(ids(body)).toEqual(["r-salary", "r-tail"]);
     expect(body.jobs.map((j: any) => j.widenedBy)).toEqual(["salary", "seniority"]);
     // The page filled before the later rungs were consulted, so there is more below it.
-    expect(body.endOfList).toBe(false);
     expect(body.hasNextPage).toBe(true);
+    expect(body).not.toHaveProperty("endOfList");
   });
 
   it("walks the rungs in order and reports the rung by name, not a boolean", async () => {
@@ -209,8 +210,10 @@ describe("flag on", () => {
     expect(body.jobs.map((j: any) => j.widenedBy)).toEqual([
       "salary", "seniority", "seniority", "seniority", "place", "job_type",
     ]);
-    // The page never filled and every rung was consulted with rows to spare, so the list really ends here.
-    expect(body.endOfList).toBe(true);
+    // The page never filled and every rung was consulted with rows to spare, so nothing is left below it: the feed
+    // reports no next page rather than an end-of-list field.
+    expect(body.hasNextPage).toBeUndefined();
+    expect(body).not.toHaveProperty("endOfList");
   });
 
   it("appends: a widened row never sits above a strict match", async () => {
@@ -256,7 +259,7 @@ describe("flag on", () => {
     const { status, body } = await call(`${STRICT_QS}&pageSize=6`);
     expect(status).toBe(200);
     expect(ids(body)).toEqual(["r-salary"]);
-    // Whatever came back keeps its rung order and the list is not claimed to be finished.
-    expect(body.endOfList).toBe(false);
+    // Whatever came back keeps its rung order, and the page is not claimed to be filled.
+    expect(body.hasNextPage).toBeUndefined();
   });
 });

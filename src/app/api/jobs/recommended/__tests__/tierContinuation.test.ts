@@ -173,21 +173,18 @@ describe("row 50: unknown requirements pass unchanged", () => {
   });
 });
 
-describe("the end of the list is a data flag, never a message", () => {
-  // Row 49's "no end message" covered a feed that ended because the code gave up. It is superseded for the widening
-  // ladder (owner, 11 Dec): once every rung is exhausted the server can say there is nothing more, so the ladder
-  // reports endOfList and page.tsx may render the copy on it. The API itself still carries no copy: only the flag.
-  const COPY = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd/i;
-  it("no response carries end-of-list copy, and the flag exists only while the ladder is on", async () => {
+describe("the feed never reports an end of list", () => {
+  // Row 49's "no end message" holds in the strongest form (owner, 11 Dec): the end-of-list copy is deleted from
+  // page.tsx entirely and the API reports no end state either. The ladder's exhaustion shows up only as paging.
+  const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted|endOfList/i;
+  it("no response shape carries an end message, an end flag or end-of-list copy", async () => {
     for (const flag of [undefined, "true"]) {
       if (flag) process.env.TIER_CONTINUATION_ENABLED = flag; else delete process.env.TIER_CONTINUATION_ENABLED;
       for (const ladder of [undefined, "true"]) {
         if (ladder) process.env.FEED_WIDENING_LADDER_ENABLED = ladder; else delete process.env.FEED_WIDENING_LADDER_ENABLED;
         for (const qs of ["", "&page=9", "&country_code=IN"]) {
           const { body } = await call(qs);
-          expect(JSON.stringify(body)).not.toMatch(COPY);
-          if (ladder) expect(typeof body.endOfList, `${qs} ladder on`).toBe("boolean");
-          else expect(body, `${qs} ladder off`).not.toHaveProperty("endOfList");
+          expect(JSON.stringify(body)).not.toMatch(END);
         }
       }
       delete process.env.FEED_WIDENING_LADDER_ENABLED;

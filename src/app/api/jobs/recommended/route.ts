@@ -916,7 +916,6 @@ async function getHandler(req: Request) {
     // visible-source filter, saved exclusions, the paid-only company filter and the free-text search term are never
     // relaxed by any rung; a failed rung keeps the rows already composed rather than failing the feed.
     let widenedBy: Map<string, WideningRung | null> | null = null;
-    let ladderEndOfList = false;
     let ladderHasMore = false;
     const ladderStart = Date.now();
     if (ladderOn && !dbPaging && !poolDegraded && !cachedIds && cappedJobs.length <= to) {
@@ -996,7 +995,8 @@ async function getHandler(req: Request) {
       });
       cappedJobs = ladderPage.rows.map((r) => ladderRowsById.get(r.id)).filter(Boolean);
       widenedBy = new Map(ladderPage.rows.map((r) => [r.id, r.widenedBy]));
-      ladderEndOfList = ladderPage.endOfList;
+      // ladderPage.endOfList is internal only: the owner is deleting the end-of-list copy from page.tsx entirely, so
+      // nothing in the body reports it. ladderHasMore is what the feed's paging uses.
       ladderHasMore = ladderPage.filled && !ladderPage.endOfList;
     }
     serverTiming.push(`ladder;dur=${Date.now() - ladderStart}`);
@@ -1217,9 +1217,6 @@ async function getHandler(req: Request) {
           : tailActive
             ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) }
             : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
-      // True only when every widening rung was consulted and none had another row: the page.tsx end-of-list copy
-      // may render on this flag and on nothing else.
-      ...(ladderOn ? { endOfList: ladderEndOfList } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,
