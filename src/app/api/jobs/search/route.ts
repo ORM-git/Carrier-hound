@@ -57,7 +57,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
-import { resolveCategoryParam, UNKNOWN_CATEGORY_ERROR } from "@/lib/jobs/categoryParam";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -160,7 +160,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
     const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(category));
     if (categoryResolution.kind === "unknown") {
-      return NextResponse.json({ ...UNKNOWN_CATEGORY_ERROR, category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+      return NextResponse.json({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
     }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
