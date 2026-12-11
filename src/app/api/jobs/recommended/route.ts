@@ -1281,6 +1281,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           })()
         : {}),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
+      // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
+      // undefined, which is falsy, so a client that had a full page in hand concluded the list had ended. Derived from
+      // the rows this response is actually returning - a full page means there may be more, a short page means there
+      // is not - rather than from a flag being set. One extra empty request on a full last page is the price; an
+      // absent field is not. Independent of the cursor above: the cursor is which rows the next tail request returns,
+      // this is whether the client is told a tail exists, and a page can honestly have one without the other.
+      hasNextPage: dbPaging
+        ? dbHasNext
+        : tailActive
+          ? tailHasNext || (to + 1 < cappedJobs.length)
+          : cachedIds
+            ? page * pageSize < cachedIds.length
+            : formattedJobs.length >= pageSize,
       personalized: isPersonalized || hasResume,
       isPro,
       page,
