@@ -1,0 +1,102 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+
+/**
+ * The ingest_runs record is the only table the source-health gate reads, so a run that throws must still
+ * leave a row saying it failed. Before this, a throwing shard wrote nothing at all and was indistinguishable
+ * from a shard that never ran, and a failed insert was swallowed by an empty catch.
+ */
+type Row = Record<string, any>;
+
+function makeSupabase(behaviour: { error?: { message: string } | null; throw?: Error } = {}) {
+  const inserted: Row[] = [];
+  const supabase = {
+    from(table: string) {
+      return {
+        insert(rows: Row[]) {
+          if (behaviour.throw) throw behaviour.throw;
+          if (table === "ingest_runs") inserted.push(...rows);
+          return Promise.resolve({ error: behaviour.error ?? null });
+        },
+      };
+    },
+  };
+  return { supabase, inserted };
+}
+
+function summary(over: Row = {}): Row {
+  return {
+    startedAt: "2026-12-11T06:43:12.652Z",
+    completedAt: "2026-12-11T07:46:57.864Z",
+    durationSeconds: 3825,
+    totalInserted: 12,
+    totalUpdated: 40,
+    totalFailed: 0,
+    totalWarnings: 0,
+    writeErrorBudgetExceeded: false,
+    sources: [
+      { sourceId: "greenhouse:acme", type: "greenhouse", inserted: 10, updated: 30 },
+      { sourceId: "lever:other", type: "lever", inserted: 2, updated: 10 },
+    ],
+    ...over,
+  };
+}
+
+describe("recordIngestRun", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.resetModules();
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  async function load() {
+    const mod = await import("../../../scripts/ingest");
+    // detectSchemaCapabilities is what normally flips these; the unit under test only reads them.
+    return mod;
+  }
+
+  it("writes a failed row when the run is recorded because it threw", async () => {
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted } = makeSupabase();
+    const ok = await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+      forcedStatus: "failed",
+    });
+    expect(ok).toBe(true);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].status).toBe("failed");
+    expect(inserted[0].started_at).toBe("2026-12-11T06:43:12.652Z");
+    expect(inserted[0].per_source_counts.coverage).toMatchObject({ expected_shards: expect.any(Number) });
+  });
+
+  it("logs the insert error instead of swallowing it", async () => {
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase } = makeSupabase({ error: { message: "relation does not exist" } });
+    const ok = await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(ok).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("ingest_runs record NOT written"));
+  });
+
+  it("does not write anything on a dry run", async () => {
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted } = makeSupabase();
+    const ok = await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: true,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(ok).toBe(false);
+    expect(inserted).toHaveLength(0);
+  });
+});

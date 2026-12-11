@@ -295,6 +295,14 @@ let hasIngestRunsTable = false;
 let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
+// Set once a run is far enough along to be recordable, so the process-level catch can still write a row
+// for a run that throws. A run that throws used to write nothing at all, which is indistinguishable from
+// a run that never started.
+let activeRunRecord: (() => Promise<void>) | null = null;
+/** Test seam: the real capability probe needs a live Supabase client. */
+export function __setIngestRunsCapabilityForTests(value: boolean): void {
+  hasIngestRunsTable = value;
+}
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
@@ -1061,6 +1069,79 @@ export async function updateExistingJobs(
   return firstError;
 }
 
+export interface IngestRunRecordOptions {
+  isDryRun: boolean;
+  isShardedRun: boolean;
+  isScheduledRun: boolean;
+  boardRecordsOut?: Record<string, unknown>;
+  /** Whether board self-healing was on for this run; decides if board_health rides along in coverage. */
+  selfHealOn?: boolean;
+  /** Set when the row is being written because the run threw: the row says failed, not success. */
+  forcedStatus?: 'failed';
+}
+
+/**
+ * Write this run's row into ingest_runs.
+ *
+ * Called on the normal path, and from the process-level catch through the failure recorder that main()
+ * registers: a run that throws used to write no row at all, so "the pipeline says success but the record
+ * table has no row" and "the shard never ran" looked identical. A row that says failed is the most useful
+ * row in the table. Insert errors are logged, never swallowed.
+ */
+export async function recordIngestRun(
+  supabase: SupabaseClient | null,
+  summary: IngestionRunSummary,
+  opts: IngestRunRecordOptions
+): Promise<boolean> {
+  if (!hasIngestRunsTable || !supabase || opts.isDryRun) return false;
+  try {
+    const effectiveCycleId = CYCLE_ID || (opts.isShardedRun ? `cycle-${summary.startedAt}` : `standalone-${summary.startedAt}`);
+    const coverageData = buildRunCoverage({
+      cycleId: effectiveCycleId,
+      shardId: SHARD_INDEX,
+      totalShards: TOTAL_SHARDS,
+      isScheduledRun: opts.isScheduledRun,
+      coveredShards: COVERED_SHARDS,
+    });
+    const runRecord: Record<string, any> = {
+      started_at: summary.startedAt,
+      finished_at: summary.completedAt || new Date().toISOString(),
+      duration_seconds: summary.durationSeconds,
+      companies_processed: summary.sources.length,
+      total_active: summary.totalInserted + summary.totalUpdated,
+      total_verified: summary.sources
+        .filter((s) => s.type === 'greenhouse' || s.type === 'lever' || s.type === 'ashby')
+        .reduce((acc, s) => acc + s.inserted + s.updated, 0),
+      per_source_counts: {
+        ...summary.sources.reduce(
+          (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
+          {}
+        ),
+        coverage: opts.selfHealOn && opts.boardRecordsOut && Object.keys(opts.boardRecordsOut).length > 0
+          ? { ...coverageData, board_health: opts.boardRecordsOut }
+          : coverageData,
+      },
+      status: opts.forcedStatus
+        ? 'failed'
+        : summary.writeErrorBudgetExceeded
+          ? (summary.totalInserted > 0 ? 'warning' : 'failed')
+          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
+    };
+    if (hasCoverageColumn) {
+      runRecord.coverage = coverageData;
+    }
+    const { error } = await supabase.from('ingest_runs').insert([runRecord]);
+    if (error) {
+      console.warn(`   \u26a0\ufe0f ingest_runs record NOT written: ${error.message}`);
+      return false;
+    }
+    return true;
+  } catch (err: any) {
+    console.warn(`   \u26a0\ufe0f ingest_runs record NOT written: ${err?.message || err}`);
+    return false;
+  }
+}
+
 async function main() {
   // Platform kill switch (admin, runtime, admin_flag_overrides). Fail-open: any read problem runs ingest as usual.
   try {
@@ -1279,6 +1360,19 @@ async function main() {
     totalFailed: 0,
     sources: [],
     cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
+  };
+
+  activeRunRecord = async () => {
+    summary.completedAt = summary.completedAt || new Date().toISOString();
+    summary.durationSeconds = summary.durationSeconds || Math.round((Date.now() - startTime) / 1000);
+    await recordIngestRun(supabase, summary, {
+      isDryRun,
+      isShardedRun,
+      isScheduledRun,
+      boardRecordsOut,
+      selfHealOn: SELF_HEAL_ON,
+      forcedStatus: 'failed',
+    });
   };
 
   // Row 25 raw source snapshots (migration 20261130a): off unless RAW_SOURCE_SNAPSHOTS_ENABLED=true, live runs only.
@@ -1848,48 +1942,13 @@ async function main() {
   summary.completedAt = new Date(endTime).toISOString();
   summary.durationSeconds = Math.round((endTime - startTime) / 1000);
 
-  // Record Run into ingest_runs if table exists
-  if (hasIngestRunsTable && supabase && !isDryRun) {
-    try {
-      const effectiveCycleId = CYCLE_ID || (isShardedRun ? `cycle-${summary.startedAt}` : `standalone-${summary.startedAt}`);
-      const coverageData = buildRunCoverage({
-        cycleId: effectiveCycleId,
-        shardId: SHARD_INDEX,
-        totalShards: TOTAL_SHARDS,
-        isScheduledRun,
-        coveredShards: COVERED_SHARDS,
-      });
-
-      const runRecord: Record<string, any> = {
-        started_at: summary.startedAt,
-        finished_at: summary.completedAt,
-        duration_seconds: summary.durationSeconds,
-        companies_processed: summary.sources.length,
-        total_active: summary.totalInserted + summary.totalUpdated,
-        total_verified: summary.sources
-          .filter((s) => s.type === 'greenhouse' || s.type === 'lever' || s.type === 'ashby')
-          .reduce((acc, s) => acc + s.inserted + s.updated, 0),
-        per_source_counts: {
-          ...summary.sources.reduce(
-            (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
-            {}
-          ),
-          coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData,
-        },
-        status: summary.writeErrorBudgetExceeded
-          ? (summary.totalInserted > 0 ? 'warning' : 'failed')
-          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
-      };
-
-      if (hasCoverageColumn) {
-        runRecord.coverage = coverageData;
-      }
-
-      await supabase.from('ingest_runs').insert([runRecord]);
-    } catch {
-      // Ignore
-    }
-  }
+  await recordIngestRun(supabase, summary, {
+    isDryRun,
+    isShardedRun,
+    isScheduledRun,
+    boardRecordsOut,
+    selfHealOn: SELF_HEAL_ON,
+  });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
   // 20261122_company_logo_contract migration is applied; never fails ingestion).
@@ -1981,8 +2040,14 @@ const isMainScript =
     process.argv[1].endsWith('ingest.js'));
 
 if (isMainScript) {
-  main().catch((err) => {
+  main().catch(async (err) => {
     console.error('Fatal Ingestion Pipeline Failure:', err);
+    // Record the failure before exiting: a thrown run must not look like a run that never started.
+    try {
+      await activeRunRecord?.();
+    } catch (recordErr: any) {
+      console.warn(`   \u26a0\ufe0f ingest_runs failure record NOT written: ${recordErr?.message || recordErr}`);
+    }
     process.exit(1);
   });
 }
