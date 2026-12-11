@@ -70,6 +70,7 @@ import {
   type CanonicalExperienceLevel,
 } from "@/lib/jobs/experienceLevels";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { reportClientError } from "@/components/monitoring/GlobalErrorReporter";
 import {
   DATE_POSTED_FILTER_LABELS,
   JOB_TYPE_FILTER_LABELS,
@@ -1558,7 +1559,10 @@ function JobsPageInner() {
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
           if (res.totalCountScope) setTotalCountScope(res.totalCountScope);
-        }
+        },
+        // The tail shows Retry in place of Load More, which reads as the end of the list; without this the
+        // failure is invisible in the dashboards and a broken feed looks like a short one.
+        (error) => reportClientError(error instanceof Error ? error : new Error(`jobs continuation failed: ${String(error)}`))
       );
       if (outcome !== "applied") break;
     }
