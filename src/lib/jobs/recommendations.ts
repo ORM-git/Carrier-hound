@@ -548,6 +548,14 @@ interface PreparedAnswers {
   userExp: string;
   /** Two or more saved levels (e.g. "entry,senior"): a job scores as its best-fitting selected level. */
   userExpLevels: CanonicalExperienceLevel[];
+  /** Experience level inferred from the parsed resume's years, when the account has no stated level. */
+  resumeExperienceLevel: CanonicalExperienceLevel | null;
+  /**
+   * True when userExp came from the resume rather than from a level the account stated. An inferred level
+   * feeds the experience points but never the seniority hard filters: those encode an explicit user statement
+   * ("I am senior, do not show me junior roles"), and a mis-read years count must not silently hide jobs.
+   */
+  experienceInferred: boolean;
   /** [as typed (for reasons), lowercased+trimmed] */
   userLocations: [string, string][];
   countries: NormalizedUserCountries;
@@ -558,6 +566,24 @@ interface PreparedAnswers {
   relevance: PreparedRelevance;
   resume: PreparedResume | null;
   preferredKeys: ReadonlySet<string>;
+}
+
+/**
+ * Experience level inferred from a parsed resume's years of experience.
+ *
+ * Why this exists: onboarding Step 1 never asks for an experience level, so a new account has none and the
+ * experience term (0-20 of the 100 base points) scores 0 for every job, and the mid-seeker seniority factor
+ * never applies. The parsed resume already measures total years; this is the one place that number reaches
+ * the score. Deliberately conservative: it never infers lead or director from years alone, and a level the
+ * account actually stated always wins (see prepareAnswers).
+ */
+export const RESUME_EXPERIENCE_BANDS = { entryBelowYears: 1, midBelowYears: 6 } as const;
+
+export function experienceLevelFromResumeYears(years?: number | null): CanonicalExperienceLevel | null {
+  if (typeof years !== "number" || !Number.isFinite(years) || years < 0) return null;
+  if (years < RESUME_EXPERIENCE_BANDS.entryBelowYears) return "entry";
+  if (years < RESUME_EXPERIENCE_BANDS.midBelowYears) return "mid";
+  return "senior";
 }
 
 /** Resolves the saved experience level through the shared parser (see below). */
@@ -578,10 +604,20 @@ function prepareAnswers(answers: OnboardingAnswers): PreparedAnswers {
     ...(answers.countryCode ? [answers.countryCode] : []),
   ].filter((l): l is string => Boolean(l && l.trim().length > 0));
   const userRoles = (answers.roles || []).filter((r) => r && r.trim().length > 0);
+  const statedExperience = resolveUserExperience(answers.experienceLevel);
+  const hasStatedExperience = Boolean(statedExperience.userExp) || statedExperience.userExpLevels.length > 0;
+  // A stated level always wins. Only an account with none reads its resume's years, which is what makes the
+  // parsed resume change the experience part of the score instead of sitting unused in the profile row.
+  const resumeExperienceLevel = hasStatedExperience
+    ? null
+    : experienceLevelFromResumeYears(answers.resumeProfile?.yearsOfExperience);
   return {
     answers,
     userRemote: (answers.remotePreference || "").toLowerCase().trim(),
-    ...resolveUserExperience(answers.experienceLevel),
+    userExp: statedExperience.userExp || resumeExperienceLevel || "",
+    userExpLevels: statedExperience.userExpLevels,
+    resumeExperienceLevel,
+    experienceInferred: !hasStatedExperience && resumeExperienceLevel !== null,
     userLocations: userLocations.map((l) => [l, l.toLowerCase().trim()]),
     countries: normalizeUserCountries(userLocations),
     userRoles: userRoles.map((r) => [r, r.toLowerCase().trim()]),
@@ -663,7 +699,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const isSenior = /\b(senior|sr\.?)\b/i.test(title);
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
 
-  if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
+  if (!p.experienceInferred && (userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
     return {
       job,
       score: 0,
@@ -678,7 +714,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     };
   }
 
-  if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
+  if (!p.experienceInferred && (userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
     return {
       job,
       score: 0,
@@ -693,7 +729,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     };
   }
 
-  if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
+  if (!p.experienceInferred && userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
     return {
       job,
       score: 0,
@@ -1022,7 +1058,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
-  const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
+  const seniorityFactor = userExp === "mid" && !p.experienceInferred ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   const totalScore =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
