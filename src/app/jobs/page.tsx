@@ -1366,6 +1366,21 @@ function JobsPageInner() {
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          // A rejected request is not a load failure and not an empty result: it goes to the surface
+          // that already answers it. Suspended accounts get the app's blocked-account notice (the same
+          // stored flag the auth layer sets), everything else gets the page's own paywall.
+          if (res.error === "forbidden") {
+            if (res.forbiddenSurface === "suspended") {
+              try {
+                localStorage.setItem("careermonke_blocked_notice", "true");
+                window.dispatchEvent(new Event("careermonke_auth_updated"));
+              } catch {
+                /* storage blocked: the paywall is the recoverable answer */
+              }
+            } else {
+              setIsPaywallOpen(true);
+            }
+          }
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
