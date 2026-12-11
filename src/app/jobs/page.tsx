@@ -455,12 +455,18 @@ function JobsPageInner() {
   }, [liveJobs]);
   // Row 38: the cold load leaves before billing answers and the feed's queryKey deliberately excludes isPro, so the
   // feed never re-runs and the Pro unlock never fires. Unlock the rows already on screen once, in place.
+  // A failed unlock is reported once and then left alone; the detail's Retry is withdrawn rather than offered and
+  // refused, because the rows deliberately keep their proUnlockError (the rail's lock signal).
+  const [proUnlockFailed, setProUnlockFailed] = useState(false);
   useProUnlockOnEntitlement({
     isPro,
     userId: user?.id ?? null,
     rows: liveJobs,
     onUnlocked: (rows) => setLiveJobs(rows),
-    onFailure: () => console.warn("[jobs] Pro unlock after the entitlement landed failed; the cards stay masked"),
+    onFailure: () => {
+      setProUnlockFailed(true);
+      console.warn("[jobs] Pro unlock after the entitlement landed failed; the cards stay masked");
+    },
   });
   // null = unknown (a degraded answer reported no total). Never a row count in place of it.
   const [totalCount, setTotalCount] = useState<number | null>(0);
@@ -2727,7 +2733,7 @@ function JobsPageInner() {
                   handleHideJob(e || ({ stopPropagation: () => {} } as any), selectedJob.id);
                   handleBackToList();
                 }}
-                onRetryUnlock={() => handleRetryUnlock(selectedJob.id)}
+                onRetryUnlock={proUnlockFailed ? undefined : () => handleRetryUnlock(selectedJob.id)}
                 isRetryingUnlock={isRetryingUnlock}
                 similarJobs={similarJobs}
                 onSelectJob={(job) => {

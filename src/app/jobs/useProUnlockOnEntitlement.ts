@@ -47,9 +47,11 @@ export function useProUnlockOnEntitlement(opts: {
     const before = signature(rows);
     void unlockProJobDetails(rows).then((res) => {
       if (!res.ok) {
-        // A silent degradation, not a dead end: the rows go back to plain masked and carry no proUnlockError, so
-        // the detail view does not offer a Retry that failedRef would refuse to honour.
-        rows.forEach((j) => { delete j.proUnlockError; });
+        // The rows keep their proUnlockError. It is the lock signal, not just a banner flag: the Similar rail reads it
+        // to decide whether the logo hide policy applies, so deleting it made a failed unlock subtract rows from what
+        // the reader sees (QA, #1722 head 7d312c01: fx-2 vanished from the rail). The dead-end Retry is prevented
+        // where the button lives instead - the page hides it once this failure is reported - and failedRef already
+        // refuses a second POST.
         failedRef.current = true;
         callbacks.current.onFailure?.();
         return;

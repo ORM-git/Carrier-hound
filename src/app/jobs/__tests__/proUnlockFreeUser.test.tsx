@@ -128,7 +128,9 @@ describe("the Pro unlock effect", () => {
     expect(onFailure).toHaveBeenCalledTimes(1);
     expect(onUnlocked).not.toHaveBeenCalled();
     expect(rows[0].company).toBe("Verified Employer");
-    expect(rows[0].proUnlockError).toBeUndefined();
+    // The row keeps proUnlockError: it is the lock signal the Similar rail reads, so a failed unlock must not make a
+    // masked row disappear from the rail. The dead-end Retry is prevented by withdrawing the button, not by clearing this.
+    expect(rows[0].proUnlockError?.status).toBe(500);
   });
 
   it("does not report an unlock when the POST changed nothing", async () => {
