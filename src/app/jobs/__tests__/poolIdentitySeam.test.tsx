@@ -6,8 +6,9 @@
 // still clear the value, so the two meanings of "no value on this control" stay apart.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { flush, h, installBrowserStandIns, page, range, resetHarness } from "./jobsHarness";
+import { fixtureJob } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -66,5 +67,39 @@ describe("the identity the page hands the feed request", () => {
     await flush();
     expect(h.calls.length).toBeGreaterThan(0);
     expect(h.calls[0].countryCode, "an explicit clear must reach the request as an explicit clear").toBe("all");
+  });
+
+  it("carries the same resolved values on the load-ahead pages", async () => {
+    // The continuation is where a drift would hide: page 1 filtered to India full-time and page 2 not, with
+    // nothing on screen saying so. The load-ahead fetches pages 2 and 3 off the same identity.
+    h.transport = async (opts: any) => {
+      const pg = Number(opts?.page ?? 1);
+      return page([fixtureJob(pg * 100 + 1)], true, 3);
+    };
+    render(<JobsPage />);
+    await flush();
+    expect(h.calls.length, "the page must ask for more than one page to test the load-ahead").toBeGreaterThan(1);
+    for (const [i, call] of h.calls.entries()) {
+      expect(call.countryCode, `request ${i + 1} (page ${call.page}) must carry the saved country`).toBe("IN");
+      expect(call.jobType, `request ${i + 1} (page ${call.page}) must carry the saved job type`).toBe("full-time");
+    }
+  });
+
+  it("carries the same resolved values on a retry after a failed first request", async () => {
+    let call = 0;
+    h.transport = async () => {
+      call += 1;
+      if (call === 1) return { jobs: [], totalCount: null, hasNextPage: false, nextCursor: null, error: "degraded" } as any;
+      return page([fixtureJob(1)], false, 1);
+    };
+    render(<JobsPage />);
+    await flush();
+    const retry = screen.queryByText("Retry");
+    expect(retry, "the failed first request must offer a Retry to test").not.toBeNull();
+    fireEvent.click(retry!);
+    await flush();
+    const last = h.calls[h.calls.length - 1];
+    expect(last.countryCode, "the retry must carry the saved country").toBe("IN");
+    expect(last.jobType, "the retry must carry the saved job type").toBe("full-time");
   });
 });
