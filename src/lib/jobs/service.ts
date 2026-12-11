@@ -602,6 +602,43 @@ function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: strin
   );
 }
 
+/**
+ * How long the feed waits for the stored session before going on without it.
+ *
+ * Owner report 10-11 Dec: `await supabase.auth.getSession()` sat unbounded at the top of the feed request,
+ * before any fetch and before the stall guard starts (withStallGuard wraps only the fetch), so a session read
+ * that never answered left the feed on skeletons with nothing on the wire. The route resolves entitlement
+ * server-side from the bearer token or from the absence of one, so proceeding without a token is correct:
+ * a guest answer beats a hung request. Bounded, not removed: when the read answers in time the token is used.
+ */
+export const SESSION_READ_TIMEOUT_MS = 2500;
+let sessionReadTimeoutMs = SESSION_READ_TIMEOUT_MS;
+/** Test hook: lets a test prove the bound without waiting the production 2.5s. */
+export function _setSessionReadTimeoutForTests(ms: number) {
+  sessionReadTimeoutMs = ms;
+}
+
+export async function readSessionToken(timeoutMs: number = sessionReadTimeoutMs): Promise<string | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const supabase = createClient();
+    const read = Promise.resolve(supabase.auth.getSession()).then(
+      (res: any) => (res?.data?.session?.access_token as string | undefined) ?? undefined,
+    );
+    // Detached: a late rejection after the deadline has no owner.
+    read.catch(() => {});
+    const expiry = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), timeoutMs);
+    });
+    return await Promise.race([read, expiry]);
+  } catch {
+    // Unauthenticated guest or testing environment.
+    return undefined;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
@@ -682,14 +719,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
   if (shouldUseServer) {
     try {
-      let token: string | undefined;
-      try {
-        const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        token = session?.access_token;
-      } catch {
-        // Unauthenticated guest or testing environment
-      }
+      const token = await readSessionToken();
       const headers: Record<string, string> = {};
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
