@@ -16,6 +16,7 @@
 import type { CandidateProfile } from "@/lib/resume/types";
 import { parseResumeText } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
+import { resolveLocation } from "@/lib/geo/cities";
 
 export interface OnboardingResumeEducation {
   degree: string;
@@ -229,18 +230,40 @@ export function extractSectionSkills(lines: string[]): string[] {
   return items;
 }
 
-const LOCATION_LINE = /^[A-Z][A-Za-zÀ-ɏ .'-]{1,40}(?:,\s*[A-Z][A-Za-zÀ-ɏ .'-]{1,40}){1,2}$/;
+/** A place line: one to three title-cased segments ("Bangalore", "Bangalore, India", "Bengaluru, Karnataka, India"). */
+const LOCATION_SHAPE = /^[A-Z][A-Za-zÀ-ɏ .'-]{1,40}(?:,\s*[A-Z][A-Za-zÀ-ɏ .'-]{1,40}){0,2}$/;
+
+/**
+ * A value counts as a location only when it names a place: the first segment has to be a city the geo registry
+ * knows, or the whole value has to be a single country. A title-cased comma pair is not evidence of a place, and the
+ * shape test alone stored "SQL, MS Excel", "English, Hindi" and "Proveer Consulting, Virtual" as people's locations.
+ * Those values feed location scoring, so a wrong one moves jobs in and out of a person's feed without anyone seeing
+ * it. Null is the answer when no line names a place: a null location costs the person the location fit, a wrong one
+ * costs them jobs they never see. (CM bug checklist row 34, 11 Dec 2026.)
+ */
+export function placeName(value: unknown): string | null {
+  const cleaned = cleanField(value, PROFILE_LIMITS.locationChars);
+  if (!cleaned) return null;
+  const segments = cleaned.split(",").map((s) => s.trim()).filter(Boolean);
+  if (segments.length === 0) return null;
+  if (resolveLocation(segments[0], null, null, null).type === "city") return cleaned;
+  if (segments.length === 1 && resolveLocation(segments[0], null, null, null).type === "country") return cleaned;
+  return null;
+}
 
 /** Location ("City, Region[, Country]") near the top and the headline right above it. */
 export function extractLocationAndHeadline(lines: string[]): { location: string | null; headline: string | null } {
   for (let i = 0; i < Math.min(lines.length, 25); i++) {
     const line = lines[i];
-    if (!LOCATION_LINE.test(line) || /\d/.test(line)) continue;
+    if (!LOCATION_SHAPE.test(line) || /\d/.test(line)) continue;
     // Skip an institution line in an education section, e.g. "Indian Institute of Technology, Delhi".
     if (/\b(university|institute|college|school|academy)\b/i.test(line)) continue;
+    // A skills, languages or employer line passes the shape; keep scanning for a line that names a place.
+    const place = placeName(line);
+    if (!place) continue;
     const prev = i > 0 ? lines[i - 1] : "";
     const headline = prev && looksLikeTitleLine(prev) ? cleanField(prev, PROFILE_LIMITS.titleChars) : null;
-    return { location: cleanField(line, PROFILE_LIMITS.locationChars), headline };
+    return { location: place, headline };
   }
   return { location: null, headline: null };
 }
@@ -298,7 +321,7 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
       }))
       .filter((e) => e.degree && !PLACEHOLDER.test(e.degree))
       .slice(0, PROFILE_LIMITS.education),
-    location: p.location ? cleanField(p.location, PROFILE_LIMITS.locationChars) || null : null,
+    location: placeName(p.location),
     preferredRoles: uniqueCaseless(p.preferredRoles.map((r) => cleanField(r, 80)), PROFILE_LIMITS.preferredRoles),
   };
   while (JSON.stringify(out).length > PROFILE_LIMITS.maxJsonBytes && out.skills.length > 0) out.skills.pop();
