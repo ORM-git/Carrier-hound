@@ -401,7 +401,7 @@ export default function TopTenCompatibleJobs({
                   <WhyMatchPanel
                     job={job}
                     candidate={candidate}
-                    isPro={isPro}
+                    isPro={isProDefinitive ? isPro : undefined}
                     userId={userId}
                     isSaved={isSaved}
                     onToggleSave={() => handleToggleSave(job)}
