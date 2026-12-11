@@ -980,6 +980,26 @@ async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: Fetc
 }
 
 /** A source-level failure (timeout, network, adapter error) is ONE warning, never N failed jobs. */
+/**
+ * The fetch context every source is fetched with.
+ *
+ * The preload lives here rather than inline in main() so a test can drive the path production takes:
+ * an adapter that declares preloadsKnownJobs gets its stored rows, and a preload that fails lands on
+ * the source as a warning instead of quietly turning detail reuse off.
+ */
+export async function prepareFetchContext(
+  adapter: { preloadsKnownJobs?: boolean },
+  supabase: SupabaseClient | null,
+  source: SourceConfig,
+  stats: SourceStats
+): Promise<FetchContext> {
+  const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
+  if (supabase && adapter.preloadsKnownJobs) {
+    fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
+  }
+  return fetchCtx;
+}
+
 export function recordSourceFailure(stats: SourceStats, err: unknown): void {
   stats.warnings = 1;
   stats.error = err instanceof Error ? err.message : String(err);
@@ -1508,11 +1528,8 @@ async function main() {
       const capture = snapshotsOn ? createRawCapture() : null;
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
-      const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
-      if (supabase && (adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
-        // Degradation is reported inside preloadKnownJobs, so the two cannot drift apart.
-        fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
-      }
+      // Degradation is reported inside preloadKnownJobs, so the two cannot drift apart.
+      const fetchCtx = await prepareFetchContext(adapter, supabase, source, stats);
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
         rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);

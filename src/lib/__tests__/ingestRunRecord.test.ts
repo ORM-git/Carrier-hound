@@ -176,6 +176,38 @@ describe("recordIngestRun", () => {
     expect(stats.warnings).toBeUndefined();
   });
 
+  it("the fetch context production builds runs the preload for an adapter that opts in", async () => {
+    // The seam: this drives the function the call site calls, so deleting the preload from it fails
+    // here instead of leaving a test green on a path production never takes.
+    const mod = await load();
+    mod.__setSourceIdColumnForTests(true);
+    const throwing = { from: () => { throw new Error("boom"); } };
+    const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+    const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
+    const ctx = await mod.prepareFetchContext({ preloadsKnownJobs: true }, throwing as any, source, stats as any);
+    expect(ctx.knownJobs?.size).toBe(0);
+    expect(stats.warnings).toBe(1);
+    expect(String(stats.error)).toContain("boom");
+    expect(typeof ctx.timeoutMs).toBe("number");
+  });
+
+  it("the fetch context never touches the jobs table for an adapter that does not opt in", async () => {
+    const mod = await load();
+    mod.__setSourceIdColumnForTests(true);
+    const exploding = { from: () => { throw new Error("jobs table must not be queried"); } };
+    const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+    const source = { id: "s1", name: "Acme", type: "greenhouse", target: "acme" } as any;
+    const ctx = await mod.prepareFetchContext({}, exploding as any, source, stats as any);
+    expect(ctx.knownJobs).toBeUndefined();
+    expect(stats.warnings).toBeUndefined();
+  });
+
+  it("smartrecruiters still declares the detail-reuse opt-in", async () => {
+    // The flag is what makes the preload happen at all; dropping it turns detail reuse off silently.
+    const { getAdapter } = await import("../../../scripts/adapters/index");
+    expect((getAdapter("smartrecruiters") as any).preloadsKnownJobs).toBe(true);
+  });
+
   it("does not write anything on a dry run", async () => {
     const mod = await load();
     mod.__setIngestRunsCapabilityForTests(true);
