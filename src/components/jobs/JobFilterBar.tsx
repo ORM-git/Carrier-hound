@@ -60,6 +60,12 @@ export interface JobFilterValues {
 
 interface JobFilterBarProps {
   filters: JobFilterValues;
+  /** The keyword in the search box. Not part of JobFilterValues because it is applied by the feed query,
+   *  not by a filter control, but it is a filter the user set and the strip has to show it. */
+  search?: string;
+  /** Clears the search box from the strip's chip. Kept separate from onChange so the keyword never
+   *  becomes part of the filter payload. */
+  onClearSearch?: () => void;
   onChange: (updated: Partial<JobFilterValues>) => void;
   onClearAll: () => void;
   activeCount: number;
@@ -92,6 +98,8 @@ function formatMultiLabel(val: string, defaultLabel: string, labels?: Record<str
 
 export default function JobFilterBar({
   filters,
+  search,
+  onClearSearch,
   onChange,
   onClearAll,
   activeCount,
@@ -1234,6 +1242,20 @@ export default function JobFilterBar({
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
           <span className="font-bold text-[#64748B]">Active:</span>
+
+          {search && (
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+              <span>Search: {search}</span>
+              <button
+                type="button"
+                onClick={() => onClearSearch?.()}
+                aria-label={`Remove search keyword ${search}`}
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
 
           {filters.countryCode && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
