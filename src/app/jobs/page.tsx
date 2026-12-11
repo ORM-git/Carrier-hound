@@ -1570,9 +1570,13 @@ function JobsPageInner() {
       // An unexpected throw must end as the Retry state, never leave "Loading Positions..." on screen.
       outcome = "error";
     }
-    // A stale chain belongs to an old query or an unmounted page; its reset already cleared state.
-    // Superseded by a query reset: the reset owns the flags. A stale outcome on the CURRENT generation clears its own label.
-    if (gen !== chainGenRef.current) return;
+    // A stale chain belongs to an old query or an unmounted page. Three of the four places that bump the generation do
+    // not touch the spinner, so the reset cannot be relied on to have cleared it: clear it here unless a newer chain is
+    // actually running, or "Loading Positions..." stays on screen with nothing loading.
+    if (gen !== chainGenRef.current) {
+      if (!pageLoaderRef.current.busy) setLoadingMore(false);
+      return;
+    }
     setLoadingMore(false);
     if (outcome === "stale") return;
     if (outcome === "error") {
