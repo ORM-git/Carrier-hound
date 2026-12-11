@@ -936,3 +936,52 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(phone.querySelectorAll("[data-testid=resume-required-hint-mobile]")).toHaveLength(1);
   });
 });
+
+describe("OnboardingStep2 finish path binds the resume gate", () => {
+  // A disabled control never dispatches a click, and React suppresses click events on an element whose props say
+  // disabled even if the attribute is removed. So these tests call the same onClick handler the button carries,
+  // which is exactly what a console user reaches for. That is the point: the disabled attribute is a UI
+  // convention, and the guard inside the handler is what actually holds the line.
+  const finishHandler = (el: HTMLElement): (() => void) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactProps$"));
+    if (!key) throw new Error("no React props on the finish control");
+    const onClick = (el as unknown as Record<string, { onClick?: () => void }>)[key].onClick;
+    if (!onClick) throw new Error("the finish control has no onClick handler");
+    return onClick;
+  };
+
+  it("the finish handler does not complete the step without a saved resume", () => {
+    isStep2Enabled = true;
+    const onFinish = vi.fn();
+    render(<OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" />);
+
+    const [finishBtn] = screen.getAllByTestId("btn-onboarding-finish");
+    expect((finishBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(finishBtn.textContent).toContain(RESUME_REQUIRED_ACTION);
+
+    act(() => {
+      finishHandler(finishBtn)();
+    });
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it("the same handler does complete the step once a resume is saved", () => {
+    isStep2Enabled = true;
+    const onFinish = vi.fn();
+    render(
+      <OnboardingStep2
+        onBack={() => {}}
+        onFinish={onFinish}
+        isSaving={false}
+        authToken="t"
+        initialResumeName="Alex_Morgan_Resume_2026.pdf"
+      />,
+    );
+
+    const [finishBtn] = screen.getAllByTestId("btn-onboarding-finish");
+    act(() => {
+      finishHandler(finishBtn)();
+    });
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+});
