@@ -12,7 +12,6 @@ import { getCandidateProfile, saveConfirmedCandidateProfile } from "@/lib/resume
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
-import { createClient } from "@/lib/supabase/client";
 import {
   User as UserIcon,
   Pencil,
