@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
+import { ADMIN_EMAIL, ADMIN_EMAIL_LIST } from "@/lib/admin/allowList.server";
 import path from "node:path";
 
 /**
@@ -98,6 +99,23 @@ describe("admin allow-list never reaches client code", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("no source file outside the allow-list module carries an admin address as a literal", () => {
+    // Importing is not the only way an address leaks: a hardcoded comparison in a client component ships it
+    // just as surely (src/app/admin/users/page.tsx did exactly that until this test existed).
+    const addresses = [ADMIN_EMAIL, ...ADMIN_EMAIL_LIST]
+      .map((a) => a.trim().toLowerCase())
+      .filter(Boolean);
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (path.resolve(file) === ALLOW_LIST) continue;
+      const source = fs.readFileSync(file, "utf8").toLowerCase();
+      for (const address of addresses) {
+        if (source.includes(address)) offenders.push(`${path.relative(SRC, file)} contains ${address}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it("constants.ts holds no admin address and re-exports nothing from the allow-list", () => {
     const source = fs.readFileSync(CONSTANTS, "utf8");
     expect(source).not.toMatch(/xbsuryakant/i);
@@ -110,6 +128,7 @@ describe("admin allow-list never reaches client code", () => {
     const importers = files.filter((f) => importsOf(f).some((s) => resolveSpecifier(f, s) === ALLOW_LIST));
     const relative = importers.map((f) => path.relative(SRC, f)).sort();
     expect(relative).toEqual([
+      "lib/admin/analytics.ts",
       "lib/admin/auth.ts",
       "lib/auth/approval.ts",
       "middleware.ts",
