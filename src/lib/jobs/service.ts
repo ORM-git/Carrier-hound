@@ -557,6 +557,17 @@ export function mergeFeedConstraints(
 const CLIENT_MATCH_POOL = 1000;
 
 /**
+ * Rows one feed read asks for: the pool the cards are ranked from, and the window each tail read walks.
+ *
+ * Owner, 11 Dec, measured on the live signed-in page and confirmed by the plan: the window decides the plan. The
+ * same predicate at LIMIT 1000 reads the whole active set (665k rows removed by filter, 22k heap fetches) to keep
+ * 1,827; at LIMIT 25 the planner walks the posted_at index and stops. The page draws 25 cards and its load-ahead
+ * fetches two more pages, so one number covers the first screen, the ahead pages and headroom for ranking - and
+ * both halves of the page use it, because a pool of 200 feeding tails of 1000 was protection by accident.
+ */
+const FEED_READ_WINDOW = 200;
+
+/**
  * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
  * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
  * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
@@ -1299,7 +1310,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const read: any[] = [];
           // The first window of a fresh walk asks for the page plus the composed pool, because the pool's own
           // rows come back as duplicates. Later windows scale by the duplicate ratio below.
-          let ask = prevTail ? want : Math.min(want + composedPool.length, CLIENT_MATCH_POOL);
+          let ask = prevTail ? want : Math.min(want + composedPool.length, FEED_READ_WINDOW);
           // The window grows only while it comes back entirely as rows the composed pool already holds, which
           // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
           // for; a window of duplicates says nothing about the end.
@@ -1382,7 +1393,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // active set (665k rows removed by filter, 22k heap fetches) to keep 1,827; at LIMIT 25 the planner walks
         // the posted_at index and stops. The page draws 25 cards and its load-ahead fetches two more pages, so 200
         // fills the first screen and the ahead pages with headroom for ranking, and asks for a fifth of the rows.
-        const poolLimit = 200;
+        const poolLimit = FEED_READ_WINDOW;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
         // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was
