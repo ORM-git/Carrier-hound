@@ -69,6 +69,9 @@ export default function ResumePage() {
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   const [isPro, setIsPro] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Whether the profile read actually answered. A failed read is not an empty resume: an empty state here invites
+  // the user to upload over a profile that exists, so the empty state renders only after a read that succeeded.
+  const [readFailed, setReadFailed] = useState(false);
   const [user, setUser] = useState<User | null>(null);
 
   // Resume card state
@@ -95,6 +98,7 @@ export default function ResumePage() {
   }, [isMenuOpen]);
 
   const loadData = useCallback(async (userId?: string) => {
+    setReadFailed(false);
     try {
       const [proRes, cp] = await Promise.all([
         getProAccessStatus(userId),
@@ -116,6 +120,7 @@ export default function ResumePage() {
       }
     } catch {
       setCandidate(null);
+      setReadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -605,6 +610,24 @@ export default function ResumePage() {
           /* =============================================================== */
           /* EMPTY STATE: centred icon, one line, upload button               */
           /* =============================================================== */
+          readFailed ? (
+          <div data-testid="resume-read-failed" className="bg-white rounded-2xl ring-1 ring-slate-200 p-5 sm:p-6 max-w-xl mx-auto space-y-4" role="alert">
+            <h2 className="text-lg font-bold">Couldn&apos;t load your resume</h2>
+            <p className="text-sm text-slate-600">Something went wrong reading your saved resume. Your resume is still there; it just did not load.</p>
+            <button
+              type="button"
+              data-testid="resume-read-retry"
+              onClick={() => {
+                if (!user) return;
+                setLoading(true);
+                void loadData(user.id);
+              }}
+              className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold"
+            >
+              Try again
+            </button>
+          </div>
+          ) : (
           <div data-testid="resume-empty-state" className="bg-white rounded-2xl ring-1 ring-slate-200 p-5 sm:p-6 max-w-xl mx-auto space-y-4">
             <h2 className="text-lg font-bold">Add your resume</h2>
             <p className="text-sm text-slate-600">Upload a file or enter your details.</p>
@@ -614,6 +637,7 @@ export default function ResumePage() {
             </div>
             <p className="text-xs text-slate-500">PDF, DOCX or TXT. Up to 10MB.</p>
           </div>
+          )
         )}
 
       </div>
