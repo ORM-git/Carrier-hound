@@ -41,7 +41,7 @@ describe("logo hide policy on the real jobs page (#44)", () => {
     expect(screen.getAllByTestId("job-card")).toHaveLength(3);
   });
 
-  it("load failure: when every logo candidate fails to load the card is hidden; a loading logo stays", async () => {
+  it("load failure: the card stays on screen with its letter tile, and does not move once rendered", async () => {
     h.isPro = true;
     const jobs = [fixtureJob(1, { companyDomain: null, applyUrl: "", companyLogoUrl: "https://cdn.fixture.invalid/1.png" }), fixtureJob(2, { companyDomain: null, applyUrl: "", companyLogoUrl: "https://cdn.fixture.invalid/2.png" })];
     h.transport = async () => page(jobs, false, 2);
@@ -51,9 +51,11 @@ describe("logo hide policy on the real jobs page (#44)", () => {
     const card1 = screen.getAllByTestId("job-card").find((c) => c.getAttribute("data-job-id") === "fx-1")!;
     for (const img of Array.from(card1.querySelectorAll('img[src="https://cdn.fixture.invalid/1.png"]'))) fireEvent.error(img);
     await flush();
-    expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-2"]);
+    // Owner's call (11 Dec): a failed logo is ordering, not visibility, and a card already on screen never moves
+    // because its image timed out afterwards. Same two cards, same order.
+    expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-1", "fx-2"]);
   });
-  it("domain-only: the domain logo failing to load hides the card", async () => {
+  it("domain-only: the domain logo failing to load leaves the card where it is", async () => {
     h.isPro = true;
     h.transport = async () => page([fixtureJob(1), fixtureJob(2)], false, 2);
     render(<JobsPage />);
@@ -63,7 +65,7 @@ describe("logo hide policy on the real jobs page (#44)", () => {
     expect(imgs.length).toBeGreaterThan(0);
     for (const img of imgs) fireEvent.error(img);
     await flush();
-    expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-2"]);
+    expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-1", "fx-2"]);
   });
   it("a page where every job is hidden but more pages exist: no false empty state while the next page is pending, then it fills", async () => {
     h.isPro = true;
@@ -86,7 +88,7 @@ describe("logo hide policy on the real jobs page (#44)", () => {
     expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-3", "fx-4"]);
   });
 
-  it("every card on the page fails to load after render and more pages exist: the next page is requested by itself, no gesture needed", async () => {
+  it("every card on the page fails to load after render: no page is fetched because an image failed, and no card is removed", async () => {
     h.isPro = true;
     const calls: number[] = [];
     let failedAt = -1;
@@ -108,13 +110,13 @@ describe("logo hide policy on the real jobs page (#44)", () => {
     await flush();
     await flush();
     const ids = screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"));
-    expect(ids).not.toContain("fx-1");
-    expect(ids).not.toContain("fx-2");
-    expect(ids.length).toBeGreaterThan(0);
+    // Nothing was hidden: the rows whose logos failed are still on screen, at the top of the batch.
+    expect(ids.slice(0, 2)).toEqual(["fx-1", "fx-2"]);
     expect(screen.queryByText(/^No positions/i)).toBeNull();
-    expect(failedAt).toBeGreaterThanOrEqual(before);
+    // No page is requested because an image failed: the request count after the failures is the count before them.
+    expect(calls.length).toBe(failedAt);
   });
-  it("a logo failure is forgotten after the failed-image TTL, so the job is shown again", async () => {
+  it("a late logo failure neither removes nor reorders a rendered batch, before or after the TTL", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       h.isPro = true;
@@ -125,10 +127,10 @@ describe("logo hide policy on the real jobs page (#44)", () => {
       const card = screen.getAllByTestId("job-card").find((c) => c.getAttribute("data-job-id") === "fx-1")!;
       for (const img of Array.from(card.querySelectorAll("img"))) fireEvent.error(img);
       await flush();
-      expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-2"]);
+      expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-1", "fx-2"]);
       await act(async () => { vi.advanceTimersByTime(FAILED_LOGO_TTL_MS + 1000); });
       await flush();
-      expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toContain("fx-1");
+      expect(screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"))).toEqual(["fx-1", "fx-2"]);
     } finally {
       vi.useRealTimers();
     }
@@ -142,7 +144,32 @@ describe("logo hide policy on the real jobs page (#44)", () => {
   const shown = () => screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"));
   const logoJob = (i: number, tag: string) => fixtureJob(i, { companyDomain: null, applyUrl: "", companyLogoUrl: `https://cdn.fixture.invalid/${tag}.png` });
 
-  it("each job's failure expires on its own clock: a job that failed later stays hidden after an earlier one is back", async () => {
+  it("a card whose logo already failed lands at the BOTTOM of the next batch composed, not in the middle of it", async () => {
+    h.isPro = true;
+    const page2 = deferred<any>();
+    const calls: number[] = [];
+    h.transport = async (opts: any) => {
+      const pg = Number(opts?.page ?? 1);
+      calls.push(pg);
+      if (pg === 1) return page([logoJob(1, "first"), logoJob(2, "second")], true, 4);
+      return page2.promise;
+    };
+    render(<JobsPage />);
+    await flush();
+    expect(shown()).toEqual(["fx-1", "fx-2"]);
+
+    // fx-1's logo fails while it is on screen: it does not move, because the reader is looking at it.
+    await failLogos("fx-1");
+    expect(shown()).toEqual(["fx-1", "fx-2"]);
+
+    // The next batch is composed. fx-1's failure is now part of the batch's starting state, so it sorts last
+    // instead of sitting where its rank put it.
+    await act(async () => { page2.resolve(page([logoJob(3, "third"), logoJob(4, "fourth")], false, 4)); });
+    await flush();
+    expect(shown()).toEqual(["fx-2", "fx-3", "fx-4", "fx-1"]);
+  });
+
+  it("staggered failures never remove or reorder anything on screen, whatever their clocks", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       h.isPro = true;
@@ -152,14 +179,13 @@ describe("logo hide policy on the real jobs page (#44)", () => {
       await failLogos("fx-1"); // t = 0
       await act(async () => { vi.advanceTimersByTime(FAILED_LOGO_TTL_MS / 3); });
       await failLogos("fx-2"); // t = TTL/3
-      expect(shown()).toEqual(["fx-3"]);
+      expect(shown()).toEqual(["fx-1", "fx-2", "fx-3"]);
       await act(async () => { vi.advanceTimersByTime((FAILED_LOGO_TTL_MS * 2) / 3 + 1000); }); // fx-1 is due, fx-2 is not
       await flush();
-      expect(shown()).toContain("fx-1");
-      expect(shown()).not.toContain("fx-2");
+      expect(shown()).toEqual(["fx-1", "fx-2", "fx-3"]);
       await act(async () => { vi.advanceTimersByTime(FAILED_LOGO_TTL_MS / 3 + 1000); }); // fx-2 is due too
       await flush();
-      expect(shown()).toContain("fx-2");
+      expect(shown()).toEqual(["fx-1", "fx-2", "fx-3"]);
     } finally {
       vi.useRealTimers();
     }

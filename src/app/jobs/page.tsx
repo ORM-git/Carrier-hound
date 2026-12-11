@@ -39,7 +39,7 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
-import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { applyLogoHidePolicy, isLogoHidden, logoHideAwaitsProData, shouldApplyLogoHidePolicy, sortUnresolvedLast, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
@@ -1742,6 +1742,10 @@ function JobsPageInner() {
 
   // #44: jobs whose logo has nothing left to show (every candidate failed to load), reported by the rendered cards.
   const [unresolvedLogoIds, setUnresolvedLogoIds] = useState<ReadonlySet<string>>(() => new Set());
+  // The unresolved set as it stood when the current batch was composed, and the batch it belongs to. Ordering reads
+  // this, never the live set, so a late image failure cannot move a card the reader is already looking at.
+  const orderingUnresolvedRef = useRef<ReadonlySet<string>>(new Set());
+  const orderingBatchRef = useRef<unknown[] | null>(null);
   const autoHiddenFetchesRef = useRef(0);
   const [hiddenFetchCapped, setHiddenFetchCapped] = useState(false);
   // Expiry time per unresolved job, drained by ONE sweep timer (kept in a ref and cleared on reset and unmount).
@@ -1818,8 +1822,8 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
-    // #44 hide policy: display-only, Pro (employer visible) feed tabs only.
-    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds });
+    // #44 hide policy: display-only, Pro (employer visible) feed tabs only. Hides only rows with no logo source.
+    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) });
 
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
@@ -1882,6 +1886,17 @@ function JobsPageInner() {
       result = capJobsPerCompany(result, 3, 30);
     }
 
+    // A logo that failed to LOAD sorts to the bottom of the batch instead of removing the card. This runs AFTER the
+    // recommended ranking, so the ranking cannot put a failed card back in the middle. The set is frozen when the
+    // batch is composed: a card already on screen never moves because its image timed out afterwards.
+    if (shouldApplyLogoHidePolicy({ isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) })) {
+      if (orderingBatchRef.current !== liveJobs) {
+        orderingBatchRef.current = liveJobs;
+        orderingUnresolvedRef.current = unresolvedLogoIds;
+      }
+      result = sortUnresolvedLast(result, orderingUnresolvedRef.current);
+    }
+
     return result;
   }, [
     liveJobs,
@@ -1923,6 +1938,13 @@ function JobsPageInner() {
   // empty column never reads as "nothing here" while rows may still arrive.
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
+  // Hidden rows that are only waiting on their Pro data. The budget below exists to find a page with a logo, which
+  // another page can do for a genuinely logo-less employer but cannot do for a row the client has not been told about
+  // yet: those arrive with the employer masked, and the enrichment fills them in place.
+  const logoHidAwaitsPro = useMemo(() => {
+    const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
+    return logoHideAwaitsProData(liveJobs, args);
+  }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
@@ -1933,6 +1955,8 @@ function JobsPageInner() {
       if (hiddenFetchCapped) setHiddenFetchCapped(false);
       return;
     }
+    // Rows waiting on their Pro data are not a reason to spend a page: the next page is masked the same way.
+    if (logoHidAwaitsPro) return;
     if (!logoHidAny || !canLoadMore || loadingMore || loadingJobs || loadMoreError || autoLoadPaused || hiddenFetchCapped) return;
     if (autoHiddenFetchesRef.current >= MAX_AUTO_HIDDEN_FETCHES) {
       setHiddenFetchCapped(true);
@@ -1944,7 +1968,7 @@ function JobsPageInner() {
     void loadAhead();
     // handleLoadMore is a fresh closure each render over the same refs; the guards above own re-running.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logoHidAny, displayedJobs.length, canLoadMore, loadingMore, loadingJobs, loadMoreError, autoLoadPaused, hiddenFetchCapped]);
+  }, [logoHidAny, logoHidAwaitsPro, displayedJobs.length, canLoadMore, loadingMore, loadingJobs, loadMoreError, autoLoadPaused, hiddenFetchCapped]);
   const handleLoadMoreClick = () => {
     // A deliberate click buys exactly one normal refill batch; if every card is still hidden afterwards the
     // budget is spent again (no new automatic pages) and the button returns. A new query resets the budget.
@@ -1994,7 +2018,7 @@ function JobsPageInner() {
     // Row 44 rollout: the Similar rail is a discovery feed, never the viewer's own records, so the settled hide
     // policy applies on it wherever the employer is shown (Pro with a working unlock), on any list tab.
     const visible = isPro && !selectedJob.proUnlockError
-      ? merged.filter((j) => !isLogoHidden(j, { isPro: true, activeTab: "similar", viewingHidden: false, unresolvedIds: unresolvedLogoIds }))
+      ? merged.filter((j) => !isLogoHidden(j))
       : merged;
     return visible.slice(0, 5);
   }, [selectedJob, liveJobs, apiSimilarJobs, isPro, unresolvedLogoIds]);

@@ -4,8 +4,9 @@
  *
  * "Proper" here means a logo source exists for the employer: a stored (resolver-validated) logo URL on the
  * company or job, or a stored company domain. A job with neither can only ever render a letter tile.
- * A logo that fails to load is detected at render time: CompanyLogo reports when every candidate image has failed
- * (onUnresolved) and the page then hides that job too. Invisible-on-tile (white) logos are not detected client-side.
+ * A logo that fails to load is detected at render time (CompanyLogo reports when every candidate image has failed),
+ * but that is a network failure, not a missing logo, so it never removes the row. Invisible-on-tile (white) logos
+ * are not detected client-side.
  *
  * Applies only where the employer is shown (Pro). Free/guest rows are masked and carry no logo or domain,
  * so the policy cannot and must not be applied to them. Saved/applied/hidden views are the user's own
@@ -27,18 +28,59 @@ export function shouldApplyLogoHidePolicy(args: { isPro: boolean; activeTab: str
   return !["saved", "liked", "applied"].includes(args.activeTab);
 }
 
-type PolicyArgs = { isPro: boolean; activeTab: string; viewingHidden: boolean; unresolvedIds?: ReadonlySet<string> };
+type PolicyArgs = {
+  isPro: boolean;
+  activeTab: string;
+  viewingHidden: boolean;
+  /** Load failures reported by CompanyLogo. Accepted for call-site compatibility and deliberately NOT a hide reason. */
+  unresolvedIds?: ReadonlySet<string>;
+};
 
 /**
- * Jobs the policy hides: no logo source at all, or the rendered logo could not be loaded (every candidate image
- * failed, reported by CompanyLogo through onUnresolved and held in unresolvedIds).
+ * Jobs the policy hides: only those with no logo source at all.
+ *
+ * A logo that fails to LOAD is not a job without a logo. CompanyLogo reports a load failure through onUnresolved
+ * and the page holds those ids in unresolvedIds, but that used to remove the row: on a slow connection the images
+ * time out, every row on page one is withheld, the list hits zero, and the page then spends seconds silently
+ * fetching more pages behind a loading label the reader cannot see past. Rows the server already returned are
+ * never thrown away because an image failed; the card renders its letter tile instead.
  */
-export function isLogoHidden<T extends LogoFields & { id: string }>(job: T, args: PolicyArgs): boolean {
-  return !hasEmployerLogoSource(job) || Boolean(args.unresolvedIds?.has(job.id));
+export function isLogoHidden<T extends LogoFields & { id: string }>(job: T): boolean {
+  return !hasEmployerLogoSource(job);
 }
 
 export function applyLogoHidePolicy<T extends LogoFields & { id: string }>(jobs: T[], args: PolicyArgs): T[] {
-  return shouldApplyLogoHidePolicy(args) ? jobs.filter((j) => !isLogoHidden(j, args)) : jobs;
+  return shouldApplyLogoHidePolicy(args) ? jobs.filter((j) => !isLogoHidden(j)) : jobs;
+}
+
+/**
+ * A hidden row that is waiting on its Pro data rather than being genuinely logo-less. "Verified Employer" is the
+ * placeholder the masked mapper writes on a row that has not been through the Pro unlock, so such a row has no logo
+ * source because the client has not been told the employer yet. Another page cannot resolve it, and spending a fetch
+ * on one is what turned a single blank column into four full pool reads on the 11 Dec cold load.
+ */
+export function logoHideAwaitsProData<T extends LogoFields & { id: string } & { company?: string | null }>(
+  jobs: T[],
+  args: PolicyArgs,
+): boolean {
+  if (!shouldApplyLogoHidePolicy(args)) return false;
+  return jobs.some((j) => isLogoHidden(j) && !hasEmployerLogoSource(j) && (j.company || "").trim() === "Verified Employer");
+}
+
+/**
+ * Ordering, where hiding used to be (owner's decision, 11 Dec): a card whose logo failed to LOAD is not hidden and
+ * not moved while the reader is looking at it - it sorts below the cards whose logo resolved, and only when a batch
+ * is composed. The caller passes the unresolved set as it stood when the batch was composed, so a logo that times
+ * out later changes nothing on screen until the next batch.
+ *
+ * Stable: rows keep their relative order inside each group, so this never reshuffles the feed's own ranking.
+ */
+export function sortUnresolvedLast<T extends { id: string }>(jobs: T[], unresolvedIds?: ReadonlySet<string>): T[] {
+  if (!unresolvedIds || unresolvedIds.size === 0) return jobs;
+  const resolved: T[] = [];
+  const unresolved: T[] = [];
+  for (const job of jobs) (unresolvedIds.has(job.id) ? unresolved : resolved).push(job);
+  return unresolved.length === 0 ? jobs : [...resolved, ...unresolved];
 }
 
 /**
