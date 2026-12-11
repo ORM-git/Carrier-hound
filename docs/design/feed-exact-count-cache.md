@@ -4,18 +4,19 @@ Status: proposal. Nothing here is implemented. One decision is open and marked b
 
 ## What is slow, and where
 
-The browser feed does not go through `/api/jobs/search`. `src/app/jobs/page.tsx` calls `getLiveJobs()` from `src/lib/jobs/service.ts`, which queries PostgREST directly from the browser, and that query asks for an exact count on every first page:
+**Correction, 2026-12-11.** An earlier version of this page said the guest feed still asks for an exact count. It does not. `FEED_NO_COUNT` became the default in #1616 and #1627, so `/api/jobs/search` answers `totalCount: null` and the feed claims no number. The exact counts that remain are on other surfaces, listed below. The cache machinery in this document is unchanged; the target is.
 
-```
-// src/lib/jobs/service.ts, buildBaseQuery (line 949)
-const query = supabase
-  .from("jobs_public")
-  .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
-  .eq("is_active", true)
-  .eq("status", "active");
-```
+The browser feed does still contain a count, on the fallback path: when `/api/jobs/search` fails or answers something unusable, `src/app/jobs/page.tsx` falls through to `getLiveJobs()` in `src/lib/jobs/service.ts`, which queries PostgREST directly and sends `count: "exact"` (`buildBaseQuery`, line 949). That path is rare, but it is the one that runs when the server is already having a bad time.
 
-`FEED_NO_COUNT` (`src/lib/jobs/feedNoCount.ts`, default `true`) already stops the server route from asking for a total. It never covered this path, because this path is a browser query and the flag is read on the server.
+Where exact counts are still asked for, from a grep of `src` excluding tests:
+
+| surface | query | frequency |
+| --- | --- | --- |
+| Radar globe drawer (`JobRadarGlobe.tsx:570`) | `count: "exact"` with `location ILIKE '%city%'` plus up to four filters | one per city click |
+| `/api/jobs/top10:349` | exact count of the whole visible corpus | one per request |
+| `/api/stats:200` | exact count, authenticated callers only | one per request, 45 s cache behind a flag |
+| feed fallback (`service.ts:951`, `:1106`) | exact count over the app's projection | only when the server route fails |
+| `service.ts:1826` | exact count, `head: true` | depends on the caller |
 
 Measured on production, 2026-12-11, `EXPLAIN (ANALYZE, BUFFERS)` against `public.jobs`:
 
@@ -25,7 +26,11 @@ Measured on production, 2026-12-11, `EXPLAIN (ANALYZE, BUFFERS)` against `public
 | `count(*)`, base guest filter | 242 - 410 ms | 2,884 ms |
 | `count(*)`, base filter plus `category IN ('engineering','software')` | 354 - 410 ms | 16,656 ms |
 
-PostgREST runs the page and the count as one request and the response waits for both, so the count is the whole of the guest feed's remaining latency: roughly 40x the page warm and up to 3,000x cold. The count is also unstable run to run, because `is_active` and `source_type` are in no index that also covers the sort, so each matching row costs a heap fetch.
+The globe's count was not measured. It is the same shape and then some: an unindexed `location ILIKE` on top of the base predicate, so expect the category number or worse.
+
+The cost is not a curiosity. On 11 Dec `/api/jobs/suggested-searches` was returning 503 for every request because it ran 13 exact counts in parallel through the view; the fix was to stop counting entirely and histogram one early-stopping read instead. That route's header now records that a single exact count on that predicate is cancelled by the statement timeout at about 15 s.
+
+So the honest statement of the problem: the feed is already count-free, the remaining exact counts are on the globe drawer, top-10 and the authenticated stats call, and any of them can cost hundreds of milliseconds warm and tens of seconds cold.
 
 ## What is cached
 
@@ -74,8 +79,11 @@ A flag, default off, the way `SHARED_RESPONSE_CACHE_ENABLED` and `SIGNED_IN_CACH
 
 ## Implementation, if approved
 
-- `src/lib/cache/countCache.ts` — key building, read/write, windows, the `incr` guard.
-- `src/app/api/jobs/count/route.ts` — `GET`, filters in, `{ n, computedAt }` out, `Cache-Control: no-store` (the Redis entry is the cache).
-- `src/lib/jobs/service.ts` — drop `count: "exact"` from the three guest queries, request the count from the route, keep `null` handling.
-- `src/lib/cache/__tests__/countCache.test.ts` — key is page-independent; identity independence; stale-serve; miss with no value returns null; a failed count never overwrites a good value.
+- `src/lib/cache/feedCountCache.ts` — key building, read/write, windows, the `incr` guard, the miss log and the warm registry.
+- `src/app/api/jobs/count/route.ts` — `GET`, filters in, `{ n, computedAt }` out, `Cache-Control: no-store` (the Redis entry is the cache). Never blocks: a miss returns `n: null` and computes in the background.
+- The callers that still count, wired to it: the globe drawer (`JobRadarGlobe.tsx:570`), `/api/jobs/top10:349`, and the feed fallback in `service.ts`. Each keeps working when the route answers `null`.
+- `src/app/api/cron/feed-count-warm/route.ts` — warms the most-requested signatures every 5 minutes.
+- `src/lib/cache/__tests__/feedCountCache.test.ts` — key is page-independent; identity independence; stale-serve; miss with no value returns null; a failed count never overwrites a good value.
 - `docs/cache-coalescing.md` — correct the coalescing claim.
+
+Open question for the owner of this work: whether the globe drawer and top-10 are worth the machinery at all, or whether the cheaper fix on each is to stop showing a number, as the feed already does. The cache is only worth building if a total on those surfaces is worth keeping.
