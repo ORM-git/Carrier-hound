@@ -127,7 +127,10 @@ export class BreezyAdapter implements SourceAdapter {
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
         const description = cleanAndTruncateDescription(j.description, 4000);
         // published_date is what the live feed actually sends (found 11 Dec 2026: 2,760 jobs on one board, 0 dated).
-        const postedAt = normalizeDate(j.published_at || j.published_date || j.updated_at);
+        // updated_at is the board's last-modified time and is deliberately not used here: borrowing it made an
+        // edited old job look newly posted. When neither published field is present the date stays unknown.
+        // Same rule as greenhouse.
+        const postedAt = normalizeDate(j.published_at || j.published_date);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
         const countryCode = j.location?.country?.code
