@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { applyLogoHidePolicy, hasEmployerLogoSource } from "../logoDisplayPolicy";
+import { applyLogoHidePolicy, employerIsKnown, hasEmployerLogoSource, isLogoHidden, logoEvidence } from "../logoDisplayPolicy";
 
+// Every row here names its employer: "this employer has no logo" is only an answer once the employer is known.
 const jobs = [
-  { id: "a", companyLogoUrl: "https://cdn.x/a.png" },
-  { id: "b", logoUrl: "/logos/b.png" },
-  { id: "c", companyDomain: "c.com" },
-  { id: "d" },
-  { id: "e", logoUrl: "  ", companyLogoUrl: null, companyDomain: " " },
-  { id: "f", logoUrl: "javascript:x" },
+  { id: "a", company: "Acme Ltd", companyLogoUrl: "https://cdn.x/a.png" },
+  { id: "b", company: "Acme Ltd", logoUrl: "/logos/b.png" },
+  { id: "c", company: "Acme Ltd", companyDomain: "c.com" },
+  { id: "d", company: "Acme Ltd" },
+  { id: "e", company: "Acme Ltd", logoUrl: "  ", companyLogoUrl: null, companyDomain: " " },
+  { id: "f", company: "Acme Ltd", logoUrl: "javascript:x" },
 ];
 const pro = { isPro: true, activeTab: "recommended", viewingHidden: false };
 
@@ -19,6 +20,32 @@ describe("logo hide policy (#44)", () => {
     const copy = [...jobs];
     expect(applyLogoHidePolicy(jobs, pro).map((j) => j.id)).toEqual(["a", "b", "c"]);
     expect(jobs).toEqual(copy);
+  });
+  it("a row whose employer was never fetched is unknown, not logo-less", () => {
+    // The browser's own jobs_public pool: employer masked as the placeholder, no logo column in the select at all.
+    const masked = [
+      { id: "m1", company: "Verified Employer", logoUrl: null, companyLogoUrl: null, companyDomain: null },
+      { id: "m2", company: "Verified Employer" },
+      { id: "m3" },
+      { id: "m4", company: "   " },
+    ];
+    expect(masked.map(logoEvidence)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    expect(masked.map(employerIsKnown)).toEqual([false, false, false, false]);
+    expect(applyLogoHidePolicy(masked, pro).map((j) => j.id)).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+  it("three answers, not two: present, absent, unknown", () => {
+    expect(logoEvidence({ company: "Acme Ltd", companyLogoUrl: "https://cdn.x/a.png" })).toBe("present");
+    expect(logoEvidence({ company: "Acme Ltd" })).toBe("absent");
+    expect(logoEvidence({ company: "Verified Employer" })).toBe("unknown");
+    // A logo URL that did arrive is still an answer, whatever the employer field says.
+    expect(logoEvidence({ company: "Verified Employer", logoUrl: "/l.png" })).toBe("present");
+  });
+  it("a card that has already rendered is never taken away, even once its employer turns out to have no logo", () => {
+    const shown = new Set(["d"]);
+    expect(isLogoHidden(jobs[3], { ...pro, keepIds: shown })).toBe(false);
+    expect(applyLogoHidePolicy(jobs, { ...pro, keepIds: shown }).map((j) => j.id)).toEqual(["a", "b", "c", "d"]);
+    // An id the reader has not seen yet is still hidden, so the rule hides at composition and only at composition.
+    expect(applyLogoHidePolicy(jobs, { ...pro, keepIds: new Set(["a"]) }).map((j) => j.id)).toEqual(["a", "b", "c"]);
   });
   it("Free/guest masked rows are untouched", () => {
     expect(applyLogoHidePolicy(jobs, { ...pro, isPro: false })).toHaveLength(6);
