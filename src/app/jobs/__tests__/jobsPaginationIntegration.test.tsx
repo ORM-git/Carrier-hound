@@ -291,7 +291,8 @@ describe("three-page warm-up and bounded look-ahead", () => {
     expect(pagesRequested()).toEqual([1, 2, 3]);
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
     expect(loadMoreButton()).toBeNull();
-    expect(screen.getByTestId("jobs-list-end").textContent).toContain("end of this recommended list for your current search and filters");
+    // No end-of-list copy renders anywhere: the feed simply stops asking.
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
     await act(async () => io.enter());
     await flush();
     expect(pagesRequested()).toEqual([1, 2, 3]);
@@ -539,11 +540,11 @@ describe("reset and isolation", () => {
 });
 
 describe("visible first-page end and idle continuation recovery", () => {
-  it("shows a scoped end even when the first page is the entire eligible list", async () => {
+  it("claims no end when the first page is the entire eligible list", async () => {
     h.transport = async () => ({ jobs: jobs(range(1,25)), totalCount:25, hasNextPage:false, nextCursor:null });
     await mount();
     expect(uniqueTitles()).toHaveLength(25);
-    expect(screen.getByTestId("jobs-list-end").textContent).toContain("this recommended list for your current search and filters");
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
     expect(loadMoreButton()).toBeNull();
     expect(pagesRequested().every(p => p===1)).toBe(true);
@@ -563,6 +564,6 @@ describe("visible first-page end and idle continuation recovery", () => {
     await idle();
     expect(stats.max).toBe(1);
     expect(uniqueTitles()).toHaveLength(100);
-    expect(screen.getByTestId("jobs-list-end")).toBeTruthy();
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
   });
 });

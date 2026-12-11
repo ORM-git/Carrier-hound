@@ -82,6 +82,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   delete process.env.TIER_CONTINUATION_ENABLED;
+  delete process.env.FEED_WIDENING_LADDER_ENABLED;
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
@@ -90,7 +91,7 @@ beforeEach(() => {
     user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
   };
 });
-afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; delete process.env.FEED_WIDENING_LADDER_ENABLED; });
 
 describe("flag off (default)", () => {
   it("unset or false: strict pool only, one pool query, no new field", async () => {
@@ -172,15 +173,21 @@ describe("row 50: unknown requirements pass unchanged", () => {
   });
 });
 
-describe("no end-of-results message and no score changes", () => {
-  const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted/i;
-  it("no response shape carries an end message or flag", async () => {
+describe("the feed never reports an end of list", () => {
+  // Row 49's "no end message" holds in the strongest form (owner, 11 Dec): the end-of-list copy is deleted from
+  // page.tsx entirely and the API reports no end state either. The ladder's exhaustion shows up only as paging.
+  const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted|endOfList/i;
+  it("no response shape carries an end message, an end flag or end-of-list copy", async () => {
     for (const flag of [undefined, "true"]) {
       if (flag) process.env.TIER_CONTINUATION_ENABLED = flag; else delete process.env.TIER_CONTINUATION_ENABLED;
-      for (const qs of ["", "&page=9", "&country_code=IN"]) {
-        const { body } = await call(qs);
-        expect(JSON.stringify(body)).not.toMatch(END);
+      for (const ladder of [undefined, "true"]) {
+        if (ladder) process.env.FEED_WIDENING_LADDER_ENABLED = ladder; else delete process.env.FEED_WIDENING_LADDER_ENABLED;
+        for (const qs of ["", "&page=9", "&country_code=IN"]) {
+          const { body } = await call(qs);
+          expect(JSON.stringify(body)).not.toMatch(END);
+        }
       }
+      delete process.env.FEED_WIDENING_LADDER_ENABLED;
     }
   });
   it("scores and revisions of identical jobs are identical with the flag on and off", async () => {
