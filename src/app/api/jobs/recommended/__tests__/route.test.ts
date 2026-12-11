@@ -634,6 +634,179 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 20000);
 
+    // Owner, 11 Dec: /api/jobs/recommended answered 200 with jobs: [] when it ran long (hr at 9.78s and 10.04s,
+    // logistics at 8.84s, while /api/jobs/search answered normally in the same seconds), and the page rendered
+    // "Couldn't load jobs" over zero cards. The pool, the plain pool and the windowed pool are budgeted; the
+    // answer to losing that race is now one cheap recent read, and only a real failure is a non-2xx.
+    const hangFirstJobsQueries = async (hangCount: number) => {
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < hangCount) return hang(builder);
+          return builder;
+        },
+      };
+      return () => { delete (globalThis as any).__mockSupabaseClient; };
+    };
+
+    it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        expect(body.jobs.length).toBe(5);
+        // Still the masked shape: the fallback changes which rows are served, never what a Free/guest row exposes.
+        expect(body.jobs[0].company).toBe("Verified Employer");
+        expect(body.jobs[0].applyUrl).toBe("");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("the cheap read is the category's own rows, never another category's", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=engineering", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // The page is a degraded page, not a different category's page: every card is filed under the chip asked for.
+        for (const job of body.jobs) expect(job.category).toBe("engineering");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("a category with no cheap rows answers 503, never another category's jobs under that heading", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        // Owner, 11 Dec: showing engineering jobs under a logistics heading is a silent lie about what was asked
+        // for - only the header carries the flag and the page renders no banner from it. Retry instead.
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=zzz-no-such-category", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
+        const body = await res.json();
+        expect(body.jobs).toEqual([]);
+        expect(body.degraded).toBe("pool-timeout-empty");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("when the cheap read finds nothing either, the answer is a real 503 so the page offers a retry", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(4);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
+        const body = await res.json();
+        expect(body.jobs).toEqual([]);
+        expect(body.error).toBeTruthy();
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    // Owner, 11 Dec: the second empty-page path - the whole handler outliving its response deadline (#1678's
+    // wrapper). Same rule: real masked cards, and a non-2xx only when the cheap read finds nothing.
+    it("handler outlives its deadline: the deadline answer is a cheap page of masked cards, not an empty list", async () => {
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      // The strict pool hangs (60s), so the handler is still waiting when the deadline fires; the cheap read is the
+      // next jobs query and it answers normally.
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        expect(res.headers.get("Server-Timing")).toContain("deadline;dur=");
+        const body = await res.json();
+        expect(body.degraded).toBe("deadline-fallback");
+        expect(body.jobs.length).toBe(5);
+        // Masked, always: a degraded page is never the reason a paid field shows.
+        expect(body.isPro).toBe(false);
+        for (const job of body.jobs) {
+          expect(job.company).toBe("Verified Employer");
+          expect(job.applyUrl).toBe("");
+          expect(job.salary).toBe("");
+          expect(job.matchScore).toBeNull();
+        }
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
+    it("handler outlives its deadline and the cheap read hangs too: a real 503, never an empty page", async () => {
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(99);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-empty");
+        const body = await res.json();
+        expect(body.jobs).toEqual([]);
+        expect(body.error).toBeTruthy();
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("Page 11 is NOT empty: returns 25 distinct items (indices 250..274) with stable pagination", async () => {
       const res1 = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
