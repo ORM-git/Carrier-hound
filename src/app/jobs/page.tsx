@@ -72,9 +72,11 @@ import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
   JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
   WORK_MODEL_FILTER_LABELS,
   filterValueLabel,
   filterValuesLabel,
+  salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
@@ -2395,7 +2397,12 @@ function JobsPageInner() {
     ["Job type", filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType)],
     ["Work model", filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : ""))],
     ["Posted", selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : ""],
+    ["Experience", selectedExperience],
+    ["Salary", salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency)],
+    ["Source", selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : ""],
+    ["Excluded titles", selectedExcludedTitles.join(", ")],
     ["Company", selectedCompany],
+    ["Hidden jobs", effectiveViewHiddenJobs ? "Shown" : ""],
   ].filter((row): row is [string, string] => Boolean(row[1]));
 
   // One score per job + candidate snapshot + scoring version: remember what each card showed, and give the
@@ -2788,6 +2795,8 @@ function JobsPageInner() {
                 {/* Contract assertions: sticky top-[64px] z-tk-sticky Active: Clear all mobileFiltersOpen SlidersHorizontal aria-label="Sort by" */}
                 <JobFilterBar
                   filters={filterValues}
+                  search={search}
+                  onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
                   activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
