@@ -6,7 +6,7 @@
 // used to leave the query key unchanged, so the global answer stayed on screen.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { deferred, fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -64,5 +64,33 @@ describe("a saved country that lands after the first fetch", () => {
     const last = h.calls[h.calls.length - 1];
     expect(last.preferences?.countryCode).toBe("IN");
     expect(last.preferences?.employmentTypes).toEqual(["full-time"]);
+  });
+
+  it("takes the wrong rows off screen while the membership refetch is in flight", async () => {
+    const prefs = deferred<any>();
+    h.prefs = prefs.promise;
+    h.user = { id: "saved-prefs-user", email: "fixture@example.invalid" };
+    h.transport = async () => page([fixtureJob(1)], false, 1);
+    window.history.replaceState(null, "", "/jobs?category=product");
+
+    vi.useFakeTimers();
+    render(<JobsPage />);
+    await flush();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6500);
+    });
+    await flush();
+    expect(screen.queryAllByTestId("job-card").length).toBeGreaterThan(0);
+
+    // The membership changes and the refetch hangs: the global rows must not stay under a saved-IN chip.
+    const hang = deferred<any>();
+    h.transport = async () => hang.promise;
+    await act(async () => {
+      prefs.resolve({ countryCode: "IN", employmentTypes: ["full-time"] });
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await flush(20);
+
+    expect(screen.queryAllByTestId("job-card").length).toBe(0);
   });
 });
