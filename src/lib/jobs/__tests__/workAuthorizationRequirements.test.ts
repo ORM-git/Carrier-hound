@@ -39,6 +39,18 @@ const FIXTURES: Array<[string, WorkAuthField, Expect]> = [
   ["US work authorisation preferred.", "workAuthorization", "ambiguous"], // trap
   ["Right to work in the UK is required.", "workAuthorization", "requirement_stated"],
   ["Customs clearance experience and tax filings.", "clearance", "not_stated"], // not a security clearance
+  // Added 2026-12-11 with the alternative-path guard: on the real SpaceX board these disjunctive forms were being
+  // called requirement_stated, so excludeClearance hid jobs that a non-cleared candidate can take. "Or the ability to
+  // obtain one" offers a second path, which is ambiguous, not a requirement; "desired but not required" is a no.
+  ["Active TS/SCI clearance, or the ability and willingness to obtain one.", "clearance", "ambiguous"],
+  ["Ability to obtain and maintain or already possess an Active Top Secret clearance.", "clearance", "ambiguous"],
+  ["Active secret security clearance or higher, or eligibility to obtain one.", "clearance", "ambiguous"],
+  ["An active security clearance is desired but not required.", "clearance", "stated_no"],
+  ["Active Top Secret, Top Secret SCI, or DOE Level Q clearance, or the ability to obtain and maintain one.", "clearance", "ambiguous"],
+  // The other direction, also seen on SpaceX: a bullet stating you must be able to obtain, or that clearance is a
+  // condition of employment, is a requirement - the requirement rule simply did not read those forms.
+  ["Ability to obtain and maintain an active TS/SCI clearance", "clearance", "requirement_stated"],
+  ["This position requires successfully obtaining and maintaining a Top Secret Security Clearance as a condition of employment.", "clearance", "requirement_stated"],
   ["We build great software for banks.", "sponsorship", "not_stated"],
 ];
 
@@ -48,7 +60,7 @@ const outcome = (s: string, f: WorkAuthField): Expect => {
 };
 
 describe("row 29: 30 real-shaped statements", () => {
-  it("has 25 fixtures", () => expect(FIXTURES).toHaveLength(25));
+  it("has 32 fixtures", () => expect(FIXTURES).toHaveLength(32));
   for (const [s, f, e] of FIXTURES) {
     it(`${f}: ${s} -> ${e}`, () => {
       const r = extract({ description: s })[f];

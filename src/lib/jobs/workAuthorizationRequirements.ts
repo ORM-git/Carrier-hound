@@ -37,7 +37,12 @@ const HEDGE = /\b(may|might|could|possibly|potentially|case[- ]by[- ]case|in (?:
 
 
 type Rule = { status: WorkAuthStatus; re: RegExp };
-const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
+// A field may state a held requirement AND an alternative path to it ("Active TS/SCI clearance, or the ability and
+// willingness to obtain one"). Both a cleared and a non-cleared candidate qualify, so the sentence is neither a
+// requirement nor an absence of one: it is ambiguous, and the honesty rule keeps ambiguous rows visible.
+// "Must be able to obtain a clearance" is NOT this case - that is an obligation, and stays requirement_stated.
+type FieldRules = { topic: RegExp; rules: Rule[]; ambiguousRe?: RegExp };
+const RULES: Record<WorkAuthField, FieldRules> = {
   sponsorship: {
     topic: /\bsponsor(?:ship|s|ed|ing)?\b/i,
     rules: [
@@ -48,9 +53,11 @@ const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
   clearance: {
     topic: /\b(?:security\s+clearance|clearance\s+(?:level|required)|ts\/sci|top\s+secret|secret\s+clearance|public\s+trust|\bdv\b|\bsc\s+clearance|polygraph)\b/i,
     rules: [
-      { status: "stated_no", re: /\bno\s+(?:security\s+)?clearance\s+(?:is\s+)?(?:required|needed)\b|\b(?:does|do)\s+not\s+require\s+(?:a\s+|any\s+)?(?:security\s+)?clearance\b/i },
-      { status: "requirement_stated", re: /\b(?:clearance|ts\/sci|top\s+secret|public\s+trust|polygraph)\b[^.]*\b(?:required|requirement|mandatory)\b|\b(?:must|required to|need to)\s+(?:hold|have|possess|obtain|maintain|be able to obtain)\b[^.]*\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b|\b(?:active|current)\s+(?:ts\/sci|top\s+secret|secret|security)\b[^.]*\bclearance\b|\brequires?\s+(?:an?\s+)?(?:active\s+)?(?:ts\/sci|top\s+secret|secret|security)\b[^.]*clearance/i },
+      { status: "stated_no", re: /\bno\s+(?:security\s+)?clearance\s+(?:is\s+)?(?:required|needed)\b|\b(?:does|do)\s+not\s+require\s+(?:a\s+|any\s+)?(?:security\s+)?clearance\b|\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b[^.]{0,120}\b(?:is|are|will\s+be)?\s*(?:desired|preferred)?\s*but\s+not\s+(?:required|mandatory|needed)\b|\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b[^.]{0,120}\bnot\s+(?:be\s+)?(?:required|mandatory|needed)\b/i },
+      { status: "requirement_stated", re: /\b(?:clearance|ts\/sci|top\s+secret|public\s+trust|polygraph)\b[^.]*\b(?:required|requirement|mandatory)\b|\b(?:must|required to|need to)\s+(?:hold|have|possess|obtain|maintain|be able to obtain)\b[^.]*\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b|\b(?:active|current)\s+(?:ts\/sci|top\s+secret|secret|security)\b[^.]*\bclearance\b|\brequires?\s+(?:an?\s+)?(?:active\s+)?(?:ts\/sci|top\s+secret|secret|security)\b[^.]*clearance|\brequires?\b[^.]{0,80}\b(?:obtain|maintain)\w*\b[^.]{0,60}\b(?:clearance|ts\/sci|top\s+secret)\b|\b(?:ability|willingness)\s+to\s+(?:obtain|maintain)\b[^.]{0,80}\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b|\b(?:clearance|ts\/sci|top\s+secret)\b[^.]{0,80}\bas\s+a\s+condition\s+of\s+employment\b/i },
     ],
+    // "<held clearance>, or the ability / willingness / eligibility to obtain one", in either order.
+    ambiguousRe: /\b(?:clearance|ts\/sci|top\s+secret|public\s+trust)\b[^.]{0,120}\bor\s+(?:the\s+|an?\s+)?(?:ability|willingness|eligibility)\b[^.]{0,60}\b(?:obtain|maintain|qualify|eligible)\b|\b(?:ability|willingness|eligibility)\b[^.]{0,60}\b(?:obtain|maintain)\b[^.]{0,80}\bor\s+(?:already\s+)?(?:possess|hold|have)\b/i,
   },
   workAuthorization: {
     topic: /\b(?:authori[sz](?:ed|ation)|eligib(?:le|ility)|right)\s+to\s+work\b|\bwork\s+authori[sz]ation\b/i,
@@ -65,13 +72,17 @@ const sentences = (text: string) =>
   text.split(/(?<=[.!?])(?<!\b[A-Z]\.)\s+(?=[A-Z])|\r?\n+/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
 
 function findField(field: WorkAuthField, lines: string[]): WorkAuthFinding {
-  const { topic, rules } = RULES[field];
+  const { topic, rules, ambiguousRe } = RULES[field];
   const hits: { status: WorkAuthStatus | "ambiguous"; quote: string }[] = [];
   for (const line of lines) {
     if (!topic.test(line)) continue;
     const rule = rules.find((r) => r.re.test(line));
     if (!rule) { hits.push({ status: "ambiguous", quote: line }); continue; } // on topic, no explicit statement
-    hits.push({ status: HEDGE.test(line) ? "ambiguous" : rule.status, quote: line });
+    // An alternative path to a stated requirement, or a hedge, makes the sentence ambiguous rather than a firm
+    // status. An explicit "not required" outranks both: it is a statement that no clearance is needed.
+    const alternative = rule.status === "requirement_stated" && ambiguousRe ? ambiguousRe.test(line) : false;
+    const unclear = alternative || HEDGE.test(line);
+    hits.push({ status: unclear ? "ambiguous" : rule.status, quote: line });
   }
   if (!hits.length) return { status: null, quotes: [], reason: "not stated", ambiguous: false };
   const quotes = hits.map((h) => h.quote);
