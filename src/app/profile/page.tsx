@@ -36,6 +36,9 @@ export default function ProfilePage() {
   const [user, setUser] = useState<User | null>(null);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // False while the billing answer is not definitive. Downstream surfaces must not read an unknown
+  // answer as Free, so they get no plan at all until this is true.
+  const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Active section tab & scroll spy state
@@ -55,6 +58,7 @@ export default function ProfilePage() {
         getCandidateProfile(userId),
       ]);
       setIsPro(Boolean(proRes.isPro));
+      setIsProDefinitive(Boolean(proRes.isDefinitive));
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
       } else {
@@ -209,7 +213,7 @@ export default function ProfilePage() {
       isPro={isPro}
     >
       <div className="sm:hidden bg-[#F4F5F7] px-3 py-3">
-        {user && <MobileProfileSources key={user.id} email={user.email} initialLinkedinUrl={typeof user.user_metadata?.linkedin_url === "string" ? user.user_metadata.linkedin_url : ""} candidate={candidate} isPro={isPro} onProfileConfirmed={profile => {setCandidate(profile);}} />}
+        {user && <MobileProfileSources key={user.id} email={user.email} initialLinkedinUrl={typeof user.user_metadata?.linkedin_url === "string" ? user.user_metadata.linkedin_url : ""} candidate={candidate} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={profile => {setCandidate(profile);}} />}
       </div>
       <div data-testid="desktop-profile-details" className="hidden sm:block max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-5 space-y-6 sm:space-y-4">
         {/* ================================================================= */}
