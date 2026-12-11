@@ -325,6 +325,9 @@ export default function JobRadarGlobe() {
   const [jobsHasMore, setJobsHasMore] = useState<boolean>(false);
   const [appliedJobs, setAppliedJobs] = useState<Record<string, boolean>>({});
   const [radarProUnlockError, setRadarProUnlockError] = useState<boolean>(false);
+  // A failed city read is its own state: without it, a failed read and a genuinely empty
+  // city share one render path and the drawer tells the user there are no openings.
+  const [drawerJobsError, setDrawerJobsError] = useState<string | null>(null);
 
   // Sync refs for animation loop
   const isSpinningRef = useRef<boolean>(true);
@@ -551,6 +554,7 @@ export default function JobRadarGlobe() {
     async (target: ActiveSelection, page: number = 1, append: boolean = false) => {
       setJobsLoading(true);
       setRadarProUnlockError(false);
+      setDrawerJobsError(null);
       drawerRequestRef.current.controller?.abort();
       const controller = new AbortController();
       const generation = ++drawerRequestRef.current.generation;
@@ -715,6 +719,7 @@ export default function JobRadarGlobe() {
       } catch (err: any) {
         if (!isCurrent()) return;
         console.error("Error fetching jobs for city:", err);
+        setDrawerJobsError(err?.message || "Failed to load this city's roles");
       } finally {
         if (isCurrent()) setJobsLoading(false);
       }
@@ -731,6 +736,7 @@ export default function JobRadarGlobe() {
     setJobsHasMore(false);
     setJobsPage(1);
     setJobsLoading(false);
+    setDrawerJobsError(null);
     return () => {
       ++drawerRequestRef.current.generation;
       drawerRequestRef.current.controller?.abort();
@@ -2268,7 +2274,12 @@ export default function JobRadarGlobe() {
                   </>
                 )}
                 <span className="font-semibold text-emerald-400">
-                  {(jobsTotal > 0 ? jobsTotal : selectedCity.totalCount).toLocaleString()} Active
+                  {jobsTotal > 0
+                    ? jobsTotal.toLocaleString()
+                    : drawerJobsError
+                      ? "—"
+                      : selectedCity.totalCount.toLocaleString()}{" "}
+                  Active
                 </span>
                 <span>•</span>
                 <span className="text-slate-400 font-medium">
@@ -2343,6 +2354,24 @@ export default function JobRadarGlobe() {
                     </div>
                   </div>
                 ))}
+              </div>
+            ) : drawerJobs.length === 0 && drawerJobsError ? (
+              /* Failed read: never render this as "no openings" */
+              <div className="py-12 text-center space-y-3" role="alert">
+                <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
+                <p className="text-sm font-semibold text-slate-300">
+                  We couldn&apos;t load this city&apos;s roles
+                </p>
+                <p className="text-xs text-slate-500">
+                  The job read failed. Retry to see what this city actually has.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fetchCityJobs(selectedCity, 1, false)}
+                  className="px-4 py-2 rounded-full text-xs font-bold text-white bg-blue-600 hover:bg-blue-700"
+                >
+                  Retry
+                </button>
               </div>
             ) : drawerJobs.length === 0 ? (
               /* Empty State */
@@ -2572,7 +2601,9 @@ export default function JobRadarGlobe() {
           {/* Drawer Footer Actions with Filter Synchronization */}
           <div className="p-3 bg-slate-950 border-t border-cyan-500/20 flex items-center justify-between text-xs">
             <span className="text-slate-400">
-              Showing {drawerJobs.length} of {jobsTotal} roles
+              {drawerJobsError
+                ? "Roles unavailable"
+                : `Showing ${drawerJobs.length} of ${jobsTotal} roles`}
             </span>
             <Link
               href={exploreAllUrl}
