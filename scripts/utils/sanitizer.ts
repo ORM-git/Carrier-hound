@@ -1360,6 +1360,12 @@ export function classifyCategory(
   };
 }
 
+/**
+ * "hr" as a whole word: not a pay rate ("/hr", "$17/hr", "$55-$85/hr") and not the letters inside another word
+ * ("Jahr", "EHR", "Chris"). Owner, 11 Dec - the substring form labelled a slice of the hr column from pay rates alone.
+ */
+const HR_WORD = /(?<![/\-\d])\bhr\b/i;
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
@@ -1544,7 +1550,12 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // already leaves for engineering in the rule above.
   const designEngineeringRole = /\b(engineer|engineering|developer|programmer)\b/i.test(titleOnly);
   if (
-    (combined.includes('design') && !designEngineeringRole) ||
+    // Owner, 11 Dec: was combined.includes('design') - matched inside a word, so "Designated Hitter Coach" and
+    // "Designed Structures Engineer" were design. The trailing boundary alone is what fixes those two ("designated",
+    // "designed"), and the -er form is spelled out because \bdesign\b does not reach "Designer". No leading boundary
+    // on purpose: main pins "Master - Elektro- und Informationstechnik Analog Chipdesign" as design, a German compound
+    // whose design word starts mid-word. The designEngineeringRole guard came later on main and is kept.
+    (/design(?:ers?)?\b/i.test(combined) && !designEngineeringRole) ||
     (/\b(ui|ux)\b/i.test(combined) && !designEngineeringRole) ||
     combined.includes('product design') ||
     combined.includes('graphic design') ||
@@ -1643,7 +1654,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return /\bconstruction\b/i.test(titleOnly) ? 'construction-trades' : 'operations';
   }
   if (
-    combined.includes('data ') ||
+    // Owner, 11 Dec: was combined.includes('data ') - the trailing space matched inside a word, so "Metadata
+    // Specialist" was data. Whole word only.
+    /\bdata\b/i.test(combined) ||
     combined.includes('data engineer') ||
     combined.includes('analytics') ||
     combined.includes('database') ||
@@ -1652,7 +1665,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'data';
   }
   if (
-    combined.includes('qa') ||
+    // Owner, 11 Dec: was combined.includes('qa') - two letters, no boundary, no space needed, so "Qatar Operations
+    // Manager" was qa-testing. Whole word only.
+    /\bqas?\b/i.test(combined) ||
     combined.includes('quality assurance') ||
     combined.includes('test engineer') ||
     (/\b(quality (?:supervisor|officer|manager|inspector|control|technician|director|head|lead|vp)|(?:director|head|vp|lead) of quality|qc)\b/i.test(combined) &&
@@ -1695,7 +1710,13 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('human resources') ||
     combined.includes('people & culture') ||
     combined.includes('people and culture') ||
-    combined.includes('hr ')
+    // Owner, 11 Dec: this was `combined.includes('hr ')`, and `combined` is built as `${title} ${tags}` (line 1235),
+    // so the trailing space was always there. That matched any title ending in "hr" ("$55-$85/hr", "$29/hr",
+    // "$17/Hr") and any title containing "hr " inside a word (German "Jahr ", "EHR ", "Chris "). Whole word only, and
+    // not behind a slash, hyphen or digit: a pay rate is not a person's job. HRBP is added because \bhr\b cannot
+    // reach the glued form.
+    HR_WORD.test(combined) ||
+    /\bhrbp\b/i.test(combined)
   ) {
     return 'hr';
   }
