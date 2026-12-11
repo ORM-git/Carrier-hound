@@ -90,6 +90,7 @@ import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
+import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
   consumeFirstRunMarker,
@@ -1192,6 +1193,10 @@ function JobsPageInner() {
         }
       : null;
 
+    const requestIdentity = feedRequestIdentity(
+      { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+      effectivePreferences
+    );
     const queryFields = {
       retryNonce,
       tab: activeTab,
@@ -1221,6 +1226,12 @@ function JobsPageInner() {
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
+      // What the request will actually ask for once the explicit choice and the saved row are resolved, from
+      // the same helper the pool uses. A saved row without an updatedAt used to leave this key unchanged, so
+      // the feed kept the global answer while the bar displayed the saved country.
+      requestCountry: requestIdentity.country,
+      requestJobTypes: requestIdentity.jobTypes,
+      requestWorkModel: requestIdentity.workModel,
     };
     const queryKey = JSON.stringify(queryFields);
 
@@ -1228,7 +1239,14 @@ function JobsPageInner() {
     // version markers, so a preferences or candidate version landing late refires the feed. The visible key
     // carries only the fields that decide which rows come back (see visibleFeedKey), because that is the one
     // allowed to take the rows off screen: a field that cannot change the rows must not be able to clear them.
-    const visibleKey = visibleFeedKey(queryFields);
+    // Membership, not decoration: the resolved country, job types and work model decide which rows can come
+    // back, so a change in them must be allowed to take the old rows off screen. Everything else stays out.
+    const visibleKey = visibleFeedKey({
+      ...queryFields,
+      countryCode: requestIdentity.country,
+      jobType: requestIdentity.jobTypes,
+      workModel: requestIdentity.workModel,
+    });
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
