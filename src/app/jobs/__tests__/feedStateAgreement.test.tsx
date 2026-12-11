@@ -56,7 +56,30 @@ describe("the feed's surfaces agree with the filter state", () => {
     const p = panel();
     expect(p.queryByText(/No filters applied/)).toBeNull();
     expect(p.getByText("Salary")).toBeTruthy();
-    expect(p.getByText("100k+ / year")).toBeTruthy();
+    // Same label the filter bar renders for the same value: one formatter, so the two cannot drift.
+    expect(p.getByText("$100k+/year")).toBeTruthy();
+  });
+
+  it("the panel lists the experience filter", async () => {
+    await mount("/jobs?experience=senior");
+    const p = panel();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
+    expect(p.getByText("Experience")).toBeTruthy();
+  });
+
+  it("the panel lists the source filter", async () => {
+    await mount("/jobs?sourceType=direct");
+    const p = panel();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
+    expect(p.getByText("Source")).toBeTruthy();
+  });
+
+  it("the panel lists the hidden-jobs state", async () => {
+    await mount("/jobs?hidden=true");
+    const p = panel();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
+    expect(p.getByText("Hidden jobs")).toBeTruthy();
+    expect(p.getByText("Shown")).toBeTruthy();
   });
 
   it("the Active strip carries a chip for the search keyword", async () => {

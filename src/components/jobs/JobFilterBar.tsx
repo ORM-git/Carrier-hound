@@ -32,6 +32,7 @@ import {
   WORK_MODEL_FILTER_LABELS,
   filterValueLabel,
   filterValuesLabel,
+  salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
 
 export interface JobFilterValues {
@@ -953,7 +954,7 @@ export default function JobFilterBar({
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "Min Salary"}</span>
+              <span className="whitespace-nowrap">{filters.salaryMin ? salaryFloorLabel(filters.salaryMin, null).replace("/year", "") : "Min Salary"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -978,7 +979,7 @@ export default function JobFilterBar({
                 <div className="space-y-2 px-1">
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] text-[#0F172A]">
-                      {draftFilters.salaryMin ? `$${Number(draftFilters.salaryMin) / 1000}k+/year` : "Any salary"}
+                      {draftFilters.salaryMin ? salaryFloorLabel(draftFilters.salaryMin, null) : "Any salary"}
                     </span>
                     <div className="inline-flex items-center gap-2 text-[13px] text-[#0F172A]">
                       Open to all
