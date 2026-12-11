@@ -2,12 +2,14 @@
 import React from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ user: null as any, pro: false, definitive: true, replace: vi.fn() }));
+const h = vi.hoisted(() => ({ user: null as any, pro: false, definitive: true, replace: vi.fn(), prewarm: vi.fn(), prewarmTexture: vi.fn(), proPending: null as null | Promise<void> }));
 vi.mock("next/navigation", () => {
   const router = { replace: h.replace };
   return { useRouter: () => router };
 });
 vi.mock("next/dynamic", () => ({ default: () => () => <div data-testid="radar-globe" /> }));
+// The page warms the 3D chunk through this module while the entitlement read is in flight.
+vi.mock("@/lib/radar/prewarm", () => ({ prewarmGlobeChunk: h.prewarm, prewarmGlobeTexture: h.prewarmTexture }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({
   default: ({ children }: any) => <div>{children}</div>,
 }));
@@ -16,7 +18,10 @@ vi.mock("@/components/billing/ProLockScreen", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => h.user }));
 vi.mock("@/lib/billing/subscription", () => ({
-  getProAccessStatus: async () => ({ isPro: h.pro, isDefinitive: h.definitive }),
+  getProAccessStatus: async () => {
+    if (h.proPending) await h.proPending;
+    return { isPro: h.pro, isDefinitive: h.definitive };
+  },
 }));
 import RadarPage from "../page";
 afterEach(cleanup);
@@ -25,6 +30,9 @@ beforeEach(() => {
   h.pro = false;
   h.definitive = true;
   h.replace.mockReset();
+  h.prewarm.mockReset();
+  h.prewarmTexture.mockReset();
+  h.proPending = null;
 });
 describe("Radar route access stays closed", () => {
   it("redirects unauthenticated viewers without rendering globe", async () => {
@@ -45,6 +53,29 @@ describe("Radar route access stays closed", () => {
     expect(screen.queryByTestId("radar-globe")).toBeNull();
     expect(screen.queryByTestId("upgrade")).toBeNull();
   });
+  it("starts the 3D chunk while the entitlement read is still in flight", async () => {
+    h.pro = true;
+    let release: () => void = () => {};
+    h.proPending = new Promise<void>((r) => { release = r; });
+    render(<RadarPage />);
+    // still checking access, and the chunk has already been asked for
+    await screen.findByText("Checking radar access...");
+    await waitFor(() => expect(h.prewarm).toHaveBeenCalledTimes(1));
+    // the default map texture starts alongside the chunk, not after it mounts
+    expect(h.prewarmTexture).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("radar-globe")).toBeNull();
+    await act(async () => { release(); });
+    await screen.findByTestId("radar-globe");
+  });
+
+  it("never asks for the 3D chunk for a signed-out visitor", async () => {
+    h.user = null;
+    render(<RadarPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/login?returnTo=/radar"));
+    expect(h.prewarm).not.toHaveBeenCalled();
+    expect(h.prewarmTexture).not.toHaveBeenCalled();
+  });
+
   it("renders only after confirmed Pro check", async () => {
     h.pro = true;
     render(<RadarPage />);

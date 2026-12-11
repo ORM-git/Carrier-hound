@@ -7,6 +7,7 @@ import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import ProLockScreen from "@/components/billing/ProLockScreen";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
+import { prewarmGlobeChunk, prewarmGlobeTexture } from "@/lib/radar/prewarm";
 import type { User } from "@supabase/supabase-js";
 
 // Dynamically import JobRadarGlobe with SSR disabled for Mapbox GL JS
@@ -60,6 +61,17 @@ export default function RadarPage() {
       setAccess("error");
     }
   }, [router]);
+
+  // Start the 3D chunk and the default map texture once the auth answer has arrived and while the pro read
+  // is still in flight. The globe cannot mount until that read finishes, so the chunk used to start
+  // downloading only afterwards - measured on production as a four-deep serial chain (auth, pro status,
+  // chunk, textures). Warming here overlaps the slower half of it and changes no state and no pixels:
+  // mounting is still gated on access === "pro", and a signed-out visitor never reaches this effect.
+  useEffect(() => {
+    if (!user) return;
+    void prewarmGlobeChunk();
+    prewarmGlobeTexture();
+  }, [user]);
 
   useEffect(() => {
     void checkAccess();
