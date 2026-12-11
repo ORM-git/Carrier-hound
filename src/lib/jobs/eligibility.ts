@@ -160,13 +160,53 @@ export function normalizeUserCountries(locations: string[] | null | undefined): 
  * Checks whether a job location contains an explicit reference to a foreign country
  * outside the user's allowed country list.
  */
-// Short spellings of a country that are not its name in COUNTRY_CODE_TO_NAME. Only these, and only in the
-// "Remote - <tail>" position: a region word (APAC, EMEA, LATAM) must stay unknown rather than resolving to a country.
-const SHORT_COUNTRY_TAILS: Record<string, string> = {
-  us: "US", usa: "US", "u.s.": "US", "u.s": "US", "u.s.a.": "US", "u.s.a": "US", "united states": "US",
-  "united states of america": "US",
-  uk: "GB", "u.k.": "GB", "u.k": "GB", gb: "GB", "great britain": "GB", "united kingdom": "GB",
+// US states and territories, by abbreviation and by name. A location tail is often a state ("Remote - Texas",
+// "Remote - CA"), and a state is a country signal only when it is the reader's own country: "Remote - CA" must drop
+// for an India reader and must NOT drop for a US reader, which is why a state maps to US rather than to "foreign".
+const US_STATES: Record<string, string[]> = Object.fromEntries([
+  ...["al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "id", "il", "in", "ia", "ks", "ky", "la",
+    "me", "md", "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj", "nm", "ny", "nc", "nd", "oh", "ok",
+    "or", "pa", "ri", "sc", "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv", "wi", "wy", "dc", "pr", "gu", "vi",
+    "as", "mp"].map((code) => [code, ["US"] as string[]] as const),
+  ...["alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida",
+    "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine",
+    "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska",
+    "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio",
+    "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas",
+    "utah", "vermont", "virginia", "washington", "west virginia", "wisconsin", "wyoming",
+    "district of columbia", "puerto rico"].map((name) => [name, ["US"] as string[]] as const),
+]);
+
+// Short spellings that are not a country's name or code in COUNTRY_CODE_TO_NAME.
+const SHORT_COUNTRY_TAILS: Record<string, string[]> = {
+  us: ["US"], usa: ["US"], "u.s.": ["US"], "u.s": ["US"], "u.s.a.": ["US"], "u.s.a": ["US"],
+  "united states": ["US"], "united states of america": ["US"],
+  uk: ["GB"], "u.k.": ["GB"], "u.k": ["GB"], gb: ["GB"], "great britain": ["GB"], "united kingdom": ["GB"],
 };
+
+/**
+ * Every code a location tail can mean. A tail is ambiguous on purpose - "DE" is Delaware and Germany, "CA" is
+ * California and Canada - so a tail maps to ALL of its meanings, and the row is eligible when ANY of them is the
+ * reader's country. That keeps a California job for a US reader while dropping it for an India reader.
+ */
+let tailTable: Map<string, string[]> | undefined;
+function getTailTable() {
+  if (tailTable) return tailTable;
+  const table = new Map<string, string[]>();
+  const add = (key: string, codes: string[]) => {
+    const k = key.trim().toLowerCase();
+    if (!k) return;
+    table.set(k, [...new Set([...(table.get(k) ?? []), ...codes])]);
+  };
+  for (const [name, codes] of Object.entries(US_STATES)) add(name, codes);
+  for (const [name, codes] of Object.entries(SHORT_COUNTRY_TAILS)) add(name, codes);
+  for (const [code, name] of Object.entries(COUNTRY_CODE_TO_NAME)) {
+    add(code, [code]);
+    add(name, [code]);
+  }
+  for (const [name, code] of Object.entries(COUNTRY_NAME_ALIASES)) add(name, [code]);
+  return (tailTable = table);
+}
 
 function hasForeignCountryRestriction(location: string, allowedCodes: string[]): boolean {
   if (!location) return false;
@@ -180,8 +220,11 @@ function hasForeignCountryRestriction(location: string, allowedCodes: string[]):
   // unknown and keep passing.
   const tail = (/^remote\s*[-\u2013\u2014:]\s*(.+)$/i.exec(loc)?.[1] || "").trim().replace(/[.\s]+$/, "");
   if (tail) {
-    const tailCode = SHORT_COUNTRY_TAILS[tail] || getCountryTables().nameToCode[tail];
-    if (tailCode && !allowedSet.has(tailCode)) return true;
+    const tailCodes = getTailTable().get(tail);
+    // A tail we can settle: eligible when any of its meanings is the reader's country, foreign otherwise. A tail we
+    // cannot settle (APAC, EMEA, LATAM, Global, "No Preference") stays unknown and falls through to the loop below,
+    // which is how it passes today.
+    if (tailCodes && tailCodes.length > 0) return !tailCodes.some((code) => allowedSet.has(code));
   }
 
   for (const [code, name, codeRegex] of getCountryTables().matchers) {

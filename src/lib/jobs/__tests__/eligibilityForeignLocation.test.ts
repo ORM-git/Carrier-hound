@@ -52,3 +52,27 @@ describe("a country written as a short tail", () => {
     }
   });
 });
+
+describe("a state or a country code as the tail (live fixture spellings)", () => {
+  it("drops a foreign tail for an India reader", () => {
+    for (const location of ["Remote - DE", "Remote - CA", "Remote - FR", "Remote - Texas", "Remote - California"]) {
+      expect(isJobEligible(remote(location), ["IN"], { filterEnabled: true }), location).toBe(false);
+    }
+  });
+
+  it("keeps a US state job for a US reader, including the ambiguous ones", () => {
+    for (const location of ["Remote - CA", "Remote - DE", "Remote - TX", "Remote - New Mexico", "Remote - California", "Remote - Texas"]) {
+      expect(isJobEligible(remote(location), ["US"], { filterEnabled: true }), location).toBe(true);
+    }
+  });
+
+  it("keeps a Canadian job for a Canadian reader", () => {
+    expect(isJobEligible(remote("Remote - CA"), ["CA"], { filterEnabled: true })).toBe(true);
+  });
+
+  it("treats a tail it cannot settle as unknown, so the row passes", () => {
+    for (const location of ["Remote - No Preference", "Remote - Select locations", "Remote - East Coast"]) {
+      expect(isJobEligible(remote(location), ["IN"], { filterEnabled: true }), location).toBe(true);
+    }
+  });
+});
