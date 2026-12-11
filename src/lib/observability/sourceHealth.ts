@@ -57,10 +57,26 @@ export interface IngestRunSnapshot {
   per_source_counts?: unknown;
 }
 
+/**
+ * Floor for the intermittent-failure rule, independent of maxFailuresInWindow.
+ *
+ * A single failure inside a six-cycle window is what the consecutive rule is for. The intermittent rule exists to
+ * catch a source that keeps flapping, and at a threshold of 1 it is just the consecutive rule under another name: it
+ * would flip status on every transient blip, and an alert that fires on blips becomes noise and then gets ignored.
+ */
+export const MIN_INTERMITTENT_FAILURES = 2;
+
 export interface SourceHealthPolicy {
   maxFailuresInWindow: number;
   staleAfterHours: number;
   cycleDeadlineMinutes?: number;
+  /**
+   * How many completed cycles the intermittent-failure rule looks back over. Defaults to max(6, threshold * 2), where
+   * threshold is max(MIN_INTERMITTENT_FAILURES, maxFailuresInWindow). The window slides: it is recomputed from the
+   * cycles on every evaluation, so it clears itself as the failures age out and cannot reintroduce the
+   * stuck-degraded state the consecutive rule fixed. The rule only speaks once it has a full window of evidence.
+   */
+  failureWindowCycles?: number;
 }
 
 export interface SourceHealthResult {
@@ -70,6 +86,8 @@ export interface SourceHealthResult {
   lastFailureAt?: string;
   consecutiveFailures?: number;
   staleAfterHours?: number;
+  /** Set by the intermittent rule: how many completed cycles the decision looked back over. */
+  failureWindowCycles?: number;
 }
 
 export function extractRunCoverage(run: IngestRunSnapshot): IngestRunCoverage | null {
@@ -220,7 +238,9 @@ export function evaluateSourceHealth(
     !Number.isFinite(policy.staleAfterHours) ||
     policy.staleAfterHours <= 0 ||
     (policy.cycleDeadlineMinutes !== undefined &&
-      (!Number.isFinite(policy.cycleDeadlineMinutes) || policy.cycleDeadlineMinutes <= 0))
+      (!Number.isFinite(policy.cycleDeadlineMinutes) || policy.cycleDeadlineMinutes <= 0)) ||
+    (policy.failureWindowCycles !== undefined &&
+      (!Number.isSafeInteger(policy.failureWindowCycles) || policy.failureWindowCycles < 1))
   ) {
     return { status: "invalid", reason: "Policy must have positive failure and staleness thresholds." };
   }
@@ -387,6 +407,28 @@ export function evaluateSourceHealth(
       lastFailureAt: new Date(latestCycle.latestFinishedAt).toISOString(),
       consecutiveFailures: failureCount,
     };
+  }
+
+  // Intermittent rule: the newest cycle is healthy, so the consecutive counter has reset, but the recent window still
+  // shows repeated failures. That is the flap the consecutive rule cannot see. The window is recomputed from the cycles
+  // on every evaluation, so it recovers on its own as those failures age out.
+  const intermittentThreshold = Math.max(MIN_INTERMITTENT_FAILURES, policy.maxFailuresInWindow);
+  const failureWindowCycles = policy.failureWindowCycles ?? Math.max(6, intermittentThreshold * 2);
+  const recentCycles = completedCycles.slice(0, failureWindowCycles);
+  // A full window of evidence, or nothing: a short history has not shown a flap yet.
+  if (recentCycles.length >= failureWindowCycles) {
+    const failuresInWindow = recentCycles.filter((c) => !c.isHealthy).length;
+    if (failuresInWindow >= intermittentThreshold) {
+      const newestFailure = recentCycles.find((c) => !c.isHealthy)!;
+      return {
+        status: "degraded",
+        reason: `intermittent: ${failuresInWindow} of the last ${recentCycles.length} cycles failed`,
+        lastSuccessAt: new Date(lastSuccessCycle.latestFinishedAt).toISOString(),
+        lastFailureAt: new Date(newestFailure.latestFinishedAt).toISOString(),
+        consecutiveFailures: 0,
+        failureWindowCycles: recentCycles.length,
+      };
+    }
   }
 
   const staleAfterMs = policy.staleAfterHours * 60 * 60 * 1000;
