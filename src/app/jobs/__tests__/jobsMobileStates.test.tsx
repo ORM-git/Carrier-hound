@@ -75,13 +75,14 @@ describe("mobile jobs states (item 12)", () => {
     for (const c of counts) expect(c.className).toContain("hidden sm:inline");
   });
 
-  it("short results: 3 cards, scoped end line, no sentinel or load-more (single page)", async () => {
+  it("short results: 3 cards, no sentinel or load-more (single page), and no end-of-list copy", async () => {
     h.transport = async () => page([1, 2, 3].map((i) => fixtureJob(i)), false, 3);
     await mount();
     expect(titlesShown()).toHaveLength(3);
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
     expect(screen.queryByRole("button", { name: /Load More/ })).toBeNull();
-    expect(screen.getByTestId("jobs-list-end").textContent).toContain("this recommended list for your current search and filters");
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
   });
 
   it("filter with zero results: specific empty copy and a 44px Reset that clears the filter and refetches", async () => {
@@ -89,6 +90,9 @@ describe("mobile jobs states (item 12)", () => {
     await mount("/jobs?workModel=hybrid");
     await flush(30);
     expect(screen.getByText("No positions match your active filters")).toBeTruthy();
+    // The genuinely-empty case is the one an "end of list" line would most plausibly come back for.
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
     const reset = screen.getByRole("button", { name: "Reset active filters" });
     expect(reset.className).toContain("min-h-[44px]");
     fireEvent.click(reset);
@@ -173,25 +177,28 @@ describe("mobile jobs states (item 12)", () => {
     expect(h.calls).toHaveLength(0);
   });
 
-  it("end of list: after the last page, an end line and no further requests", async () => {
+  // Owner's direct instruction (11 Dec 2026): the end-of-list copy is removed outright, not made
+  // conditional. These cases used to prove when the line appeared; they now prove it never appears.
+  it("end of list copy: absent after the last page, and no further requests", async () => {
     h.transport = async ({ page: p }) => (p === 1 ? page(range(1, 25).map((i) => fixtureJob(i)), true) : page([fixtureJob(26)], false));
     await mount();
     await act(async () => io.enter());
     await flush();
-    expect(screen.getByTestId("jobs-list-end").textContent).toBe("You've reached the end of this recommended list for your current search and filters.");
+    expect(titlesShown()).toHaveLength(26);
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
   });
 
-  // The line is a claim about the server's answer. While the server still reports another page it must
-  // not render at all: that is the "end of this recommended list" the owner saw after a handful of cards.
-  it("end of list: no end line while the response still reports a next page", async () => {
+  it("end of list copy: absent while the response still reports a next page", async () => {
     h.transport = async () => page(range(1, 25).map((i) => fixtureJob(i)), true);
     await mount();
     await flush();
     expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
   });
 
-  it("end of list: no end line while a continuation is still loading", async () => {
+  it("end of list copy: absent while a continuation is still loading, and still absent once it lands", async () => {
     let release: (() => void) | null = null;
     h.transport = async ({ page: p }) => {
       if (p === 1) return page(range(1, 25).map((i) => fixtureJob(i)), true);
@@ -207,6 +214,8 @@ describe("mobile jobs states (item 12)", () => {
       release?.();
     });
     await flush();
-    expect(screen.getByTestId("jobs-list-end")).toBeTruthy();
+    expect(titlesShown()).toHaveLength(26);
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
   });
 });
