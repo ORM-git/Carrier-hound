@@ -57,6 +57,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
+import { normalizeCategoryValue } from "@/lib/jobs/jobFunctions";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -153,7 +154,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const { searchParams } = new URL(req.url);
     const rawInput = searchParams.get("q") || searchParams.get("search") || "";
     const rawQuery = isLegacy ? rawInput : rawInput.slice(0, 100);
-    const category = searchParams.get("category") || "";
+    // A category can arrive as its display label rather than its value (an old link, a bookmark, a preset saved before a
+    // rename). Resolve it here so both paths below - the V2 job-function expression and the legacy branch chain - see the
+    // value: an unresolved label used to become category.eq.engineering-and-software plus a whole-word title match, which
+    // answers zero rows for a category that has 25.
+    const category = normalizeCategoryValue(searchParams.get("category"));
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";

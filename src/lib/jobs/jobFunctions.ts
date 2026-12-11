@@ -125,6 +125,24 @@ export function jobFunctionLabel(value: string): string {
   return JOB_FUNCTION_VALUE_LABELS[value] || value;
 }
 
+/**
+ * Display label -> submitted value. A category can reach the API as a label rather than a value (an old link or
+ * bookmark, a saved preset written before a rename, a deep link shared from a chip). The search route only resolves
+ * values: JOB_FUNCTION_FILTER_V2 turns an unknown token into `category.eq.engineering-and-software` plus a whole-word
+ * title match, which matches nothing, so the page answers zero rows for a category that has 25. Resolving the label
+ * here means every surface and every old link gets the same rows as the value it names.
+ */
+const CATEGORY_LABEL_TO_VALUE: Record<string, string> = Object.fromEntries(
+  Object.entries(JOB_FUNCTION_VALUE_LABELS).map(([value, label]) => [label.trim().toLowerCase(), value])
+);
+
+/** A category param as submitted (value or display label) -> the value the search API resolves. */
+export function normalizeCategoryValue(raw: string | null | undefined): string {
+  const v = (raw || "").trim();
+  if (!v) return v;
+  return CATEGORY_LABEL_TO_VALUE[v.toLowerCase()] ?? v;
+}
+
 /** Every value the picker can submit (for selected-state matching in simple lists). */
 export const JOB_FUNCTION_VALUES: string[] = Array.from(
   new Set(JOB_FUNCTION_PANES.flatMap((p) => p.groups.map((g) => g.value)))
