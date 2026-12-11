@@ -212,6 +212,8 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
+  /** Set with error "forbidden": which existing surface the rejection belongs on. */
+  forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
@@ -501,6 +503,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
@@ -567,25 +570,11 @@ export interface FeedTailCursor {
   id: string;
 }
 
-const FEED_TAIL_TAG = "t1";
-const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
-const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
-/** Cursor is a plain delimited string, not base64: it is read in the browser bundle too, and every part is
- *  validated on the way back in before it reaches a PostgREST filter. */
-export function encodeFeedTailCursor(c: FeedTailCursor): string {
-  return [FEED_TAIL_TAG, c.at ?? "", c.id].join("|");
-}
-
-export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
-  if (!raw || typeof raw !== "string") return null;
-  const parts = raw.split("|");
-  if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
-  const at = parts[1] ? parts[1] : null;
-  if (at !== null && !FEED_TAIL_TS.test(at)) return null;
-  if (!FEED_TAIL_ID.test(parts[2])) return null;
-  return { at, id: parts[2] };
-}
+// The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
+// same encoding rather than a second one. Re-exported here for the browser path that still reads it.
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */
 function oldestFeedKey(rows: any[]): FeedTailCursor | null {
@@ -778,9 +767,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
           if (!recRes) return { retryable: true };
           if (recRes.status === 403) {
+            // A rejected request is an authorization answer, not a load failure: it carries which
+            // surface it belongs on, so the page never paints "no jobs" for it.
             return {
               retryable: false,
-              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "forbidden",
+                forbiddenSurface: await readForbiddenSurface(recRes),
+              },
             };
           }
           if (!recRes.ok) {
@@ -908,6 +906,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
+          forbiddenSurface: await readForbiddenSurface(res),
         };
       }
       if (res.status === 503) {
@@ -1122,7 +1121,27 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
     // visibility map. Every other path here still reports a total and keeps its count.
     const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
-    const query = buildBaseQuery(!poolOnlyPath);
+    // Owner, 11 Dec: "hata do if count query kuch kaam nahi he." The page+count statement is the half that dies on
+    // a category browse - the exact count is a 594k-row index-only scan that goes to 30s while an autovacuum dirties
+    // the visibility map, and it takes the rows down with it. So a filtered browse stops asking for it. The plain
+    // newest-first feed and the guest path keep theirs: they are cheap, and their total is what the page prints.
+    const filteredBrowse = Boolean(
+      (category && category !== "all") ||
+      (search && search.trim()) ||
+      (location && location !== "all") ||
+      remoteOnly ||
+      jobType ||
+      workModel ||
+      level ||
+      datePosted ||
+      countryCode ||
+      salaryMin ||
+      (sourceType && sourceType !== "all") ||
+      (company && company.trim()) ||
+      experience
+    );
+    const readerWithProfile = Boolean(candidate || (preferences && hasOnboardingAnswers(preferences as any)));
+    const query = buildBaseQuery(!poolOnlyPath && !(filteredBrowse && readerWithProfile));
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1814,6 +1833,11 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       }
       if (res.ok) {
         const json = await res.json();
+        // The route answers definitively when it read the base jobs table: no row means no such job, so the
+        // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
+        // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
+        // ambiguous, so the fallback still runs.
+        if (json?.jobLookup === "not-found") return null;
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {
