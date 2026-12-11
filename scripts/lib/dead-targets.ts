@@ -82,3 +82,13 @@ export function findNewDeadTargets(dead: DeadTarget[], knownDead: string[]): Dea
   const known = new Set(knownDead.map((id) => String(id).trim()));
   return dead.filter((d) => !known.has(d.id));
 }
+
+/**
+ * The baseline silences a target, so it has to be watched too: an entry whose board stopped failing
+ * is either fixed or disabled, and leaving it in the file would silence that board if it broke
+ * again. Every entry must still be a failing enabled target, or the gate asks for it to be removed.
+ */
+export function staleBaselineEntries(knownDead: string[], candidates: DeadTarget[]): string[] {
+  const failingIds = new Set(candidates.map((c) => c.id));
+  return knownDead.filter((id) => !failingIds.has(String(id).trim()));
+}

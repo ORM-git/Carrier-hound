@@ -2,12 +2,15 @@
  * The dead-target guard: an enabled target that keeps failing its fetch is a failure, not a warning.
  * Run: npx tsx scripts/test-dead-target-guard.ts
  */
-import { findDeadEnabledTargets, findNewDeadTargets, DEAD_TARGET_MIN_FAILURES } from "./lib/dead-targets";
+import { findDeadEnabledTargets, findNewDeadTargets, staleBaselineEntries, DEAD_TARGET_MIN_FAILURES } from "./lib/dead-targets";
 import {
+  classifyProbe,
   classifyProbeStatus,
   deadFromProbe,
+  probeBodyIsEmpty,
   probeTargets,
   probeUrlFor,
+  statusFromPoliteError,
   type Probe,
 } from "./lib/dead-target-probe";
 
@@ -140,10 +143,10 @@ async function probeChecks(): Promise<void> {
     { id: "html-unknown", type: "htmllist", target: "some-site" },
   ];
   const scriptedProbe: Probe = async (url) => {
-    if (url.includes("ApexCleanEnergy")) return 200;
-    if (url.includes("liberate")) return 404;
-    if (url.includes("Dapster")) return 410;
-    return null;
+    if (url.includes("ApexCleanEnergy")) return { status: 200, body: { totalFound: 15 } };
+    if (url.includes("liberate")) return { status: 404, body: null };
+    if (url.includes("Dapster")) return { status: 410, body: null };
+    return { status: null, body: null };
   };
 
   const results = await probeTargets(failingBoards, scriptedProbe, { concurrency: 2 });
@@ -172,9 +175,31 @@ async function probeChecks(): Promise<void> {
   );
 
   // A probe that never gets an answer must not turn a board dead.
-  const timeouts = await probeTargets([{ id: "slow", type: "greenhouse", target: "slowco" }], async () => null);
+  const timeouts = await probeTargets([{ id: "slow", type: "greenhouse", target: "slowco" }], async () => ({ status: null, body: null }));
   check("a probe timeout is unknown, not dead", timeouts[0].outcome === "unknown");
   check("a probe timeout yields no dead targets", deadFromProbe(timeouts).length === 0);
+
+  // A vendor that answers 200 for a board that does not exist must not be called alive.
+  check("a smartrecruiters 200 with totalFound 0 is unknown, not alive", classifyProbe("smartrecruiters", 200, { totalFound: 0, content: [] }) === "unknown");
+  check("a smartrecruiters 200 with postings is alive", classifyProbe("smartrecruiters", 200, { totalFound: 15 }) === "alive");
+  check("a smartrecruiters 200 with an unreadable body is unknown", classifyProbe("smartrecruiters", 200, null) === "unknown");
+  check("a smartrecruiters 404 is still dead", classifyProbe("smartrecruiters", 404, null) === "dead");
+  check("another vendor's 200 is alive without reading its body", classifyProbe("greenhouse", 200, null) === "alive");
+  check("an empty-body rule does not apply to other vendors", probeBodyIsEmpty("greenhouse", { totalFound: 0 }) === false);
+  check("a smartrecruiters body with an empty content list is empty", probeBodyIsEmpty("smartrecruiters", { content: [] }) === true);
+  check("a smartrecruiters body with postings is not empty", probeBodyIsEmpty("smartrecruiters", { content: [{ id: "1" }] }) === false);
+
+  // politeFetch throws instead of returning a 404, so the status is recovered from its message.
+  check("a polite 404 is recovered as 404", statusFromPoliteError(new Error("HTTP error 404 (Not Found) for https://x")) === 404);
+  check("a polite 429 is recovered as 429", statusFromPoliteError(new Error("HTTP error 429 (Too Many Requests) for https://x")) === 429);
+  check("a robots.txt refusal is not a status", statusFromPoliteError(new Error("Access disallowed by robots.txt: https://x")) === null);
+  check("a timeout is not a status", statusFromPoliteError(new Error("The operation was aborted")) === null);
+
+  // A baseline entry that stopped failing is stale: it would silence that board if it broke again.
+  const stillFailing = [{ id: "gh-liberate", source: "greenhouse", board: "liberate", failures: 4, lastFailureAt: "2026-12-11T00:00:00Z" }];
+  check("a baseline entry still failing is not stale", staleBaselineEntries(["gh-liberate"], stillFailing).length === 0);
+  check("a baseline entry that stopped failing is stale", staleBaselineEntries(["gh-liberate", "gh-recovered"], stillFailing).join(",") === "gh-recovered");
+  check("an empty baseline has nothing stale", staleBaselineEntries([], stillFailing).length === 0);
 }
 
 probeChecks()
