@@ -1001,15 +1001,6 @@ class SupabaseSetDiffWriter:
                     full_upd = clean_upd
                     clean_upd = changed_columns_only(full_upd, existing_by_id.get(str(ex_id), {}))
                     stats["diff_columns_dropped"] += len(full_upd) - len(clean_upd)
-                    if not clean_upd:
-                        # Every stored value already matches: no write, and the row still counts as seen.
-                        stats["skipped_unchanged"] += 1
-                        stats["persisted_ids"].append(ex_id)
-                        sid = str(row.get("source_id") or "")
-                        sjid = str(row.get("source_job_id") or "")
-                        if sid and sjid:
-                            persisted_source_keys.add((sid, sjid))
-                        continue
                 try:
                     upd_resp = await client.patch(
                         f"{self.base_url}/jobs?id=eq.{ex_id}",
