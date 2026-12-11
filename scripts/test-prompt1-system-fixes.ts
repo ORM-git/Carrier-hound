@@ -349,9 +349,16 @@ async function run() {
       !adminLayoutSrc.includes("localStorage.getItem"),
       "src/app/admin/layout.tsx must not use client-only localStorage admin checks"
     );
+    // The allow-list is server-only now, so the client shell must not run the check itself: it asks
+    // /api/admin/me, which applies isVerifiedAdminUser on the server. This assertion is inverted from the old
+    // "layout must use isVerifiedAdminUser" on purpose - that import is exactly what shipped the address.
     assert.ok(
-      adminLayoutSrc.includes("isVerifiedAdminUser"),
-      "src/app/admin/layout.tsx must use isVerifiedAdminUser"
+      adminLayoutSrc.includes('fetch("/api/admin/me"'),
+      "src/app/admin/layout.tsx must take its verdict from GET /api/admin/me"
+    );
+    assert.ok(
+      !adminLayoutSrc.includes("isVerifiedAdminUser") && !adminLayoutSrc.includes("ADMIN_EMAIL"),
+      "src/app/admin/layout.tsx must not import the admin allow-list: the address must never reach the client bundle"
     );
     console.log("  [PASS] (a) Admin routes & APIs enforce admin list + email_confirmed_at/confirmed_at + Google provider (403 otherwise)");
 
