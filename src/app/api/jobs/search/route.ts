@@ -292,7 +292,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
 
       if (!rawJobRow) {
-        return NextResponse.json({ jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null });
+        // A definitive answer when the route can give one. With the service key this reads the base jobs table
+        // (targetTable === "jobs"), so "no row" means the job does not exist for any reader: inactive and expired
+        // rows live in that table, and the client's own fallback queries cannot see them anyway (anon holds no grant
+        // on public.jobs). Without the key the read is the jobs_public view, which filters to active rows, so an
+        // empty answer there may still be an inactive job and the marker stays null.
+        return NextResponse.json({
+          jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
+          jobLookup: hasServiceKey ? "not-found" : null,
+        });
       }
 
       const jobRow: any = rawJobRow;

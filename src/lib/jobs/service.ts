@@ -1722,6 +1722,11 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       }
       if (res.ok) {
         const json = await res.json();
+        // The route answers definitively when it read the base jobs table: no row means no such job, so the
+        // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
+        // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
+        // ambiguous, so the fallback still runs.
+        if (json?.jobLookup === "not-found") return null;
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {
