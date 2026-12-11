@@ -1868,6 +1868,20 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+
+  // The end-of-list line is a claim about the server's answer, so it may only appear once the server has
+  // said there is nothing more and nothing is still arriving: no next page, no continuation tail, and no
+  // page in flight. Before that the claim is a guess, and on a feed that still has pages it reads as the
+  // list ending early ("reached the end of this recommended list" after a handful of cards).
+  const showEndOfList =
+    activeTab === "recommended" &&
+    !hasNextPage &&
+    !tailCursorRef.current &&
+    !loadingMore &&
+    !loadingJobs &&
+    !isDegraded &&
+    displayedJobs.length > 0 &&
+    (isPhone || page > 1);
   // Everything the list renders is remembered, so the logo policy can never remove it later in the same query.
   useEffect(() => {
     if (displayedJobs.length === 0) return;
@@ -3063,7 +3077,7 @@ function JobsPageInner() {
                           )}
                         </div>
                       )}
-                      {activeTab === "recommended" && !canLoadMore && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
+                      {showEndOfList && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>

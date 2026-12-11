@@ -181,4 +181,32 @@ describe("mobile jobs states (item 12)", () => {
     expect(screen.getByTestId("jobs-list-end").textContent).toBe("You've reached the end of this recommended list for your current search and filters.");
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
   });
+
+  // The line is a claim about the server's answer. While the server still reports another page it must
+  // not render at all: that is the "end of this recommended list" the owner saw after a handful of cards.
+  it("end of list: no end line while the response still reports a next page", async () => {
+    h.transport = async () => page(range(1, 25).map((i) => fixtureJob(i)), true);
+    await mount();
+    await flush();
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+  });
+
+  it("end of list: no end line while a continuation is still loading", async () => {
+    let release: (() => void) | null = null;
+    h.transport = async ({ page: p }) => {
+      if (p === 1) return page(range(1, 25).map((i) => fixtureJob(i)), true);
+      return new Promise((resolve) => {
+        release = () => resolve(page([fixtureJob(26)], false));
+      });
+    };
+    await mount();
+    await act(async () => io.enter());
+    await flush(5);
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    await act(async () => {
+      release?.();
+    });
+    await flush();
+    expect(screen.getByTestId("jobs-list-end")).toBeTruthy();
+  });
 });
