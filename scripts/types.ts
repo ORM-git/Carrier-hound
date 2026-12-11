@@ -76,6 +76,13 @@ export interface NormalizedJob {
   salary_period?: 'yearly' | 'monthly' | 'hourly';
   /** True only when the source stated the period (native interval field or explicit wording); see ingestNormalization. */
   salary_period_stated?: boolean;
+  /**
+   * True when the source publishes no posting date and the row's own first_seen_at is the best
+   * available upper bound (comeet today). The write path then omits posted_at so the column default
+   * applies on insert, which is the same statement that sets first_seen_at - the application never
+   * invents the timestamp. Never set this on an adapter that has a real posting field.
+   */
+  posted_at_from_first_seen?: boolean;
   currency?: string;
   category?: string;
   role_category?: 'SDE' | 'AI_ML' | 'CLOUD' | 'DATA' | 'OTHER';

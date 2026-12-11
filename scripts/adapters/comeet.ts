@@ -99,7 +99,13 @@ export class ComeetAdapter implements SourceAdapter {
         currency: 'USD',
         salary_period: 'yearly',
         category: source.category || detectCategory(title, [p.department || '']),
-        posted_at: normalizeDate(p.time_updated) as any,
+        // Comeet's payload carries no posting date at all: time_updated is the last-modified time and
+        // using it made an edited old job look newly posted. first_seen_at is the one thing we know,
+        // and it is an upper bound on the posting date (we saw the job no earlier than this). The flag
+        // makes the write path omit posted_at so the row defaults it from the same insert as
+        // first_seen_at; a date written here would look like a fact the source gave us.
+        posted_at: null,
+        posted_at_from_first_seen: true,
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,
