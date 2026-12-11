@@ -487,6 +487,17 @@ export function extractCandidateRelevanceTerms(
 const PUBLIC_SELECT_COLUMNS =
   "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at";
 
+/**
+ * Read surface for the feed pool. Same columns, same rows as jobs_public, but a plain projection:
+ * jobs_public builds its target list from CASE expressions that call auth.uid()/auth.jwt(), so
+ * Postgres cannot pull it up into the caller's query. The pool's ORDER BY then lands above a
+ * Subquery Scan and jobs_feed_order_idx cannot supply it (Seq Scan over the table plus a Sort of
+ * the same 1000 rows). jobs_feed_public has no CASE, CTE or sublink, so it is flattened and the
+ * ordered index serves the read. Nothing sensitive lives in it: company, salary_*, description and
+ * apply_url are absent rather than masked. See supabase/migrations/20261211a_jobs_feed_public_view.sql.
+ */
+const FEED_POOL_TABLE = "jobs_feed_public";
+
 import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
@@ -947,7 +958,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
     const buildBaseQuery = () => {
     let query = supabase
-      .from("jobs_public")
+      .from(FEED_POOL_TABLE)
       .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
@@ -1102,7 +1113,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
-          .from("jobs_public")
+          .from(FEED_POOL_TABLE)
           .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
           .eq("is_active", true)
           .eq("status", "active")

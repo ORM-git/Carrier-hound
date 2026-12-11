@@ -47,7 +47,10 @@ vi.mock("@supabase/supabase-js", () => {
     };
 
     const runQuery = () => {
-      let data = [...(state.tables[table] || [])].filter((r) =>
+      // jobs_feed_public is a plain projection of jobs_public: same rows, same columns. The client
+      // feed pool reads it, so it resolves to the same fixture unless a test sets it explicitly.
+      const tableRows = state.tables[table] ?? (table === "jobs_feed_public" ? state.tables.jobs_public : undefined);
+      let data = [...(tableRows || [])].filter((r) =>
         predicates.every((p) => p(r))
       );
 

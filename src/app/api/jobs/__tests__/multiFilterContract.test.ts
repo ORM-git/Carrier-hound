@@ -163,6 +163,8 @@ beforeEach(() => {
   state.tables = {
     jobs: JOBS.map((j) => ({ ...j })),
     jobs_public: JOBS.map((j) => ({ ...j })),
+    // The feed pool reads jobs_feed_public: a plain projection of the same rows.
+    jobs_feed_public: JOBS.map((j) => ({ ...j })),
     subscriptions: [
       {
         user_id: "u_pro",

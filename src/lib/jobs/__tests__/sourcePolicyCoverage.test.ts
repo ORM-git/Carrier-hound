@@ -26,7 +26,7 @@ const SITES: Record<string, number> = {
   "netlify/functions/stats.ts": 1,
   "netlify/functions/ticker.ts": 1,
 };
-const READ = /\.from\(\s*(?:["'`]jobs(?:_public)?["'`]|targetTable)\s*\)/g;
+const READ = /\.from\(\s*(?:["'`]jobs(?:_public)?["'`]|targetTable|FEED_POOL_TABLE)\s*\)/g;
 
 describe("every app read of jobs applies the source policy", () => {
   for (const [file, expected] of Object.entries(SITES)) {
