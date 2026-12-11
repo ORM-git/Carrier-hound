@@ -914,14 +914,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const tierStart = Date.now();
     if (tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv)) && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
-      // filter stays strict, and the feed steps down one filter at a time. Approved ladder: role, salary,
-      // seniority, place, work model, date, job type, then other countries last. Explicit filter-bar choices
+      // filter stays strict, and the feed steps down one filter at a time. Explicit filter-bar choices
       // relax the same way, one at a time, only as continuation after the strict list is exhausted. Never
       // relaxed: excluded titles/companies, the paid-only company filter, the non-paid display rule.
       // Owner, 11 Dec: the ladder lightens the filters instead of ending the list. Most optional first: salary and
       // date are preferences, work model and job type are conveniences, seniority narrows the field, and category is
-      // intent - the reader picked it deliberately, so it goes last. There is no other-countries rung: a job he cannot
-      // legally take is not a better answer than the end of the list.
+      // intent - the reader picked it deliberately, so it goes last. Country is never relaxed: a job he cannot legally
+      // take is not a better answer than the end of the list, and a rung that widened it returned worldwide rows to a
+      // country_code=IN request (QA, 11 Dec: country_code=IN returned ww-grad).
       const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
         salary: { filters: { salaryMin: "" } },
         date: { filters: { date: "" } },
@@ -937,9 +937,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
           }),
         },
-        // Owner, 9 Dec (and again 11 Dec): the last rung widens country to worldwide-remote only. An on-site job in a
-        // country he cannot work from never widens in; worldwideOnly keeps restricted-region rows out.
-        other_countries: { filters: { countryCode: "", location: "" }, answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }), worldwideOnly: true },
       };
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
@@ -952,7 +949,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       if (jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all") declaredOrder.push("job_type");
       if (hasLevelFilter || hasExperienceFilter) declaredOrder.push("seniority");
       if ((categoryParam && categoryParam !== "all") || (personal && Boolean(buildRelevancePrefilter(answers)))) declaredOrder.push("role");
-      if (countryCodeParam || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       const tierAnswersFor = (relaxation: string) => {

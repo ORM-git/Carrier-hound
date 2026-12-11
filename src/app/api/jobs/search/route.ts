@@ -574,10 +574,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience")
       ),
       category: Boolean((category && category !== "all") || jobFunctionExpr),
-      other_countries: Boolean(
-        (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") ||
-        (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all")
-      ),
     });
 
     const buildSearchQuery = (
@@ -664,7 +660,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       query = query.eq("remote", true);
     }
 
-    if (!relaxedRung("other_countries") && countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
+    if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
       const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
       if (code) {
         // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
@@ -680,7 +676,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (!relaxedRung("other_countries") && locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
+    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
       const loc = sanitizeSearchQuery(locationParam);
       if (loc.toLowerCase() === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
