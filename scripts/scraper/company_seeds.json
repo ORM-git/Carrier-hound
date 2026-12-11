@@ -1161,14 +1161,6 @@
         "canonical_domain": "sailpoint.com"
       },
       {
-        "slug": "salesforce-slack",
-        "name": "Slack",
-        "tenant": "salesforce",
-        "wd_cluster": "wd12",
-        "site": "Slack",
-        "canonical_domain": "slack.com"
-      },
-      {
         "slug": "saputo",
         "name": "Saputo",
         "tenant": "saputo",
