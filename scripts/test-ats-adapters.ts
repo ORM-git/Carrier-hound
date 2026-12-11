@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 import { WorkableAdapter } from './adapters/workable';
 import { SmartRecruitersAdapter } from './adapters/smartrecruiters';
 import { RecruiteeAdapter } from './adapters/recruitee';
-import { BreezyAdapter } from './adapters/breezy';
+import { BreezyAdapter, breezySalaryColumns } from './adapters/breezy';
 import { TeamtailorAdapter } from './adapters/teamtailor';
 import { PersonioAdapter } from './adapters/personio';
 import {
@@ -135,6 +135,7 @@ const BREEZY_FIXTURE = [
       is_remote: true,
     },
     department: 'DevOps',
+    salary: '$90,000 – $135,000 / year',
     published_at: '2026-01-15T10:00:00Z',
     description: '<p>DevOps Lead description</p>',
   },
@@ -354,6 +355,16 @@ async function runTests() {
   assert(breezyJobs[0].country_code === 'CA', 'Breezy country code parsed');
   assert(breezyJobs[0].remote === true, 'Breezy location.is_remote mapped to remote');
   assert(breezyJobs[0].apply_url === 'https://acme.breezy.hr/p/bz-101', 'Breezy apply_url well-formed');
+  // Row 22: Breezy publishes pay as a formatted string and the adapter used to drop it.
+  assert(breezyJobs[0].salary_min === 90000, 'Breezy published salary min parsed');
+  assert(breezyJobs[0].salary_max === 135000, 'Breezy published salary max parsed');
+  assert(breezyJobs[0].salary_period === 'yearly', 'Breezy published period parsed as stated yearly');
+  assert(breezyJobs[0].salary_period_stated === true, 'Breezy published period is marked stated');
+  const breezyNoPay = breezySalaryColumns(undefined, 'DevOps Lead', 'Toronto');
+  assert(breezyNoPay.salary_min === null && breezyNoPay.salary_max === null, 'Breezy with no published pay stays empty');
+  assert(breezyNoPay.salary_period === undefined, 'Breezy with no published pay does not assert a period');
+  const breezyWordsOnly = breezySalaryColumns('Competitive', 'DevOps Lead', 'Toronto');
+  assert(breezyWordsOnly.salary_min === null, 'Breezy pay word with no amount is not a salary');
 
   // ---------------------------------------------------------------------------
   // 5. Teamtailor Adapter Test

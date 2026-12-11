@@ -1358,6 +1358,21 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
   });
 
+  // Owner, 11 Dec: the three-card recommended page. A saved salary floor is applied as a hard filter over a column
+  // that is 82.5% null, so a null-excluding clause leaves a handful of rows and the page says "end of list". The
+  // route reaches applySalaryMin (route.ts:525); this pins that a job with no salary recorded survives the floor
+  // and that a stated salary below it does not.
+  it("salaryMin keeps a job with no salary recorded and still drops one below the floor", async () => {
+    const unknown = mk("unknown-salary", "Software Engineer", { location: "Pune, India", country_code: "IN", salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null });
+    const below = mk("below-floor", "Software Engineer II", { location: "Pune, India", country_code: "IN", salary_min: 1000, salary_max: 2000, currency: "INR", salary_period: "month" });
+    state.tables.jobs = [unknown, below];
+    state.tables.jobs_public = [unknown, below];
+    const body = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=100000", TOKEN))).json();
+    const got = body.jobs.map((j: any) => j.id);
+    expect(got).toContain("unknown-salary");
+    expect(got).not.toContain("below-floor");
+  });
+
   const ids = (jobs: any[]) => new Set(jobs.map((j) => j.id));
   const expectEligibleMasked = (jobs: any[]) => {
     const got = ids(jobs);
@@ -1840,7 +1855,9 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     } finally { spy.mockRestore(); }
   });
 
-  it("a hydration miss (row deleted after ranking) leaves out only that row", async () => {
+  // Owner, 11 Dec: the page used to shrink to 24 here. A row that genuinely went away still leaves the page, but the
+  // pool refills its slot, so a Pro page is the same size as a Free page on the same filters.
+  it("a hydration miss (row deleted after ranking) drops that row and refills the page from the pool", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     const victim = before.jobs[7].id;
     state.queries = [];
@@ -1851,7 +1868,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       return origPush(q);
     }) as any;
     const after = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
-    expect(after.jobs.map((j: any) => j.id)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => id !== victim));
+    const ids = after.jobs.map((j: any) => j.id);
+    expect(ids).not.toContain(victim);
+    expect(ids.length).toBe(before.jobs.length);
+    expect(ids.slice(0, 7)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => id !== victim).slice(0, 7));
     expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl)).toBe(true);
   });
 
@@ -1879,10 +1899,13 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       return origPush(q);
     }) as any;
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
-    expect(res.status).toBe(200);
     const after = await res.json();
+    if (res.status !== 200) console.log("PROBEERR", res.status, JSON.stringify(after).slice(0, 300));
+    expect(res.status).toBe(200);
     expect(changed).toBe(true);
-    expect(after.jobs.map((j: any) => j.id)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => !victims.includes(id)));
+    const ids = after.jobs.map((j: any) => j.id);
+    for (const victim of victims) expect(ids).not.toContain(victim);
+    expect(ids.length).toBe(before.jobs.length);
     expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl && j.company !== "Verified Employer")).toBe(true);
     // The candidate query did see them: only hydration's recheck removed them.
     const candidate = state.queries.find((q: any) => !isHydrate(q))!;
@@ -2266,5 +2289,69 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     for (const job of body.jobs) {
       expect(job.company).toBe(COMPANY);
     }
+  });
+});
+
+// Owner, 11 Dec: "after that I still want a wider listing". The relevance pre-filter narrows on the account's saved
+// roles, resume titles, fields and skills - none of which the reader filtered - and ANDs that with the filter they did
+// set. An explicit category is the reader saying what they want, so the pre-filter must not narrow it.
+describe("an explicit category is not narrowed by the profile pre-filter", () => {
+  it("returns a full page for a category the saved profile is not about", async () => {
+    const prefs = state.tables.user_preferences.find((p: any) => p.user_id === "u_pro_answers");
+    prefs.roles = ["Registered Nurse"];
+    prefs.categories = ["healthcare"];
+
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?category=engineering&pageSize=25", "tok-pro-with-answers")
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(25);
+    for (const job of body.jobs) expect(job.category).toBe("engineering");
+  });
+});
+
+// Owner, 11 Dec: six live chips (marketing, sales, finance, product, design, hr) had no branch in any filter chain,
+// so they fell to `category.ilike.%slug%,title.ilike.%slug%` - a raw substring with no word boundary. "Christian"
+// was an hr job and "production" was a product job. These assert the feed now answers with the chip's own category
+// or a whole-word title term, and nothing else.
+describe("category chips with their own branch: the predicate matches the category, not a substring", () => {
+  const row = (id: string, title: string, category: string, postedAt: string) => ({
+    id, title, category, company: "Co " + id, company_id: "co_" + id, location: "Remote", remote: true,
+    remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true,
+    posted_at: postedAt, created_at: postedAt, first_seen_at: postedAt,
+    apply_url: "https://example.com/apply", source_type: "direct", source: "direct",
+    description: "x", skills: [], status: "active", is_active: true, logo_url: null,
+  });
+
+  it("category=hr excludes a Christian school teacher and an hourly warehouse role", async () => {
+    state.tables.jobs = [
+      row("hr-1", "HR Manager", "hr", "2026-12-10T10:00:00Z"),
+      row("hr-2", "Christian School Teacher", "education", "2026-12-10T09:00:00Z"),
+      row("hr-3", "Warehouse Hourly Associate", "logistics", "2026-12-10T08:00:00Z"),
+      row("hr-4", "Recruiter, Talent Acquisition", "other", "2026-12-10T07:00:00Z"),
+      // The mirror of the exclusion above: a row the ingest filed elsewhere but whose title is unambiguously hr must
+      // still be reachable. Without this, deleting "human resources" from the term list leaves every test green.
+      row("hr-5", "Human Resources Manager", "other", "2026-12-10T06:00:00Z"),
+    ];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=hr&pageSize=25", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const ids = body.jobs.map((j: any) => j.id).sort();
+    expect(ids).toEqual(["hr-1", "hr-4", "hr-5"]);
+  });
+
+  it("category=product excludes production roles", async () => {
+    state.tables.jobs = [
+      row("pr-1", "Product Manager", "product", "2026-12-10T10:00:00Z"),
+      row("pr-2", "Production Operator", "manufacturing", "2026-12-10T09:00:00Z"),
+      row("pr-3", "Food Production Supervisor", "other", "2026-12-10T08:00:00Z"),
+    ];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=product&pageSize=25", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
   });
 });
