@@ -2,6 +2,9 @@
  * Exit 1 on degraded evidence, 2 on missing/unavailable evidence; never 0
  * silently. Alert delivery/paging is intentionally outside this script. */
 import { createClient } from "@supabase/supabase-js";
+import * as fs from "fs";
+import * as path from "path";
+import { findDeadEnabledTargets, findNewDeadTargets, type DeadTarget } from "./lib/dead-targets";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateSourceFreshness, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
@@ -25,6 +28,55 @@ async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise
   const r = await sendSourceHealthAlert({ kind, summary, runUrl, at: new Date().toISOString() }, process.env, dispatchAppsScriptMail);
   if (r.reason === "sent") console.log("[SOURCE-HEALTH] alert email sent.");
   else console.log(`::notice::source-health alert email not sent (${r.reason}); set APPS_SCRIPT_MAIL_URL, APPS_SCRIPT_MAIL_SECRET and SOURCE_HEALTH_ALERT_EMAIL.`);
+}
+
+/**
+ * Issues-doc row 35: an enabled target whose fetches keep failing.
+ *
+ * Evidence is already collected: job_fetch_evidence records one row per board fetch, and a failed
+ * fetch lands as completeness_reason = "page_error". A board that failed at least twice in the
+ * window AND produced no successful fetch at all is dead. The second half matters: one bad minute
+ * on a healthy board must not page anyone.
+ */
+const DEAD_TARGET_WINDOW_HOURS = 24;
+
+async function findDeadTargets(client: ReturnType<typeof createClient>): Promise<DeadTarget[]> {
+  const since = new Date(Date.now() - DEAD_TARGET_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+  const { data, error } = await client
+    .from("job_fetch_evidence")
+    .select("source,board,completeness_reason,created_at")
+    .eq("completeness_reason", "page_error")
+    .gte("created_at", since)
+    .limit(1000);
+  if (error) throw new Error(`job_fetch_evidence query failed: ${error.message}`);
+
+  const targets = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), "scripts/config/companies-scheduled.json"), "utf8")
+  );
+  const candidates = findDeadEnabledTargets(data ?? [], targets);
+  if (candidates.length === 0) return [];
+
+  // A board with even one non-error fetch in the window is alive, whatever else it did.
+  const boards = Array.from(new Set(candidates.map((c) => c.board)));
+  const { data: alive, error: aliveError } = await client
+    .from("job_fetch_evidence")
+    .select("source,board")
+    .in("board", boards)
+    .neq("completeness_reason", "page_error")
+    .gte("created_at", since)
+    .limit(1000);
+  if (aliveError) throw new Error(`job_fetch_evidence liveness query failed: ${aliveError.message}`);
+
+  const aliveKeys = new Set((alive ?? []).map((r: { source: string; board: string }) => `${String(r.source).toLowerCase()}:${String(r.board).toLowerCase()}`));
+  return candidates.filter((c) => !aliveKeys.has(`${c.source.toLowerCase()}:${c.board.toLowerCase()}`));
+}
+
+/** The set that was already dead when the guard landed; only targets outside it fail the gate. */
+function readDeadTargetBaseline(): string[] {
+  const p = path.join(process.cwd(), "scripts/config/dead-targets-baseline.json");
+  if (!fs.existsSync(p)) return [];
+  const parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  return Array.isArray(parsed?.known_dead) ? parsed.known_dead : [];
 }
 
 async function main() {
@@ -75,6 +127,20 @@ async function main() {
         (freshness.insufficientEvidenceSources.length ? `: ${freshness.insufficientEvidenceSources.join(", ")}` : "")
     );
     process.exit(2);
+  }
+  // Row 35: a target that 404s on every fetch is a dead source, not a slow one, and it must fail
+  // the gate rather than sit in the log as a warning nobody reads.
+  const dead = await findDeadTargets(client);
+  const knownDead = readDeadTargetBaseline();
+  const newDead = findNewDeadTargets(dead, knownDead);
+  if (dead.length) {
+    console.log(`[DEAD-TARGETS] ${dead.length} enabled target(s) failing every fetch, ${knownDead.length} of them already known.`);
+  }
+  if (newDead.length) {
+    const list = newDead.map((d) => `${d.id} (${d.failures} failed fetches, last ${d.lastFailureAt})`).join("; ");
+    console.error(`[DEAD-TARGET-ALERT] newly dead enabled targets: ${list}`);
+    await emailAlert("degraded", `newly dead targets still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+    process.exit(1);
   }
   // not_configured keeps the pre-#791 verdict text; configured+healthy names the sources it judged.
   console.log(

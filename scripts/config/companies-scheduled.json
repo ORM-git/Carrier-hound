@@ -18029,7 +18029,7 @@
     "name": "Dapster",
     "type": "ashby",
     "target": "Dapster",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-delphina",
@@ -71614,7 +71614,7 @@
     "name": "Exadel",
     "type": "greenhouse",
     "target": "externaljobboards",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "greenhouse-willamette-dental",
@@ -79846,7 +79846,7 @@
     "name": "Liberate",
     "type": "greenhouse",
     "target": "liberate",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "greenhouse-kid-s-country",
