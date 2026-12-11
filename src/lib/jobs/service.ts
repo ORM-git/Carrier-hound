@@ -557,25 +557,11 @@ export interface FeedTailCursor {
   id: string;
 }
 
-const FEED_TAIL_TAG = "t1";
-const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
-const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
-/** Cursor is a plain delimited string, not base64: it is read in the browser bundle too, and every part is
- *  validated on the way back in before it reaches a PostgREST filter. */
-export function encodeFeedTailCursor(c: FeedTailCursor): string {
-  return [FEED_TAIL_TAG, c.at ?? "", c.id].join("|");
-}
-
-export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
-  if (!raw || typeof raw !== "string") return null;
-  const parts = raw.split("|");
-  if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
-  const at = parts[1] ? parts[1] : null;
-  if (at !== null && !FEED_TAIL_TS.test(at)) return null;
-  if (!FEED_TAIL_ID.test(parts[2])) return null;
-  return { at, id: parts[2] };
-}
+// The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
+// same encoding rather than a second one. Re-exported here for the browser path that still reads it.
+import { encodeFeedTailCursor, parseFeedTailCursor, type FeedTailCursor as SharedFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */
 function oldestFeedKey(rows: any[]): FeedTailCursor | null {
