@@ -296,6 +296,34 @@ class WriterTests(unittest.TestCase):
         self.assertFalse(writer.hard_stop)
         self.assertNotIn("SECRET", json.dumps(stats))
 
+    def test_the_identity_lookup_fetches_the_version_the_guard_compares(self):
+        """The guard is only as good as the column the lookup asks for.
+
+        QA caught the first version of this PR shipping an inert guard: the select list did not include
+        last_seen_at, so every guarded update silently fell back to an unconditional write. This test reads
+        the select out of the request production actually sends, so it cannot pass on a fixture.
+        """
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old", "last_seen_at": "2026-12-11T00:00:00+00:00"}]
+        rec = Recorder(existing=existing, patch_=lambda *_: httpx.Response(200, json=[{"id": "ex-1"}]))
+        run_writer(rec, [good_row(1, title="New")])
+        lookups = [url for method, url in rec.requests if method == "GET" and "source_job_id.in." in url]
+        self.assertEqual(len(lookups), 1, "one identity lookup per chunk")
+        select = lookups[0].split("select=")[1].split("&")[0]
+        self.assertIn("last_seen_at", select.split(","),
+                      "the identity lookup must fetch the version the update guard compares")
+
+    def test_an_ambiguous_update_response_is_still_a_write_error(self):
+        """The other half of the split: an unconfirmed response is a failed write, never a skipped race."""
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old", "last_seen_at": "2026-12-11T00:00:00+00:00"}]
+        # A 200 that confirms some row other than ours: not an empty list, so not a lost race.
+        rec = Recorder(existing=existing, patch_=lambda *_: httpx.Response(200, json=[{"id": "somebody-else"}]))
+        stats, writer = run_writer(rec, [good_row(1, title="New")])
+        self.assertEqual(stats["write_race_skipped_count"], 0, "an ambiguous write is not a lost race")
+        self.assertEqual(stats["failed_writes"], 1)
+        self.assertTrue(any("did not confirm row" in e for e in stats["tolerated_write_errors"]),
+                        "it is a failed write, inside the one-row budget, so it is tolerated not silent")
+        self.assertFalse(writer.hard_stop)
+
     def test_23514_batch_rejection_is_isolated_row_by_row(self):
         def post(_req, body):
             if len(body) > 1 or body[0]["source_job_id"] == "2":

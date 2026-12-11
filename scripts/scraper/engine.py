@@ -875,7 +875,7 @@ class SupabaseSetDiffWriter:
             quoted_sids = ",".join(f'"{sid}"' for sid in sids)
             q_url = (
                 f"{self.base_url}/jobs"
-                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain{YEARS_SELECT if years_columns_enabled() else ''}"
+                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain,last_seen_at{YEARS_SELECT if years_columns_enabled() else ''}"
                 f"&or=(source_job_id.in.({quoted_sids}))"
             )
             try:

@@ -797,13 +797,15 @@ async def run_master_ingestion(
             rej = sum(1 for k in keys if key_str[k] in rejected_keys)
             dups = {k for k in keys if key_str[k] in duplicate_keys}
             persisted = keys & key_sets["persisted_source_keys"]
+            # A raced row was written by the other run, so it is neither persisted here nor failed here.
+            raced = sum(1 for k in keys if key_str[k] in race_keys)
             src.update(validated=len(keys) - rej, rejected=rej,
                        salary_sanitized=sum(1 for k in keys if key_str[k] in sanitized_keys),
                        duplicate_skipped=len(dups),
-                       race_skipped=sum(1 for k in keys if key_str[k] in race_keys),
+                       race_skipped=raced,
                        inserted=len(keys & key_sets["inserted_source_keys"]), updated=len(keys & key_sets["updated_source_keys"]),
                        # not persisted for a reason other than rejection/duplicate (stopped writes, withheld writes)
-                       failed=(len(keys) - rej - len(dups) - len(persisted)) if writes_attempted else 0,
+                       failed=(len(keys) - rej - len(dups) - raced - len(persisted)) if writes_attempted else 0,
                        expired=expired_by_source.get(src["source"], 0))
             if "measures" in rep:  # metric only: never an input to the health condition below
                 src.update(rep["measures"], jobs_persisted=len(persisted) if writes_attempted and not dry_run else None)
