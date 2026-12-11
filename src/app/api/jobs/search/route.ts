@@ -582,10 +582,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience")
       ),
       category: Boolean((category && category !== "all") || jobFunctionExpr),
-      other_countries: Boolean(
-        (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") ||
-        (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all")
-      ),
+      // NOT relaxed here yet (QA, 11 Dec): the rung below only gates the country and location clauses out, which makes
+      // the page country-agnostic instead of widening it to worldwide-remote, and the rows the ladder adds skip the
+      // eligibility filter. A job the reader cannot take must never widen in, so country stays strict on this route
+      // until the rung widens properly (worldwide-remote only) and its rows are eligibility-filtered.
+      other_countries: false,
     });
 
     const buildSearchQuery = (
@@ -1323,6 +1324,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         let added = 0;
         for (const row of data) {
           if (rows.length >= pageSize) break;
+          // Ladder rows get the same eligibility test as the strict page: the strict path filters before assembling
+          // rows, and a row that widens in through a relaxed filter must clear the same bar.
+          if (isEligibilityFilterActive && !isJobEligible(row, normalizedUserCountries.codes, { filterEnabled: true })) continue;
           const id = String(row.id);
           if (seenIds.has(id)) continue;
           seenIds.add(id);
