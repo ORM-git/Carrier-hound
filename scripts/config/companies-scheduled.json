@@ -73878,13 +73878,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-exadel-inc-website",
-    "name": "Exadel Inc (Website)",
-    "type": "greenhouse",
-    "target": "exadelinc",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-o-group",
     "name": "O Group",
     "type": "greenhouse",
