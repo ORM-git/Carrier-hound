@@ -79,4 +79,37 @@ describe("admin overview when the stats read fails", () => {
     // An empty list on a successful read is a real empty list.
     expect(screen.getByText("No users found.")).toBeInTheDocument();
   });
+
+  it("keeps the real empty activity copy for a successful read with no activity", async () => {
+    // A successful read that genuinely has no rows must still read as empty, not as unavailable.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              ok: true,
+              stats: {
+                totalViews: 0,
+                uniqueVisitors: 0,
+                totalUsers: 0,
+                totalProUsers: 0,
+                dailyViews: [],
+                recentSignups: [],
+              },
+            }),
+            { status: 200 }
+          )
+      )
+    );
+
+    render(<AdminDashboardPage />);
+
+    await waitFor(() =>
+      expect(screen.getByText("No activity recorded.")).toBeInTheDocument()
+    );
+    expect(screen.getByText("No users found.")).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable")).toBeNull();
+    expect(screen.queryByText(/stats request failed/i)).toBeNull();
+  });
 });
