@@ -149,7 +149,7 @@ type GlobeMapStyle = "dots" | "night" | "satellite" | "minimal";
 
 const GLOBE_MAP_TEXTURES: Record<GlobeMapStyle, string> = {
   // Light geography is rendered from the repository Natural Earth land polygons.
-  dots: "/globe/earth-radar-boundaries.png",
+  dots: "/globe/earth-radar-boundaries.webp",
   night: "/globe/earth-night.jpg",
   satellite: "/globe/earth-blue-marble.jpg",
   minimal: "/globe/earth-dark.jpg",
@@ -1073,7 +1073,7 @@ export default function JobRadarGlobe() {
           earthMat.needsUpdate = true;
         } else {
           textureLoader.load(
-            "/globe/earth-topology.png",
+            "/globe/earth-topology.webp",
             (bumpTex) => {
               if (isCancelled) {
                 bumpTex.dispose();
