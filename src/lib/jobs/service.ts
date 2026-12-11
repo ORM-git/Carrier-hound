@@ -202,6 +202,8 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
+  /** Set with error "forbidden": which existing surface the rejection belongs on. */
+  forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
@@ -491,6 +493,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
@@ -760,9 +763,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
           if (!recRes) return { retryable: true };
           if (recRes.status === 403) {
+            // A rejected request is an authorization answer, not a load failure: it carries which
+            // surface it belongs on, so the page never paints "no jobs" for it.
             return {
               retryable: false,
-              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "forbidden",
+                forbiddenSurface: await readForbiddenSurface(recRes),
+              },
             };
           }
           if (!recRes.ok) {
@@ -890,6 +902,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
+          forbiddenSurface: await readForbiddenSurface(res),
         };
       }
       if (res.status === 503) {
