@@ -10,20 +10,32 @@ on:
 permissions:
   contents: read
 
-jobs:
-  ci:
-    name: Build, Lint & Test Suite
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+# One job used to run every check one after another, so the whole gate waited
+# on the sum of them (20+ minutes, almost all of it the script suites). The work
+# is now split into jobs that run at the same time, and the script suites are
+# sharded across a matrix. The last job, "Build, Lint & Test Suite", runs no
+# checks of its own: it passes only when every job above it passed, so the
+# single check branch protection knows keeps its meaning.
+#
+# The unit tests are sharded as well, because the single vitest job was the
+# longest job left after the split (7m01s while everything else finished inside
+# 4m13s). Three shards run the same tests in parallel, and a coverage job merges
+# their reports and applies the whole-suite thresholds, so sharding does not
+# weaken the coverage gate.
+env:
+  NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
+  SUPABASE_URL: 'https://placeholder.supabase.co'
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+  SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
+  SUPABASE_SERVICE_ROLE_KEY: ''
+  SUPABASE_SERVICE_KEY: ''
+  GROQ_API_KEY: ''
 
-    env:
-      NEXT_PUBLIC_SUPABASE_URL: 'https://placeholder.supabase.co'
-      SUPABASE_URL: 'https://placeholder.supabase.co'
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
-      SUPABASE_ANON_KEY: 'dummy-anon-key-ci'
-      SUPABASE_SERVICE_ROLE_KEY: ''
-      SUPABASE_SERVICE_KEY: ''
-      GROQ_API_KEY: ''
+jobs:
+  static-checks:
+    name: Static, Type & Policy Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
@@ -38,10 +50,63 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Run Type Check
+        run: npm run type-check
+
+      - name: Run Linter
+        run: npm run lint
+
+      - name: Error Budget Policy Check
+        run: npx tsx scripts/test-error-budget-policy.ts
+
+      - name: Account Deletion Anonymize Checks
+        run: npx tsx scripts/test-account-deletion-anonymize.ts
+
+      - name: Sub-processor Inventory Check
+        run: npx tsx scripts/test-subprocessor-inventory.ts
+
+      - name: API Versioning Policy Check
+        run: npx tsx scripts/test-api-versioning-policy.ts
+
+      - name: Release Versioning Policy Check
+        run: npx tsx scripts/test-release-versioning-policy.ts
+
+      - name: Schema Dump Freshness Check
+        run: npx tsx scripts/check-schema-dump-freshness.ts
+
+      - name: Config Drift Check
+        run: npx tsx scripts/check-config-drift.ts
+
+      - name: Suite-runner Integrity
+        run: npx tsx scripts/test-suite-runner-integrity.ts
+
+      - name: Shard Assignment Integrity
+        run: npx tsx scripts/test-suite-shards.ts
+
+  python-scraper:
+    name: Python Scraper Suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
       - name: Setup Python & pytest
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        # One pytest case executes scripts/test-postgres-migration-rollback-fixture.ts through npx tsx, and that
+        # fixture imports @electric-sql/pglite from node_modules. The old single job had already run npm ci here.
+        run: npm ci
 
       - name: Install pytest and scraper requirements
         # The scraper's pinned runtime deps (incl. python-jobspy) must install cleanly from requirements.txt.
@@ -51,20 +116,46 @@ jobs:
         # Every scripts/scraper/test_*.py (engine, CLI safety, source fixes); test:all only runs the identity contract.
         run: python -m pytest -q scripts/scraper/ scripts/analysis/
 
-      - name: Error Budget Policy Check
-        run: npx tsx scripts/test-error-budget-policy.ts
+  build:
+    name: Build & Budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
 
-      - name: Run Type Check
-        run: npm run type-check
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
 
-      - name: Run Linter
-        run: npm run lint
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
 
-      - name: Account Deletion Anonymize Checks
-        run: npx tsx scripts/test-account-deletion-anonymize.ts
+      - name: Install Dependencies
+        run: npm ci
 
       - name: Build Application
         run: npm run build
+
+      - name: Admin Identity Not In the Client Bundle
+        # The admin allow-list address must never reach a browser. On 2026-12-11 it was inside the
+        # /admin client chunk, because a "use client" layout imported it. This step reads the build
+        # output, not the source, and fails on any form of the address it can decode (literal,
+        # escaped, percent-encoded, split across literals, base64). The self-test runs first so a
+        # green result cannot come from a detector that stopped detecting.
+        run: npm run check:admin-bundle -- --self-test
+
+      - name: Upload the static export for the script suites
+        # Two registered suites read the static export (test-zoom-reflow.ts,
+        # test-url-state-assertions.ts) and hard-fail without out/. The old
+        # single job built before it ran the suites; the sharded job does not,
+        # so the export travels as an artifact instead of being built six times.
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-export
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Performance Budget (Lighthouse)
         # Measures the static export in out/ against budgets/performance.json
@@ -88,23 +179,154 @@ jobs:
       - name: Bundle Size Budget
         run: npm run check:budget
 
-      - name: Sub-processor Inventory Check
-        run: npx tsx scripts/test-subprocessor-inventory.ts
+  script-suites:
+    name: Script Test Suites (shard ${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # The build job uploads the static export two registered suites read. Without this the shard starts before the
+    # artifact exists and download-artifact fails with "Artifact not found for name: static-export".
+    needs: build
 
-      - name: Run Test Suite (test:all)
-        run: npm run test:all -- --coverage
+    strategy:
+      # Report every shard's result even when one fails: a red shard should not
+      # hide whether the other five were green.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
 
-      - name: API Versioning Policy Check
-        run: npx tsx scripts/test-api-versioning-policy.ts
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
 
-      - name: Release Versioning Policy Check
-        run: npx tsx scripts/test-release-versioning-policy.ts
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
 
-      - name: Schema Dump Freshness Check
-        run: npx tsx scripts/check-schema-dump-freshness.ts
+      - name: Install Dependencies
+        run: npm ci
 
-      - name: Config Drift Check
-        run: npx tsx scripts/check-config-drift.ts
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-      - name: Suite-runner Integrity
-        run: npx tsx scripts/test-suite-runner-integrity.ts
+      - name: Install pytest
+        # scripts/test-python-identity-contract.ts is a pytest wrapper: it runs scripts/scraper/test_identity_contract.py
+        # through `python3 -m pytest`. The old single job had pytest installed before it reached the suites.
+        run: pip install pytest
+
+      - name: Download the static export
+        uses: actions/download-artifact@v4
+        with:
+          name: static-export
+          path: out/
+
+      - name: Run Test Suite shard (test:suite)
+        # Every registered suite still runs exactly once per run; the shard only
+        # decides which job runs it. scripts/test-suite-shards.ts proves the
+        # split covers the list with no gap and no duplicate.
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/6
+
+  unit-tests:
+    name: Unit Tests (vitest, shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # vitest splits the collected test files across the shards, so every test
+    # still runs once per pull request: same files, same setup file, same
+    # config, nothing skipped and nothing excluded.
+    strategy:
+      # A red shard must not cancel the other two: the coverage job needs all
+      # three reports, and a cancelled shard would hide whether its tests pass.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Unit Tests (test:unit, shard ${{ matrix.shard }}/3)
+        # vitest.shard.config.ts is vitest.config.ts with the whole-suite
+        # thresholds switched off and the json reporter on: a third of the suite
+        # cannot meet the whole-suite numbers on its own, and the merged report
+        # in the coverage job below is where those numbers are checked.
+        run: >-
+          npm run test:unit --
+          --config vitest.shard.config.ts
+          --shard ${{ matrix.shard }}/3
+          --coverage
+          --coverage.reportsDirectory=coverage-shard-${{ matrix.shard }}
+
+      - name: Upload the shard's coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: coverage-shard-${{ matrix.shard }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-gate:
+    name: Coverage Gate (merged from 3 shards)
+    # Needs the shards' reports. A failed shard leaves this job skipped, which
+    # fails the gate below instead of checking two thirds of the suite quietly.
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        # scripts/merge-coverage.ts merges through istanbul-lib-coverage, which
+        # npm ci brings in with @vitest/coverage-v8.
+        run: npm ci
+
+      - name: Download the shard coverage
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-shard-*
+          path: coverage-shards
+
+      - name: Merge the shards and apply the coverage thresholds
+        # One report for the whole suite, compared against the same thresholds
+        # the unsharded run used: the gate keeps its meaning, not a third of it.
+        run: npx tsx scripts/merge-coverage.ts
+
+  ci-gate:
+    name: Build, Lint & Test Suite
+    # Runs even when an upstream job failed or was cancelled, so the gate itself
+    # is what turns red instead of being skipped and leaving the PR waiting.
+    if: always()
+    needs: [static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Fail unless every upstream job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          not_green=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success")] | length')
+          if [ "$not_green" -ne 0 ]; then
+            echo "::error::$not_green upstream job(s) did not succeed"
+            exit 1
+          fi

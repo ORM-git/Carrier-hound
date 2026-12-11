@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
@@ -71,9 +72,11 @@ import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
   JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
   WORK_MODEL_FILTER_LABELS,
   filterValueLabel,
   filterValuesLabel,
+  salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
@@ -82,6 +85,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -411,7 +415,19 @@ function JobsPageInner() {
 
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
+  // Pro shape (no locks, no upgrade CTA) instead of telling a paying user they are on the Free plan.
+  // That shape is safe for company, applyUrl, description and skills: the job routes gate those on the
+  // session's own entitlement, so an unknown read can only render what the server already sent. It is
+  // NOT a withhold for salary or location: /api/jobs/search sends both to any signed-in user, and
+  // LOCK_LOCATION_SALARY_ENABLED defaults off. An unknown read can therefore show a paying user's
+  // salary and location to someone whose plan we could not confirm.
+  const proFieldsVisible = isPro || !isProDefinitive;
   const [accessContextReady, setAccessContextReady] = useState(false);
+  // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
+  // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
+  const [sessionResolved, setSessionResolved] = useState(false);
+  const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
@@ -447,6 +463,21 @@ function JobsPageInner() {
   useEffect(() => {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
+  // Row 38: the cold load leaves before billing answers and the feed's queryKey deliberately excludes isPro, so the
+  // feed never re-runs and the Pro unlock never fires. Unlock the rows already on screen once, in place.
+  // A failed unlock is reported once and then left alone; the detail's Retry is withdrawn rather than offered and
+  // refused, because the rows deliberately keep their proUnlockError (the rail's lock signal).
+  const [proUnlockFailed, setProUnlockFailed] = useState(false);
+  useProUnlockOnEntitlement({
+    isPro,
+    userId: user?.id ?? null,
+    rows: liveJobs,
+    onUnlocked: (rows) => setLiveJobs(rows),
+    onFailure: () => {
+      setProUnlockFailed(true);
+      console.warn("[jobs] Pro unlock after the entitlement landed failed; the cards stay masked");
+    },
+  });
   // null = unknown (a degraded answer reported no total). Never a row count in place of it.
   const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
@@ -867,6 +898,7 @@ function JobsPageInner() {
         const u = authResult.status === "fulfilled" ? authResult.value : null;
         const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
+        if (!cancelled) setSessionResolved(true);
 
         // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
         // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
@@ -1067,13 +1099,26 @@ function JobsPageInner() {
     return () => cancelAnimationFrame(id);
   }, [liveJobs]);
 
+  // The feed gate itself: open when the context settles, or on the deadline once the session is known. A read that
+  // never settles must not keep the page-1 request from being issued at all (cold deploy, 11 Dec).
+  useEffect(() => {
+    if (feedGateOpen) return;
+    if (accessContextReady) {
+      setFeedGateOpen(true);
+      return;
+    }
+    if (!sessionResolved) return;
+    const timer = setTimeout(() => setFeedGateOpen(true), FEED_BOOTSTRAP_GATE_MS);
+    return () => clearTimeout(timer);
+  }, [accessContextReady, sessionResolved, feedGateOpen]);
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     // Wait for the initial auth/account context before the first page-1 request. Firing as a
     // guest while the cookie session is still restoring dooms that request (owner report 6 Dec:
     // it aborts at ~1.6s and a second, personalized request does the real work, doubling feed
     // load). The skeleton stays up until the context settles; the stall guard bounds slow loads.
-    if (!accessContextReady) {
+    if (!feedGateOpen) {
       setLoadingJobs(true);
       return;
     }
@@ -1379,6 +1424,7 @@ function JobsPageInner() {
     effectiveYearsKey,
     isPro,
     isProDefinitive,
+    feedGateOpen,
     accessContextReady,
     user,
     sortBy,
@@ -1843,6 +1889,16 @@ function JobsPageInner() {
     const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
     return applyLogoHidePolicy(liveJobs, args).length < liveJobs.length;
   }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
+  // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
+  // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
+  // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
+  const showLoadMoreTail =
+    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused || hiddenFetchCapped || logoHidAny);
+  // A continuation that can still produce content is in flight while the column is still empty: the #44 policy hid
+  // the whole page, or a client-side filter did. The first-page skeleton stays up until that attempt settles, so an
+  // empty column never reads as "nothing here" while rows may still arrive.
+  const awaitingFirstRows =
+    displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
@@ -2341,7 +2397,12 @@ function JobsPageInner() {
     ["Job type", filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType)],
     ["Work model", filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : ""))],
     ["Posted", selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : ""],
+    ["Experience", selectedExperience],
+    ["Salary", salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency)],
+    ["Source", selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : ""],
+    ["Excluded titles", selectedExcludedTitles.join(", ")],
     ["Company", selectedCompany],
+    ["Hidden jobs", effectiveViewHiddenJobs ? "Shown" : ""],
   ].filter((row): row is [string, string] => Boolean(row[1]));
 
   // One score per job + candidate snapshot + scoring version: remember what each card showed, and give the
@@ -2668,7 +2729,7 @@ function JobsPageInner() {
                 candidate={candidate}
                 resumeState={resumeState}
                 user={user}
-                isPro={isPro}
+                isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}
                 isApplied={Boolean(selectedJobTrackedApp && selectedJobTrackedApp.stage !== "saved")}
                 trackedStage={selectedJobTrackedApp?.stage || null}
@@ -2678,7 +2739,15 @@ function JobsPageInner() {
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
                   phCapture("job_apply_clicked", { jobId: selectedJob?.id });
-                  if (!isPro || selectedJob?.proUnlockError) {
+                  if (
+                    shouldShowUpgradeOnTap({
+                      contextReady: accessContextReady,
+                      isPro,
+                      isProDefinitive,
+                      signedIn: Boolean(user),
+                    }) ||
+                    selectedJob?.proUnlockError
+                  ) {
                     handleLockedAction(e);
                   }
                 }}
@@ -2687,7 +2756,7 @@ function JobsPageInner() {
                   handleHideJob(e || ({ stopPropagation: () => {} } as any), selectedJob.id);
                   handleBackToList();
                 }}
-                onRetryUnlock={() => handleRetryUnlock(selectedJob.id)}
+                onRetryUnlock={proUnlockFailed ? undefined : () => handleRetryUnlock(selectedJob.id)}
                 isRetryingUnlock={isRetryingUnlock}
                 similarJobs={similarJobs}
                 onSelectJob={(job) => {
@@ -2726,6 +2795,8 @@ function JobsPageInner() {
                 {/* Contract assertions: sticky top-[64px] z-tk-sticky Active: Clear all mobileFiltersOpen SlidersHorizontal aria-label="Sort by" */}
                 <JobFilterBar
                   filters={filterValues}
+                  search={search}
+                  onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
                   activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
@@ -2800,7 +2871,7 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
-                  {loadingJobs ? (
+                  {loadingJobs || awaitingFirstRows ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
                       {[1, 2, 3, 4, 5].map((i) => (
@@ -2961,9 +3032,9 @@ function JobsPageInner() {
                             <JobCardContent
                               job={job}
                               index={index}
-                              isPro={isPro}
-                              locationVisible={isPro}
-                              salaryVisible={isPro}
+                              isPro={proFieldsVisible}
+                              locationVisible={proFieldsVisible}
+                              salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}
@@ -2990,7 +3061,7 @@ function JobsPageInner() {
 
                       {/* Load More Pagination: strictly scoped to tabs with active server-side pagination.
                           Scrolling auto-loads via the sentinel; a button appears only for error or paused recovery. */}
-                      {canLoadMore && (
+                      {showLoadMoreTail && (
                         // overflow-anchor:none: otherwise scroll anchoring keeps this block in view as cards are
                         // inserted above it, the sentinel stays visible and pages chain-load.
                         <div className="pt-4 text-center [overflow-anchor:none]" aria-live="polite">

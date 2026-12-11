@@ -14,6 +14,11 @@ on:
     - cron: '17 1-17 * * *'
   workflow_dispatch:
     inputs:
+      fire:
+        description: 'Cron expression this dispatch replaces, e.g. "17 5 * * *". Set it and the run behaves exactly like that scheduled fire: same profile, same DB pre-flight, same recency window. Leave it empty and the dispatch behaves as a manual dispatch always has.'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Run in dry-run mode (no writes to Supabase)'
         required: false
@@ -61,8 +66,10 @@ jobs:
       - name: Pick run profile (full at night, light by day)
         id: profile
         env:
-          EVENT: ${{ github.event_name }}
-          CRON: ${{ github.event.schedule }}
+          # A dispatch that names the fire it replaces is that fire: same profile, same pre-flight, same
+          # recency window. The Cloudflare dispatcher sends it because GitHub drops most of its own fires.
+          EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
+          CRON: ${{ github.event.inputs.fire || github.event.schedule }}
         run: |
           set -euo pipefail
           PROFILE=full
@@ -80,7 +87,7 @@ jobs:
       - name: DB connection pre-flight (read-only, scheduled fires only)
         id: dbcheck
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
           SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Skip a scheduled fire when connections in use are at or above this percent of max_connections.
@@ -113,8 +120,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          EVENT: ${{ github.event_name }}
-          RECENT_MINUTES: ${{ github.event.schedule == '0 22 * * *' && '150' || '50' }}
+          EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
+          RECENT_MINUTES: ${{ (github.event.inputs.fire || github.event.schedule) == '0 22 * * *' && '150' || '50' }}
           DB_SKIP: ${{ steps.dbcheck.outputs.skip }}
         run: |
           set -euo pipefail

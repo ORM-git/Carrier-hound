@@ -24,7 +24,14 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
   it("every job card/detail logo passes the lock, and locked company text is a placeholder, not CSS-blurred", () => {
     const page = readFileSync("src/app/jobs/page.tsx", "utf8");
     const card = readFileSync("src/components/jobs/JobCardContent.tsx", "utf8");
-    expect(page).toMatch(/<JobCardContent\b[\s\S]*?isPro=\{isPro\}/);
+    // Intent, not literal: the card's isPro prop is what decides whether the unlocked logo renders, so assert the
+    // value is the Pro decision the page actually made. #1660 routes it through proFieldsVisible = isPro ||
+    // !isProDefinitive so an unresolved billing answer shows pro fields instead of locking a paying reader out;
+    // pinning the old token `isPro={isPro}` would fail that correct refactor while still passing a page that
+    // handed the card a constant.
+    expect(page).toMatch(/const proFieldsVisible = isPro \|\| !isProDefinitive;/);
+    expect(page).toMatch(/<JobCardContent\b[\s\S]*?isPro=\{proFieldsVisible\}/);
+    expect(page).not.toMatch(/<JobCardContent\b[\s\S]*?isPro=\{(?:true|false)\}/);
     const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
     expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{!isPro\}/g)).toHaveLength(2);
     expect(detail.match(/<CompanyLogo\b[^>]*locked=\{!isUnlocked\}/g)).toHaveLength(6);
