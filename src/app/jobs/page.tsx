@@ -83,7 +83,7 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
-import { arrivalAgeLabel, postedAgeLabel } from "@/lib/jobs/cardAge";
+import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -160,6 +160,28 @@ function inferJobLevel(title: string): string {
   if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
   if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
   return "";
+}
+
+function isPostedUnder24Hours(dateStr?: string): boolean {
+  if (!dateStr) return false;
+  const s = dateStr.trim().toLowerCase();
+  if (s === "today" || s === "just now" || s.includes("minute") || s.includes("sec")) {
+    return true;
+  }
+  const hourMatch = s.match(/^(\d+)\s*(?:h|hour|hours)(?:\s*ago)?$/);
+  if (hourMatch) {
+    const h = parseInt(hourMatch[1], 10);
+    return h >= 0 && h < 24;
+  }
+  const dayMatch = s.match(/^(\d+)\s*(?:d|day|days)(?:\s*ago)?$/);
+  if (dayMatch) {
+    const d = parseInt(dayMatch[1], 10);
+    return d < 1;
+  }
+  const timestamp = Date.parse(dateStr);
+  if (isNaN(timestamp)) return false;
+  const diffMs = Date.now() - timestamp;
+  return diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
 }
 
 function getTagColorClass(text: string): string {
@@ -2937,10 +2959,8 @@ function JobsPageInner() {
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
-                        const isRecent = isEarlyApplicant(job);
-                        // Arrival where the row has one, feed date where it does not: the badge above and the label
-                        // here must read the same clock, or a card shows a fresh chip beside no age at all.
-                        const postedRelative = arrivalAgeLabel(job.firstSeenAt) || postedAgeLabel(job.postedAt || job.date) || null;
+                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
+                        const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
                         const locInfo = parseJobLocation(job.location);
                         const jobLevel = inferJobLevel(job.title);
