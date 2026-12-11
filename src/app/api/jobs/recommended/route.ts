@@ -708,7 +708,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
-      return query.order("posted_at", { ascending: false }).order("id", { ascending: false }).limit(pageSize);
+      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize);
     };
     let fallbackWindowDays: number | null = null;
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
@@ -1229,7 +1229,7 @@ async function cheapDegradedResponse(
       let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
       if (withCategory && cats.length > 0) q = q.in("category", cats);
-      const query = Promise.resolve(q.order("posted_at", { ascending: false }).order("id", { ascending: false }).limit(pageSize));
+      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
