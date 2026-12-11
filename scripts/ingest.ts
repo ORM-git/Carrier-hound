@@ -23,7 +23,7 @@ import type { FetchContext, KnownJob } from './adapters/types';
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
 const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
-async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
+export async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
   if (fetchEvidenceDisabled) return;
   try {
     const evidence = buildSourceRunEvidence(input);
@@ -43,14 +43,14 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
       if (rpcTimer !== undefined) clearTimeout(rpcTimer); // never hold process exit open for the timeout
     }
     if (!persisted.ok) {
-      console.warn(`   [Fetch Evidence] persist failed (non-fatal): ${persisted.error}`);
+      recordDegradation('fetch evidence', persisted.error);
       if (/does not exist|PGRST202|42883|function not found/i.test(persisted.error)) {
         fetchEvidenceDisabled = true;
         console.warn('   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run');
       }
     }
   } catch (e) {
-    console.warn(`   [Fetch Evidence] evidence build failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+    recordDegradation('fetch evidence', e);
   }
 }
 
@@ -295,6 +295,52 @@ let hasIngestRunsTable = false;
 let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
+// Set once a run is far enough along to be recordable, so the process-level catch can still write a row
+// for a run that throws. A run that throws used to write nothing at all, which is indistinguishable from
+// a run that never started.
+let activeRunRecord: (() => Promise<void>) | null = null;
+/**
+ * Why schema detection failed, if it did. One thrown probe leaves every capability flag false and drops the
+ * pipeline into its most degraded mode - no ingest_runs row, no source_id keys, no employer identity - while
+ * the run still reported success. Recorded here because detection runs before the run summary exists, and
+ * read when the record is written so the run cannot claim success while its capabilities are unknown.
+ */
+let schemaDetectionError: string | null = null;
+
+/**
+ * Features that turned themselves off during this run, and why. A swallowed exception used to leave the
+ * feature disabled and the run green; anything recorded here makes the run record report 'warning' at
+ * minimum, never 'success'. Deliberate fallbacks are NOT recorded - see the four named exceptions in
+ * main() (kill switch, empty runs, keep all sources, ANALYZE).
+ */
+const degradedFeatures = new Map<string, string>();
+
+/** Record a feature that degraded, and log it once. Never throws: a reporting path must not fail a run. */
+function recordDegradation(feature: string, err: unknown): void {
+  const reason = err instanceof Error ? err.message : String(err);
+  degradedFeatures.set(feature, reason);
+  console.warn(`   \u26a0\ufe0f [Degraded] ${feature}: ${reason}`);
+}
+/** Test seam: the real capability probe needs a live Supabase client. */
+export function __setIngestRunsCapabilityForTests(value: boolean): void {
+  hasIngestRunsTable = value;
+}
+
+/** Test seam: the real detection needs a live client that throws. */
+export function __setSchemaDetectionErrorForTests(value: string | null): void {
+  schemaDetectionError = value;
+}
+
+/** Test seam: the source_id capability is set by the real probe. */
+export function __setSourceIdColumnForTests(value: boolean): void {
+  hasSourceIdColumn = value;
+}
+
+/** Test seam: the degraded-feature collector is module-level state. */
+export function __setDegradedFeatureForTests(feature: string, reason: string | null): void {
+  if (reason === null) degradedFeatures.delete(feature);
+  else degradedFeatures.set(feature, reason);
+}
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
@@ -345,6 +391,11 @@ function getSupabaseClient(): SupabaseClient | null {
 
 // Detect database capabilities to remain 100% backward compatible before/after migrations
 export async function detectSchemaCapabilities(supabase: SupabaseClient): Promise<void> {
+  // Both slots are module state, so detection must start from a clean slate rather than depend on the
+  // caller having reset them: a second detection in the same process would otherwise keep the first
+  // run's reason and report a degradation this run does not have.
+  schemaDetectionError = null;
+  degradedFeatures.clear();
   try {
     const { error: compErr } = await supabase.from('companies').select('id').limit(1);
     hasCompaniesTable = !compErr;
@@ -418,7 +469,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
       if (waErr) console.warn('[WorkAuth] flag is on but the 20261204e column is missing; nothing extra is written.');
     }
   } catch (err: any) {
-    console.warn(`[Schema Detection Warning]: ${err.message}`);
+    // Loud and recorded, not a console line: this catch disables every capability flag at once.
+    schemaDetectionError = err instanceof Error ? err.message : String(err);
+    console.warn(`[Schema Detection Warning]: ${schemaDetectionError}`);
+    console.warn('   ⚠️ Schema capabilities are UNKNOWN for this run: ingest_runs recording, source_id keys, employer identity and every optional column fall back to off.');
   }
 
   // 20261116d adds jobs.source_id; once present every write must carry it (see assertCanonicalSourceIds).
@@ -446,7 +500,7 @@ function descriptionSectionsFields(description: string, source?: string | null, 
     });
     return { sections: persistedSectionsForStorage(model), sections_version: model.contractVersion };
   } catch (err) {
-    console.warn(`   ⚠️ description sections extraction failed (non-fatal): ${(err as Error)?.message || err}`);
+    recordDegradation('description sections', err);
     return {};
   }
 }
@@ -536,8 +590,9 @@ export async function getOrCreateCompany(
       logoRepairQueue.add(inserted.id);
       return inserted.id;
     }
-  } catch {
-    // Ignore error
+  } catch (err) {
+    // A board with no company row loses its company_id and its logo: degraded, not silent.
+    recordDegradation('company resolution', err);
   }
   return null;
 }
@@ -806,7 +861,7 @@ export async function expireDisappearedLegacy(
         .in('id', disappeared);
       if (!error) expired += disappeared.length;
     } catch (err: any) {
-      console.warn(`   \u26a0\ufe0f Board closure warning: ${err.message}`);
+      recordDegradation('expiry', err);
     }
   }
   return expired;
@@ -872,9 +927,16 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
  */
 const KNOWN_JOB_REUSE_HOURS = 24;
 
-async function loadKnownJobsForSource(source: SourceConfig): Promise<Map<string, KnownJob>> {
+// The client is a parameter, not a module global: it is created inside main(), so a bare reference here
+// compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
+// silently disabled detail reuse.
+export async function loadKnownJobsForSource(
+  supabase: SupabaseClient,
+  source: SourceConfig
+): Promise<{ known: Map<string, KnownJob>; degraded: string | null }> {
   const known = new Map<string, KnownJob>();
-  if (!hasSourceIdColumn) return known; // legacy schema: no reliable per-target key, so no reuse
+  // legacy schema: no reliable per-target key, so no reuse. Not a degradation - nothing was promised.
+  if (!hasSourceIdColumn) return { known, degraded: null };
   const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
   try {
     const { data, error } = await supabase
@@ -884,15 +946,35 @@ async function loadKnownJobsForSource(source: SourceConfig): Promise<Map<string,
       .gte('last_seen_at', since)
       .limit(2000);
     if (error) {
-      console.warn(`   ⚠️ [Detail Reuse] ${source.name}: known-job preload failed (${error.message}); fetching every detail.`);
-      return known;
+      const why = `known-job preload failed (${error.message})`;
+      console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
+      return { known, degraded: why };
     }
     for (const row of (data || []) as Array<{ source_job_id: string | null } & KnownJob>) {
       if (row.source_job_id) known.set(row.source_job_id, row);
     }
   } catch (err) {
-    console.warn(`   ⚠️ [Detail Reuse] ${source.name}: known-job preload threw (${err instanceof Error ? err.message : String(err)}); fetching every detail.`);
+    // Counted, not swallowed: a feature that turned itself off must not leave the run looking green.
+    const why = `known-job preload threw (${err instanceof Error ? err.message : String(err)})`;
+    console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
+    return { known, degraded: why };
   }
+  return { known, degraded: null };
+}
+
+/**
+ * Load a board's stored rows and record the degradation if the preload could not run.
+ *
+ * The two halves are deliberately one call: when they were separate, deleting the reporting line left
+ * every test green while detail reuse silently fell back to fetching everything.
+ */
+export async function preloadKnownJobs(
+  supabase: SupabaseClient,
+  source: SourceConfig,
+  stats: SourceStats
+): Promise<Map<string, KnownJob>> {
+  const { known, degraded } = await loadKnownJobsForSource(supabase, source);
+  if (degraded) recordSourceFailure(stats, new Error(degraded));
   return known;
 }
 
@@ -903,6 +985,26 @@ async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: Fetc
 }
 
 /** A source-level failure (timeout, network, adapter error) is ONE warning, never N failed jobs. */
+/**
+ * The fetch context every source is fetched with.
+ *
+ * The preload lives here rather than inline in main() so a test can drive the path production takes:
+ * an adapter that declares preloadsKnownJobs gets its stored rows, and a preload that fails lands on
+ * the source as a warning instead of quietly turning detail reuse off.
+ */
+export async function prepareFetchContext(
+  adapter: { preloadsKnownJobs?: boolean },
+  supabase: SupabaseClient | null,
+  source: SourceConfig,
+  stats: SourceStats
+): Promise<FetchContext> {
+  const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
+  if (supabase && adapter.preloadsKnownJobs) {
+    fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
+  }
+  return fetchCtx;
+}
+
 export function recordSourceFailure(stats: SourceStats, err: unknown): void {
   stats.warnings = 1;
   stats.error = err instanceof Error ? err.message : String(err);
@@ -1061,6 +1163,88 @@ export async function updateExistingJobs(
   return firstError;
 }
 
+export interface IngestRunRecordOptions {
+  isDryRun: boolean;
+  isShardedRun: boolean;
+  isScheduledRun: boolean;
+  boardRecordsOut?: Record<string, unknown>;
+  /** Whether board self-healing was on for this run; decides if board_health rides along in coverage. */
+  selfHealOn?: boolean;
+  /** Set when the row is being written because the run threw: the row says failed, not success. */
+  forcedStatus?: 'failed';
+}
+
+/**
+ * Write this run's row into ingest_runs.
+ *
+ * Called on the normal path, and from the process-level catch through the failure recorder that main()
+ * registers: a run that throws used to write no row at all, so "the pipeline says success but the record
+ * table has no row" and "the shard never ran" looked identical. A row that says failed is the most useful
+ * row in the table. Insert errors are logged, never swallowed.
+ */
+export async function recordIngestRun(
+  supabase: SupabaseClient | null,
+  summary: IngestionRunSummary,
+  opts: IngestRunRecordOptions
+): Promise<boolean> {
+  if (!hasIngestRunsTable || !supabase || opts.isDryRun) return false;
+  try {
+    const effectiveCycleId = CYCLE_ID || (opts.isShardedRun ? `cycle-${summary.startedAt}` : `standalone-${summary.startedAt}`);
+    const coverageData = buildRunCoverage({
+      cycleId: effectiveCycleId,
+      shardId: SHARD_INDEX,
+      totalShards: TOTAL_SHARDS,
+      isScheduledRun: opts.isScheduledRun,
+      coveredShards: COVERED_SHARDS,
+    });
+    const runRecord: Record<string, any> = {
+      started_at: summary.startedAt,
+      finished_at: summary.completedAt || new Date().toISOString(),
+      duration_seconds: summary.durationSeconds,
+      companies_processed: summary.sources.length,
+      total_active: summary.totalInserted + summary.totalUpdated,
+      total_verified: summary.sources
+        .filter((s) => s.type === 'greenhouse' || s.type === 'lever' || s.type === 'ashby')
+        .reduce((acc, s) => acc + s.inserted + s.updated, 0),
+      per_source_counts: {
+        ...summary.sources.reduce(
+          (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
+          {}
+        ),
+        coverage: opts.selfHealOn && opts.boardRecordsOut && Object.keys(opts.boardRecordsOut).length > 0
+          ? { ...coverageData, board_health: opts.boardRecordsOut }
+          : coverageData,
+      },
+      status: opts.forcedStatus
+        ? 'failed'
+        : summary.writeErrorBudgetExceeded
+          ? (summary.totalInserted > 0 ? 'warning' : 'failed')
+          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 || schemaDetectionError
+            || degradedFeatures.size > 0
+            ? 'warning'
+            : 'success'),
+    };
+    const degradedNotes: string[] = [];
+    if (schemaDetectionError) degradedNotes.push(`schema detection failed: ${schemaDetectionError}`);
+    for (const [feature, reason] of degradedFeatures) degradedNotes.push(`${feature}: ${reason}`);
+    if (degradedNotes.length > 0) {
+      runRecord.error = `degraded: ${degradedNotes.join('; ')}`.slice(0, 500);
+    }
+    if (hasCoverageColumn) {
+      runRecord.coverage = coverageData;
+    }
+    const { error } = await supabase.from('ingest_runs').insert([runRecord]);
+    if (error) {
+      console.warn(`   \u26a0\ufe0f ingest_runs record NOT written: ${error.message}`);
+      return false;
+    }
+    return true;
+  } catch (err: any) {
+    console.warn(`   \u26a0\ufe0f ingest_runs record NOT written: ${err?.message || err}`);
+    return false;
+  }
+}
+
 async function main() {
   // Platform kill switch (admin, runtime, admin_flag_overrides). Fail-open: any read problem runs ingest as usual.
   try {
@@ -1069,7 +1253,8 @@ async function main() {
       return;
     }
   } catch {
-    // run ingest
+    // ALLOWLISTED: the kill switch failing open means run ingest. Silence is the correct behaviour,
+    // not a degraded feature - there is nothing a reader would act on.
   }
 
   const startTime = Date.now();
@@ -1114,7 +1299,8 @@ async function main() {
           .limit(50);
         if (data && !error) recentRuns = data;
       } catch {
-        // Fall back to empty runs
+        // ALLOWLISTED: no recent-run history means every source runs. That is the safe direction and it
+        // costs nothing but duplicate work.
       }
     }
 
@@ -1178,7 +1364,8 @@ async function main() {
       sources = split.run;
     }
   } catch {
-    // keep all sources
+    // ALLOWLISTED: if the admin pause list cannot be read, run every source. Running a paused source is
+    // recoverable; silently skipping a live one is not.
   }
 
   console.log(`Found ${sources.length} active sources to process.\n`);
@@ -1212,7 +1399,7 @@ async function main() {
     try {
       if (health.length > 0) await flushBoardHealth(supabase, health, companyState);
     } catch (err: any) {
-      console.warn(`   \u26a0\ufe0f Board tracking warning: ${err.message}`);
+      recordDegradation('board tracking', err);
     }
     for (const c of checks) {
       if (c.skipReason === 'empty') {
@@ -1227,7 +1414,7 @@ async function main() {
         : await expireDisappearedLegacy(supabase, checks);
       summary.cleanup.markedExpired += expired;
     } catch (err: any) {
-      console.warn(`   \u26a0\ufe0f Board closure warning: ${err.message}`);
+      recordDegradation('expiry', err);
     }
   }
 
@@ -1279,6 +1466,19 @@ async function main() {
     totalFailed: 0,
     sources: [],
     cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
+  };
+
+  activeRunRecord = async () => {
+    summary.completedAt = summary.completedAt || new Date().toISOString();
+    summary.durationSeconds = summary.durationSeconds || Math.round((Date.now() - startTime) / 1000);
+    await recordIngestRun(supabase, summary, {
+      isDryRun,
+      isShardedRun,
+      isScheduledRun,
+      boardRecordsOut,
+      selfHealOn: SELF_HEAL_ON,
+      forcedStatus: 'failed',
+    });
   };
 
   // Row 25 raw source snapshots (migration 20261130a): off unless RAW_SOURCE_SNAPSHOTS_ENABLED=true, live runs only.
@@ -1333,10 +1533,8 @@ async function main() {
       const capture = snapshotsOn ? createRawCapture() : null;
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
-      const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
-      if ((adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
-        fetchCtx.knownJobs = await loadKnownJobsForSource(source);
-      }
+      // Degradation is reported inside preloadKnownJobs, so the two cannot drift apart.
+      const fetchCtx = await prepareFetchContext(adapter, supabase, source, stats);
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
         rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
@@ -1448,7 +1646,11 @@ async function main() {
           const isAts = isAtsSource(source.type);
           if (isAts && hasCompaniesTable) {
             const companyName = stripBoardTypeSuffix(source.name);
-            const sampleApplyUrl = validJobs[0]?.apply_url || validJobs[0]?.source_url;
+            // source_url is declared `string | null`, so the fallback can be null and `||` propagates it;
+            // the primary apply_url is non-nullable. getOrCreateCompany takes `string | undefined`, and a null
+            // here has never meant anything different from "no sample url", so normalise it once at the point
+            // the null is produced rather than widening the parameter's type.
+            const sampleApplyUrl = validJobs[0]?.apply_url || validJobs[0]?.source_url || undefined;
             // Name-derived only for boards whose target cannot be a slug. Two employers whose
             // names are variants of each other ("Rivet" / "Rivet Industries") stay two rows, which
             // is the status quo on main: deduping them is a data migration, not a code path.
@@ -1517,7 +1719,7 @@ async function main() {
                 row.remote_eligibility = remoteDecision.remote_eligibility;
                 if (hasEligibleCountriesColumn) row.eligible_countries = remoteDecision.eligible_countries;
                 if (hasRemoteTimezoneColumn) {
-                  try { Object.assign(row, remoteTimezoneIngestColumns(j as never)); } catch (tzErr) { console.warn(`   ⚠️ timezone constraint extraction failed (non-fatal): ${(tzErr as Error)?.message || tzErr}`); }
+                  try { Object.assign(row, remoteTimezoneIngestColumns(j as never)); } catch (tzErr) { recordDegradation('timezone constraints', tzErr); }
                 }
                 row.seniority = j.seniority || 'unknown';
                 row.salary_period = j.salary_period || null;
@@ -1541,7 +1743,7 @@ async function main() {
                 try {
                   Object.assign(row, educationLanguageIngestColumns(j));
                 } catch (eduErr) {
-                  console.warn(`   ⚠️ education/language extraction failed (non-fatal): ${(eduErr as Error)?.message || eduErr}`);
+                  recordDegradation('education/language', eduErr);
                 }
               }
               if (hasEmployerIdentityColumn) {
@@ -1549,7 +1751,7 @@ async function main() {
                 try {
                   Object.assign(row, employerIdentityIngestColumns(j));
                 } catch (empErr) {
-                  console.warn(`   ⚠️ employer identity evidence failed (non-fatal): ${(empErr as Error)?.message || empErr}`);
+                  recordDegradation('employer identity', empErr);
                 }
               }
               if (hasSeniorityExperienceColumns) {
@@ -1557,7 +1759,7 @@ async function main() {
                 try {
                   Object.assign(row, seniorityExperienceIngestColumns(j));
                 } catch (senErr) {
-                  console.warn(`   ⚠️ seniority/experience extraction failed (non-fatal): ${(senErr as Error)?.message || senErr}`);
+                  recordDegradation('seniority/experience', senErr);
                 }
               }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
@@ -1703,9 +1905,9 @@ async function main() {
                 const ids = await findExistingJobs(supabase, jobsPayload, { canonical: hasSourceIdColumn });
                 const items = jobsPayload.flatMap((_p, k) => (ids[k] ? [{ jobId: ids[k]!.id, job: batchChunk[k] as never }] : []));
                 const lr = await writeJobLocations(supabase, items);
-                if (lr.error) console.warn(`   ⚠️ job_locations write failed (non-fatal): ${lr.error}`);
+                if (lr.error) recordDegradation('job locations', lr.error);
               } catch (jlWriteErr) {
-                console.warn(`   ⚠️ job_locations write failed (non-fatal): ${(jlWriteErr as Error)?.message || jlWriteErr}`);
+                recordDegradation('job locations', jlWriteErr);
               }
             }
           }
@@ -1848,48 +2050,13 @@ async function main() {
   summary.completedAt = new Date(endTime).toISOString();
   summary.durationSeconds = Math.round((endTime - startTime) / 1000);
 
-  // Record Run into ingest_runs if table exists
-  if (hasIngestRunsTable && supabase && !isDryRun) {
-    try {
-      const effectiveCycleId = CYCLE_ID || (isShardedRun ? `cycle-${summary.startedAt}` : `standalone-${summary.startedAt}`);
-      const coverageData = buildRunCoverage({
-        cycleId: effectiveCycleId,
-        shardId: SHARD_INDEX,
-        totalShards: TOTAL_SHARDS,
-        isScheduledRun,
-        coveredShards: COVERED_SHARDS,
-      });
-
-      const runRecord: Record<string, any> = {
-        started_at: summary.startedAt,
-        finished_at: summary.completedAt,
-        duration_seconds: summary.durationSeconds,
-        companies_processed: summary.sources.length,
-        total_active: summary.totalInserted + summary.totalUpdated,
-        total_verified: summary.sources
-          .filter((s) => s.type === 'greenhouse' || s.type === 'lever' || s.type === 'ashby')
-          .reduce((acc, s) => acc + s.inserted + s.updated, 0),
-        per_source_counts: {
-          ...summary.sources.reduce(
-            (acc, s) => ({ ...acc, [s.sourceId]: s.inserted + s.updated }),
-            {}
-          ),
-          coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData,
-        },
-        status: summary.writeErrorBudgetExceeded
-          ? (summary.totalInserted > 0 ? 'warning' : 'failed')
-          : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 ? 'warning' : 'success'),
-      };
-
-      if (hasCoverageColumn) {
-        runRecord.coverage = coverageData;
-      }
-
-      await supabase.from('ingest_runs').insert([runRecord]);
-    } catch {
-      // Ignore
-    }
-  }
+  await recordIngestRun(supabase, summary, {
+    isDryRun,
+    isShardedRun,
+    isScheduledRun,
+    boardRecordsOut,
+    selfHealOn: SELF_HEAL_ON,
+  });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
   // 20261122_company_logo_contract migration is applied; never fails ingestion).
@@ -1930,6 +2097,8 @@ async function main() {
         console.log('Post-ingest ANALYZE: jobs, job_descriptions, companies refreshed.');
       }
     } catch (analyzeEx) {
+      // ALLOWLISTED: ANALYZE only refreshes planner statistics after the writes are done. Its failure
+      // changes no row and no count.
       console.warn(`- Post-ingest ANALYZE failed (non-fatal): ${analyzeEx}`);
     }
   }
@@ -1981,8 +2150,14 @@ const isMainScript =
     process.argv[1].endsWith('ingest.js'));
 
 if (isMainScript) {
-  main().catch((err) => {
+  main().catch(async (err) => {
     console.error('Fatal Ingestion Pipeline Failure:', err);
+    // Record the failure before exiting: a thrown run must not look like a run that never started.
+    try {
+      await activeRunRecord?.();
+    } catch (recordErr: any) {
+      console.warn(`   \u26a0\ufe0f ingest_runs failure record NOT written: ${recordErr?.message || recordErr}`);
+    }
     process.exit(1);
   });
 }
