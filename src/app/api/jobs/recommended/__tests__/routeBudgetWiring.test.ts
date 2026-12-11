@@ -9,9 +9,18 @@ describe("rows 45/74 recommended route timing wrapper (offline)", () => {
 
   it("wraps the handler in withRouteSpan + measureRouteBudget like /api/jobs/search", () => {
     expect(route).toContain('withRouteSpan("/api/jobs/recommended", req, () =>');
-    expect(route).toContain('measureRouteBudget("/api/jobs/recommended", () => getHandler(req))');
-    expect(route).toContain("async function getHandler(req: Request)");
+    expect(route).toContain('measureRouteBudget("/api/jobs/recommended", () => {');
+    expect(route).toContain("async function getHandler(req: Request");
     expect(route).toContain("export async function GET(req: Request)");
+  });
+
+  it("bounds the whole handler with one response deadline, not a per-await timeout", () => {
+    // Rows 50/51: any await above the pool watchdog could wait forever, so the bound is one deadline around
+    // the whole handler and the expiry answer is the degraded 200 the client already handles.
+    expect(route).toContain("withResponseDeadline(");
+    expect(route).toContain("() => getHandler(req, timing)");
+    expect(route).toContain("RECOMMENDED_DEADLINE_ENV");
+    expect(route).toContain('degraded: "deadline"');
   });
 
   it("has an explicit time budget entry instead of the 5s fallback", () => {

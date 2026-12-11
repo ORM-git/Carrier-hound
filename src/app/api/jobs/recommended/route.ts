@@ -2,6 +2,7 @@ import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/cont
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -81,8 +82,7 @@ function sanitizeSearchQuery(input: string): string {
  * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
-async function getHandler(req: Request) {
-  const timing = recommendationTiming(req.headers.get("cf-ray"));
+async function getHandler(req: Request, timing: ReturnType<typeof recommendationTiming>) {
   let responseStatus = 500;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
@@ -1136,6 +1136,31 @@ async function getHandler(req: Request) {
   }
 } 
 
+/**
+ * The answer when the whole handler outlives its budget. Same shape as the pool watchdog's degraded 200
+ * (jobs: [], totalCount: null, an x-cm-degraded header) so the client takes the path it already handles -
+ * one bounded retry, then the degraded state - instead of waiting on a response that never comes.
+ * The handler may still be running: timing.finish is idempotent, so its own finally cannot emit a second finish.
+ */
+function deadlineResponse(
+  timing: ReturnType<typeof recommendationTiming>,
+  elapsedMs: number,
+  budgetMs: number,
+): Response {
+  timing.finish(200);
+  const response = NextResponse.json(
+    { jobs: [], totalCount: null, degraded: "deadline" },
+    {
+      headers: {
+        "x-cm-degraded": "deadline",
+        "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
+      },
+    },
+  );
+  response.headers.set("X-CM-Request-ID", timing.requestId);
+  return response;
+}
+
 // Rows 45/74: the same route-level timing wrapper the search route has
 // (span + time-budget warning). The handler body is unchanged.
 export async function GET(req: Request) {
@@ -1150,6 +1175,17 @@ export async function GET(req: Request) {
       if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
     return withRecommendedGuestCache(req, (n) => getRuntimeEnv(n, cfEnv), () =>
-      measureRouteBudget("/api/jobs/recommended", () => getHandler(req)), { waitUntil });
+      measureRouteBudget("/api/jobs/recommended", () => {
+        // One deadline for the whole handler. Bounding a single await would leave the next one free to hang:
+        // auth.getUser, the entitlement/preferences/resume group, the shared rate-limit RPC and the Redis
+        // reads are all on this path before the pool watchdog starts, and any of them can wait forever.
+        const timing = recommendationTiming(req.headers.get("cf-ray"));
+        const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
+        return withResponseDeadline(
+          () => getHandler(req, timing),
+          deadlineMs,
+          (elapsedMs) => deadlineResponse(timing, elapsedMs, deadlineMs),
+        );
+      }), { waitUntil });
   });
 }

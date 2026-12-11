@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { rpcWithRetry } from "../db/rpcRetry";
 import { readChatCompletionStream } from "./upstreamStream";
 import { createClient } from "@supabase/supabase-js";
+import { boundedFetch, supabaseFetchTimeoutMs } from "@/lib/db/boundedFetch";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import {
@@ -267,6 +268,14 @@ export function getSupabaseAdminClient(
 
   return createClient(supabaseUrl, serviceKey!, {
     auth: { persistSession: false },
+    // No single call may outlive the route's deadline. Without this the platform fetch has no timeout, so a
+    // stalled connection leaves the await pending forever and no server-side statement_timeout can reach it.
+    global: {
+      fetch: (input: any, init?: any) =>
+        boundedFetch(input, init, {
+          timeoutMs: supabaseFetchTimeoutMs(getRuntimeEnv("SUPABASE_FETCH_TIMEOUT_MS", envOverrides)),
+        }),
+    },
   });
 }
 
