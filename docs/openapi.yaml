@@ -1,5 +1,5 @@
 # CareerMonke HTTP API surface.
-# Generated from the actual route files under src/app/api (27 routes).
+# Generated from the actual route files under src/app/api (28 routes).
 # Coverage is enforced in CI by scripts/test-openapi-spec.ts: any route added
 # or removed without updating this file fails the suite.
 openapi: 3.0.3
@@ -560,6 +560,13 @@ paths:
       responses:
         "200": { description: Ready }
         "503": { description: Not ready }
+  /api/version:
+    get:
+      tags: [public]
+      summary: Build identity
+      description: The commit sha and build timestamp this deployment was built from. Edge route, no-store, never cached.
+      responses:
+        "200": { description: Build identity; commit and builtAt are null when the build carried neither }
   /api/jobs/capabilities:
     get:
       tags: [jobs]
