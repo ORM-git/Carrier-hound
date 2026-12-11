@@ -21,6 +21,22 @@ HEALTH_WORKFLOW_FILE = "source-health-cron.yml"
 HEALTH_CADENCE_MINUTES = "1440"
 HEALTH_OVERDUE_GRACE_MINUTES = "60"
 HEALTH_ATTEMPT_COOLDOWN_MINUTES = "180"
+# Further heartbeat targets, each checked exactly like the secondary target above: its own fetch, its own
+# cooldown read from its own run history, its own alert, and its own issue. A missed cadence dispatches the
+# workflow once and opens one deduped GitHub issue per workflow per UTC day (label: cron-missed).
+#
+# Radar is here because its cadence is the product: the edge route serves the stored aggregate row and only
+# this workflow rebuilds it, so a late run means a stale Radar header. Inbound poll looks back two days on
+# every run, so it tolerates lateness; it is listed for the case where two days pass.
+#
+# company-logo-repair is deliberately NOT listed. Its validation step sets mode=write only when
+# github.event_name == 'schedule'; a dispatch with no inputs runs a dry run and reports success. Listing it
+# here would burn an hourly dry run and look healthy. It needs a workflow input first, which is the owner's
+# call, and its lateness costs only a slower queue drain.
+EXTRA_TARGETS = """[
+  {"workflow":"radar-refresh-cron.yml","cadenceMinutes":180,"graceMinutes":60,"attemptCooldownMinutes":60},
+  {"workflow":"inbound-poll-cron.yml","cadenceMinutes":240,"graceMinutes":60,"attemptCooldownMinutes":60}
+]"""
 
 # Cloudflare Secrets to configure via 'wrangler secret put':
 # - GITHUB_TOKEN: GitHub PAT with 'actions:write' permission on ORM-git/Carrier-hound

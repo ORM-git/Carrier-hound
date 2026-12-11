@@ -40,6 +40,9 @@ export interface Env {
   HEALTH_CADENCE_MINUTES?: string;
   HEALTH_OVERDUE_GRACE_MINUTES?: string;
   HEALTH_ATTEMPT_COOLDOWN_MINUTES?: string;
+  // Further heartbeat targets, as JSON: [{workflow, cadenceMinutes, graceMinutes, attemptCooldownMinutes}].
+  // Each is checked exactly like the secondary target above, independently of it and of the ingest path.
+  EXTRA_TARGETS?: string;
 }
 
 export interface WatchdogAlert {
@@ -910,6 +913,136 @@ export function validateHealthTargetConfig(env: Env): HealthTargetConfig | null 
   };
 }
 
+export interface ExtraTargetIssueResult {
+  opened: boolean;
+  reason: string;
+  url?: string;
+}
+
+const ISSUE_LABEL = "cron-missed";
+const recentIssueAttempts = new Map<string, number>();
+
+/** Test hook: forget issue attempts recorded by this isolate. */
+export function clearMissedCadenceIssueAttempts(): void {
+  recentIssueAttempts.clear();
+}
+
+/**
+ * One GitHub issue per workflow per UTC day when a heartbeat target misses its cadence.
+ *
+ * A worker that dies silently looks exactly like a quiet repo: the dispatch is the fix, but nothing tells a
+ * person the clock stopped. This is the visible half, and it is deduped twice - once in memory per isolate
+ * per day, and once against the open issues with the cron-missed label, so a recycled isolate cannot open a
+ * second copy. A token without Issues: Read and write returns 403 here and the caller carries on: a failed
+ * notice must never stop the catch-up dispatch.
+ */
+export async function openMissedCadenceIssue(
+  env: Env,
+  cfg: HealthTargetConfig,
+  reason: string,
+  fetchFn: typeof fetch = fetch,
+  nowMs: number = Date.now()
+): Promise<ExtraTargetIssueResult> {
+  const token = env.GITHUB_TOKEN?.trim();
+  if (!token) return { opened: false, reason: "missing GITHUB_TOKEN" };
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  const title = `[cron] ${cfg.workflow} missed its cadence (${day})`;
+  const key = `${cfg.workflow}:${day}`;
+  if (recentIssueAttempts.has(key)) {
+    return { opened: false, reason: "already attempted by this isolate today" };
+  }
+  recentIssueAttempts.set(key, nowMs);
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "User-Agent": "carrier-hound-ingest-watchdog",
+  };
+  const listUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/issues?state=open&labels=${encodeURIComponent(ISSUE_LABEL)}&per_page=100`;
+  try {
+    const listed = await fetchFn(listUrl, { headers });
+    if (listed.ok) {
+      const open = (await listed.json()) as Array<{ title?: string }>;
+      if (Array.isArray(open) && open.some((i) => typeof i.title === "string" && i.title === title)) {
+        return { opened: false, reason: "an open issue for this workflow and day already exists" };
+      }
+    }
+  } catch {
+    /* a failed dedupe read must not stop the notice */
+  }
+  const created = await fetchFn(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}/issues`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title,
+      labels: [ISSUE_LABEL],
+      body: [
+        `\`${cfg.workflow}\` did not run inside its cadence, so the watchdog dispatched it.`,
+        "",
+        `- cadence: ${cfg.cadenceMinutes} minutes, grace ${cfg.graceMinutes}`,
+        `- reason: ${reason}`,
+        `- detected at: ${new Date(nowMs).toISOString()}`,
+        "",
+        "Opened once per workflow per day. GitHub's schedule trigger delivers late rather than never, so a missed",
+        "cadence means its delivery lag has grown past this workflow's period; the dispatch above is the catch-up.",
+      ].join("\n"),
+    }),
+  });
+  if (created.status === 403 || created.status === 404) {
+    return { opened: false, reason: "the token cannot open issues here (needs Issues: Read and write)" };
+  }
+  if (!created.ok) return { opened: false, reason: `create returned HTTP ${created.status}` };
+  const body = (await created.json().catch(() => ({}))) as { html_url?: string };
+  return { opened: true, reason: "opened", url: body.html_url };
+}
+
+/**
+ * Reads the extra heartbeat targets from EXTRA_TARGETS. An absent or "off" value means none, so a
+ * deployment that does not want them needs no other change.
+ */
+export function validateExtraTargets(env: Env): HealthTargetConfig[] {
+  const raw = env.EXTRA_TARGETS?.trim();
+  if (!raw || raw.toLowerCase() === "off" || raw.toLowerCase() === "false") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("EXTRA_TARGETS must be JSON: an array of {workflow, cadenceMinutes, graceMinutes, attemptCooldownMinutes}");
+  }
+  if (!Array.isArray(parsed)) throw new Error("EXTRA_TARGETS must be a JSON array");
+  const bounded = (entry: Record<string, unknown>, index: number, field: string, dflt: number, lo: number, hi: number) => {
+    const v = entry[field];
+    if (v === undefined) return dflt;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < lo || n > hi) {
+      throw new Error(`EXTRA_TARGETS[${index}].${field} must be an integer from ${lo} to ${hi}`);
+    }
+    return n;
+  };
+  return parsed.map((entry, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw new Error(`EXTRA_TARGETS[${index}] must be an object`);
+    }
+    const e = entry as Record<string, unknown>;
+    const workflow = typeof e.workflow === "string" ? e.workflow.trim() : "";
+    if (!/^[A-Za-z0-9._-]+\.ya?ml$/.test(workflow)) {
+      throw new Error(`EXTRA_TARGETS[${index}].workflow must be a workflow file name, got "${workflow}"`);
+    }
+    const cadenceMinutes = bounded(e, index, "cadenceMinutes", 240, 15, 10080);
+    const graceMinutes = bounded(e, index, "graceMinutes", 60, 0, 1440);
+    const attemptCooldownMinutes = bounded(e, index, "attemptCooldownMinutes", 60, 5, 1440);
+    return {
+      owner: env.REPO_OWNER?.trim() || "ORM-git",
+      repo: env.REPO_NAME?.trim() || "Carrier-hound",
+      workflow,
+      branch: env.TARGET_BRANCH?.trim() || "main",
+      cadenceMinutes,
+      graceMinutes,
+      overdueThresholdMinutes: cadenceMinutes + graceMinutes,
+      attemptCooldownMinutes,
+    };
+  });
+}
+
 /**
  * Reads the target's runs on the branch and dispatches it once when the newest completed run is past
  * cadence + grace. Read-only apart from that single dispatch; never retries the POST.
@@ -917,9 +1050,10 @@ export function validateHealthTargetConfig(env: Env): HealthTargetConfig | null 
 export async function checkAndDispatchHealthWorkflow(
   env: Env,
   fetchFn: typeof fetch = fetch,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  target?: HealthTargetConfig
 ): Promise<HealthTargetCheckResult> {
-  const cfg = validateHealthTargetConfig(env);
+  const cfg = target ?? validateHealthTargetConfig(env);
   if (!cfg) {
     return { action: "disabled", reason: "HEALTH_WORKFLOW_FILE is off: no secondary target configured" };
   }
@@ -1052,6 +1186,7 @@ export async function checkAndDispatchHealthWorkflow(
       fetchFn,
       nowMs
     ).catch(() => {});
+    await openMissedCadenceIssue(env, cfg, `${reason}; dispatch failed: ${err?.message || String(err)}`, fetchFn, nowMs).catch(() => {});
     return { action: "dispatch_failed", reason: `${reason}; dispatch failed: ${err?.message || String(err)}`, workflow: cfg.workflow, ageMinutes, runId: newestRunId };
   }
 
@@ -1067,6 +1202,7 @@ export async function checkAndDispatchHealthWorkflow(
       fetchFn,
       nowMs
     ).catch(() => {});
+    await openMissedCadenceIssue(env, cfg, `${reason}; dispatch returned HTTP ${dispatchRes.status}`, fetchFn, nowMs).catch(() => {});
     return {
       action: "dispatch_failed",
       reason: `${reason}; dispatch returned HTTP ${dispatchRes.status}`,
@@ -1087,6 +1223,10 @@ export async function checkAndDispatchHealthWorkflow(
     nowMs
   ).catch(() => {});
 
+  // The visible half: a person hears that the clock stopped, not just the log line. A failure here
+  // never changes the dispatch that already happened.
+  await openMissedCadenceIssue(env, cfg, reason, fetchFn, nowMs).catch(() => {});
+
   return { action: "dispatched", reason, workflow: cfg.workflow, ageMinutes, runId: newestRunId };
 }
 
@@ -1103,6 +1243,21 @@ export default {
         console.error("[Watchdog Secondary Target Error]", err);
       })
     );
+    // Every extra heartbeat target, each with its own fetch, cooldown and alert. One target's failure
+    // never stops the next, and none of them can change the ingest verdict.
+    let extraTargets: HealthTargetConfig[] = [];
+    try {
+      extraTargets = validateExtraTargets(env);
+    } catch (err) {
+      console.error("[Watchdog Extra Targets Config Error]", err);
+    }
+    for (const target of extraTargets) {
+      ctx.waitUntil(
+        checkAndDispatchHealthWorkflow(env, fetch, Date.now(), target).catch((err) => {
+          console.error(`[Watchdog Extra Target Error] ${target.workflow}`, err);
+        })
+      );
+    }
   },
 
   async fetch(request: Request, env: Env, ctx: any): Promise<Response> {

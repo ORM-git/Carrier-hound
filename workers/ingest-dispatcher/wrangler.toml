@@ -3,9 +3,10 @@ main = "src/index.ts"
 compatibility_date = "2024-01-01"
 
 [triggers]
-# Ticks exactly on the minutes the two workflows declare: :17 (ingest light), :47 (python-ingest),
-# :00 (ingest full at 20:00 and retry at 22:00). A tick that matches no declared fire does nothing.
-crons = ["0,17,47 * * * *"]
+# Every five minutes. The worker does not match its own tick minute to a declared fire: it asks which
+# declared slots are still unserved inside DUE_WINDOW_MINUTES, so a tick Cloudflare delivers late (or not
+# at all) cannot lose a fire. The declared fires are ingest :17 and :00, python-ingest :47, radar :15.
+crons = ["*/5 * * * *"]
 
 [vars]
 REPO_OWNER = "ORM-git"
@@ -15,6 +16,8 @@ TARGET_BRANCH = "main"
 # before it. Wide enough to absorb GitHub's own delayed delivery, narrow enough that the next fire
 # is still a separate decision.
 IDEMPOTENCY_MINUTES = "20"
+# How far back a tick looks for an unserved slot. Twice the tick period, so one missed tick is covered.
+DUE_WINDOW_MINUTES = "10"
 # Off until ingest.yml's guard reads the fire input. See README: a dispatch without it runs the full
 # 12-shard profile and skips the DB-connection pre-flight, so light fires must not be dispatched yet.
 LIGHT_FIRES_ENABLED = "false"

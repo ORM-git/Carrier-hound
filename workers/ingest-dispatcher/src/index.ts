@@ -21,13 +21,14 @@ export interface Env {
   REPO_NAME?: string;
   TARGET_BRANCH?: string;
   IDEMPOTENCY_MINUTES?: string;
+  DUE_WINDOW_MINUTES?: string;
   LIGHT_FIRES_ENABLED?: string;
   DISPATCH_WEBHOOK_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
-export type Workflow = "ingest.yml" | "python-ingest.yml";
+export type Workflow = "ingest.yml" | "python-ingest.yml" | "radar-refresh-cron.yml";
 
 export interface DeclaredFire {
   workflow: Workflow;
@@ -37,11 +38,12 @@ export interface DeclaredFire {
   minute: number;
   hour: number;
   /** A light fire runs a rotating pair of shards; a full fire runs all twelve. */
-  profile: "light" | "full" | "python";
+  profile: "light" | "full" | "python" | "radar";
 }
 
 const INGEST_LIGHT_HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 const PYTHON_HOURS = [2, 6, 10, 14, 18, 22];
+const RADAR_HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
 
 /** Every fire the two workflow files declare, in UTC. */
 export const DECLARED_FIRES: DeclaredFire[] = [
@@ -60,6 +62,13 @@ export const DECLARED_FIRES: DeclaredFire[] = [
     minute: 47,
     hour,
     profile: "python" as const,
+  })),
+  ...RADAR_HOURS.map((hour) => ({
+    workflow: "radar-refresh-cron.yml" as Workflow,
+    cron: "15 */3 * * *",
+    minute: 15,
+    hour,
+    profile: "radar" as const,
   })),
 ];
 
@@ -85,6 +94,8 @@ export function dispatchInputs(fire: DeclaredFire): Record<string, string | bool
       watchdog: true,
     };
   }
+  // Radar declares no workflow_dispatch inputs, so a bare dispatch is the scheduled run.
+  if (fire.profile === "radar") return {};
   // A full ingest fire needs no inputs: the workflow's own defaults are the scheduled behaviour.
   if (fire.profile === "full") return {};
   return { fire: fire.cron };
@@ -134,12 +145,17 @@ export function readConfig(env: Env) {
   if (!Number.isInteger(idempotency) || idempotency < 5 || idempotency > 120) {
     throw new Error("IDEMPOTENCY_MINUTES must be an integer from 5 to 120");
   }
+  const dueWindow = Number(env.DUE_WINDOW_MINUTES ?? "10");
+  if (!Number.isInteger(dueWindow) || dueWindow < 5 || dueWindow > 60) {
+    throw new Error("DUE_WINDOW_MINUTES must be an integer from 5 to 60");
+  }
   return {
     token,
     owner: env.REPO_OWNER?.trim() || "ORM-git",
     repo: env.REPO_NAME?.trim() || "Carrier-hound",
     branch: env.TARGET_BRANCH?.trim() || "main",
     idempotency,
+    dueWindow,
     lightFiresEnabled: (env.LIGHT_FIRES_ENABLED ?? "false").trim() === "true",
     webhook: env.DISPATCH_WEBHOOK_URL?.trim() || "",
     supabaseUrl: env.SUPABASE_URL?.trim() || "",
@@ -229,20 +245,45 @@ export async function runFire(fetchFn: Fetch, cfg: ReturnType<typeof readConfig>
   return decision;
 }
 
-/** Fires whose declared minute matches this tick. */
+/** Fires whose declared minute matches this tick exactly. */
 export function firesAt(nowMs: number): DeclaredFire[] {
   const d = new Date(nowMs);
   return DECLARED_FIRES.filter((f) => f.minute === d.getUTCMinutes() && f.hour === d.getUTCHours());
 }
 
+export interface DueFire {
+  fire: DeclaredFire;
+  /** The declared slot this tick is serving, not the tick's own time. */
+  fireTimeMs: number;
+}
+
+/**
+ * Every declared slot inside the last `windowMinutes`, oldest first.
+ *
+ * Cloudflare crons are best effort: a tick can arrive late, or not at all. Matching the tick's exact
+ * minute would then miss the slot for good, so the worker asks which slots are still unserved inside a
+ * window instead. A slot is usually evaluated by two ticks; decideFire's idempotency window sees the
+ * run the first tick started and skips the second.
+ */
+export function dueFires(nowMs: number, windowMinutes: number): DueFire[] {
+  if (!Number.isFinite(nowMs) || !Number.isInteger(windowMinutes) || windowMinutes < 1) return [];
+  const tickMinute = Math.floor(nowMs / 60_000) * 60_000;
+  const out: DueFire[] = [];
+  for (let back = windowMinutes - 1; back >= 0; back -= 1) {
+    const slotMs = tickMinute - back * 60_000;
+    for (const fire of firesAt(slotMs)) out.push({ fire, fireTimeMs: slotMs });
+  }
+  return out;
+}
+
 export default {
   async scheduled(event: { scheduledTime: number }, env: Env, _ctx: unknown): Promise<void> {
     const cfg = readConfig(env);
-    // The tick's own scheduled minute, not Date.now(): a late tick still belongs to the fire it was for.
-    const fireTimeMs = Number.isFinite(event?.scheduledTime) ? event.scheduledTime : Date.now();
-    const due = firesAt(fireTimeMs);
+    // The tick's own scheduled minute, not Date.now(): a late tick still belongs to the slot it serves.
+    const tickMs = Number.isFinite(event?.scheduledTime) ? event.scheduledTime : Date.now();
+    const due = dueFires(tickMs, cfg.dueWindow);
     if (due.length === 0) return;
-    for (const fire of due) {
+    for (const { fire, fireTimeMs } of due) {
       await runFire(fetch, cfg, fire, fireTimeMs);
     }
   },
