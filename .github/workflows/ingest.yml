@@ -329,3 +329,29 @@ jobs:
           fi
 
           npx tsx scripts/ingest.ts $ARGS
+
+  # Writes the Radar snapshot at the end of an ingest run, so its captured_at is the end of a real ingest rather than
+  # a cron guess. The route only ever reads this row; it never rebuilds (see src/app/api/radar/route.ts).
+  radar-snapshot:
+    name: Write Radar Snapshot
+    needs: [guard, ingest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Write Radar Snapshot
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/refresh-radar-cache.ts
