@@ -945,10 +945,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const jobTypeClause = jobTypeOrClause(jobType);
     const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    const buildBaseQuery = () => {
+    // `count: "exact"` is only for the reads whose count reaches the client. A pool or tail read throws its count
+    // away (the composed pool reports its own length), and an exact count on this filter is a full aggregate over
+    // the filtered view: on a cold cache it was the most expensive part of a page that took 24s and 38s.
+    const buildBaseQuery = (options: { count?: boolean } = {}) => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      .select(PUBLIC_SELECT_COLUMNS, options.count === false ? undefined : { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -1079,6 +1082,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     return query;
     };
     const query = buildBaseQuery();
+    // The pool, continuation and tail reads below rank and slice in the browser and report the pool length as the
+    // total, so they ask for no count at all.
+    const buildPoolQuery = () => buildBaseQuery({ count: false });
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1088,7 +1094,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     if (isMatchSort && candidate && relevanceTerms.length > 0) {
       // 1. Corpus-wide matching for candidate profile
       const matchClause = relevanceTerms.map((t) => `title.ilike.%${t}%`).join(",");
-      const matchQuery = query
+      const matchQuery = buildPoolQuery()
         .or(matchClause)
         .order("posted_at", { ascending: false, nullsFirst: false })
         .range(0, CLIENT_MATCH_POOL - 1);
@@ -1103,7 +1109,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
           .eq("is_active", true)
           .eq("status", "active")
           .in("category", preferences.categories);
@@ -1197,7 +1203,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const answers = answersFromCandidate(candidate, preferences);
         let continuation: any[] = [];
         if (to + 1 >= cappedPool.length) {
-          const contRes = await buildBaseQuery()
+          const contRes = await buildPoolQuery()
             .order("posted_at", { ascending: false, nullsFirst: false })
             .order("id", { ascending: false })
             .range(0, CLIENT_MATCH_POOL - 1);
@@ -1240,7 +1246,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
           // for; a window of duplicates says nothing about the end.
           for (let attempt = 0; read.length < want && !tailExhausted && attempt < 60; attempt++) {
-            let q = buildBaseQuery()
+            let q = buildPoolQuery()
               .order("posted_at", { ascending: false, nullsFirst: false })
               .order("id", { ascending: false });
             if (anchor) q = applyFeedTailKeyset(q, anchor);
@@ -1317,7 +1323,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const poolLimit = 1000;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
-        const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
+        const poolQuery = (relevancePrefilter ? buildPoolQuery().or(relevancePrefilter.orClause) : buildPoolQuery())
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
           .range(0, poolLimit - 1);
