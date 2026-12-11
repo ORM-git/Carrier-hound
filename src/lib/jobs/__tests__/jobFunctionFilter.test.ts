@@ -44,7 +44,13 @@ describe("job function v2", () => {
     expect(m("Help Desk Analyst", "customer-support")).toBe(true);
     expect(m("Contact Center Team Lead", "customer-support")).toBe(true);
     expect(m("Large Customer Sales Manager", "customer-support")).toBe(false);
-    expect(m("Customer Success Manager", "customer-support")).toBe(false);
+    expect(m("Legal Counsel (Korean Speaking)", "customer-support")).toBe(false);
+    // QA, 11 Dec: tightening the list dropped four genuine roles the loose predicate matched. Phrase-level hints put
+    // them back without returning to the bare words that caused the false positives above.
+    expect(m("Support Analyst", "customer-support")).toBe(true);
+    expect(m("Support Manager", "customer-support")).toBe(true);
+    expect(m("Desktop Support Technician", "customer-support")).toBe(true);
+    expect(m("Customer Success Manager", "customer-support")).toBe(true);
     expect(m("Customer Success Manager", "customer-success")).toBe(true);
     const expr = jobFunctionOrExpression("customer-support")!;
     expect(expr).not.toContain("title.ilike.%support%");

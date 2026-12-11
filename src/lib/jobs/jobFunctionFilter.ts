@@ -54,6 +54,13 @@ const HINTS: Record<string, Hints> = {
       "contact center",
       "customer care",
       "service desk",
+      // QA, 11 Dec: the tightened list above dropped four genuine titles - "Support Analyst", "Support Manager",
+      // "Desktop Support Technician" and "Customer Success Manager" - which the loose predicate did match. Phrase
+      // level again, never the bare words, so the false positives the tightening removed stay removed.
+      "support analyst",
+      "support manager",
+      "desktop support",
+      "customer success",
     ],
   },
   legal: { like: ["legal", "compliance", "counsel"] },
