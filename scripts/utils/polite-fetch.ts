@@ -899,12 +899,20 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
       }
 
       if (!response.ok) {
-        throw new Error(`HTTP error ${response.status} (${response.statusText}) for ${url}`);
+        const status = response.status;
+        const err: any = new Error(`HTTP error ${status} (${response.statusText}) for ${url}`);
+        // A 4xx other than 408/429 does not become a success by waiting. Retrying it burns the source's
+        // budget and reports a blocked or gone board as a slow one: measured 2026-12-11 on a greenhouse
+        // board answering 404, the first response said so in 0.2s and the retry ladder took 4.7s to say
+        // the same thing.
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) err.nonRetryable = true;
+        throw err;
       }
 
       return response;
     } catch (err: any) {
       lastError = err;
+      if (err?.nonRetryable) throw err;
       attempt++;
       if (attempt <= retries) {
         const backoffMs = withJitter(1500 * Math.pow(2, attempt - 1));
