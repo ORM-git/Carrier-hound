@@ -589,6 +589,8 @@ function JobsPageInner() {
             }
             setSelectedJob(job);
           } else {
+            // Conclusive: this job does not exist, so the URL is allowed to let go of it.
+            urlJobIdRef.current = null;
             setDetailStatus("not-found");
           }
         })
@@ -636,7 +638,9 @@ function JobsPageInner() {
     syncParam("country", selectedCountryCode);
     syncParam("hidden", viewHiddenJobs ? "true" : null);
     syncParam("sort", sortBy === "newest" ? "newest" : null);
-    syncParam("id", selectedJob?.id || pendingJobIdRef.current || null);
+    // An id the page has not resolved yet stays in the URL. While the restore is in flight, or has failed
+    // without a conclusive answer, the URL is the only record of the job the reader asked for.
+    syncParam("id", selectedJob?.id || pendingJobIdRef.current || urlJobIdRef.current || null);
 
     // Clean up legacy aliases
     current.delete("liked");
@@ -784,6 +788,7 @@ function JobsPageInner() {
 
       if (qId) {
         pendingJobIdRef.current = qId;
+        urlJobIdRef.current = qId;
         // A lean list row is not a detail: Back/Forward onto it loads the full record like a row that is not on the page.
         const found = liveJobs.find((j) => j.id === qId && !j.lean);
         if (found) {
