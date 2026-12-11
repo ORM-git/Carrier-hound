@@ -12,6 +12,7 @@ import { GET as auditGet } from "../audit-log/route";
 import { GET as billingGet } from "../billing/route";
 import { GET as scrapersGet } from "../scrapers/route";
 import { GET as aiGet } from "../ai-usage/route";
+import { GET as meGet } from "../me/route";
 import { GET as exportGet } from "../users/export/route";
 import { POST as logoutPost } from "../users/force-logout/route";
 import { POST as deletePost } from "../users/delete/route";
@@ -33,6 +34,7 @@ describe("new admin APIs deny non-admins before touching any data", () => {
     ["billing", () => billingGet(get("/api/admin/billing"))],
     ["scrapers", () => scrapersGet(get("/api/admin/scrapers"))],
     ["ai-usage", () => aiGet(get("/api/admin/ai-usage"))],
+    ["me", () => meGet(get("/api/admin/me"))],
     ["flags GET", () => flagsGet(get("/api/admin/flags"))],
     ["flags PUT", () => flagsPut(new Request("https://x.test/api/admin/flags", { method: "PUT", body: "{}" }))],
     ["jobs", () => jobsGet(get("/api/admin/jobs"))],
