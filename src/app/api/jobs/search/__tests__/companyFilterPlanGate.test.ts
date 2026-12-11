@@ -29,6 +29,13 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "eq") return (c: string, v: unknown) => (eqs.push([c, v]), b);
         if (prop === "or") return (clause: string) => (ors.push(clause), b);
+        // PostgREST ilike, evaluated like the or() clauses above. The company filter now asks for `company` with
+        // ilike directly, so a fake that only understood or() silently dropped the filter and returned every row.
+        if (prop === "ilike") return (c: string, v: string) => {
+          const pattern = String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".");
+          imatches.push({ col: c, re: new RegExp(`^${pattern}$`, "i"), negate: false });
+          return b;
+        };
         if (prop === "filter") return (c: string, op: string, val: any) => {
           if (op !== "imatch") throw new Error(`unsupported filter op ${op}`);
           imatches.push({ col: c, re: new RegExp(String(val), "i"), negate: false });

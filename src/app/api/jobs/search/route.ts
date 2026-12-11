@@ -717,7 +717,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
-          query = query.or(`company.ilike.%${cleanComp}%,company_slug.ilike.%${cleanComp.toLowerCase()}%`);
+          // Filter on `company`, the column `jobs` actually has. The old clause also asked for `company_slug`, which
+          // lives on job_postings (and the jobs_public view exposes it as a NULL literal), so PostgREST rejected the
+          // whole request as an unknown column and the catch below turned it into the degraded 503 - every Pro company
+          // filter came back as "Couldn't load jobs" with zero rows. Callers pass the company's display name
+          // (?company=Ensono), so matching the name is the whole filter; nothing in the app sends a slug.
+          query = query.ilike("company", `%${cleanComp}%`);
         }
       }
     }
