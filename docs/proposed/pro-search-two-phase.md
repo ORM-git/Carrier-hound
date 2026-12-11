@@ -56,10 +56,12 @@ independently.
 ## Three shapes that do bound the failure
 
 **A. Two queries in the route, second one budgeted.** Run the FTS query; if it returns fewer rows than the
-page needs, run the legacy query as a second, separate request with its own statement timeout (the route
-already has `withResponseDeadline` and the degraded-200 pattern used by the pool watchdog). On timeout,
-answer the FTS rows with `x-cm-degraded: text-fallback-timeout`. Recall: unchanged from today whenever the
-fallback completes; when it does not, the user sees FTS-only results and a degraded header instead of a 503.
+page needs, run the legacy query as a second, separate request with its own statement timeout, and on
+timeout answer the FTS rows instead of failing the request. The route already has the shape this needs: when
+its search window budget expires it serves a degraded body rather than waiting (`route.ts` around :904-974,
+`{ degraded: true, jobs: [], ... }`), so the fallback would extend that existing answer instead of inventing
+a new one. Recall: unchanged from today whenever the fallback completes; when it does not, the user sees
+FTS-only results and a degraded marker instead of a 503.
 Cost: two round trips on the thin-FTS path, one on the common path. This is the only shape that turns the
 9.9 s 503 into an answer.
 
