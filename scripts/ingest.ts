@@ -1542,7 +1542,11 @@ async function main() {
           const isAts = isAtsSource(source.type);
           if (isAts && hasCompaniesTable) {
             const companyName = stripBoardTypeSuffix(source.name);
-            const sampleApplyUrl = validJobs[0]?.apply_url || validJobs[0]?.source_url;
+            // source_url is declared `string | null`, so the fallback can be null and `||` propagates it;
+            // the primary apply_url is non-nullable. getOrCreateCompany takes `string | undefined`, and a null
+            // here has never meant anything different from "no sample url", so normalise it once at the point
+            // the null is produced rather than widening the parameter's type.
+            const sampleApplyUrl = validJobs[0]?.apply_url || validJobs[0]?.source_url || undefined;
             // Name-derived only for boards whose target cannot be a slug. Two employers whose
             // names are variants of each other ("Rivet" / "Rivet Industries") stay two rows, which
             // is the status quo on main: deduping them is a data migration, not a code path.
