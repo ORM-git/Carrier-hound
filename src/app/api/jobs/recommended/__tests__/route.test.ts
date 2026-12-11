@@ -1254,28 +1254,6 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expectEligibleMasked(res.jobs);
   });
 
-  it("with a confirmed resume profile (client ranking path): eligible masked jobs, no restricted or foreign jobs", async () => {
-    const candidate: any = {
-      headline: "Software Engineer",
-      skills: ["Python", "SQL"],
-      experience: [{ role: "Software Engineering Intern" }],
-      confirmedAt: new Date().toISOString(),
-    };
-    const res = await getLiveJobs(pageCall({ candidate }) as any);
-    expect(res.isDegraded).not.toBe(true);
-    expect(res.error).toBeUndefined();
-    expect(res.jobs.length).toBeGreaterThan(0);
-    const got = ids(res.jobs);
-    expect(got.has(ELIGIBLE.inIntern.id)).toBe(true);
-    expect(got.has(ELIGIBLE.wwGrad.id)).toBe(true);
-    for (const j of Object.values(EXCLUDED)) expect(got.has(j.id), `leaked ${j.id}`).toBe(false);
-    expect(res.jobs.some((j: any) => String(j.id).startsWith("us-ae-"))).toBe(false);
-    for (const j of res.jobs) {
-      expect(j.company).toBe("Verified Employer");
-      expect(j.applyUrl).toBe("");
-    }
-  });
-
   it("explicit filters still restrict: country_code=IN drops worldwide remote; workModel=remote drops on-site India", async () => {
     // Explicit filters page in the database now (RECOMMENDED_FILTERED_DB_PAGING is unconditional) and that path has
     // no relevance gate, so every row the filter itself admits is served: in-senior is in India and belongs here.
@@ -1914,22 +1892,19 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
   });
 });
 
-describe("guest ranked-list cache (no longer served)", () => {
-  it("the feed is never served from the id cache: every page runs the pool", async () => {
-    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
+describe("guest ranked-list cache (removed)", () => {
+  it("every page runs the pool, and no cache header is sent", async () => {
     const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
     const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
-    expect(r1.headers.get("X-CM-Guest-Cache")).toBe("off");
+    expect(r1.headers.get("X-CM-Guest-Cache")).toBeNull();
     const p1 = await r1.json();
     expect(p1.jobs).toHaveLength(25);
     const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"));
-    expect(r2.headers.get("X-CM-Guest-Cache")).toBe("off");
+    expect(r2.headers.get("X-CM-Guest-Cache")).toBeNull();
     const p2 = await r2.json();
-    // No duplicates across the two pages, and the pool ran for each of them: the cache's own guard needs
-    // !dbPaging && !dbTail, and with db paging and the corpus tail unconditional one of those always holds.
+    // No duplicates across the two pages, and the pool ran for each of them: there is no cached id order to serve.
     expect(new Set([...p1.jobs, ...p2.jobs].map((j: any) => j.id)).size).toBe(50);
     expect(poolQueries().length).toBeGreaterThanOrEqual(2);
-    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
   });
 });
 

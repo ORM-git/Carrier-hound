@@ -14,12 +14,7 @@ import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayS
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
-import { getRedis } from "@/lib/cache/redis";
-import {
-  buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
-  CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
-} from "@/lib/checklist/sharedCacheContract";
+import { scoreInputRevision, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
@@ -31,8 +26,6 @@ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCache";
-import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
@@ -59,7 +52,6 @@ const RECOMMENDED_POOL_SIZE = 1000;
  */
 const TIER_QUERY_CONCURRENCY = 3;
 /** Row 73 ranked-list TTL; matches the existing 5-minute in-process pool cache in jobs/service.ts. */
-const RANKED_LIST_TTL_SECONDS = 300;
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -578,76 +570,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let paginatedJobs: any[] = [];
     let totalCount = 0;
 
-    // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
-    // a signed-in user and RANKING_POOL_VERSION (absent by default = no cache). Bypassed with tier continuation on:
-    // the #978 value carries no tier provenance. Without Upstash credentials getRedis() is the no-op adapter.
-    let cacheKeyInput: RankedListKeyInput | null = null;
-    let cachedIds: string[] | null = null;
-    const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
-    if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true") {
-      const filters: Record<string, string | string[]> = {};
-      for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
-        if (k === "page" || k === "pageSize") continue;
-        const all = searchParams.getAll(k);
-        filters[k] = all.length > 1 ? all : all[0];
-      }
-      try {
-        cacheKeyInput = {
-          userId: signedInUserId, profileVersion: fnv1aHex(JSON.stringify(answers)), filters, poolVersion: rankingPoolVersion,
-          scoreRevision: `${MATCH_SCORE_VERSION}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
-        };
-        const decoded = decodeRankedListValue(await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }).get(buildRankedListKey(cacheKeyInput)));
-        if (decoded.state === "present" && valueMatchesKey(cacheKeyInput, decoded.value!).state === "present"
-          && entryFreshness({ computedAt: decoded.value!.scoredAt, ttlSeconds: decoded.value!.ttlSeconds }, new Date().toISOString()).state === "present") {
-          cachedIds = decoded.value!.jobIds;
-        }
-      } catch (cacheErr: any) {
-        // An unusable key part (e.g. a pool version with ':') means no cache for this request, never an error.
-        log.warn("Ranked-list cache skipped", { error: cacheErr?.message || cacheErr });
-        cacheKeyInput = null;
-      }
-    }
-    // Guest continuation-page fix (owner report 6 Dec): without this, every guest page re-ran the full
-    // 1000-row pool query plus the full ranking and cap, then sliced one page out. Guests have no
-    // requester-dependent ranking inputs, so the composed id order is cacheable per filter signature.
-    // Tier/continuation pools compose beyond the ranked list, so those flags bypass this cache.
-    // Test runs keep the historical per-request path unless a test opts the cache in explicitly
-    // (same pattern as __CAREERMONKE_LEGACY_JOBS_SERVICE in jobs/service.ts).
-    const guestCacheOn = !(process.env.NODE_ENV === "test" && !process.env.__CAREERMONKE_GUEST_FEED_CACHE);
-    // Tier continuation + guest cache (owner, 6 Dec, option b): continuation composes extra pools
-    // only for a personal requester (isPersonalized || hasResume); for anyone else declaredOrder is
-    // empty and the block below is a pass-through over the strict pool. So non-personal guests use
-    // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
-    // list); personal requesters keep bypassing it, since their per-request tier composition is real.
-    const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
-    let guestCacheOutcome: "hit" | "miss" | "off" = "off";
-    let guestCacheKey: string | null = null;
-    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
-      && (!tierContinuationOn || !(isPersonalized || hasResume))) {
-      const paramsSignature = Array.from(searchParams.entries())
-        .filter(([k]) => k !== "page" && k !== "pageSize")
-        .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
-        .map(([k, v]) => `${k}=${v}`)
-        .join("&");
-      guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)), poolMode: tierContinuationOn ? "tc" : "base" });
-      const guestStore = createGuestRankedListStore({
-        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
-      });
-      cachedIds = await guestStore.get(guestCacheKey);
-      guestCacheOutcome = cachedIds ? "hit" : "miss";
-    }
-
-    // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
-    const fetchCachedPage = async (ids: string[]) => {
-      if (ids.length === 0) return { data: [] as any[], error: null };
-      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
-      if (hasServiceKey) q = q.eq("is_active", true);
-      const { data, error: pageError } = await q.in("id", ids);
-      const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
-      return { data: ids.filter((id) => byId.has(id)).map((id) => byId.get(id)), error: pageError };
-    };
-
     timing.begin("db");
     // Pool-query watchdog (owner report 6 Dec): the personalized pool (relevance pre-filter plus
     // saved-country superset) can run far past any usable wait, and a request that never resolves
@@ -697,8 +619,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
-    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
-    if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
+    let poolOutcome = await withQueryBudget(buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
+    if (poolOutcome.kind === "timeout" && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
       // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
@@ -707,7 +629,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     // Pro free-text search: the description-inclusive query runs only when title+company left the page short, inside
     // the remaining budget. If it times out, the title+company rows already fetched are served (never an error).
-    if (poolOutcome.kind === "ok" && !cachedIds && !poolDegraded && isPro && hasServiceKey && sanitizeSearchQuery(searchParam).trim()
+    if (poolOutcome.kind === "ok" && !poolDegraded && isPro && hasServiceKey && sanitizeSearchQuery(searchParam).trim()
       && (poolOutcome.result?.data?.length ?? 0) < pageSize) {
       const descOutcome = await withQueryBudget(buildPoolQuery(answers, false, true), DESCRIPTION_SEARCH_BUDGET_MS);
       if (descOutcome.kind === "ok" && !descOutcome.result?.error) poolOutcome = descOutcome;
@@ -774,14 +696,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // dbPaging: the rows ARE the page (DB order, newest first); one extra probe row only tells hasNextPage.
     const dbPageRows: any[] = dbPaging ? (rawJobs || []).slice(0, pageSize) : [];
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
-    let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
-
-    // Guest cache miss above: freeze this request's composed order for follow-up pages.
-    if (guestCacheKey && !cachedIds) {
-      await createGuestRankedListStore({
-        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
-      }).set(guestCacheKey, cappedJobs.map((j: any) => j.id));
-    }
+    let cappedJobs = dbPaging ? dbPageRows : rankPool(rawJobs || [], answers);
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
     // requirements pass unchanged; 9 Dec reading B: each tier relaxes only its own filter). Default off. Widened
@@ -895,7 +810,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
     serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
-    totalCount = dbPaging ? Math.max(0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
+    totalCount = dbPaging ? Math.max(0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
     let moreAfterMatches = false;
@@ -906,7 +821,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let tailActive = false;
     const poolRaw: any[] = rawJobs || [];
     const lastPoolRow = poolRaw[poolRaw.length - 1];
-    if (dbTail && !dbPaging && !cachedIds && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
+    if (dbTail && !dbPaging && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
       tailActive = true;
       const matched = cappedJobs.length;
       // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
@@ -928,7 +843,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     if (!dbPaging && !tailActive && continuationPoolActive({
       flagOn: true,
-      hasCachedIds: Boolean(cachedIds),
+      hasCachedIds: false,
       explicitFilters: hasExplicitFilterParams(searchParams),
       matchedCount: cappedJobs.length,
       pageSize,
@@ -951,25 +866,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       moreAfterMatches = to + 1 < composed.length;
       paginatedJobs = composed.slice(from, to + 1);
     } else {
-      paginatedJobs = dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+      paginatedJobs = dbPaging ? dbPageRows : cappedJobs.slice(from, to + 1);
       if (tailActive) paginatedJobs = [...paginatedJobs, ...rankContinuation(tailRows, answers, scoredAt)];
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
-    }
-
-    // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
-    // The ranked-list cache holds the matched id order. That is the whole list for anyone whose continuation is a
-    // pass-through (no relevance terms, no onboarding answers); a personal requester never reaches this cache.
-    if (cacheKeyInput && !cachedIds) {
-      try {
-        const value = encodeRankedListValue({
-          contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,
-          revisions: { profileVersion: cacheKeyInput.profileVersion, filterSignature: filterSignature(cacheKeyInput.filters), poolVersion: cacheKeyInput.poolVersion, scoreRevision: cacheKeyInput.scoreRevision, salaryAudience: cacheKeyInput.salaryAudience },
-        });
-        await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) })
-          .set(buildRankedListKey(cacheKeyInput), value, { exSeconds: RANKED_LIST_TTL_SECONDS });
-      } catch (cacheErr: any) {
-        log.warn("Ranked-list cache write skipped", { error: cacheErr?.message || cacheErr });
-      }
     }
 
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
@@ -1110,7 +1009,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Null, not 0: no count is requested anywhere on the feed, and 0 would claim there are none.
       totalCount: null,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
-      ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,
@@ -1119,7 +1018,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       ...(poolDegraded ? { degraded: "pool-timeout" } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
-      "X-CM-Guest-Cache": guestCacheOutcome,
       ...(poolDegraded ? { "x-cm-degraded": "pool-timeout" } : {}),
       ...(fallbackWindowDays ? { "x-cm-windowed": String(fallbackWindowDays) } : {}),
       "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
@@ -1167,24 +1065,21 @@ export async function GET(req: Request) {
   if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   return withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx: any = getRequestContext();
       if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
-      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
-    return withRecommendedGuestCache(req, (n) => getRuntimeEnv(n, cfEnv), () =>
-      measureRouteBudget("/api/jobs/recommended", () => {
-        // One deadline for the whole handler. Bounding a single await would leave the next one free to hang:
-        // auth.getUser, the entitlement/preferences/resume group, the shared rate-limit RPC and the Redis
-        // reads are all on this path before the pool watchdog starts, and any of them can wait forever.
-        const timing = recommendationTiming(req.headers.get("cf-ray"));
-        const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
-        return withResponseDeadline(
-          () => getHandler(req, timing),
-          deadlineMs,
-          (elapsedMs) => deadlineResponse(timing, elapsedMs, deadlineMs),
-        );
-      }), { waitUntil });
+    return measureRouteBudget("/api/jobs/recommended", () => {
+      // One deadline for the whole handler. Bounding a single await would leave the next one free to hang:
+      // auth.getUser, the entitlement/preferences/resume group, the shared rate-limit RPC and the Redis
+      // reads are all on this path before the pool watchdog starts, and any of them can wait forever.
+      const timing = recommendationTiming(req.headers.get("cf-ray"));
+      const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
+      return withResponseDeadline(
+        () => getHandler(req, timing),
+        deadlineMs,
+        (elapsedMs) => deadlineResponse(timing, elapsedMs, deadlineMs),
+      );
+    });
   });
 }

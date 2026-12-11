@@ -75,7 +75,7 @@ const JOBS = [
   job("t1-us-frontend", "Frontend Developer", "US"),
   job("t2-in-sales", "Account Executive", "IN", { category: "sales" }),
 ];
-const FLAGS = ["TIER_CONTINUATION_ENABLED", "SHARED_RANKING_CACHE_ENABLED", "RANKING_POOL_VERSION"];
+const FLAGS = ["TIER_CONTINUATION_ENABLED", "RANKING_POOL_VERSION"];
 const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted|broadened/i;
 
 let GET: (r: Request) => Promise<Response>;
@@ -149,44 +149,6 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
     delete process.env.TIER_CONTINUATION_ENABLED;
     expect(JSON.stringify(await call())).toBe(before);
   });
-  // The shared ranked-list cache is unreachable from the feed now: its own guard needs !dbPaging && !dbTail, and
-  // with db paging and the corpus tail unconditional one of those always holds. The replays below pin that it is
-  // bypassed rather than silently serving a matched id order that no longer describes the page.
-});
-
-describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING_POOL_VERSION)", () => {
-  it("1000.1 flag on without RANKING_POOL_VERSION: zero cache reads or writes", async () => {
-    process.env.SHARED_RANKING_CACHE_ENABLED = "true";
-    await call(); await call();
-    expect(state.redisCalls).toEqual([]);
-  });
-  it("1000.2 with a pool version: the feed is never served from it (no write, the pool runs again)", async () => {
-    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
-    const first = await call();
-    expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(0);
-    state.jobQueries = [];
-    const second = await call();
-    expect(state.jobQueries).toContain("pool");
-    expect(second).toEqual(first);
-  });
-  it("1000.3 bumping RANKING_POOL_VERSION changes nothing: no key is ever written", async () => {
-    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
-    await call();
-    process.env.RANKING_POOL_VERSION = "wave-43";
-    state.jobQueries = [];
-    await call();
-    expect(state.jobQueries).toContain("pool");
-    expect(state.redisCalls.filter((c) => c.startsWith("set "))).toEqual([]);
-  });
-  it("1000.4 flip back (unset): no cache calls and the flag-off body", async () => {
-    const off = JSON.stringify(await call());
-    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
-    await call();
-    for (const f of FLAGS) delete process.env[f];
-    state.redisCalls = [];
-    expect(JSON.stringify(await call())).toBe(off);
-    expect(state.redisCalls).toEqual([]);
-  });
 });
 
 describe("#1001 snapshotGaps policy slot (no flag)", () => {
@@ -226,7 +188,7 @@ describe("the decision pack and these replays stay in sync", () => {
   const self = readFileSync(join(__dirname, "flipReplay.test.ts"), "utf8");
   it("every replay id cited in the checklists is a test here, and the ledger lists all 86 rows", () => {
     const cited = Array.from(doc.matchAll(/\| (99[5]\.\d|100[01]\.\d) \|/g), (m) => m[1]);
-    expect(cited.length).toBe(12);
+    expect(cited.length).toBe(8);
     for (const id of cited) expect(self).toContain(`it("${id} `);
     expect(Array.from(doc.matchAll(/^\| (\d\d) \| /gm)).map((m) => m[1])).toEqual(Array.from({ length: 86 }, (_, i) => String(i + 1).padStart(2, "0")));
     expect(doc).toMatch(/agent estimate/);

@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetGuestRankedListStoreForTests } from "@/lib/jobs/guestRankedListCache";
 
 // FEED_NO_COUNT (A6): the list read stops asking Postgres for a total, because on an unfiltered or salary-filtered
 // browse the count is the whole 48-54s of the 503. This proves the flag removes the count from the request, answers
@@ -111,7 +110,6 @@ beforeEach(() => {
   state.jobsQueries = 0;
   state.failJobs = false;
   state.selectCounts = [];
-  resetGuestRankedListStoreForTests();
   state.aborted = 0;
   state.hangJobs = false;
   state.timeoutJobs = false;

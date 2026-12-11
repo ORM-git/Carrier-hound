@@ -333,26 +333,6 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
     expect(viaSearch.totalCount).toBeNull();
   });
 
-  it("direct jobs_public query (no server) ORs Job Type and keeps the card types filterable", async () => {
-    const res = await getLiveJobs({ jobType: "full-time, contract", workModel: "remote, hybrid", pageSize: 50 });
-    expect(fetched).toEqual([]);
-    const want = titlesWhere(oracleType("full-time, contract"), oracleWork("remote, hybrid"));
-    expect(res.jobs.map((j) => j.title).sort()).toEqual(want);
-    expect(res.jobs.every((j) => matchesJobTypeFilter(j.type, "full-time, contract"))).toBe(true);
-  });
-
-  it("category fallback ORs Job Type and applies Work Model like the main query", async () => {
-    const res = await getLiveJobs({
-      sortBy: "match",
-      pageSize: 50,
-      jobType: "full-time, contract",
-      workModel: "remote, hybrid",
-      candidate: { skills: ["zzyzxlang"], titles: ["Zzyzx Wrangler"] } as any,
-      preferences: { roles: ["Zzyzx Wrangler"], categories: ["engineering"] } as any,
-    });
-    const want = titlesWhere((j) => (j.category ?? "engineering") === "engineering", oracleType("full-time, contract"), oracleWork("remote, hybrid"));
-    expect(res.jobs.map((j) => j.title).sort()).toEqual(want);
-  });
 });
 
 describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database", () => {

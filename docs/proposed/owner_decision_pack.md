@@ -138,10 +138,6 @@ cache is bypassed when tiers are on.
 
 | Step | Do | Expect | Replay |
 |---|---|---|---|
-| 1 | Set `SHARED_RANKING_CACHE_ENABLED=true`, with `RANKING_POOL_VERSION` unset; load Recommended twice | No Redis reads or writes (provider dashboard / `cacheStats`); responses unchanged | 1000.1 |
-| 2 | Set `RANKING_POOL_VERSION=<current wave id>`; load twice within 5 min as the same signed-in user | First load writes one key `cc:v1:ranking:u-…:pool-<wave>:…`; second is a hit with an identical body and a single by-id jobs query | 1000.2 |
-| 3 | Bump `RANKING_POOL_VERSION`; load twice | Miss (new key), then hit | 1000.3 |
-| 4 | **Flip back:** unset both | No Redis calls; flag-off responses | 1000.4 |
 
 ### #1001: snapshot policy slot (no flag)
 Prerequisite: #1001 is merged. Nothing to flip; it's a pure contract.

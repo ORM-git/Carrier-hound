@@ -134,7 +134,7 @@ const identityLeaks = (body: unknown) => JSON.stringify(body).toLowerCase().matc
 
 /** Every flag the two routes read, ON (production state 3 Dec). Shared cache has no Redis here, so it is bypassed. */
 const ALL_FLAGS_ON = {
-  TIER_CONTINUATION_ENABLED: "true", SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "pool-acceptance-1",
+  TIER_CONTINUATION_ENABLED: "true", RANKING_POOL_VERSION: "pool-acceptance-1",
   CM_EXCLUDED_SKILLS_RPC: "1", CM_PREFERRED_SKILLS_RANKING: "1", NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "true",
 };
 
