@@ -5,3 +5,14 @@
 // The gate opens when the context settles, or on this deadline once the session is known, whichever comes first.
 // A context that lands after the deadline changes the query key and re-keys the feed once.
 export const FEED_BOOTSTRAP_GATE_MS = 3000;
+
+/**
+ * The stall ceiling. The feed can sit on skeletons with nothing behind it for as long as its page-1 call takes:
+ * measured 11 Dec on a signed-in profile, first card at 10.4s and at 22.0s, and a hung fetch leaves no
+ * resource-timing entry at all, so the page is indistinguishable from one that is still loading. Nothing else on
+ * the page bounds that - the gate deadlines above bound the reads that run BEFORE the request, not the request
+ * itself. Past this ceiling the feed shows the honest error card (which carries Retry) instead of skeletons that
+ * never resolve. It is deliberately above every slow-but-working load measured (22s worst), so a slow page is
+ * still allowed to finish and paint.
+ */
+export const FEED_STALL_DEADLINE_MS = 30000;

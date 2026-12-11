@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+// The feed can be left on skeletons with nothing behind it. Seen live 11 Dec: /jobs sat on the skeleton for 15s+
+// with no card, no error card, no console error, and no page-1 request ever completing; the same browser loaded
+// the feed normally after one filter click. A request that hangs never appears in resource timing, so the page
+// looks exactly like a page that is still loading, and nothing else on the page bounds it - the gate deadlines in
+// feedBootstrapGate.ts bound the reads that run BEFORE the request, not the request itself.
+//
+// The stall ceiling turns that state into the honest error card, which carries Retry. It sits above every slow but
+// working load measured (10.4s and 22.0s on a signed-in profile, 11 Dec), so a slow page still gets to paint.
+import React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
+import { FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
+
+vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
+vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
+vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
+vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
+vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
+vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
+vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
+vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+
+import JobsPage from "@/app/jobs/page";
+
+const USER = { id: "stall-user", email: "fixture@example.invalid" };
+
+const skeletons = () => screen.queryByTestId("jobs-skeleton-list");
+const degraded = () => screen.queryByTestId("search-degraded-state");
+const cardIds = () => screen.queryAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"));
+
+beforeAll(installBrowserStandIns);
+beforeEach(() => {
+  resetHarness();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/jobs");
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  window.history.replaceState(null, "", "/jobs");
+});
+
+describe("the feed with nothing on screen", () => {
+  it("renders the error card instead of skeletons forever when the page-1 request never settles", async () => {
+    vi.useFakeTimers();
+    h.user = USER;
+    h.isPro = true;
+    // The live shape: the request goes out and never comes back, so nothing is rendered and nothing errors.
+    h.transport = async () => new Promise(() => {});
+
+    render(<JobsPage />);
+    await flush();
+
+    expect(h.calls.length).toBeGreaterThan(0);
+    expect(skeletons()).not.toBeNull();
+    expect(degraded()).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FEED_STALL_DEADLINE_MS + 100);
+    });
+    await flush();
+
+    // The honest error, not an infinite skeleton.
+    expect(degraded()).not.toBeNull();
+    expect(skeletons()).toBeNull();
+
+    // And the card is not a dead end: Retry issues a new attempt and the feed recovers.
+    h.transport = async () => page([fixtureJob(1), fixtureJob(2)], false, 2);
+    await act(async () => {
+      fireEvent.click(screen.getByText("Retry"));
+    });
+    await flush();
+    expect(cardIds()).toEqual(["fx-1", "fx-2"]);
+    expect(degraded()).toBeNull();
+  });
+
+  it("leaves a slow but working load alone when it lands inside the ceiling", async () => {
+    vi.useFakeTimers();
+    h.user = USER;
+    h.isPro = true;
+    let release: (v: any) => void = () => {};
+    h.transport = async () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+
+    render(<JobsPage />);
+    await flush();
+    expect(h.calls.length).toBeGreaterThan(0);
+
+    // Slow (past the 8s rule of thumb, in the 10-22s band the live site shows) but still working: no error card
+    // while it is short of the ceiling.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000);
+    });
+    await flush();
+    expect(degraded()).toBeNull();
+    expect(skeletons()).not.toBeNull();
+
+    await act(async () => {
+      release(page([fixtureJob(1)], false, 1));
+    });
+    await flush();
+    expect(cardIds()).toEqual(["fx-1"]);
+    expect(degraded()).toBeNull();
+  });
+});
