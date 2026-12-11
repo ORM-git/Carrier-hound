@@ -177,13 +177,26 @@ export async function saveResumeProfile(
 }
 
 /**
- * Reads the user's current parsed profile for ranking. Returns null when there is none,
- * when it failed to parse, when it belongs to an older upload, or on any error.
+ * What the ranking and prompt paths know about a user's onboarding resume, read once.
+ *
+ * `profile` is what the score may read: null when there is no profile, when parsing failed, when it
+ * belongs to an older upload, or on any error.
+ *
+ * `hasUpload` is a different question - "is a resume on file at all" - and it comes from the same
+ * upload pointer row the Step 2 gate treats as saved. A resume that was stored but could not be read
+ * is a resume the user already gave us: it must never be reported as "no resume" (owner report, 11 Dec:
+ * the Resume page said "Add your resume" after a successful upload). null means the read itself failed,
+ * and callers must not turn that into a prompt.
+ *
+ * Not to be confused with getLatestResumeFile in src/lib/resume/storage.ts: that reads the manual
+ * /resume bucket (the CandidateProfile editor), which is a different upload from this one.
  */
-export async function loadResumeProfileForRanking(
-  supabaseAdmin: any,
-  userId: string
-): Promise<OnboardingResumeProfile | null> {
+export interface ResumeForRanking {
+  profile: OnboardingResumeProfile | null;
+  hasUpload: boolean | null;
+}
+
+export async function loadResumeForRanking(supabaseAdmin: any, userId: string): Promise<ResumeForRanking> {
   try {
     const [profileRes, pointerRes] = await Promise.all([
       supabaseAdmin
@@ -193,15 +206,26 @@ export async function loadResumeProfileForRanking(
         .maybeSingle(),
       supabaseAdmin.from("onboarding_resume_uploads").select("storage_path").eq("user_id", userId).maybeSingle(),
     ]);
-    if (profileRes?.error || pointerRes?.error) return null;
+    if (profileRes?.error || pointerRes?.error) return { profile: null, hasUpload: null };
+    const pointer = pointerRes?.data?.storage_path;
+    const hasUpload = typeof pointer === "string" && pointer.length > 0;
     const row = profileRes?.data;
-    if (!row || row.parse_status !== "parsed") return null;
-    if (!pointerRes?.data?.storage_path || pointerRes.data.storage_path !== row.source_storage_path) return null;
+    if (!row || row.parse_status !== "parsed" || !hasUpload || pointer !== row.source_storage_path) {
+      return { profile: null, hasUpload };
+    }
     const profile = normalizeStoredProfile(row.profile);
-    return hasProfileSignal(profile) ? profile : null;
+    return { profile: hasProfileSignal(profile) ? profile : null, hasUpload };
   } catch {
-    return null;
+    return { profile: null, hasUpload: null };
   }
+}
+
+/** The profile alone, for callers that only score. Same read, same rules. */
+export async function loadResumeProfileForRanking(
+  supabaseAdmin: any,
+  userId: string
+): Promise<OnboardingResumeProfile | null> {
+  return (await loadResumeForRanking(supabaseAdmin, userId)).profile;
 }
 
 /** Small, user-facing summary returned to Step 2 (the user's own data only). */

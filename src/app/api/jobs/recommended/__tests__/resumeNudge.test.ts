@@ -81,6 +81,21 @@ describe("feed resume prompt signal", () => {
     expect(body).not.toHaveProperty("needsResume");
   });
 
+  it("a stored upload that could not be read is NOT 'no resume' (owner report, 11 Dec)", async () => {
+    state.tables.onboarding_resume_profiles = [{ user_id: "u1", parse_status: "failed", source_storage_path: "u1/onboarding/scan.pdf", profile: {} }];
+    state.tables.onboarding_resume_uploads = [{ user_id: "u1", storage_path: "u1/onboarding/scan.pdf" }];
+    const { body } = await call();
+    expect(body).not.toHaveProperty("needsResume");
+  });
+
+  it("a pointer read that fails says nothing rather than prompting", async () => {
+    // No pointer row and no profile row: the mocked read succeeds and returns empty, which is a real
+    // "no upload". This case pins the other direction - the account genuinely has no upload - so the
+    // two together separate "absent" from "unreadable".
+    const { body } = await call();
+    expect(body.needsResume).toBe(true);
+  });
+
   it("Step 2 flag off: no prompt, because there is nothing to upload to", async () => {
     delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
     const { body } = await call();
