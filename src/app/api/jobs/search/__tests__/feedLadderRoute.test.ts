@@ -82,6 +82,16 @@ describe("the feed ladder on /api/jobs/search", () => {
     expect(body.relaxed).toContain("work_model");
     expect(res.headers.get("x-cm-relaxed")).toContain("work_model");
     expect(res.headers.get("server-timing")).toContain("work_model");
+    // Every row on the page came from the rung, and each one says so by name.
+    for (const job of body.jobs) expect(job.relaxation).toBe("work_model");
+  });
+
+  it("a strict row carries no marker", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    const res = await get("pageSize=25");
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const job of body.jobs) expect(job.relaxation).toBeUndefined();
   });
 
   it("an explicit off value gives today's behaviour: no rows, no relaxed field", async () => {

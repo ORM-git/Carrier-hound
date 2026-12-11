@@ -80,7 +80,9 @@ const request = async (qs: string, token: string | null) =>
 
 function applyFlags(f: Flags) {
   for (const k of ENV) delete process.env[k];
-  if (f.T) process.env.TIER_CONTINUATION_ENABLED = "true";
+  // Off is an explicit value now (owner, 11 Dec: the ladder is on by default). Deleting the variable would leave the
+  // ladder ON and every "all-OFF" baseline in this file would compare against a widened feed.
+  process.env.TIER_CONTINUATION_ENABLED = f.T ? "true" : "false";
   if (f.C) process.env.SHARED_RANKING_CACHE_ENABLED = "true";
   if (f.P) process.env.RANKING_POOL_VERSION = "wave-42";
 }

@@ -1301,6 +1301,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Ladder: first page, no cursor. A cursor never spans tiers - that is where load-more duplicates come from - so a
     // page the ladder filled is the last page of this list and says so (no cursor, no next page).
     let relaxedRungs: string[] = [];
+    // Which rung put each relaxed row on the page. Carried per row so a client can label it, and so a test can prove
+    // which rows came from a relaxation rather than from the reader's own filters. Strict rows carry nothing.
+    const relaxedByJobId = new Map<string, string>();
     if (ladderOn && !cursorParam && page === 1 && rows.length < pageSize && ladderRungs.length > 0) {
       const ladderDeadline = Date.now() + FEED_LADDER_BUDGET_MS;
       const seenIds = new Set(rows.map((r: any) => String(r.id)));
@@ -1322,6 +1325,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           if (seenIds.has(id)) continue;
           seenIds.add(id);
           rows.push(row);
+          relaxedByJobId.set(id, FEED_RUNG_LABEL[rung]);
           added += 1;
         }
         if (added > 0) relaxedRungs.push(FEED_RUNG_LABEL[rung]);
@@ -1385,7 +1389,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    const formattedJobs = rows.map((row: any) => {
+    const rowsWithRelaxation = rows.map((row: any) => {
+      const rung = relaxedByJobId.get(String(row.id));
+      return rung ? { ...row, relaxation: rung } : row;
+    });
+
+    const formattedJobs = rowsWithRelaxation.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -1419,6 +1428,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           row.companies?.domain ||
           null;
         return withLockedFields({
+          // The rung that put this row on the page, when it came from the ladder rather than the reader's filters.
+          ...(row.relaxation ? { relaxation: row.relaxation } : {}),
           id: row.id,
           title: row.title || "Untitled Position",
           company: row.company || row.companies?.name || "Verified Employer",
@@ -1460,6 +1471,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // Guest / Free preview format — ZERO paid data leakage
       return withLockedFields({
+        ...(row.relaxation ? { relaxation: row.relaxation } : {}),
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",

@@ -94,6 +94,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   for (const f of FLAGS) delete process.env[f];
+  // Off is an explicit value now (owner, 11 Dec: the ladder is on by default), so "unset" no longer means off.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = []; state.redis.clear(); state.redisCalls = [];
   state.tables = {
     jobs: JOBS, jobs_public: JOBS, subscriptions: [],

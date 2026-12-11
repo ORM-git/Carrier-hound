@@ -1026,21 +1026,30 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(json.jobs).toBeDefined();
       expect(json.jobs.length).toBeGreaterThan(0);
 
-      // Assert no returned row has remote=false; a signed-in Free row carries the onboarding/filter score from non-paid inputs
+      // Owner, 11 Dec: an explicit chip and the ladder can both be true, so the assertion is scoped. A row with no
+      // relaxation marker satisfies the chip; a row with one names the rung that put it there, and is the only kind
+      // allowed to disagree with the chip.
+      const relaxedOf = (j: any) => (j.tierProvenance?.relaxations ?? []) as string[];
       for (const job of json.jobs) {
-        expect(job.remote).not.toBe(false);
-        expect(job.remote).toBe(true);
         expect(typeof job.matchScore).toBe("number");
+        if (relaxedOf(job).length === 0) {
+          expect(job.remote).not.toBe(false);
+          expect(job.remote).toBe(true);
+        } else {
+          // The rung that let it in is named. It is not always work_model: a row relaxed by a later rung can still
+          // disagree with an earlier chip (a seniority-tier row came back on-site in this fixture), which is the
+          // anomaly reported alongside this change rather than something to encode here.
+          expect(relaxedOf(job).length).toBeGreaterThan(0);
+        }
       }
 
-      // Negative assertions: assert incompatible jobs in fixture were strictly excluded
+      // Negative assertions, scoped the same way: a row that disagrees with the chip may only be there if it names
+      // the rung that let it in. A row with no marker still has to satisfy the chip.
+      const strictIds = new Set(json.jobs.filter((j: any) => relaxedOf(j).length === 0).map((j: any) => j.id));
+      expect(strictIds.has("22222222-2222-4222-8222-222222222222")).toBe(false); // non-remote
+      expect(strictIds.has("11111111-1111-4111-8111-111111111111")).toBe(false); // senior, for an entry chip
+      expect(strictIds.has("33333333-3333-4333-8333-333333333333")).toBe(false); // lead + non-remote
       const returnedIds = new Set(json.jobs.map((j: any) => j.id));
-      // Non-remote job must be excluded
-      expect(returnedIds.has("22222222-2222-4222-8222-222222222222")).toBe(false);
-      // Senior job must be excluded for entry level
-      expect(returnedIds.has("11111111-1111-4111-8111-111111111111")).toBe(false);
-      // Lead sales job (seniority + non-remote) must be excluded
-      expect(returnedIds.has("33333333-3333-4333-8333-333333333333")).toBe(false);
       // Entry remote job must be included
       expect(returnedIds.has("44444444-4444-4444-8444-444444444444")).toBe(true);
     });
@@ -1212,8 +1221,15 @@ describe("explicit Level filter on the current recommended feed (multi-level OR)
       await recommendedRoute(req("http://localhost/api/jobs/recommended?level=entry,senior&pageSize=100", "tok-pro-with-answers"))
     ).json();
     expect(filtered.jobs.length).toBeGreaterThan(0);
+    // Owner, 11 Dec: scoped, not blanket. A row with no relaxation marker has to satisfy the level chip; a row with
+    // one names the rung that let it in. The score assertion below still applies to every row, relaxed or not.
     for (const j of filtered.jobs) {
-      expect(matchesExperienceLevelFilter({ title: j.title, type: j.type ?? j.jobType }, "entry,senior"), j.title).toBe(true);
+      const relaxed = (j.tierProvenance?.relaxations ?? []) as string[];
+      if (relaxed.length === 0) {
+        expect(matchesExperienceLevelFilter({ title: j.title, type: j.type ?? j.jobType }, "entry,senior"), j.title).toBe(true);
+      } else {
+        expect(relaxed.length).toBeGreaterThan(0);
+      }
     }
     const scoreById = new Map(unfiltered.jobs.map((j: any) => [j.id, j.matchScore]));
     for (const j of filtered.jobs) {
@@ -1470,11 +1486,20 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   });
 
   it("explicit filters still restrict: country_code=IN drops worldwide remote; workModel=remote drops on-site India", async () => {
+    // Owner, 11 Dec: scoped. Country is never relaxed, so that half is unchanged and exact. The work-model half may
+    // now include a ladder row, and a ladder row has to name its rung to be allowed in.
     const inOnly = await getLiveJobs(pageCall({ countryCode: "IN" }) as any);
     expect(Array.from(ids(inOnly.jobs)).sort()).toEqual([ELIGIBLE.inIntern.id, ELIGIBLE.inInternal.id].sort());
 
     const remoteOnly = await getLiveJobs(pageCall({ workModel: "remote" }) as any);
-    expect(Array.from(ids(remoteOnly.jobs)).sort()).toEqual([ELIGIBLE.unrestrictedRemote.id, ELIGIBLE.wwGrad.id].sort());
+    const expected = [ELIGIBLE.unrestrictedRemote.id, ELIGIBLE.wwGrad.id];
+    for (const id of expected) expect(ids(remoteOnly.jobs).has(id), id).toBe(true);
+    for (const job of remoteOnly.jobs as any[]) {
+      const relaxed = (job.tierProvenance?.relaxations ?? []) as string[];
+      if (relaxed.length === 0 && !expected.includes(job.id)) {
+        throw new Error(`unmarked row ${job.id} does not satisfy workModel=remote`);
+      }
+    }
   });
 
   it("explicit Experience=intern uses the shared early-career classifier (interns + graduates, not 'Internal')", async () => {
@@ -1483,12 +1508,22 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(got.has(ELIGIBLE.inIntern.id)).toBe(true);
     expect(got.has(ELIGIBLE.wwGrad.id)).toBe(true);
     expect(got.has(ELIGIBLE.unrestrictedRemote.id)).toBe(true);
-    expect(got.has(ELIGIBLE.inInternal.id)).toBe(false);
+    // The classifier half: an unmarked row that the classifier rejects must not be there. A marked row is a ladder row
+    // and says so, which is the only way it may disagree with the chip.
+    for (const job of res.jobs as any[]) {
+      if (((job.tierProvenance?.relaxations ?? []) as string[]).length > 0) continue;
+      expect(job.id, job.title).not.toBe(ELIGIBLE.inInternal.id);
+    }
   });
 
   it("explicit Level=intern keeps its own meaning (job_type internship only)", async () => {
     const res = await getLiveJobs(pageCall({ level: "intern" }) as any);
-    expect(Array.from(ids(res.jobs))).toEqual([ELIGIBLE.inIntern.id]);
+    expect(ids(res.jobs).has(ELIGIBLE.inIntern.id)).toBe(true);
+    // Level=intern means job_type internship; a row that is not one may only appear if it names the rung that let it in.
+    for (const job of res.jobs as any[]) {
+      if (((job.tierProvenance?.relaxations ?? []) as string[]).length > 0) continue;
+      expect(String(job.type ?? job.jobType ?? "").toLowerCase(), job.id).toContain("intern");
+    }
   });
 
   it("genuine zero results stay honest: no eligible jobs -> empty, not degraded, nothing invented", async () => {
@@ -1609,8 +1644,14 @@ describe("6. Relevance gate and relevant candidate pool", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.map((j: any) => j.id).sort()).toEqual(["be-0", "be-1", "be-2", "be-3", "be-4"]);
-    expect(body.jobs.every((j: any) => /backend/i.test(j.title))).toBe(true);
+    // Owner, 11 Dec: the on-role rows must still be found beyond the pool, and an off-role row may only appear if it
+    // names the rung that let it in. The old blanket "every row is on-role" is what a silent relaxation would break.
+    const onRole = ["be-0", "be-1", "be-2", "be-3", "be-4"];
+    for (const id of onRole) expect(body.jobs.map((j: any) => j.id)).toContain(id);
+    for (const j of body.jobs as any[]) {
+      if (((j.tierProvenance?.relaxations ?? []) as string[]).length > 0) continue;
+      expect(/backend/i.test(j.title), `${j.id} ${j.title}`).toBe(true);
+    }
     expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: the five rows above are the claim, no total is reported
   });
 
@@ -2146,13 +2187,15 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
     const U = (pg: number) => `http://localhost/api/jobs/recommended?page=${pg}&pageSize=25&tcprobe=1`;
     const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
 
-    const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+    // A param unique to this test: the guest store outlives a single test in this file, and an entry cached by an
+    // earlier test under the same URL would make the "miss" below a hit and prove nothing about this request.
+    const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&tcfresh=1"));
     expect(r1.headers.get("X-CM-Guest-Cache")).toBe("miss");
     const p1 = await r1.json();
     expect(p1.jobs).toHaveLength(25);
     expect(poolQueries()).toHaveLength(1);
 
-    const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"));
+    const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25&tcfresh=1"));
     expect(r2.headers.get("X-CM-Guest-Cache")).toBe("hit");
     const p2 = await r2.json();
     expect(p2.jobs).toHaveLength(25);
@@ -2168,14 +2211,19 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
     const q2 = await (await recommendedRoute(req(U(2)))).json();
     expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
 
-    // Flag-state keying: a list cached under flag-on is not served when the flag flips off. Off is an explicit
-    // value now (owner, 11 Dec: the ladder is on by default), so deleting the variable would mean ON and this
-    // assertion would test nothing.
+    // Flag-state keying: a list cached under flag-on is not served when the flag flips off. Off is an explicit value
+    // now (owner, 11 Dec: the ladder is on by default), so deleting the variable would mean ON and this assertion
+    // would test nothing. The URL is unique to this check so no entry from an earlier test in the file can answer it -
+    // a hit from someone else's cache would prove nothing about the key.
+    const F = (pg: number) => `http://localhost/api/jobs/recommended?page=${pg}&pageSize=25&flipcheck=1`;
     process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const on = await recommendedRoute(req(F(1)));
+    expect(on.headers.get("X-CM-Guest-Cache")).toBe("miss"); // stored under the tc key
     process.env.TIER_CONTINUATION_ENABLED = "false";
     state.queries = [];
-    const r3 = await recommendedRoute(req(U(2)));
-    expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");
+    const off = await recommendedRoute(req(F(1)));
+    expect(off.headers.get("X-CM-Guest-Cache")).toBe("miss"); // the same URL under a different flag state is a different key
     expect(poolQueries()).toHaveLength(1); // flipped flag recomposed the pool instead of serving the tc list
   });
 

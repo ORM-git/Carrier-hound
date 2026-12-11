@@ -126,9 +126,10 @@ describe("flag on", () => {
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    // Owner, 11 Dec: the ladder lightens the filters instead of ending the list. With no optional filter on this
-    // request the rungs are the category/role gate and other countries last: strict, +role, +other_countries.
-    expect(state.jobQueries).toBe(3);
+    // Owner, 11 Dec: the ladder lightens the filters instead of ending the list. Country is never relaxed (QA,
+    // 11 Dec: a relaxed page could show a job he cannot take), so with no optional filter on this request the only
+    // rung is the category/role gate: strict, then +role.
+    expect(state.jobQueries).toBe(2);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
     expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
@@ -138,7 +139,7 @@ describe("flag on", () => {
     expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows carry the claim
   });
 
-  it("an explicit country filter relaxes only at the last rung: worldwide remote only (owner 9 Dec, last rung 11 Dec)", async () => {
+  it("country is never relaxed: an explicit country filter ends the list rather than widening it", async () => {
     const WW = job("t7-ww-frontend", { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US" });
     const ONSITE = job("t7-onsite-frontend", { title: "Frontend Developer", location: "London, UK", country_code: "GB", country: "GB" });
     state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
@@ -146,9 +147,10 @@ describe("flag on", () => {
     const { body } = await call("&country_code=IN");
     // Owner 9 Dec, still in force as the LAST rung (11 Dec): a worldwide-remote row widens in, an on-site foreign
     // row never does.
-    const provenance = new Map(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations as string[]]));
-    expect(provenance.get("t7-ww-frontend") ?? []).toContain("other_countries");
-    expect(body.relaxed ?? []).toContain("other_countries");
+    // QA, 11 Dec: the country rung is gone from both routes. A worldwide-remote row must not widen in either - the
+    // reader asked for one country, and a job outside it is not a better answer than a short page.
+    for (const j of body.jobs) expect(j.tierProvenance.relaxations).not.toContain("other_countries");
+    expect(body.relaxed ?? []).not.toContain("other_countries");
     expect(ids(body)).not.toContain("t7-onsite-frontend");
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");

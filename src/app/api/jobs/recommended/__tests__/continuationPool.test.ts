@@ -83,6 +83,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   delete process.env.CONTINUATION_POOL_ENABLED;
+  // This file is about CONTINUATION_POOL_ENABLED, not the tier ladder. The ladder is on by default now (owner,
+  // 11 Dec), so it is switched off explicitly here; otherwise every "flag off" case in this file runs widened.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
