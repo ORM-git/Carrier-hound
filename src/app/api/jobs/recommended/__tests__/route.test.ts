@@ -375,6 +375,7 @@ beforeAll(async () => {
 }, 30000);
 
 beforeEach(() => {
+  delete process.env.TIER_CONTINUATION_ENABLED;
   process.env.COMPANY_GROUP_ID_SECRET = "test-hmac-secret-012345678901234567890";
   const corpus = generateTestCorpus(320);
 
@@ -458,6 +459,10 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  // QA, 11 Dec: a test that sets TIER_CONTINUATION_ENABLED used to leave it set for every test after it in this file,
+  // so later assertions ran against a state nobody chose. That leak produced three wrong diagnoses in one evening.
+  // Every test now starts and ends on the documented default.
+  delete process.env.TIER_CONTINUATION_ENABLED;
 });
 
 describe("GET /api/jobs/recommended Handler & Service Integration", () => {
