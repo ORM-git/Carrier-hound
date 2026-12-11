@@ -57,6 +57,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { resolveCategoryParam, UNKNOWN_CATEGORY_ERROR } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -154,6 +155,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const rawInput = searchParams.get("q") || searchParams.get("search") || "";
     const rawQuery = isLegacy ? rawInput : rawInput.slice(0, 100);
     const category = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias, and answer an unrecognised value with an explicit 400 rather than a
+    // wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(category));
+    if (categoryResolution.kind === "unknown") {
+      return NextResponse.json({ ...UNKNOWN_CATEGORY_ERROR, category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
@@ -584,7 +592,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (jobFunctionExpr) {
         query = query.or(jobFunctionExpr);
       } else if (category && category !== "all") {
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
         } else if (c === "tech") {
@@ -629,7 +637,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard on the category column was the accidental match
+        // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
