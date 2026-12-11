@@ -3,6 +3,13 @@
  * Run: npx tsx scripts/test-dead-target-guard.ts
  */
 import { findDeadEnabledTargets, findNewDeadTargets, DEAD_TARGET_MIN_FAILURES } from "./lib/dead-targets";
+import {
+  classifyProbeStatus,
+  deadFromProbe,
+  probeTargets,
+  probeUrlFor,
+  type Probe,
+} from "./lib/dead-target-probe";
 
 let passed = 0;
 let failed = 0;
@@ -95,5 +102,87 @@ check("an empty baseline reports everything", findNewDeadTargets(dead, []).lengt
 
 check("the threshold is two failures", DEAD_TARGET_MIN_FAILURES === 2);
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed === 0 ? 0 : 1);
+// --- the probe: a persistent failure is not a dead target until the provider says the board is gone.
+
+check(
+  "a 404 is dead",
+  classifyProbeStatus(404) === "dead"
+);
+check("a 410 is dead", classifyProbeStatus(410) === "dead");
+check("a 200 is alive", classifyProbeStatus(200) === "alive");
+check("a 403 is alive, not dead", classifyProbeStatus(403) === "alive");
+check("a 429 is alive, not dead", classifyProbeStatus(429) === "alive");
+check("a 500 is alive, not dead", classifyProbeStatus(500) === "alive");
+check("a timeout is unknown, never dead", classifyProbeStatus(null) === "unknown");
+check("a nonsense status is unknown, never dead", classifyProbeStatus(0) === "unknown");
+
+check(
+  "the greenhouse probe hits the board API",
+  probeUrlFor("greenhouse", "liberate") === "https://boards-api.greenhouse.io/v1/boards/liberate/jobs?content=false"
+);
+check(
+  "the ashby probe keeps the board token's case",
+  probeUrlFor("ashby", "Dapster") === "https://api.ashbyhq.com/posting-api/job-board/Dapster"
+);
+check(
+  "the smartrecruiters probe asks for one posting, not the board",
+  probeUrlFor("smartrecruiters", "Swiggy") === "https://api.smartrecruiters.com/v1/companies/Swiggy/postings?limit=1&offset=0"
+);
+check("a type with no known endpoint shape is never probed", probeUrlFor("htmllist", "some-site") === null);
+check("an empty target is never probed", probeUrlFor("greenhouse", "  ") === null);
+
+async function probeChecks(): Promise<void> {
+  // The 141 SmartRecruiters boards that timed out at 60s: the probe answers 200, so they stay out of the alert.
+  const failingBoards = [
+    { id: "sr-apex", type: "smartrecruiters", target: "ApexCleanEnergy" },
+    { id: "gh-liberate", type: "greenhouse", target: "liberate" },
+    { id: "ashby-dapster", type: "ashby", target: "Dapster" },
+    { id: "html-unknown", type: "htmllist", target: "some-site" },
+  ];
+  const scriptedProbe: Probe = async (url) => {
+    if (url.includes("ApexCleanEnergy")) return 200;
+    if (url.includes("liberate")) return 404;
+    if (url.includes("Dapster")) return 410;
+    return null;
+  };
+
+  const results = await probeTargets(failingBoards, scriptedProbe, { concurrency: 2 });
+  check("every failing board is probed once", results.length === 4);
+  check("probe results keep the input order", results.map((r) => r.subject.id).join(",") === "sr-apex,gh-liberate,ashby-dapster,html-unknown");
+  check(
+    "a slow board that answers is not dead",
+    results.find((r) => r.subject.id === "sr-apex")?.outcome === "alive"
+  );
+  check(
+    "a 404 board is dead",
+    results.find((r) => r.subject.id === "gh-liberate")?.outcome === "dead"
+  );
+  check(
+    "a 410 board is dead",
+    results.find((r) => r.subject.id === "ashby-dapster")?.outcome === "dead"
+  );
+  check(
+    "an unknown type is unknown and never fetched",
+    results.find((r) => r.subject.id === "html-unknown")?.outcome === "unknown" &&
+      results.find((r) => r.subject.id === "html-unknown")?.status === null
+  );
+  check(
+    "only the gone boards are returned for the alert",
+    deadFromProbe(results).map((s) => s.id).sort().join(",") === "ashby-dapster,gh-liberate"
+  );
+
+  // A probe that never gets an answer must not turn a board dead.
+  const timeouts = await probeTargets([{ id: "slow", type: "greenhouse", target: "slowco" }], async () => null);
+  check("a probe timeout is unknown, not dead", timeouts[0].outcome === "unknown");
+  check("a probe timeout yields no dead targets", deadFromProbe(timeouts).length === 0);
+}
+
+probeChecks()
+  .then(() => {
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed === 0 ? 0 : 1);
+  })
+  .catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
