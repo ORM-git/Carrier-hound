@@ -161,12 +161,14 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
       }
     }
 
-    // Salary Min filter (only where salary exists)
+    // Salary Min filter. A job with no salary recorded is unknown, not too low: 82.5% of active jobs carry no
+    // salary_min, so a null-excluding clause removes most of the population instead of refining it. Unknown rows
+    // stay, and rank below rows that clear the floor. Same shape as the years and skills clauses (or(is.null, ...)).
     if (salaryMinParam) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          query = query.not("salary_min", "is", null).gte("salary_min", minVal);
+          query = query.or(`salary_min.is.null,salary_min.gte.${minVal}`);
         }
       }
     }
