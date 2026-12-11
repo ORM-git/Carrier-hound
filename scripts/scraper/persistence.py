@@ -31,8 +31,16 @@ ALLOWED: dict[str, frozenset[Any]] = {
 
 SALARY_PERIOD_ALIASES = {"year": "yearly", "month": "monthly", "hour": "hourly"}
 
-# The only unique violation that is a row-level duplicate (another row already owns this apply URL).
+# A unique violation on this constraint means another row already owns this apply URL.
 APPLY_URL_CONSTRAINT = "jobs_apply_url_unique"
+
+# public.jobs enforces two unique rules over the source key, and the writer's identity model is only one of
+# them: (source, source_job_id) and (source_id, source_job_id). A violation of either is a duplicate row.
+SOURCE_KEY_CONSTRAINTS = ("jobs_source_source_job_id_unique", "idx_jobs_source_id_source_job_id_uniq")
+
+# More than a handful of duplicate-key skips for one source in one run is not a duplicate: it means the
+# identity model is wrong and rows are being skipped instead of deduplicated. That has to be loud.
+DUPLICATE_SKIP_ALERT_THRESHOLD = 5
 
 
 def _non_finite(value: Any) -> bool:
@@ -141,6 +149,43 @@ def is_duplicate_apply_url(status: int, body: str) -> bool:
     """Definitive row-level duplicate: 400/409 + SQLSTATE 23505 on jobs_apply_url_unique only."""
     code, reason = db_error_diagnostic(status, body)
     return status in (400, 409) and code == "23505" and reason.endswith(f"constraint {APPLY_URL_CONSTRAINT}")
+
+
+def duplicate_key_constraint(status: int, body: str) -> str | None:
+    """The unique constraint a write violated, when the rejection is a definitive row-level duplicate
+    (400/409 + SQLSTATE 23505), else None.
+
+    Any 23505 means the row already exists, so the batch is not wrong: it is the one class of write error that
+    must never stop a source or veto its expiry. This covers the source-key rules as well as the apply URL,
+    because public.jobs enforces both (source, source_job_id) and (source_id, source_job_id) while the writer's
+    identity covers only the second.
+    """
+    if status not in (400, 409):
+        return None
+    code, reason = db_error_diagnostic(status, body)
+    if code != "23505":
+        return None
+    return reason.rsplit("constraint ", 1)[-1] if "constraint " in reason else "unknown"
+
+
+def duplicate_skip_alerts(
+    duplicates: list[dict[str, Any]], threshold: int = DUPLICATE_SKIP_ALERT_THRESHOLD
+) -> list[dict[str, Any]]:
+    """Per-source duplicate-key skips loud enough to mean the identity model is wrong (more than `threshold`
+    in one run). A handful is normal: another row already owns the key. Sorted, bounded, names only."""
+    counts: dict[str, dict[str, Any]] = {}
+    for row in duplicates or []:
+        source_id = str(row.get("source_id") or "")[:120]
+        reason = str(row.get("reason") or "")
+        constraint = reason.rsplit("constraint ", 1)[-1] if "constraint " in reason else "unknown"
+        entry = counts.setdefault(source_id, {"count": 0, "constraints": set()})
+        entry["count"] += 1
+        entry["constraints"].add(str(constraint)[:63])
+    return [
+        {"source_id": source_id, "count": entry["count"], "constraints": sorted(entry["constraints"])}
+        for source_id, entry in sorted(counts.items())
+        if entry["count"] > threshold
+    ]
 
 
 def db_error_diagnostic(status: int, body: str) -> tuple[str | None, str]:

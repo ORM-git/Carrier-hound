@@ -114,9 +114,8 @@ class DuplicateTests(unittest.TestCase):
                 self.assertEqual(sorted(map(tuple, stats["persisted_source_keys"])), [("greenhouse:acme", "1"), ("greenhouse:acme", "3")])
                 self.assertNotIn("SECRET", json.dumps(stats))
 
-    def test_unknown_409_or_other_unique_constraint_still_stops_writes(self):
+    def test_unknown_409_or_non_duplicate_error_still_stops_writes(self):
         cases = {
-            "409 other constraint": lambda *_: httpx.Response(409, text=body("23505", "idx_jobs_source_id_source_job_id_uniq")),
             "409 no code": lambda *_: httpx.Response(409, text="conflict"),
             "503 with 23505 body": lambda *_: httpx.Response(503, text=DUP),
         }
@@ -128,6 +127,21 @@ class DuplicateTests(unittest.TestCase):
                 self.assertTrue(stats["persistence_failed"])
                 self.assertEqual(stats["duplicate_skipped"], [])
                 self.assertEqual(stats["inserted"], 0)
+
+    def test_source_key_unique_violation_is_a_duplicate_and_writes_continue(self):
+        """public.jobs enforces (source, source_job_id) and (source_id, source_job_id); the writer's identity is
+        only the second, so the first can fire on a row the writer planned as an insert. A duplicate key means
+        the row already exists: skip it and keep writing (run 48710019307 lost 2,435 rows to the opposite)."""
+        for constraint in ("jobs_source_source_job_id_unique", "idx_jobs_source_id_source_job_id_uniq"):
+            with self.subTest(constraint):
+                db = Db(post=lambda *_, c=constraint: httpx.Response(409, text=body("23505", c)))
+                stats = write(db, [row("greenhouse:acme", n) for n in (1, 2, 3)])
+                self.assertFalse(stats["persistence_failed"], stats["write_errors"])
+                self.assertEqual(stats["failed_writes"], 0, "a duplicate is not a lost write")
+                self.assertEqual([d["source_key"] for d in stats["duplicate_skipped"]],
+                                 [f"greenhouse:acme/{n}" for n in (1, 2, 3)])
+                self.assertTrue(all(constraint in d["reason"] for d in stats["duplicate_skipped"]))
+                self.assertNotIn("SECRET", json.dumps(stats["duplicate_skipped"]))
 
     def test_update_hitting_apply_url_unique_is_skipped_and_writes_continue(self):
         existing = [{**row("greenhouse:acme", n), "id": f"ex-{n}", "title": "Old"} for n in (1, 2)]

@@ -26,7 +26,7 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from .persistence import db_error_diagnostic, is_duplicate_apply_url, key_set_summary, prevalidate_jobs, rejection, sanitize_salaries
+from .persistence import db_error_diagnostic, duplicate_key_constraint, key_set_summary, prevalidate_jobs, rejection, sanitize_salaries
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
@@ -660,7 +660,8 @@ class SupabaseSetDiffWriter:
 
     async def _post_jobs(self, client: httpx.AsyncClient, rows: list[dict[str, Any]]) -> tuple[str, Any]:
         """One atomic insert. Returns ("ok", confirmed_rows) / ("check", reason) for a definitive 23514
-        rejection (nothing was written) / ("error", reason) for anything else, including ambiguous ones."""
+        rejection (nothing was written) / ("duplicate", reason) for a definitive duplicate-key rejection of this
+        row / ("error", reason) for anything else, including ambiguous ones."""
         try:
             resp = await client.post(
                 f"{self.base_url}/jobs",
@@ -672,7 +673,11 @@ class SupabaseSetDiffWriter:
             return "error", f"Job insert exception: {type(exc).__name__[:40]}"
         if resp.status_code >= 300:
             code, reason = db_error_diagnostic(resp.status_code, resp.text)
-            if is_duplicate_apply_url(resp.status_code, resp.text):
+            # Any 23505 is a duplicate key: the row already exists, so this row is skipped and the source keeps
+            # writing. jobs_apply_url_unique behaves exactly as before; the source-key rules
+            # (jobs_source_source_job_id_unique, idx_jobs_source_id_source_job_id_uniq) no longer hard-stop
+            # every remaining row of the source and veto its expiry.
+            if duplicate_key_constraint(resp.status_code, resp.text) is not None:
                 return "duplicate", reason
             return ("check" if code == "23514" and resp.status_code == 400 else "error"), reason
         try:
@@ -688,9 +693,9 @@ class SupabaseSetDiffWriter:
         db_columns: set[str],
         stats: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        """Inserts a batch; returns the source rows confirmed persisted. A definitive 23514 (CHECK) or
-        jobs_apply_url_unique 23505 rejection of the atomic batch is isolated row by row (bounded by the batch
-        size); every other failure stops writes."""
+        """Inserts a batch; returns the source rows confirmed persisted. A definitive 23514 (CHECK) or any 23505
+        duplicate-key rejection of the atomic batch is isolated row by row (bounded by the batch size); the
+        duplicate rows are skipped and counted, every other failure stops writes."""
         clean = [{k: v for k, v in row.items() if k in db_columns} for row in to_insert]
         # PostgREST needs one key set per bulk insert. Split into contiguous same-key runs, in order, rather
         # than padding missing columns with null (that would override their DB defaults) or regrouping rows.
@@ -1031,7 +1036,8 @@ class SupabaseSetDiffWriter:
                         code, reason = db_error_diagnostic(upd_resp.status_code, upd_resp.text)
                         if code == "23514" and upd_resp.status_code == 400:  # definitive CHECK rejection of this row only
                             stats["rejected"].append(rejection(row, "update", reason, code))
-                        elif is_duplicate_apply_url(upd_resp.status_code, upd_resp.text):  # another row owns the URL
+                        elif duplicate_key_constraint(upd_resp.status_code, upd_resp.text) is not None:  # the key is taken
+                            # Another row already owns this key (apply URL or source key): skip this row, keep the source.
                             stats["duplicate_skipped"].append(rejection(row, "update", reason, code))
                         else:
                             self.record_row_write_error(
