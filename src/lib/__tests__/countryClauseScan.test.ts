@@ -21,7 +21,6 @@ const DIRECT_EQUALITY_ALLOWED: Record<string, string> = {
   "src/app/api/jobs/search/route.ts": "consumes countryFilter()",
   "src/app/api/jobs/recommended/route.ts": "consumes explicitCountryConstraint() and savedCountriesOrClause()",
   "src/app/api/jobs/pro/route.ts": "consumes countryFilter()",
-  "src/lib/jobs/service.ts": "consumes countryFilter() at both call sites",
   "src/lib/jobs/searchFilters.ts": "consumes countryFilter() for the live query and the capture recorder",
   "src/lib/api/jobs.ts": "consumes countryFilter(); script-only searchJobs path",
   "src/components/JobRadarGlobe.tsx": "client-side radar query: one picker code, equality on country_code is the intended shape, no clause is built",
