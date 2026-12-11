@@ -960,8 +960,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       ? extractCandidateRelevanceTerms(candidate, preferences)
       : [];
 
-    const jobTypeClause = jobTypeOrClause(jobType);
-    const workModelClause = workModelOrClause(workModel);
+    // What this request asks for, once the reader's explicit choice and their saved row are resolved. Resolved
+    // once here and used by every builder below: the base query, the category builder and the client pool. The
+    // saved country used to be resolved inside the pool alone, so the title-list queries that actually run on a
+    // category page asked for nothing and the chip said Country (saved) IN over a global request.
+    const identity = feedRequestIdentity({ countryCode, jobType, workModel }, preferences as any);
+    const jobTypeClause = jobTypeOrClause(identity.jobTypes);
+    const workModelClause = workModelOrClause(identity.workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
     // `withCount` is false only for the client pool read: the exact count is the half that measured 25.7s on
     // jobs directly (a 594k-row index-only scan that goes to 30s while an autovacuum dirties the visibility
@@ -1027,8 +1032,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       query = query.eq("remote", true);
     }
 
-    if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-      const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+    if (identity.country && identity.country.trim()) {
+      const code = identity.country.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
         const countryClause = countryFilter(code, countryEquality);
         if (countryClause.kind === "or") {
@@ -1141,8 +1146,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (remoteOnly) {
           catQuery = catQuery.eq("remote", true);
         }
-        if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-          const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+        if (identity.country && identity.country.trim()) {
+          const code = identity.country.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
             const countryClause = countryFilter(code, countryEquality);
             if (countryClause.kind === "or") {
@@ -1356,7 +1361,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Explicit beats saved, and an explicit clear (countryCode=all, the value the filter bar sends when a
         // saved chip is removed) means no country clause at all. Without that, removing a saved country sent
         // nothing, the pool fell back to the saved row, and the chip came back on the next request.
-        const identity = feedRequestIdentity({ countryCode, jobType, workModel }, preferences as any);
         const poolCountry = identity.country;
         if (poolCountry) {
           // Resolve a name the way the eligibility code does ("Germany" -> DE, "United States" -> US). Truncating the
