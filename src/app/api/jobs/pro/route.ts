@@ -382,6 +382,10 @@ export async function GET(req: Request) {
       status: isInactive ? "expired" : (row.status || "active"),
       apply_url: isInactive ? "" : job.apply_url,
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
+      // Same three additive names the feed list carries, so a card and its detail answer the logo question alike.
+      company_logo_url: job.companies?.logo_url || null,
+      company_domain: job.companies?.canonical_domain || job.companies?.domain || null,
+      logo_known: true,
     };
 
     return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });

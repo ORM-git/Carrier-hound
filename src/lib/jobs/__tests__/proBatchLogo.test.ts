@@ -157,3 +157,22 @@ describe("row 72: the previously deployed lean DTO (raw skills + descriptionSkil
     expect(bare).not.toEqual(expect.arrayContaining(["Kotlin"]));   // the extractor alone ignores descriptionSkills: the normalizer is what preserves it
   });
 });
+
+describe("the list and the detail answer the logo question alike", () => {
+  it("the Pro detail payload and getLiveJobById carry the same three additive fields", async () => {
+    const { GET } = await import("@/app/api/jobs/pro/route");
+    const { getLiveJobById } = await import("@/lib/jobs/service");
+    // The detail path fetches GET /api/jobs/pro?id=, so the same handler answers both reads below.
+    proResponder = (req) => GET(req) as Promise<Response>;
+    const res = await GET(new Request(`http://localhost/api/jobs/pro?id=${QONTO_JOB.id}`, { headers: { Authorization: "Bearer fixture-token" } }));
+    const body = await res.json();
+    expect(body.job.logo_known).toBe(true);
+    expect(body.job.company_logo_url).toBe(QONTO.logo_url);
+    expect(body.job.company_domain).toBeNull();
+
+    const detail = await getLiveJobById(QONTO_JOB.id, true);
+    expect(detail!.logo_known).toBe(true);
+    expect(detail!.company_logo_url).toBe(QONTO.logo_url);
+    expect(detail!.company_domain).toBeNull();
+  });
+});

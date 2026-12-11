@@ -77,6 +77,10 @@ export interface LiveJob {
   companyLogoUrl?: string | null;
   logo_url?: string | null;
   companyDomain?: string | null;
+  /** Additive logo evidence: the server fetched this row's logo (true) or never looked (false/absent). */
+  logo_known?: boolean;
+  company_logo_url?: string | null;
+  company_domain?: string | null;
   salary_display?: string | null;
   salary_original?: string | null;
   /** Server lock flag (backend lane): true on non-paid rows, whose location/salary arrive blank.
@@ -977,6 +981,10 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 logo_url: job.logo_url || job.logoUrl || job.companies?.logo_url || null,
                 companyLogoUrl: job.companies?.logo_url || null,
                 companyDomain: job.companies?.domain || null,
+                // The same three additive names the feed list carries: the server looked, so the logo answer is known.
+                company_logo_url: job.companies?.logo_url || null,
+                company_domain: job.companies?.canonical_domain || job.companies?.domain || null,
+                logo_known: true,
                 companyId: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 company_id: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
