@@ -41,23 +41,23 @@ One Redis entry per filter set, holding the exact number and when it was compute
 
 ## Staleness, honestly
 
-Ingestion measured at 16 inserts a minute on 2026-12-11 (`pg_stat_user_tables.n_tup_ins`, 60 s sample), plus deactivations. A 120 s window means the served number can be up to roughly 30 rows behind out of ~634,000, about 0.005%; the 900 s stale window, about 240 rows, 0.04%. For comparison, the count moved by three rows between two consecutive identical runs a second apart, so the number is already not exact to the second.
+**At 120 s fresh and 16 inserts a minute, the count can be about 30 rows behind out of roughly 634,000, and up to about 240 at the 900 s ceiling.** Written in those words on purpose: the cached count is not exact, and nobody should later report it as exact. Ingestion was measured at 16 inserts a minute on 2026-12-11 (`pg_stat_user_tables.n_tup_ins`, 60 s sample), plus deactivations.
 
-The number shown is always a number Postgres produced. It is exact as of `computedAt`, never extrapolated.
+The number shown is always a number Postgres produced. It is exact as of `computedAt`, never extrapolated, and it is never rounded or estimated.
 
 ## The first request after a cold start
 
-This is the part a cache cannot fix, and the open decision. There is no cached value and Postgres may be cold, so that one request pays the full cost: 0.25 - 0.41 s if the buffer cache is warm, 16.7 s if it is not (measured, category count).
+This is the part a cache cannot fix. There is no cached value and Postgres may be cold, so that one request would pay the full cost: 0.25 - 0.41 s if the buffer cache is warm, 16.7 s if it is not (measured, category count).
 
-Three ways to handle it. **A** and **B** are the choice; **B+** is B with the sharp edge filed off.
+Three ways to handle it. **A** and **B** are the choice; **B+** is B with the sharp edge filed off. **B+ is the decision** (owner, 2026-12-11): A spends the cold cost on the visitor, and the visitor is the person the change exists to keep, with the worst case landing on whoever arrives right after a deploy. B+ pays that cost in a background job nobody waits on, and the only thing a cold visitor loses is a total, which the feed already renders as not counted.
 
 **A. Block on the miss.** Every request gets a number. The first request per filter set per window pays 0.25 - 16.7 s; everyone else gets a hit. With ~20 filter sets in real use that is at most 20 slow requests per window, and one per set per 120 s afterwards.
 
 **B. Never block.** On a total miss, compute in the background and answer `totalCount: null`; the next visitor to that filter set gets the number. Every request stays fast. The cost is that the first visitor for a filter set, and anyone arriving after a 900 s gap, sees no total at all. This is a visible change to what a visitor sees, which is why it is not my call to make.
 
-**B+. Never block, and warm the popular sets on a schedule.** Same as B, plus a scheduled job that recomputes the top filter signatures (base feed, the twelve categories, the top countries) every 5 minutes into the same keys. "No total" then only happens for a filter set nobody precomputed. Cost: a cron that runs ~20 count queries every 5 minutes, about 8 s of database time per interval, and a maintained list of signatures. The staleness ceiling becomes the 5 minute interval rather than 120 s.
+**B+. Never block, and warm the popular sets on a schedule.** Same as B, plus a scheduled job that recomputes the most-requested filter signatures every 5 minutes into the same keys. "No total" then only happens for a filter set nobody precomputed. The staleness ceiling becomes the 5 minute interval rather than 120 s.
 
-If A is acceptable, the cache alone is enough and nothing else is needed. If a 16.7 s first request is not acceptable and B's "no total" is not acceptable either, B+ is the answer.
+The warm list is built from real traffic, not a guess: every request increments a counter per signature and records the signature in a registry key, and the job warms the top N by count. A miss is logged with its signature so cold sets can be seen and added. That is the chosen option.
 
 ## Stampede
 
