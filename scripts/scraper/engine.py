@@ -759,6 +759,25 @@ class SupabaseSetDiffWriter:
         return found
 
     @staticmethod
+    def _update_guard(ex_id: str, observed: dict[str, Any]) -> dict[str, str]:
+        """Query filter that makes an update conditional on the row not having moved since the lookup.
+
+        Two ingest runs can overlap - a long run and the next fire - and the write is `PATCH /jobs?id=eq.{id}`
+        with no version column and no updated_at guard. Without this, both writers patch the same row, the
+        later write wins even when it carries the older fetch, and changed-column writes from the two runs
+        interleave into a row no single fetch produced.
+
+        last_seen_at is the row's version: every update rewrites it (changed_columns_only always keeps it),
+        so comparing it to the value this run read turns the write into a compare-and-swap. The loser matches
+        no row and is reported as a skipped race instead of overwriting or being counted as a write error.
+        """
+        params = {"id": f"eq.{ex_id}"}
+        observed_last_seen = observed.get("last_seen_at")
+        if isinstance(observed_last_seen, str) and observed_last_seen:
+            params["last_seen_at"] = f"eq.{observed_last_seen}"
+        return params
+
+    @staticmethod
     def source_write_error_budget(rows_in_source: int) -> int:
         """Failed writes one source may carry before the run counts as failed.
 
@@ -808,6 +827,7 @@ class SupabaseSetDiffWriter:
             "persisted_source_keys": [],
             "rejected": [],
             "duplicate_skipped": [],
+            "write_race_skipped": [],
             "salary_sanitized": [],
         }
         persisted_source_keys: set[tuple[str, str]] = set()
@@ -1001,9 +1021,11 @@ class SupabaseSetDiffWriter:
                     full_upd = clean_upd
                     clean_upd = changed_columns_only(full_upd, existing_by_id.get(str(ex_id), {}))
                     stats["diff_columns_dropped"] += len(full_upd) - len(clean_upd)
+                observed = existing_by_id.get(str(ex_id), {})
                 try:
                     upd_resp = await client.patch(
-                        f"{self.base_url}/jobs?id=eq.{ex_id}",
+                        f"{self.base_url}/jobs",
+                        params=self._update_guard(ex_id, observed),
                         headers={**self.headers, "Prefer": "return=representation"},
                         json=clean_upd,
                     )
@@ -1014,11 +1036,18 @@ class SupabaseSetDiffWriter:
                             updated_rows = None
                         confirmed_ids = [item["id"] for item in updated_rows if isinstance(item, dict) and item.get("id")] if isinstance(updated_rows, list) else []
                         if ex_id not in confirmed_ids:
-                            self.record_row_write_error(
-                                str(row.get("source_id") or ""),
-                                f"Job update response did not confirm row {ex_id}",
-                                rows_by_source,
-                            )
+                            if isinstance(updated_rows, list) and not updated_rows:
+                                # The row moved between our lookup and this write: another run owns it now.
+                                # Skipped visibly, not counted as a failed write and not retried.
+                                stats["write_race_skipped"].append(
+                                    rejection(row, "update", "row changed since the identity lookup", "race")
+                                )
+                            else:
+                                self.record_row_write_error(
+                                    str(row.get("source_id") or ""),
+                                    f"Job update response did not confirm row {ex_id}",
+                                    rows_by_source,
+                                )
                         else:
                             stats["updated"] += 1
                             stats["persisted_ids"].append(ex_id)
@@ -1061,6 +1090,7 @@ class SupabaseSetDiffWriter:
         stats["write_errors_by_source"] = {key: len(vals) for key, vals in self.write_errors_by_source.items()}
         stats["write_error_budget_by_source"] = {key: self.source_write_error_budget(n) for key, n in rows_by_source.items()}
         stats["stopped_sources"] = sorted(self.stopped_sources)
+        stats["write_race_skipped_count"] = len(stats["write_race_skipped"])
         return stats
 
 
