@@ -525,6 +525,28 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
 });
 
 // Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
+describe("the paging fields are always present on /api/jobs/recommended", () => {
+  // QA live, 11 Dec: with saved filters the response carried no hasNextPage at all, the feed page read it as
+  // Boolean(undefined) and stopped after its first batch of 10 cards while the server had 25 rows and more pages.
+  const seed = (n: number) => {
+    const rows = Array.from({ length: n }, (_, k) => job(7000 + k, { title: `FT ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+  };
+  it("a full page says there may be more, a short page says there is not", async () => {
+    seed(30);
+    const full = await (await nextRecommended(new Request("http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25"))).json();
+    expect(full.jobs).toHaveLength(25);
+    expect(full.hasNextPage).toBe(true); // a boolean, not an absent field
+
+    seed(2);
+    const short = await nextRecommended(new Request("http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25"));
+    const sb = await short.json();
+    expect(sb.jobs).toHaveLength(2);
+    expect(sb.hasNextPage).toBe(false); // present and false, so the client stops on evidence, not on undefined
+  });
+});
+
 describe("Filter combination matrix: job type x work model / country / category on search, recommended (flag off) and recommended (DB-paging)", () => {
   const TYPES: Array<string | null> = ["full-time", "part-time", "contract", "internship", "other", "job", null];
   const MODELS = [
