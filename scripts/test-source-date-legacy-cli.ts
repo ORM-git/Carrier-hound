@@ -50,8 +50,13 @@ async function child() {
       if (mode === 'lookup-error') return reply({ code: 'XX000', message: 'fixture lookup refused' }, 500);
       const source = url.searchParams.get('source')?.slice(3);
       const ids = url.searchParams.get('source_job_id')?.slice(4, -1).split(',').map(id => id.replace(/^"|"$/g, ''));
-      if (!source || !ids || select !== 'id,source,source_job_id') throw new Error('Unexpected identity lookup');
-      return reply(rows.filter(r => r.source === source && ids.includes(r.source_job_id)));
+      // The identity lookup asks for status too, so ingest can leave a moderation-hidden row alone.
+      const selects = ['id,source,source_job_id', 'id,source,source_job_id,status'];
+      if (!source || !ids || !selects.includes(select ?? '')) throw new Error('Unexpected identity lookup');
+      const withStatus = (select ?? '').includes('status');
+      return reply(rows
+        .filter(r => r.source === source && ids.includes(r.source_job_id))
+        .map(r => (withStatus ? { ...r, status: r.status ?? 'active' } : r)));
     }
     if (method === 'PATCH') {
       const id = url.searchParams.get('id')?.slice(3);

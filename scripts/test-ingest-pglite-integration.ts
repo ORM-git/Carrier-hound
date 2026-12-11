@@ -128,6 +128,21 @@ function postgrestShim(db: any, sc: Scenario, log: ShimEntry[]) {
       else if (v.startsWith('in.(') && v.endsWith(')')) {
         args.push(v.slice(4, -1).split(',').map((x) => x.replace(/^"|"$/g, '')));
         conds.push(`${ident(k)}::text = ANY($${args.length}::text[])`);
+      } else if (k === 'or') {
+        // PostgREST or=(col.op.value,...): the conditions are OR'd together. Only the operators ingest uses.
+        const inner = v.startsWith('(') && v.endsWith(')') ? v.slice(1, -1) : v;
+        const parts: string[] = [];
+        for (const cond of inner.split(',')) {
+          const m = cond.match(/^([A-Za-z0-9_]+)\.(is|neq|eq)\.(.+)$/);
+          if (!m) throw new Error(`Shim does not support or condition ${cond}`);
+          const [, col, op, val] = m;
+          if (op === 'is' && val === 'null') parts.push(`${ident(col)} IS NULL`);
+          else if (op === 'neq') { args.push(val); parts.push(`${ident(col)}::text <> $${args.length}`); }
+          else if (op === 'eq') { args.push(val); parts.push(`${ident(col)}::text = $${args.length}`); }
+          else throw new Error(`Shim does not support or operator ${op}`);
+        }
+        if (parts.length === 0) throw new Error(`Shim does not support empty or filter ${v}`);
+        conds.push(`(${parts.join(' OR ')})`);
       } else throw new Error(`Shim does not support filter ${k}=${v}`);
     }
     return conds.length ? ` WHERE ${conds.join(' AND ')}` : '';

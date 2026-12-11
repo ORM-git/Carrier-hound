@@ -52,7 +52,10 @@ async function runTests() {
   assert(hasImmediateClear, "timeoutId is cleared immediately upon fetch resolution");
 
   // Verify that multi-batch DB writes are outside the timeoutPromise
-  const dbWriteMatch = ingestCode.match(/\.from\(['"]jobs['"]\)\s*\.upsert\(\s*jobsPayload/);
+  // The legacy bulk upsert now writes the moderation-filtered batch (legacySplit.writable) instead of
+  // jobsPayload, so the call site is matched by either payload name. The property under test is unchanged:
+  // the jobs upsert sits after the fetch race, not inside it.
+  const dbWriteMatch = ingestCode.match(/\.from\(['"]jobs['"]\)\s*\.upsert\(\s*(?:jobsPayload|legacySplit\.writable)/);
   const dbWriteAfterFetch = dbWriteMatch?.index ?? -1;
   const fetchTimeoutIndex = ingestCode.indexOf("await fetchWithTimeout(");
   assert(
