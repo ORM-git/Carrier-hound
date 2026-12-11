@@ -136,11 +136,6 @@ export async function GET(req: Request) {
     // deferred promise is the capped build chained into a full one, and it is built here rather than at the defer
     // site so the timer branch cannot pick the wrong one.
     const building = rebuild({ maxPages: RADAR_INLINE_PAGE_BUDGET });
-    // What runs after the response: the capped build chained into a full one when it ran out of pages.
-    const deferredBuild = building.catch((err) => {
-      if (err instanceof RadarAggregateIncompleteError) return rebuild();
-      throw err;
-    });
     // What this request waits on: either outcome of the budget is "no payload yet", not an error to the visitor.
     const inline = building.catch((err) => {
       if (err instanceof RadarAggregateIncompleteError) return null;
@@ -150,7 +145,15 @@ export async function GET(req: Request) {
     const payload = await Promise.race([inline, new Promise<null>((r) => { budgetTimer = setTimeout(() => r(null), RADAR_BUILD_BUDGET_MS); })]);
     if (budgetTimer) clearTimeout(budgetTimer);
     if (!payload) {
-      await deferRebuild(deferredBuild, req);
+      // The post-response work is the capped build chained into a full one when it ran out of pages, and the chain is
+      // built here rather than before the race. Built before, it existed on every request and was consumed only on
+      // this branch, so when the inline build failed with a real error the chained promise rejected with nobody
+      // holding it: three unhandled rejections on a shard where all 2001 tests passed. Chaining at the defer site
+      // keeps the same task on the path that defers it and leaves no unread promise on the path that does not.
+      await deferRebuild(building.catch((err) => {
+        if (err instanceof RadarAggregateIncompleteError) return rebuild();
+        throw err;
+      }), req);
       if (memoryCache) {
         return radarJsonResponse(req, memoryCache.payload, { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120', 'X-Cache': 'STALE' });
       }
