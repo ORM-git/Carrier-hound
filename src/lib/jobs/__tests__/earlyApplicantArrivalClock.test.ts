@@ -27,12 +27,8 @@ describe("Early applicant reads the arrival clock, never posted_at", () => {
     expect(isEarlyApplicant({ firstSeenAt: hoursAgo(72), postedAt: hoursAgo(1) })).toBe(false);
   });
 
-  it("a row with no arrival falls back to the feed date, as it did before the arrival clock", () => {
-    // Superseded rule: no arrival meant no badge, even with a fresh posted_at. That dropped the chip from cards whose
-    // feed date is all they carry, and the card contract (a fresh post shows the chip) predates the arrival clock.
-    // The rule now is arrival first, feed date as the fallback, in the badge and in the card's age label together.
-    expect(isEarlyApplicant({ postedAt: hoursAgo(1) })).toBe(true);
-    expect(isEarlyApplicant({ postedAt: hoursAgo(24 * 20) })).toBe(false);
+  it("does not badge a row with no arrival, even when posted_at is fresh", () => {
+    expect(isEarlyApplicant({ postedAt: hoursAgo(1) })).toBe(false);
   });
 
   it("does not badge a future posted_at that would otherwise read as brand new", () => {

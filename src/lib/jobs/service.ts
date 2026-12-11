@@ -306,18 +306,8 @@ export function isEarlyApplicant(job: {
   [key: string]: any;
 }): boolean {
   if (!job) return false;
-  // An arrival is authoritative where the row has one: that is the fix this branch carries, because posted_at is
-  // re-dated by the adapters and made the badge a claim on 75 of 75 cards. Where the row has no arrival at all, fall
-  // back to the feed date rather than dropping the badge: absent data is not evidence that a job arrived long ago, and
-  // a card with a fresh feed date and no first_seen_at has always shown the chip. Same rule as the card's age label.
   const arrival = job.firstSeenAt ?? job.first_seen_at ?? null;
-  const dated = arrival || job.postedAt || job.date;
-  // A date in the future is not an arrival. getJobAgeInHours clamps one to 0, which would read as brand new, so it is
-  // rejected here rather than turned into a badge; a feed literal ("today", "2 hours ago") does not parse and is left
-  // to getJobAgeInHours.
-  const datedTs = dated ? Date.parse(dated) : NaN;
-  if (!isNaN(datedTs) && datedTs > Date.now()) return false;
-  const ageHours = getJobAgeInHours(dated);
+  const ageHours = getJobAgeInHours(arrival || undefined);
   if (ageHours === null || ageHours < 0) return false;
 
   const rawCount =

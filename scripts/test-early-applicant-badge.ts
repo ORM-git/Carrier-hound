@@ -121,15 +121,11 @@ function run() {
   if (isEarlyApplicant(jobFreshPostStaleArrival) !== false) {
     failures.push("FAIL: A fresh postedAt over a 96h-old arrival MUST NOT qualify; posted_at must be ignored.");
   }
-  // Superseded rule: a row with no arrival never qualified, even with a fresh feed date. That dropped the chip from
-  // every card that carries only a feed date, which is a contract the card had before the arrival clock. The rule now
-  // is arrival first, feed date as the fallback, so these two rows qualify on their posted_at and a stale posted_at
-  // over a real arrival still does not (asserted above).
-  if (isEarlyApplicant(jobFreshPostNoArrival) !== true) {
-    failures.push("FAIL: A fresh postedAt with no arrival MUST qualify on the feed date, the pre-arrival-clock rule.");
+  if (isEarlyApplicant(jobFreshPostNoArrival) !== false) {
+    failures.push("FAIL: A fresh postedAt with no arrival MUST NOT qualify; no arrival means no claim.");
   }
-  if (isEarlyApplicant(jobNullArrival) !== true) {
-    failures.push("FAIL: A null firstSeenAt with a fresh postedAt MUST qualify on the feed date.");
+  if (isEarlyApplicant(jobNullArrival) !== false) {
+    failures.push("FAIL: A null firstSeenAt with a fresh postedAt MUST NOT qualify.");
   }
 
   if (isEarlyApplicant(jobJustNow) !== (0.1 < threshold6h)) {
