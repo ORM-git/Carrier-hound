@@ -435,10 +435,12 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(res.status).toBe(200);
     return res.json();
   };
-  it("flag off: the list ends at the 1000-row pool (unchanged)", async () => {
+  // Pool depth is 400 (was 1000): ranked order ends there, and with continuation off so does the list. With
+  // continuation on (production) the rows past the pool follow newest-first, which the next test pins.
+  it("flag off: the list ends at the 400-row ranked pool", async () => {
     seed();
-    expect((await getPage(20)).jobs).toHaveLength(50);
-    expect((await getPage(21)).jobs).toHaveLength(0);
+    expect((await getPage(8)).jobs).toHaveLength(50);
+    expect((await getPage(9)).jobs).toHaveLength(0);
   });
   it("flag on: pages continue to the end of inventory with no duplicates", async () => {
     seed();

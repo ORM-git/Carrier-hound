@@ -645,6 +645,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     ? extractCandidateRelevanceTerms(candidate, preferences)
     : [];
   const isRecommendedWithoutResume = isMatchSort && (!candidate || relevanceTerms.length === 0);
+  // Match sort WITH a confirmed resume: the server ranks it now (candidate=1), against the profile stored for
+  // the user, so the page no longer ranks a jobs_public pool in the browser.
+  const isRecommendedWithCandidate = isMatchSort && !isRecommendedWithoutResume;
 
   // Applying SAVED constraints is an owner decision (savedFeedConstraintsEnforced, default off): until
   // enabled nothing saved narrows the feed. When enabled they travel only with the personalized feed's
@@ -679,8 +682,17 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
   const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
-  if (shouldUseServer) {
+  // Owner report 11 Dec (signed in, one category, sort Recommended: "Couldn't load jobs"): the signed-in match
+  // feed was ranked in the browser over a 1000-row jobs_public pool. That read measures 9-15s against the view's
+  // statement timeout, asks for an exact count nothing reads, and moves ~400KB per load; a timeout there is the
+  // error card. Every match-sort feed therefore takes the server route, which ranks the same profile with the
+  // same scorer and returns the page. The browser pool stays below as the last resort if that request fails.
+  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || isMatchSort || !candidate || relevanceTerms.length === 0);
+  // Set when the server route already failed twice and the browser pool below is the only thing left. That read
+  // measured 15.1s WITH an exact count and 11.9s without it, against a 15s statement timeout: the count is what
+  // pushed a last-resort load over the edge, and nothing in this path reads it, so the fallback does not ask.
+  let lastResortPool = false;
+  serverPath: if (shouldUseServer) {
     try {
       let token: string | undefined;
       try {
@@ -697,11 +709,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       // Wire recommendations into the real production path:
       // When user requests match/recommended jobs without an uploaded resume, call /api/jobs/recommended
-      if (isRecommendedWithoutResume) {
+      if (isRecommendedWithoutResume || isRecommendedWithCandidate) {
         const recParams = new URLSearchParams({
           page: String(page),
           pageSize: String(pageSize),
         });
+        // The route reads this user's confirmed candidate profile and ranks with it, so the resume never has to
+        // travel in the URL and the ordering is the one the page used to compute locally.
+        if (isRecommendedWithCandidate) recParams.set("candidate", "1");
         if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
         if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
@@ -816,6 +831,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
+        // A resume feed still has the browser pool below as a last resort: the slow read beats an error card,
+        // which is the report this change answers. Without a resume there is no pool to fall back to.
+        if (isRecommendedWithCandidate) { lastResortPool = true; break serverPath; }
         return DEGRADED_JOBS_RESULT;
       }
 
@@ -948,7 +966,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const buildBaseQuery = () => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      .select(PUBLIC_SELECT_COLUMNS, lastResortPool ? {} : { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
