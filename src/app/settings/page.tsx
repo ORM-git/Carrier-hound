@@ -314,7 +314,7 @@ function SettingsPageInner() {
 
   if (loading) {
     return (
-      <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={false}>
+      <LoggedInAppShell pageLabel="SETTINGS" user={user}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh]">
           <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
         </div>
@@ -327,7 +327,7 @@ function SettingsPageInner() {
   const planPending = subscriptionRead === "loading";
 
   return (
-    <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={isPro}>
+    <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={planKnown ? isPro : undefined}>
       <div className="max-w-[1180px] w-full mx-auto px-4 sm:px-8 pt-7 pb-5">
         <div>
           <h1 className="text-[clamp(28px,5vw,40px)] leading-[1.08] font-bold tracking-[-0.04em] text-[#0B1437]">
