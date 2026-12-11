@@ -5,6 +5,7 @@ import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstrain
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { probeRequiredYearsColumns, probeWorkAuthRequirementsColumn } from "@/lib/jobs/yearsReadiness";
 import { computeAdvancedCapabilities } from "@/lib/preferences/advancedFilters";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly } from "@/lib/countries";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -42,6 +43,8 @@ export async function GET() {
     requiredYearsQueryable,
     preferenceExclusionsFlag: getRuntimeEnv("PREFERENCE_EXCLUSIONS_ENABLED", cfEnv),
     workAuthRequirementsQueryable,
+    // The same reader the route's own country clause uses, from the same env: one answer, published.
+    countryEquality: countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
   });
   return NextResponse.json(caps, { headers: { "Cache-Control": "no-store" } });
 }
