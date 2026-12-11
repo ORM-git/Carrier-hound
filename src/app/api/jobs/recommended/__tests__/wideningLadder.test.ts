@@ -259,7 +259,8 @@ describe("flag on", () => {
     const { status, body } = await call(`${STRICT_QS}&pageSize=6`);
     expect(status).toBe(200);
     expect(ids(body)).toEqual(["r-salary"]);
-    // Whatever came back keeps its rung order, and the page is not claimed to be filled.
-    expect(body.hasNextPage).toBeUndefined();
+    // Whatever came back keeps its rung order, and the feed does not stop: a rung that could not answer still has
+    // rows below it, so paging must continue rather than reporting the list as ended.
+    expect(body.hasNextPage).toBe(true);
   });
 });

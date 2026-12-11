@@ -54,9 +54,16 @@ export interface LadderPage {
   filled: boolean;
   /**
    * Nothing is left below this page: every rung was consulted and each returned fewer rows than its LIMIT asked
-   * for. This is the only condition under which the end-of-list copy may render.
+   * for. A rung that failed, or one that was cut off at its LIMIT, is not exhaustion - it is a rung that still has
+   * something to give - so this is false whenever the ladder could not finish its walk.
    */
-  endOfList: boolean;
+  exhausted: boolean;
+  /**
+   * There may be rows below this page, so the feed must not report itself as ended. True when the page filled (the
+   * composition reached the probe row, so at least one row exists past the page) or when the ladder did not exhaust
+   * its sources. This is what paging reads; the feed renders no end-of-list copy at all.
+   */
+  hasMore: boolean;
 }
 
 /**
@@ -82,5 +89,6 @@ export function composeLadderPage(input: {
   const filled = need > 0 && rows.length >= need;
   // A rung that returned fewer rows than it asked for had nothing more to give.
   const everyRungComplete = input.rungFetches.every((f) => f.ids.length < f.asked);
-  return { rows, filled, endOfList: input.allRungsConsulted && everyRungComplete };
+  const exhausted = input.allRungsConsulted && everyRungComplete;
+  return { rows, filled, exhausted, hasMore: filled || !exhausted };
 }

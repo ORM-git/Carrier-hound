@@ -995,9 +995,10 @@ async function getHandler(req: Request) {
       });
       cappedJobs = ladderPage.rows.map((r) => ladderRowsById.get(r.id)).filter(Boolean);
       widenedBy = new Map(ladderPage.rows.map((r) => [r.id, r.widenedBy]));
-      // ladderPage.endOfList is internal only: the owner is deleting the end-of-list copy from page.tsx entirely, so
-      // nothing in the body reports it. ladderHasMore is what the feed's paging uses.
-      ladderHasMore = ladderPage.filled && !ladderPage.endOfList;
+      // Nothing in the body reports an end state: the owner deleted the end-of-list copy from page.tsx entirely. What
+      // paging reads is hasMore, which stays true while a rung still had rows to give - a rung that failed, or one
+      // cut off at its LIMIT, must not make the feed claim it has ended while rows remain below.
+      ladderHasMore = ladderPage.hasMore;
     }
     serverTiming.push(`ladder;dur=${Date.now() - ladderStart}`);
     totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
