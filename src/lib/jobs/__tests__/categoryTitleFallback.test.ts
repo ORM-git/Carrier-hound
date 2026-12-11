@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { applyCategoryFallback, categoryFallbackOrClause, CATEGORY_TITLE_FALLBACK_TERMS } from "@/lib/jobs/categoryTitleFallback";
+import { readFileSync } from "node:fs";
+import { applyCategoryFallback, categoryFallbackOrClause, CATEGORY_TITLE_FALLBACK_TERMS, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
 
 const rec = () => {
   const calls: Array<[string, ...unknown[]]> = [];
@@ -25,9 +26,77 @@ describe("category title fallback", () => {
     expect(c).not.toContain("ilike");
     expect(categoryFallbackOrClause("logistics")).toContain("title.imatch.\\ysupply chain\\y");
   });
-  it("covers the five categories, nothing else", () => {
-    expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual(["construction-trades", "education", "hospitality", "logistics", "retail"]);
+  it("covers the five bridged categories plus the six live chips that had no branch", () => {
+    expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual([
+      "construction-trades", "design", "education", "finance", "hospitality", "hr", "logistics", "marketing", "product", "retail", "sales",
+    ]);
     expect(categoryFallbackOrClause("engineering")).toBeNull();
+  });
+
+  // Owner, 11 Dec: these six fell through to `category.ilike.%slug%,title.ilike.%slug%`, a raw substring with no word
+  // boundary, so "Christian" was an hr job and "production" a product job. Measured then: product 52.4% of its
+  // matches wrong, hr 25.5%, design 5.3%, sales 5.1%, finance 5.0%, marketing 2.7%.
+  it("the six chip slugs match on whole words only, never as a substring", () => {
+    const cases: Array<[string, string, string[]]> = [
+      ["hr", "Christian School Teacher", []],
+      ["hr", "Warehouse Hourly Associate", []],
+      ["hr", "Shrink Control Lead", []],
+      ["product", "Production Operator", []],
+      ["product", "Food Production Supervisor", []],
+      ["design", "Designed Structures Engineer", []],
+      ["sales", "Wholesale Assistant", []],
+      ["finance", "Refinance Specialist", []],
+      ["marketing", "Marketing", ["marketing"]],
+    ];
+    for (const [slug, title, expected] of cases) {
+      const clause = categoryFallbackOrClause(slug)!;
+      expect(clause, slug).toContain(`category.eq.${slug}`);
+      const matched = CATEGORY_TITLE_FALLBACK_TERMS[slug].filter((t) => wholeWord(title, t));
+      expect(matched, `${slug} / ${title}`).toEqual(expected);
+    }
+  });
+
+  // QA, 11 Dec: the hr list was thinner than the real world - "recruitment" missing while "recruiting" was there, and
+  // nothing for people ops, head of people, compensation, employee relations, learning and development or HRIS. Each
+  // term is pinned by a title that only it can match, so removing one fails here rather than going quiet.
+  it("the hr list reaches the common real hr titles", () => {
+    const cases: Array<[string, string]> = [
+      ["human resources", "Human Resources Manager"],
+      ["recruitment", "Recruitment Coordinator"],
+      ["recruiting", "Technical Recruiting Partner"],
+      ["recruiter", "Senior Recruiter"],
+      ["talent acquisition", "Talent Acquisition Specialist"],
+      ["people ops", "People Ops Manager"],
+      ["people operations", "People Operations Lead"],
+      ["head of people", "Head of People"],
+      ["compensation", "Compensation Analyst"],
+      ["employee relations", "Employee Relations Advisor"],
+      ["learning and development", "Learning and Development Manager"],
+      ["hris", "HRIS Analyst"],
+      ["payroll", "Payroll Specialist"],
+      ["hrbp", "HRBP, EMEA"],
+    ];
+    for (const [term, title] of cases) {
+      expect(CATEGORY_TITLE_FALLBACK_TERMS.hr, term).toContain(term);
+      expect(wholeWord(title, term), `${term} / ${title}`).toBe(true);
+    }
+    // The list stays a list of terms, not a taxonomy: a title that is not hr still matches none of them.
+    for (const title of ["Christian School Teacher", "Warehouse Hourly Associate", "Shrink Control Lead", "Marketing Manager"]) {
+      expect(CATEGORY_TITLE_FALLBACK_TERMS.hr.filter((t) => wholeWord(title, t)), title).toEqual([]);
+    }
+  });
+
+  it("every live chip slug resolves to an explicit clause instead of the accidental else", () => {
+    for (const slug of ["marketing", "sales", "finance", "product", "design", "hr"]) {
+      expect(TERM_LIST_CATEGORY_SLUGS.has(slug), slug).toBe(true);
+      const clause = categoryFallbackOrClause(slug)!;
+      // Exact category value first, then whole-word title terms: no `ilike`, no bare substring.
+      expect(clause.startsWith(`category.eq.${slug},`), slug).toBe(true);
+      expect(clause, slug).not.toContain("ilike");
+      expect(clause, slug).toContain("title.imatch.");
+    }
+    // A slug nobody offers keeps the old behaviour, so this change is not a taxonomy rewrite.
+    expect(TERM_LIST_CATEGORY_SLUGS.has("executive")).toBe(false);
   });
   it("fallback on: one or() with the clause", () => {
     const { q, calls } = rec();
@@ -38,5 +107,20 @@ describe("category title fallback", () => {
     const { q, calls } = rec();
     applyCategoryFallback(q, "hospitality", false);
     expect(calls).toEqual([["eq", "category", "hospitality"]]);
+  });
+
+  it("all four filter chains route a live chip through the term-list branch", () => {
+    for (const f of [
+      "src/app/api/jobs/search/route.ts",
+      "src/app/api/jobs/recommended/route.ts",
+      "src/lib/jobs/service.ts",
+      "src/lib/jobs/searchFilters.ts",
+    ]) {
+      const src = readFileSync(f, "utf8");
+      expect(src, f).toContain("TERM_LIST_CATEGORY_SLUGS.has(c)");
+      expect(src, f).toContain("applyCategoryFallback(query, c)");
+      // The accidental else stays for the URL-only slugs on purpose (a separate finding, not this fix).
+      expect(src, f).toContain("category.ilike.%${c}%,title.ilike.%${c}%");
+    }
   });
 });
