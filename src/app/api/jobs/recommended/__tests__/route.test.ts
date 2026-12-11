@@ -462,7 +462,7 @@ afterEach(() => {
 
 describe("GET /api/jobs/recommended Handler & Service Integration", () => {
   describe("1. Real Limit, Range & Order Execution (Page 1 vs Page 11)", () => {
-    it("Page 1 returns 25 items from top of ranked pool with honest totalCount", async () => {
+    it("Page 1 returns 25 items from top of ranked pool, and claims no total (FEED_NO_COUNT)", async () => {
       const res = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
       );
@@ -472,7 +472,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body.page).toBe(1);
       expect(body.pageSize).toBe(25);
       expect(body.jobs.length).toBe(25);
-      expect(body.totalCount).toBeGreaterThanOrEqual(300);
+      expect(body.totalCount).toBeNull(); // no count is requested, so none is claimed
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111"); // Top match
     });
 
@@ -564,6 +564,76 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 15000);
 
+    it("every pool query over budget: serves the recent windowed pool with an honest flag, not an empty list", async () => {
+      // Owner, 10 Dec: /api/jobs/recommended answered 200 with {"jobs":[],"degraded":"pool-timeout"} in 8.7s and 9.1s
+      // on repeats of one country-filtered URL. The tiers spent the whole budget and the request ended with nothing.
+      // Now the tail of the budget is reserved for one windowed pool query, and the response says which pool it is.
+      const now = Date.now();
+      const corpus = generateTestCorpus(320);
+      // 40 rows inside the 14-day window, the rest far outside it: only the floor can explain a non-empty page.
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          // The strict pool and the plain-pool fallback hang; the windowed last resort is the third jobs query.
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 2) return hang(builder);
+          return builder;
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("x-cm-windowed")).toBe("14");
+        const body = await res.json();
+        // Same flag shape the search route emits when it serves a windowed page (#1571).
+        expect(body.degraded).toBe("pool-timeout");
+        expect(body.windowed).toBe(true);
+        expect(body.windowDays).toBe(14);
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // Every row served came from inside the window: the floor was applied, this is not the whole-table pool.
+        const oldest = Math.min(...body.jobs.map((j: any) => Date.parse(j.postedAt)));
+        expect(now - oldest).toBeLessThan(15 * 864e5);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 20000);
+
     it("Page 11 is NOT empty: returns 25 distinct items (indices 250..274) with stable pagination", async () => {
       const res1 = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
@@ -605,8 +675,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body11.personalized).toBe(false);
       expect(body1.jobs.length).toBe(25);
       expect(body11.jobs.length).toBe(25);
-      expect(body1.totalCount).toBe(320);
-      expect(body11.totalCount).toBe(320);
+      expect(body1.totalCount).toBeNull(); // no count requested
+      expect(body11.totalCount).toBeNull();
     });
 
     it("Validates page and pageSize parameters (gracefully handles NaN and out-of-bounds)", async () => {
@@ -705,7 +775,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
       expect(res.isDegraded).toBe(false);
       expect(res.jobs.length).toBe(25);
-      expect(res.totalCount).toBeGreaterThanOrEqual(300);
+      expect(res.totalCount).toBeNull(); // no count requested; hasNextPage carries the paging signal
       expect(res.hasNextPage).toBe(true);
 
       // Verify masked: this getLiveJobs call carries no session, so the handler sees a guest
@@ -893,7 +963,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const json = await res.json();
       expect(json.jobs).toBeDefined();
       expect(json.jobs.length).toBe(0);
-      expect(json.totalCount).toBe(0);
+      expect(json.totalCount).toBeNull(); // no rows, and no count claimed
     });
   });
 });
@@ -1139,7 +1209,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(res.isDegraded).toBe(false);
     expect(res.error).toBeUndefined();
     expect(res.jobs.length).toBe(Object.keys(ELIGIBLE).length);
-    expect(res.totalCount).toBe(Object.keys(ELIGIBLE).length);
+    expect(res.totalCount).toBeNull(); // FEED_NO_COUNT: the rows above are the claim
     expectEligibleMasked(res.jobs);
 
     // Saved preferences travel as ranking params; none of them is an explicit hard-filter param
@@ -1236,7 +1306,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(res.isDegraded).toBe(false);
     expect(res.error).toBeUndefined();
     expect(res.jobs).toEqual([]);
-    expect(res.totalCount).toBe(0);
+    expect(res.totalCount).toBeNull(); // no rows found, and no count claimed: unknown, never 0
   });
 
   it("an explicit filter with no matches is honest and is never silently cleared", async () => {
@@ -1348,7 +1418,7 @@ describe("6. Relevance gate and relevant candidate pool", () => {
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.id).sort()).toEqual(["be-0", "be-1", "be-2", "be-3", "be-4"]);
     expect(body.jobs.every((j: any) => /backend/i.test(j.title))).toBe(true);
-    expect(body.totalCount).toBe(5);
+    expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: the five rows above are the claim, no total is reported
   });
 
   it("a user with no role, field or skills keeps the latest-jobs fallback (gate open)", async () => {

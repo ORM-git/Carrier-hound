@@ -17,20 +17,29 @@ function run() {
 
   let code = fs.readFileSync(jobsPath, "utf-8");
   let cardCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx"), "utf-8");
+  // #1474 moved the score gates out of the page and into one shared function, so this contract is pinned against the
+  // function that now owns it. The rule it protects has not moved: no unconfirmed percentage, no hash fallback.
+  const scorePath = path.resolve(process.cwd(), "src/lib/matcher/displayScore.ts");
+  if (!fs.existsSync(scorePath)) {
+    console.error("FAIL: src/lib/matcher/displayScore.ts does not exist!");
+    process.exit(1);
+  }
+  let scoreSrc = fs.readFileSync(scorePath, "utf-8");
   if (!code.includes('import JobCardContent from "@/components/jobs/JobCardContent"') || !/<JobCardContent\b[\s\S]*?matchScore=\{matchScore\}/.test(code)) throw new Error("Jobs must adopt shared card with computed score");
 
   if (isNegativeControl) {
     // Intentionally inject corruption: return a fake percentage when confirmedAt is missing
-    code = code.replace(
-      "return null;",
-      'const hash = (job.id || "job").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0); return 62 + (hash % 33);'
+    // Inject a syntactically valid artificial score into the same fallback the audit looks for.
+    scoreSrc = scoreSrc.replace(
+      "} catch {\n    return null;",
+      '} catch {\n    const hash = (job.id || "job").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0); return 62 + (hash % 33);'
     );
   }
 
   const failures: string[] = [];
 
   // Check 1: Zero unbacked hash or random score fallback in getJobMatchScore
-  const hasHashFallback = /hash\s*%\s*33/.test(code) || /62\s*\+\s*\(hash/.test(code);
+  const hasHashFallback = /hash\s*%\s*33/.test(code + scoreSrc) || /62\s*\+\s*\(hash/.test(code + scoreSrc);
   if (hasHashFallback) {
     failures.push("LEAK DETECTED: Found unbacked hash fallback in src/app/jobs/page.tsx returning an artificial score.");
   } else {
@@ -38,9 +47,9 @@ function run() {
   }
 
   // Check 2: getJobMatchScore returns number | null and ends with return null
-  const fnMatch = code.match(/function getJobMatchScore\([\s\S]*?\n\}/);
+  const fnMatch = scoreSrc.match(/export function jobMatchScore\([\s\S]*?\n\}/);
   if (!fnMatch) {
-    failures.push("PARSE ERROR: Could not locate getJobMatchScore function declaration.");
+    failures.push("PARSE ERROR: Could not locate jobMatchScore in src/lib/matcher/displayScore.ts.");
   } else {
     const fnBody = fnMatch[0];
     if (!fnBody.includes("number | null")) {
@@ -79,80 +88,76 @@ function run() {
     console.log('  [PASS] panel check: card right panel renders listing facts / zero unconfirmed score leak');
   }
 
-  // Check 5: Functional execution simulation across unconfirmed vs confirmed profiles
+  // Check 5: Functional execution over the shared function's own body.
+  // The signature is rebuilt with no types (the source is TS, the harness is JS); the body is the shipped body.
   if (fnMatch) {
     try {
-      const jsFn = fnMatch[0]
-        .replace(/:\s*LiveJob/g, "")
-        .replace(/:\s*CandidateProfile\s*\|\s*null/g, "")
-        .replace(/:\s*boolean/g, "")
-        .replace(/\):\s*number\s*\|\s*null/g, ")");
+      const raw = fnMatch[0];
+      const sig = "): number | null {";
+      const jsFn = "function jobMatchScore(job, candidate, isPro, signedIn, options) {" + raw.slice(raw.indexOf(sig) + sig.length);
 
       const harness = `
-        const computeFitDiagnostics = (cand, job) => {
-          if (!cand || !cand.confirmedAt) return null;
-          return { score: 85, breakdown: {} };
-        };
-        // shared helpers from src/lib/matcher/scoring.ts (CM mobile item 18)
         const toFitInput = (j) => j;
         const clampMatchScore = (n) => Math.max(50, Math.min(99, Math.round(n)));
         // owner 9 Dec remap (src/lib/matcher/scoring.ts remapMatchScore): raw 0 -> 50, 78 -> 95, 100 -> 99
         const remapMatchScore = (raw) => { const r = Math.max(0, Math.min(100, raw)); const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22; return Math.round(Math.max(50, Math.min(99, v)) * 100) / 100; };
+        const computeFitDiagnostics = (cand, job) => {
+          if (!cand || !cand.confirmedAt) return null;
+          return { score: 85, breakdown: {} };
+        };
         // real displayMatchScore semantics (src/lib/matcher/scoring.ts)
         const displayMatchScore = (j, fb) => typeof j.matchScore === "number" ? clampMatchScore(j.matchScore) : (fb && typeof fb.score === "number" ? clampMatchScore(remapMatchScore(fb.score)) : null);
         ${jsFn}
-        return getJobMatchScore;
+        return jobMatchScore;
       `;
       const fn = new Function(harness)();
-      const testJob = { id: "job_xyz_99", title: "Full Stack Developer", company: "CarrierHound" };
+      const bare = { id: "job_xyz_99", title: "Full Stack Developer", company: "CarrierHound" };
+      const serverScored = { ...bare, matchScore: 78, scoreRevision: "2026-12-01.f.3" };
+      const proScored = { ...bare, matchScore: 78, scoreRevision: "2026-12-01.3" };
+      const confirmed = { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] };
 
-      // Case A: No candidate (guest/unauthenticated)
-      const scoreGuest = fn(testJob, null);
-      if (scoreGuest !== null) {
-        failures.push(`LEAK: Guest user received score ${scoreGuest}% (expected null).`);
-      } else {
-        console.log("  [PASS] Case A (Guest user): score is null, zero percentage rendered");
-      }
+      // Case A: guest sees nothing, whatever the row carries.
+      const guest = fn(serverScored, confirmed, false, false, { allowLocalFit: true });
+      if (guest !== null) failures.push(`LEAK: Guest user received score ${guest}% (expected null).`);
+      else console.log("  [PASS] Case A (Guest user): score is null, zero percentage rendered");
 
-      // Case B: Candidate profile exists but has null confirmedAt
-      const scoreNullConfirmed = fn(testJob, { confirmedAt: null, skills: ["TypeScript"] });
-      if (scoreNullConfirmed !== null) {
-        failures.push(`LEAK: Candidate with null confirmedAt received score ${scoreNullConfirmed}% (expected null).`);
-      } else {
-        console.log("  [PASS] Case B (null confirmedAt): score is null, zero percentage rendered");
-      }
+      // Case B: the rule #1474 changed. A Pro user with a server score sees it even without a confirmed resume: the
+      // old expectation here was null, which is what made the tracker print 50 while the card printed 78 for the
+      // same job. One number from one source is the contract now.
+      const proNoResume = fn(serverScored, null, true, true, { allowLocalFit: true });
+      if (proNoResume !== 78) failures.push(`CONTRACT: Pro user with a server score and no confirmed resume got ${proNoResume} (expected the server's 78).`);
+      else console.log("  [PASS] Case B (Pro, server score, no resume): the server number renders (78)");
 
-      // Case C: Candidate profile exists but has undefined confirmedAt
-      const scoreUndefConfirmed = fn(testJob, { confirmedAt: undefined, skills: ["TypeScript"] });
-      if (scoreUndefConfirmed !== null) {
-        failures.push(`LEAK: Candidate with undefined confirmedAt received score ${scoreUndefConfirmed}% (expected null).`);
-      } else {
-        console.log("  [PASS] Case C (undefined confirmedAt): score is null, zero percentage rendered");
-      }
+      // Case C: no server score and no confirmed resume means nothing to print, even for Pro.
+      const proNoScoreNoResume = fn(bare, null, true, true, { allowLocalFit: true });
+      if (proNoScoreNoResume !== null) failures.push(`LEAK: Pro user with no server score and no confirmed resume got ${proNoScoreNoResume}% (expected null).`);
+      else console.log("  [PASS] Case C (Pro, no server score, no resume): null");
 
-      // Case D: Candidate profile exists with empty confirmedAt
-      const scoreEmptyConfirmed = fn(testJob, { confirmedAt: "", skills: ["TypeScript"] });
-      if (scoreEmptyConfirmed !== null) {
-        failures.push(`LEAK: Candidate with empty string confirmedAt received score ${scoreEmptyConfirmed}% (expected null).`);
-      } else {
-        console.log("  [PASS] Case D (empty string confirmedAt): score is null, zero percentage rendered");
+      // Case D: a candidate whose resume is not confirmed never gets a locally computed score.
+      for (const [label, cand] of [["null", { confirmedAt: null }], ["undefined", { confirmedAt: undefined }], ["empty", { confirmedAt: "" }]] as const) {
+        const v = fn(bare, cand as any, true, true, { allowLocalFit: true });
+        if (v !== null) failures.push(`LEAK: Candidate with ${label} confirmedAt got ${v}% (expected null).`);
       }
+      console.log("  [PASS] Case D (unconfirmed resume, no server score): null for null/undefined/empty confirmedAt");
 
-      // Case E2: confirmed resume but not Pro: numeric score is paid-only (owner, 24 Nov)
-      const scoreFreeConfirmed = fn(testJob, { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] }, false);
-      if (scoreFreeConfirmed !== null) {
-        failures.push(`LEAK: Free user with a confirmed resume received score ${scoreFreeConfirmed}% (expected null).`);
-      } else {
-        console.log("  [PASS] Case E2 (Free, confirmed resume): score is null, paid-only");
-      }
+      // Case E: Free sees the server's non-paid-input score only, never a Pro-revision score and never a local fit.
+      const freeScored = fn(serverScored, confirmed, false, true, { allowLocalFit: true });
+      if (typeof freeScored !== "number") failures.push(`LEAK: Free user with a .f. server score got ${freeScored} (expected the server number).`);
+      const freeProRevision = fn(proScored, confirmed, false, true, { allowLocalFit: true });
+      if (freeProRevision !== null) failures.push(`LEAK: Free user got a Pro-revision score ${freeProRevision}% (expected null).`);
+      const freeNoServer = fn(bare, confirmed, false, true, { allowLocalFit: true });
+      if (freeNoServer !== null) failures.push(`LEAK: Free user got a locally computed score ${freeNoServer}% (expected null).`);
+      console.log("  [PASS] Case E (Free): .f. server score renders, Pro-revision and local fit do not");
 
-      // Case E: Pro candidate profile exists WITH confirmedAt
-      const scoreConfirmed = fn(testJob, { confirmedAt: "2026-10-20T10:00:00Z", skills: ["TypeScript"] }, true);
-      if (typeof scoreConfirmed !== "number" || scoreConfirmed < 50 || scoreConfirmed > 99) {
-        failures.push(`ACCURACY FAIL: Candidate with confirmedAt received invalid score ${scoreConfirmed}.`);
-      } else {
-        console.log(`  [PASS] Case E (Confirmed candidate): real calculated score returned (${scoreConfirmed}%)`);
-      }
+      // Case F: Pro with a confirmed resume and no server score falls back to the local fit.
+      const proLocal = fn(bare, confirmed, true, true, { allowLocalFit: true });
+      if (typeof proLocal !== "number" || proLocal < 50 || proLocal > 99) failures.push(`ACCURACY FAIL: Pro with a confirmed resume got ${proLocal}.`);
+      else console.log(`  [PASS] Case F (Pro, confirmed resume, no server score): local fit renders (${proLocal}%)`);
+
+      // Case G: the tracker surface passes allowLocalFit false and may only print a server score.
+      const trackerLocal = fn(bare, confirmed, true, true, { allowLocalFit: false });
+      if (trackerLocal !== null) failures.push(`LEAK: Tracker surface printed a locally computed score ${trackerLocal}% (expected null).`);
+      else console.log("  [PASS] Case G (tracker, allowLocalFit false): no local score");
     } catch (err: any) {
       failures.push(`HARNESS ERROR: ${err.message}`);
     }

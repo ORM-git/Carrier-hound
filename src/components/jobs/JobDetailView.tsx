@@ -17,6 +17,7 @@ import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
+import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -398,8 +399,14 @@ export default function JobDetailView({
   const roleSubScore = diagnostics ? subScore(diagnostics.breakdown.titleScore, 25) : null;
 
   // Preference-based parts of the same server score (role, location, level, job type, recency), each as % of its own maximum.
-  // Shown to resume-less viewers (Free or Pro); a viewer with a confirmed resume keeps the three resume sub-scores (masked while Free).
-  const prefParts = (!hasConfirmedResume || !diagnostics) && job.matchBreakdown
+  //
+  // Owner 10 Dec: the total and the bars beside it must come from ONE scorer. When the row carries the server score, the
+  // number at the top IS that score (displayMatchScore returns it as-is), so its bars must be that score's own parts, even
+  // for a viewer with a confirmed resume. The resume fit sub-scores below come from a different formula (skill/50, title/25,
+  // experience/15) and only belong on screen when the total itself came from them, which happens only when the row carries
+  // no server score and displayMatchScore fell back to the fit diagnostics. Locked viewers keep the masked tile row.
+  const serverScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore);
+  const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Role", value: job.matchBreakdown.role },
         { label: "Location", value: job.matchBreakdown.location },
@@ -408,6 +415,13 @@ export default function JobDetailView({
         { label: "Recency", value: job.matchBreakdown.recency },
       ]
     : null;
+  // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
+  // bars rather than rendering nothing: matchBreakdown only lands with the unlocked row (service.ts:1615), so
+  // a Pro viewer with a confirmed resume would otherwise lose the panel until the unlock arrives.
+  // A fit that found nothing must not draw five zero bars under the floored total (owner report, 10 Dec), for Pro and
+  // Free alike: the zeros are the same measurement whoever is reading. The total keeps its 9 Dec floor, and the masked
+  // tile row is untouched, because its values are null rather than zero and Free is meant to see the placeholders.
+  const prefPartsHaveEvidence = prefParts ? barsHaveEvidence(prefParts.map((p) => p.value)) : true;
   const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
@@ -1059,9 +1073,11 @@ export default function JobDetailView({
                     sub-scores as the numbers; locked users keep the masked value and an empty track,
                     so no score leaks through a width. */}
                 {prefParts ? (
+                  prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
                   </div>
+                  ) : null
                 ) : (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
@@ -1097,7 +1113,7 @@ export default function JobDetailView({
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
         {scoreState === "ready" ? (
           <>
-          {prefParts ? (
+          {prefParts && prefPartsHaveEvidence ? (
             <PrefMatchScore
               testId="mobile-pref-score"
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"

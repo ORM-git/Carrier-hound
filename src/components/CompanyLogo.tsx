@@ -138,14 +138,14 @@ export default function CompanyLogo({
   // before the resolver policy existed.
   // The array literal is the fallback contract (stored -> job -> domain); the #795 policy then
   // nulls the job-logo slot when it is ATS-hosted. Keep the literal intact (guard-grepped).
-  // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): inserted after the stored/job logos
-  // and before the domain service, so a CSP-blocked third-party logo_url still falls through to it.
+  // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): the LAST candidate, after the
+  // domain service, so it is only tried when that mark fails to load. staticLogoFor also refuses mirrored files
+  // that are wordmarks rather than marks, so a wide banner can never land in the tile.
   const candidates = withStaticCandidate(
     [companyLogoUrl, logoUrl, unavatarUrl]
       .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
       .filter((u): u is string => Boolean(u)),
-    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null,
-    unavatarUrl
+    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
   );
   const [, bumpFailures] = useState(0);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
