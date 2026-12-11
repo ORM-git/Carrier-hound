@@ -35,6 +35,11 @@ interface TopTenCompatibleJobsProps {
   userId?: string | null;
   candidate: CandidateProfile;
   isPro: boolean;
+  /**
+   * False while the plan answer is not definitive. The tailoring modal then resolves the plan
+   * itself instead of inheriting a boolean that means "unknown" but reads as "Free".
+   */
+  isProDefinitive?: boolean;
 }
 
 interface RankedJobItem {
@@ -45,6 +50,7 @@ interface RankedJobItem {
 export default function TopTenCompatibleJobs({
   candidate,
   isPro,
+  isProDefinitive = true,
   userId,
 }: TopTenCompatibleJobsProps) {
   const { totalJobs } = useLiveStats();
@@ -412,7 +418,7 @@ export default function TopTenCompatibleJobs({
       {/* Modals */}
       {activeTailorJob && (
         <TailorResumeModal
-          isPro={isPro}
+          isPro={isProDefinitive ? isPro : undefined}
           userId={userId ?? null}
           open={Boolean(activeTailorJob)}
           onOpenChange={(open) => !open && setActiveTailorJob(null)}
