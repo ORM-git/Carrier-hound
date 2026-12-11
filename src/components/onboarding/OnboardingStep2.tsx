@@ -254,6 +254,10 @@ export default function OnboardingStep2({
 
   const handleFinish = () => {
     if (isSaving || resumeUploading || linkedinSaving) return;
+    // Owner, 11 Dec: the resume is mandatory on this step. The disabled control is the visible gate; this is the
+    // binding one, so a keyboard or programmatic activation of the finish path cannot complete without a resume.
+    // Server-side enforcement is deliberately not part of this change.
+    if (!canFinish) return;
     onFinish();
   };
 
