@@ -167,6 +167,33 @@ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
   NP: "Nepal",
   PR: "Puerto Rico",
   UZ: "Uzbekistan",
+  // Owner report 11 Dec: live rows whose only country signal is the location text ("Remote - Nicaragua") read as
+  // remote-anywhere because the name was not in this table, so they were served to a Country: IN reader. Names that
+  // appear in live locations and were missing.
+  NI: "Nicaragua",
+  HN: "Honduras",
+  EC: "Ecuador",
+  MD: "Moldova",
+  KZ: "Kazakhstan",
+  AL: "Albania",
+  MK: "North Macedonia",
+  HK: "Hong Kong",
+};
+
+/**
+ * Country names that are not the canonical name above but name the same country. Used where a location string is
+ * matched against countries (eligibility): "Czech Republic" is the same country as Czechia, and a job that says so
+ * was treated as having no country at all.
+ */
+export const COUNTRY_NAME_ALIASES: Record<string, string> = {
+  "czech republic": "CZ",
+  "united states of america": "US",
+  "great britain": "GB",
+  "south korea": "KR",
+  "republic of korea": "KR",
+  holland: "NL",
+  "uae": "AE",
+  "viet nam": "VN",
 };
 
 /**

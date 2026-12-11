@@ -1,6 +1,17 @@
 import fs from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildSourceRunEvidence, TS_INGEST_MAPPING_VERSION } from "../sourceRunEvidence";
+
+function runSummary() {
+  return {
+    startedAt: "2026-12-11T06:43:12.652Z",
+    completedAt: "2026-12-11T07:46:57.864Z",
+    durationSeconds: 3825,
+    totalInserted: 1, totalUpdated: 0, totalFailed: 0, totalWarnings: 0,
+    writeErrorBudgetExceeded: false,
+    sources: [{ sourceId: "greenhouse:acme", type: "greenhouse", inserted: 1, updated: 0 }],
+  };
+}
 
 const base = { source: "greenhouse", board: "acme", startedAt: "2026-11-30T10:00:00.000Z", finishedAt: "2026-11-30T10:00:02.000Z" };
 
@@ -42,9 +53,38 @@ describe("row 78 source-run evidence wiring helper", () => {
     expect(guards.length).toBe(2);
     // QA: the whole block is try/catch'd, the rpc await is timeboxed, and a missing
     // function disables evidence for the rest of the run instead of warning per source.
-    expect(src).toContain("evidence build failed (non-fatal)");
     expect(src).toContain("evidence rpc timed out after");
-    expect(src).toContain("fetchEvidenceDisabled = true");
-    expect(src).toContain("persist failed (non-fatal)");
+  });
+
+  // The two log strings this test used to grep for ("evidence build failed (non-fatal)", "persist failed
+  // (non-fatal)") were replaced by a real fix that reports the same failures through recordDegradation.
+  // Grepping the text could only ever fire on that rename, so the wiring is asserted as behaviour: the
+  // failure is caught, it reaches the run record, and the run does not abort.
+  it("an evidence build failure is caught, recorded, and does not abort the run", async () => {
+    vi.resetModules();
+    const mod = await import("../../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    // Any property read throws, which is what a malformed input does to buildSourceRunEvidence.
+    const exploding = new Proxy({}, { get() { throw new Error("build boom"); } });
+    await expect(mod.recordSourceEvidence({} as any, exploding as any)).resolves.toBeUndefined();
+
+    const inserted: any[] = [];
+    const db = { from: () => ({ insert: (rows: any[]) => { inserted.push(...rows); return Promise.resolve({ error: null }); } }) };
+    await mod.recordIngestRun(db as any, runSummary() as any, { isDryRun: false, isShardedRun: true, isScheduledRun: true });
+    expect(inserted[0].status).toBe("warning");
+    expect(String(inserted[0].error)).toContain("fetch evidence");
+  });
+
+  it("a persist failure is recorded, and a missing function disables evidence for the rest of the run", async () => {
+    vi.resetModules();
+    const mod = await import("../../../../scripts/ingest");
+    let rpcCalls = 0;
+    const db = { rpc: () => { rpcCalls += 1; return Promise.resolve({ error: { message: "function record_job_fetch_evidence does not exist" } }); } };
+    const input = { ...base, outcome: { ok: true, fetched: 1, mapped: 1 } };
+    await mod.recordSourceEvidence(db as any, input as any);
+    expect(rpcCalls).toBe(1);
+    // A missing function disables evidence for the rest of the run instead of warning once per source.
+    await mod.recordSourceEvidence(db as any, input as any);
+    expect(rpcCalls).toBe(1);
   });
 });

@@ -66,13 +66,18 @@ export default function ResumeUploadAndConfirm({
     if (typeof isPro === "boolean") {
       setIsProUser(isPro);
     } else {
-      getProAccessStatus().then((res) => setIsProUser(res.isPro)).catch(() => setIsProUser(null));
+      getProAccessStatus()
+        .then((res) => setIsProUser(res.isDefinitive === false ? null : res.isPro))
+        .catch(() => setIsProUser(null));
     }
   }, [isPro]);
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  // Owner report 11 Dec: a failed save only reached console.warn, so a user whose row did not save saw an empty
+  // resume page with no error anywhere. The failure is now shown in the same flow, next to the button that failed.
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const [showExports, setShowExports] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -372,6 +377,7 @@ export default function ResumeUploadAndConfirm({
   const handleSaveConfirmedProfile = async () => {
     if (!profile) return;
     setIsSaving(true);
+    setSaveError(null);
     try {
       const confirmedProfile: CandidateProfile = {
         ...profile,
@@ -387,8 +393,13 @@ export default function ResumeUploadAndConfirm({
       }
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 4000);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Error saving profile", err);
+      setSaveError(
+        typeof err?.message === "string" && err.message.trim()
+          ? err.message
+          : "We could not save your resume. Nothing was lost - try again, and if it keeps failing your details are still on this page."
+      );
     } finally {
       setIsSaving(false);
     }
@@ -1041,6 +1052,16 @@ export default function ResumeUploadAndConfirm({
 
           {/* Confirm & Save Actions (Sticky on Mobile) */}
           <div className={`pt-4 border-t border-slate-200 bg-white/95 py-3 ${manualEntry || reviewOnly ? "" : "sticky bottom-0 backdrop-blur-xs -mx-6 sm:mx-0 px-6 sm:px-0"}`}>
+            {saveError && (
+              <div
+                data-testid="resume-save-failed"
+                role="alert"
+                className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{saveError}</span>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="text-xs text-slate-500 text-center sm:text-left">
                 {isSaved ? (
