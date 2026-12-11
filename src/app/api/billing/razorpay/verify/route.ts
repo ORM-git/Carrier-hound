@@ -5,6 +5,7 @@ import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { rpcWithRetry } from "@/lib/db/rpcRetry";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkOfferOrderStillPayable } from "@/lib/billing/offers";
+import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 
@@ -396,6 +397,20 @@ export async function POST(req: Request) {
     // Require captured status
     if (rzpPayment.status !== "captured") {
       log.warn("Payment rejected: status is not captured", { paymentId, status: rzpPayment.status });
+      // Billing fact, server-side: the provider itself says this payment is not captured. Constant reason code
+      // only - the provider's status string is not free text we want in an analytics property.
+      await capturePaymentEvent({
+        distinctId: user.id,
+        event: "payment_failed",
+        plan: orderRow.addon_code || orderRow.plan_code || null,
+        kind: orderRow.addon_code ? "addon" : "plan",
+        mode: serverMode,
+        amountPaise: orderRow.amount_paise,
+        currency: orderRow.currency,
+        transactionKey: paymentId,
+        reason: "not_captured",
+        env: await getCloudflareEnv(),
+      });
       return NextResponse.json(
         { error: `Payment is not captured (status: ${rzpPayment.status})`, code: "PAYMENT_NOT_CAPTURED" },
         { status: 400 }
@@ -510,6 +525,25 @@ export async function POST(req: Request) {
         { error: fulfilRes?.error || "Payment fulfillment failed", code: fulfilRes?.code || "FULFILLMENT_FAILED" },
         { status: fulfilRes?.code === "PRO_REQUIRED" ? 403 : 400 }
       );
+    }
+
+    // Billing fact, server-side: the provider confirmed this order and this call is the one that flipped it to
+    // paid. Every other route into a paid order (a retry, a second verify, the webhook arriving first) comes back
+    // through already_paid / ORDER_INVALID_STATE above, so payment_completed lands exactly once per order.
+    if (!(fulfilRes as any).already_paid) {
+      const paidPlan = orderRow.addon_code || orderRow.plan_code || null;
+      await capturePaymentEvent({
+        distinctId: user.id,
+        event: "payment_completed",
+        plan: paidPlan,
+        kind: orderRow.addon_code ? "addon" : "plan",
+        mode: serverMode,
+        amountPaise: orderRow.amount_paise,
+        currency: orderRow.currency,
+        transactionKey: orderRow.provider_order_id || orderId,
+        personProperties: paymentPersonProperties(paidPlan, new Date()),
+        env: await getCloudflareEnv(),
+      });
     }
 
     if (serverMode === "test") {

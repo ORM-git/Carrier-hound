@@ -46,7 +46,7 @@ async function runRetryBehaviorTest() {
         return {
           status: 503,
           ok: false,
-          json: async () => ({ degraded: true, jobs: [], totalCount: 0 }),
+          json: async () => ({ degraded: true, jobs: [], totalCount: null }),
         };
       }
       // Second call (retry) succeeds with active jobs

@@ -148,7 +148,7 @@ jobs:
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.
@@ -216,6 +216,11 @@ jobs:
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          # Row 29 (20261204e): the ingest writes jobs.work_authorization_requirements only when this is exactly
+          # 'true'. It has never been set here, so every job written since #1150 shipped leaves the column null
+          # and the clearance/citizen exclusions have nothing to read. The extractor is deterministic and the
+          # column rides on the row payload, so turning it on costs one regex pass per job, no extra round trip.
+          WORK_AUTH_REQUIREMENTS_ENABLED: 'true'
         run: |
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
           ARGS="--skip-cleanup --cycle-id $CYCLE_ID"

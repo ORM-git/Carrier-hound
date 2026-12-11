@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import path from "path";
+import coverageThresholds from "./coverage-thresholds.json";
 
 export default defineConfig({
   resolve: {
@@ -19,12 +20,9 @@ export default defineConfig({
       // lines 15.90 / statements 15.90 / functions 50.40 / branches 72.45.
       // The gate blocks backsliding only; raise the thresholds as unit
       // suites grow (same pattern as the bundle-size budget in #285).
-      thresholds: {
-        lines: 15.8,
-        statements: 15.8,
-        functions: 50,
-        branches: 72,
-      },
+      // The numbers live in coverage-thresholds.json because CI shards the unit
+      // tests and applies them to the merged report (scripts/merge-coverage.ts).
+      thresholds: coverageThresholds,
     },
   },
 });

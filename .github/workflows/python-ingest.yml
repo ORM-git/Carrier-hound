@@ -191,11 +191,22 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
           WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
-          # Owner-approved Workday scale-up (5 Dec): more tenants per run and up to 5 pages (100 jobs) per tenant.
-          # Per-board cooldown, 60s tenant spacing and the run budget are unchanged.
-          WORKDAY_MAX_BOARDS_PER_RUN: '10'
-          WORKDAY_MAX_PAGES_PER_BOARD: '5'
-          WORKDAY_RUN_BUDGET_SECONDS: '3000'
+          # Workday answered 429 to 59 of 68 requests on 10 Dec, and 9 of 10 boards spent their whole page
+          # budget on it. A 429 is the service asking for a lower rate, so the run asks for less: three boards,
+          # two pages each, the widest tenant spacing the runner allows. This is a load decision, not a way past
+          # a block: a real per-IP bot block answers 403, and no amount of spacing gets through one. The cohort
+          # still exits 1 when it fails and still raises the cron alert.
+          # The page cap is a coverage cut, not a rate-limit note, and it is not free. WORKDAY_PAGE_SIZE is 20,
+          # so two pages cap a board at 40 postings where five pages reached 100. fetch_workday_cxs returns those
+          # 40 with pagination_complete false and does not raise, so the board still counts as completed, writes
+          # its 40 jobs, and is not revisited until its rotation comes round again: postings 41 and beyond
+          # silently stop being ingested. Raising max_pages is the only thing that brings them back.
+          # Cost, stated plainly: 74 Workday boards at 3 per run is 25 runs, and the cron fires 6 times a day
+          # ('47 2-23/4'), so a full rotation takes about 4 days instead of 1.
+          WORKDAY_MAX_BOARDS_PER_RUN: '3'
+          WORKDAY_MAX_PAGES_PER_BOARD: '2'
+          WORKDAY_TENANT_SPACING_SECONDS: '120'
+          WORKDAY_RUN_BUDGET_SECONDS: '2400'
         run: |
           mkdir -p reports
           case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
@@ -220,6 +231,34 @@ jobs:
           # stderr carries only the runner's own (redacted) messages / tracebacks
           tail -n 40 "reports/python-ingest-$COHORT-stderr.log"
           exit $code
+
+      - name: Workday rate-limit report (reporting only)
+        # Classifies the run report and writes it to the step summary. It never changes the cohort's exit code,
+        # and no later step reads a status from it: a run that failed stays failed and still raises the cron
+        # alert, which is the mechanism that tells us the pipeline is broken.
+        if: always() && matrix.cohort == 'workday'
+        continue-on-error: true
+        run: |
+          report="reports/python-ingest-workday.json"
+          if [ ! -f "$report" ]; then
+            echo "No report written; nothing to classify."
+            exit 0
+          fi
+          set +e
+          reason=$(python -m scripts.scraper.rate_limit_only "$report" 2>&1)
+          only_rate_limited=$?
+          set -e
+          echo "rate-limit report: ${reason}"
+          if [ "$only_rate_limited" -eq 0 ]; then
+            echo "::warning title=Workday rate limited::${reason}. Reported, not excused: the cohort keeps its own exit code."
+          fi
+          {
+            echo "### Workday rate-limit report"
+            echo ""
+            echo "${reason}"
+            echo ""
+            echo "_Reporting only. This line does not change the cohort's exit code, and no later step reads it._"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save Workday cooldown state
         if: always() && matrix.cohort == 'workday' && needs.plan.outputs.mode == 'write-production-expire'
