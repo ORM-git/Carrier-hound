@@ -441,9 +441,11 @@ class SupabaseSetDiffWriter:
         self.failed_writes: int = 0
         self.persistence_failed: bool = False
         # A per-source budget crossing stops that source's remaining rows, not the cohort's writes.
-        # A hard stop (lookup, touch or insert failure) still ends this run's writes.
+        # A hard stop (lookup, touch or non-row failure) still ends this run's writes.
         self.stopped_sources: set[str] = set()
         self.hard_stop: bool = False
+        # Row counts per source for this run, used as the denominator of each source's write-error budget.
+        self.rows_by_source: dict[str, int] = {}
         self.logo_enqueue: dict[str, Any] = {"requested": 0, "enqueued": 0, "status": "skipped", "coverage": None}
         self._salary_normalization_columns: bool | None = None  # probed once per run
 
@@ -725,7 +727,8 @@ class SupabaseSetDiffWriter:
         stats: dict[str, Any] | None = None,
     ) -> tuple[str, Any]:
         """One atomic insert. Returns ("ok", confirmed_rows) / ("check", reason) for a definitive 23514
-        rejection (nothing was written) / ("error", reason) for anything else, including ambiguous ones."""
+        rejection (nothing was written) / ("row_error", reason) for a statement timeout (57014), which rejects
+        the statement rather than the data / ("error", reason) for anything else, including ambiguous ones."""
         try:
             resp = await self._send_with_timeout_retry(
                 lambda: client.post(
@@ -742,6 +745,8 @@ class SupabaseSetDiffWriter:
             code, reason = db_error_diagnostic(resp.status_code, resp.text)
             if is_duplicate_apply_url(resp.status_code, resp.text):
                 return "duplicate", reason
+            if code == "57014":  # statement timeout: the statement was cancelled, the row's data was not judged
+                return "row_error", reason
             return ("check" if code == "23514" and resp.status_code == 400 else "error"), reason
         try:
             data = resp.json()
@@ -756,9 +761,9 @@ class SupabaseSetDiffWriter:
         db_columns: set[str],
         stats: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        """Inserts a batch; returns the source rows confirmed persisted. A definitive 23514 (CHECK) or
-        jobs_apply_url_unique 23505 rejection of the atomic batch is isolated row by row (bounded by the batch
-        size); every other failure stops writes."""
+        """Inserts a batch; returns the source rows confirmed persisted. A definitive 23514 (CHECK), a
+        jobs_apply_url_unique 23505, or a statement timeout (57014) rejection of the atomic batch is isolated row
+        by row (bounded by the batch size); every other failure stops writes."""
         clean = [{k: v for k, v in row.items() if k in db_columns} for row in to_insert]
         # PostgREST needs one key set per bulk insert. Split into contiguous same-key runs, in order, rather
         # than padding missing columns with null (that would override their DB defaults) or regrouping rows.
@@ -773,9 +778,11 @@ class SupabaseSetDiffWriter:
                     start = end
             return persisted
         outcome, payload = await self._post_jobs(client, clean, stats)
-        if outcome in ("check", "duplicate") and len(clean) > 1:
+        if outcome in ("check", "duplicate", "row_error") and len(clean) > 1:
             persisted: list[dict[str, Any]] = []
             for row in to_insert:
+                if str(row.get("source_id") or "") in self.stopped_sources:
+                    continue  # this source is over its budget: its remaining rows are not written
                 persisted += await self._insert_jobs(client, [row], db_columns, stats)
                 if self.hard_stop:
                     break
@@ -785,6 +792,20 @@ class SupabaseSetDiffWriter:
             return []
         if outcome == "duplicate":
             stats["duplicate_skipped"].append(rejection(to_insert[0], "insert", payload, "23505"))
+            return []
+        if outcome == "row_error":
+            # A statement timeout cancels the statement, not the row's data, so it is that row's failed write
+            # and it carries its source's budget exactly as a failed update does. Before this, one insert
+            # timeout ended every later write in the shard: run 48523234284 shard 12 died on
+            # "insert of digitalassetcorp-4316982009 failed: canceling statement due to statement timeout".
+            source_id = str(to_insert[0].get("source_id") or "")
+            if source_id in self.stopped_sources:
+                return []
+            self.record_row_write_error(
+                source_id,
+                f"Job insert timeout on {to_insert[0].get('source_job_id')}: {payload}",
+                self.rows_by_source,
+            )
             return []
         if outcome == "error":
             self.failed_writes += len(clean)
@@ -915,6 +936,7 @@ class SupabaseSetDiffWriter:
         for job in jobs:
             source_key = str(job.get("source_id") or "")
             rows_by_source[source_key] = rows_by_source.get(source_key, 0) + 1
+        self.rows_by_source = rows_by_source
 
         db_columns = {
             "company", "company_id", "title", "location", "country", "country_code",

@@ -24,6 +24,8 @@ CHECK_BODY = json.dumps({
     "message": 'new row for relation "jobs" violates check constraint "jobs_salary_period_check"',
     "details": "Failing row contains (SECRET-ROW-VALUE, Prime Air, ...)",
 })
+# PostgREST's shape for a cancelled statement. The statement is rejected, the row's data was never judged.
+TIMEOUT_BODY = json.dumps({"code": "57014", "message": "canceling statement due to statement timeout"})
 SCRAPER_DIR = Path(__file__).resolve().parent
 
 # Exact Amazon row from failed run 45323980814 (shape of amazon.jobs search.json; no salary fields).
@@ -323,6 +325,80 @@ class WriterTests(unittest.TestCase):
         self.assertTrue(any("did not confirm row" in e for e in stats["tolerated_write_errors"]),
                         "it is a failed write, inside the one-row budget, so it is tolerated not silent")
         self.assertFalse(writer.hard_stop)
+
+    def test_a_single_insert_statement_timeout_is_tolerated_by_its_source_budget(self):
+        """An insert 57014 is that row's failed write, not the shard's death.
+
+        Run 48523234284 shard 12 died on exactly this: "Digital Asset: insert of
+        digitalassetcorp-4316982009 failed: canceling statement due to statement timeout". The 1% per-source
+        budget already tolerates a failed update, so it must tolerate a failed insert.
+        """
+
+        def post(_req, body):
+            if len(body) > 1 or body[0]["source_job_id"] == "2":
+                return httpx.Response(500, text=TIMEOUT_BODY)
+            return ok_insert(_req, body)
+
+        rec = Recorder(post=post)
+        stats, writer = run_writer(rec, [good_row(1), good_row(2), good_row(3)])
+        posts = [b for m, b in rec.calls if m == "POST"]
+        batch_posts = [[r["source_job_id"] for r in b] for b in posts if len(b) > 1]
+        isolated = [[r["source_job_id"] for r in b] for b in posts if len(b) == 1]
+        # The write retry resends the batch unchanged before the outcome is decided, so the count is not the point:
+        # every batch attempt is the same three rows, and isolation follows it, row by row.
+        self.assertEqual(batch_posts, [["1", "2", "3"]] * len(batch_posts), "the batch is resent unchanged")
+        self.assertEqual(isolated[0], ["1"], "isolation starts with the first healthy row")
+        self.assertEqual(isolated[-1], ["3"], "and ends with the last one")
+        self.assertEqual({tuple(r) for r in isolated[1:-1]}, {("2",)},
+                         "the row that timed out is retried in isolation, and only that row")
+        self.assertEqual(stats["inserted"], 2, "the two healthy rows still land")
+        self.assertEqual(stats["failed_writes"], 1)
+        self.assertEqual(len(stats["tolerated_write_errors"]), 1, "one failure on three rows is inside the budget")
+        self.assertIn("57014", stats["tolerated_write_errors"][0])
+        self.assertEqual(stats["write_errors"], [], "a tolerated insert is not a run failure")
+        self.assertFalse(stats["persistence_failed"])
+        self.assertFalse(writer.hard_stop)
+        self.assertEqual(stats["stopped_sources"], [])
+        self.assertNotIn("SECRET", json.dumps(stats))
+
+    def test_insert_timeouts_past_the_budget_stop_only_that_source(self):
+        """Crossing the budget stops the offending source's remaining rows; another source keeps writing."""
+
+        def post(_req, body):
+            if body[0]["source_id"] == "greenhouse:acme":
+                return httpx.Response(500, text=TIMEOUT_BODY)
+            return ok_insert(_req, body)
+
+        rows = [good_row(1), good_row(2), good_row(3),
+                good_row(1, source_id="greenhouse:other", apply_url="https://example.com/other", source_job_id="o1")]
+        rec = Recorder(post=post)
+        stats, writer = run_writer(rec, rows)
+        self.assertEqual(stats["inserted"], 1, "the unaffected source still writes its row")
+        self.assertTrue(stats["persistence_failed"], "crossing the budget vetoes expiry")
+        self.assertEqual(stats["stopped_sources"], ["greenhouse:acme"])
+        self.assertEqual(stats["failed_writes"], 2, "budget is one for three rows: tolerated once, then stopped")
+        self.assertEqual(len(stats["tolerated_write_errors"]), 1)
+        self.assertTrue(any("Write error budget exceeded" in e for e in stats["write_errors"]))
+        self.assertEqual(sorted(map(tuple, stats["persisted_source_keys"])), [("greenhouse:other", "o1")])
+        self.assertNotIn("SECRET", json.dumps(stats))
+
+    def test_a_failed_identity_lookup_still_hard_stops_the_run(self):
+        """The insert budget is for row writes only: a lookup failure still ends the run's writes."""
+
+        class FailingLookup(Recorder):
+            def __call__(self, request):
+                if request.method == "GET":
+                    self.calls.append((request.method, None))
+                    return httpx.Response(500, text="upstream")
+                return super().__call__(request)
+
+        rec = FailingLookup(post=ok_insert)
+        stats, writer = run_writer(rec, [good_row(1)])
+        self.assertTrue(writer.hard_stop)
+        self.assertTrue(stats["persistence_failed"])
+        self.assertEqual(stats["inserted"], 0)
+        self.assertTrue(any("Jobs lookup error" in e for e in stats["write_errors"]))
+        self.assertEqual([m for m, _ in rec.calls if m != "GET"], [], "nothing is written after a lookup failure")
 
     def test_23514_batch_rejection_is_isolated_row_by_row(self):
         def post(_req, body):
