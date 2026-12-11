@@ -23,6 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey } from "./skillKey";
+import { doesSkillMatch, normalizeSkillToTokens } from "../matcher/skillMatch";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -57,7 +58,12 @@ export interface ResumeRankingSignals {
 export interface JobScoreBreakdown {
   roleScore: number;
   locationScore: number;
+  /** 0 - 20: experienceLevelScore + experienceSkillsScore (industry is not scored; see experienceSkillsPoints). */
   experienceScore: number;
+  /** Level part of experienceScore, 0 - EXPERIENCE_LEVEL_MAX. */
+  experienceLevelScore?: number;
+  /** Skills part of experienceScore, 0 - EXPERIENCE_SKILLS_MAX. */
+  experienceSkillsScore?: number;
   jobTypeScore: number;
   recencyScore: number;
   /** 0 - 15 pts from the parsed resume (absent when the user has none). */
@@ -508,12 +514,88 @@ export type JobScoringCandidate = {
  * Scores a single job against onboarding answers.
  * Returns score (0 - 100) and breakdown.
  */
-/** 0 = exclude (executive), 0.5 = strong down-weight (Staff/Principal), 1 = no change. Title is lowercased. */
+/**
+ * Multiplier for a mid-level seeker, by title. Owner, 11 Dec: an executive title is a strong down-weight, not an
+ * exclusion - the row still appears in the feed, below an in-level job with the same fit. 0.45 = executive,
+ * 0.5 = strong down-weight (Staff/Principal), 1 = no change. Title is lowercased.
+ */
+export const EXEC_TITLE_FACTOR = 0.45;
 export function seniorityFactorForMid(title: string): number {
-  if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(title)) return 0;
+  if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(title)) return EXEC_TITLE_FACTOR;
   // shortcut: "staff accountant/auditor" are entry/mid finance titles; extend this list if other fields misfire.
   if (/\bprincipal\b|\bstaff\b(?!\s+(accountant|auditor))/.test(title)) return 0.5;
   return 1;
+}
+
+/** Applied to the whole score when the title is a stretch above the seeker's level (entry vs senior/lead). */
+export const SENIORITY_STRETCH_PENALTY = 0.55;
+/** Applied when the title sits below the seeker's level (senior/lead/director vs entry/junior). */
+export const SENIORITY_UNDER_PENALTY = 0.7;
+
+export const EXPERIENCE_LEVEL_MAX = 12;
+export const EXPERIENCE_SKILLS_MAX = 8;
+/** Matched listed skills at which the skills part reaches EXPERIENCE_SKILLS_MAX. */
+export const EXPERIENCE_SKILLS_FULL_AT = 3;
+
+/**
+ * Level part of the experience component (0 - EXPERIENCE_LEVEL_MAX): the existing level-against-title-seniority
+ * lookup, rescaled from its 0-20 shape to 0-12 so the skills part can move a score on its own. The seniority
+ * mismatches that used to hard-zero a row are handled by the caller as a penalty, not here.
+ */
+export function experienceLevelPoints(
+  userExp: string,
+  flags: { isJuniorOrEntry: boolean; isSenior: boolean; isLeadOrPrincipal: boolean; isDirector: boolean },
+  maxPoints: number = EXPERIENCE_LEVEL_MAX
+): number {
+  const { isJuniorOrEntry, isSenior, isLeadOrPrincipal, isDirector } = flags;
+  let points = 0;
+  if (userExp === "entry" || userExp === "intern") {
+    if (isJuniorOrEntry) points = 20;
+    else if (!isSenior && !isLeadOrPrincipal) points = 14;
+  } else if (userExp === "mid") {
+    if (!isJuniorOrEntry && !isLeadOrPrincipal) points = isSenior ? 8 : 20;
+    else if (isJuniorOrEntry) points = 4;
+    else points = 2;
+  } else if (userExp === "senior") {
+    if (isSenior && !isLeadOrPrincipal) points = 20;
+    else if (isLeadOrPrincipal) points = 14;
+    else if (!isJuniorOrEntry) points = 10;
+  } else if (userExp === "director") {
+    if (isDirector) points = 20;
+    else if (isLeadOrPrincipal || isSenior) points = 12;
+    else if (!isJuniorOrEntry) points = 6;
+  } else if (userExp === "lead") {
+    if (isLeadOrPrincipal) points = 20;
+    else if (isSenior) points = 14;
+    else if (!isJuniorOrEntry) points = 8;
+  }
+  return Math.round((points * maxPoints) / 20);
+}
+
+/**
+ * Skills part of the experience component (0 - EXPERIENCE_SKILLS_MAX): the share of the job's listed skills the
+ * candidate's parsed resume or saved preferred skills actually match, through the canonical alias table
+ * (React is not React Native, Java is not JavaScript). This is the same comparison computeFitDiagnostics uses,
+ * imported from src/lib/matcher/skillMatch.ts rather than re-implemented, so the card and the Fit panel cannot
+ * disagree about a skill. Zero when the job row lists no skills, which is also the Free case: a masked row carries
+ * no skills, so a Free viewer's score cannot gain paid skill evidence here.
+ *
+ * Industry is deliberately not scored. The jobs table has no industry column - only category, categories[],
+ * role_category and canonical_domain (a company web domain) - so there is nothing to measure a candidate's
+ * industry experience against. The candidate side has user_preferences.preferred_industries, which is empty for
+ * every account but one. Reported, not faked.
+ */
+export function experienceSkillsPoints(job: JobScoringCandidate, p: PreparedAnswers): number {
+  const candidateSkills = [...(p.answers.resumeProfile?.skills || []), ...(p.answers.preferredSkills || [])].filter(
+    (s): s is string => typeof s === "string" && s.trim().length > 0
+  );
+  if (candidateSkills.length === 0) return 0;
+  const listed = Array.isArray(job.skills) ? job.skills.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
+  if (listed.length === 0) return 0;
+  const unique = Array.from(new Set(listed.map((s) => s.trim().toLowerCase())));
+  const tokens = candidateSkills.map(normalizeSkillToTokens);
+  const matched = unique.filter((s) => doesSkillMatch(s, tokens).matched).length;
+  return Math.min(EXPERIENCE_SKILLS_MAX, Math.round((matched / EXPERIENCE_SKILLS_FULL_AT) * EXPERIENCE_SKILLS_MAX));
 }
 
 /**
@@ -663,49 +745,20 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const isSenior = /\b(senior|sr\.?)\b/i.test(title);
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
 
+  // Seniority is a penalty now, not a hard zero (owner, 11 Dec: "experience level, skills and industry experience
+  // ke hisab se thoda loose karke marking me"). A stretch title still appears in the feed and ranks below an
+  // in-level job with the same fit, instead of vanishing. Country, salary and the relevance gate below stay hard:
+  // those are correctness filters, not strictness.
+  let seniorityStretchPenalty = 1;
   if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"],
-    };
-  }
-
-  if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Entry/Junior/Intern role for senior/lead seeker"],
-    };
-  }
-
-  if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Entry/Junior/Intern role for director/executive seeker"],
-    };
+    seniorityStretchPenalty = SENIORITY_STRETCH_PENALTY;
+    reasons.push("Seniority stretch: Senior/Staff/Lead role for entry-level seeker");
+  } else if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
+    seniorityStretchPenalty = SENIORITY_UNDER_PENALTY;
+    reasons.push("Seniority stretch: Entry/Junior/Intern role for senior/lead seeker");
+  } else if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
+    seniorityStretchPenalty = SENIORITY_UNDER_PENALTY;
+    reasons.push("Seniority stretch: Entry/Junior/Intern role for director/executive seeker");
   }
 
   // 3. Country / Geographic Hard Filter:
@@ -938,63 +991,47 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     locationScore = Math.min(30, locationScore + 5);
   }
 
-  // 3. EXPERIENCE / SENIORITY LEVEL MATCHING (0 - 20 pts)
-  let experienceScore = 0;
-
-  if (userExp) {
-    if (userExp === "entry" || userExp === "intern") {
-      if (isJuniorOrEntry) {
-        experienceScore = 20;
-        reasons.push("Entry/Junior seniority match");
-      } else if (!isSenior && !isLeadOrPrincipal) {
-        experienceScore = 14;
-      } else {
-        experienceScore = 0;
-      }
-    } else if (userExp === "mid") {
-      if (!isJuniorOrEntry && !isLeadOrPrincipal) {
-        experienceScore = isSenior ? 8 : 20;
-        if (!isSenior) reasons.push("Mid-level seniority match");
-      } else if (isJuniorOrEntry) {
-        experienceScore = 4;
-      } else {
-        experienceScore = 2;
-      }
-    } else if (userExp === "senior") {
-      if (isSenior && !isLeadOrPrincipal) {
-        experienceScore = 20;
-        reasons.push("Senior role match");
-      } else if (isLeadOrPrincipal) {
-        experienceScore = 14;
-      } else if (!isJuniorOrEntry) {
-        experienceScore = 10;
-      } else {
-        experienceScore = 0;
-      }
-    } else if (userExp === "director") {
-      if (isDirectorTitle(job.title)) {
-        experienceScore = 20;
-        reasons.push("Director/Executive role match");
-      } else if (isLeadOrPrincipal || isSenior) {
-        experienceScore = 12;
-      } else if (!isJuniorOrEntry) {
-        experienceScore = 6;
-      } else {
-        experienceScore = 0;
-      }
-    } else if (userExp === "lead") {
-      if (isLeadOrPrincipal) {
-        experienceScore = 20;
-        reasons.push("Lead/Principal role match");
-      } else if (isSenior) {
-        experienceScore = 14;
-      } else if (!isJuniorOrEntry) {
-        experienceScore = 8;
-      } else {
-        experienceScore = 0;
-      }
-    }
-  }
+  // 3. EXPERIENCE MATCHING (0 - 20 pts) = level (0 - 12) + skills (0 - 8).
+  // Owner, 11 Dec: the experience component is a measurement of three things, in order of importance - level,
+  // skills, industry. Level keeps the level-against-title lookup, now one part instead of the whole component.
+  // Skills is the shared canonical-alias comparison. Industry is not scored, because the job side has no industry
+  // data (see experienceSkillsPoints). Both parts are named on the breakdown so the panel can show them.
+  const skillsScore = experienceSkillsPoints(job, p);
+  // The level part only yields part of the component to the skills part when there is real skill evidence to
+  // measure. With none (no listed skills, no parsed resume, no preferred skills) the level part keeps its full
+  // 0-20 shape, so this change can never lower a row's score: it only lifts rows that have skill evidence or a
+  // seniority stretch that used to be a hard zero.
+  const levelScore = experienceLevelPoints(
+    userExp,
+    { isJuniorOrEntry, isSenior, isLeadOrPrincipal, isDirector: isDirectorTitle(job.title) },
+    skillsScore > 0 ? EXPERIENCE_LEVEL_MAX : 20
+  );
+  const experienceScore = Math.min(20, levelScore + skillsScore);
+  // Keep the explanations the old component produced, so the "why you fit" reasons do not lose seniority.
+  const levelReason =
+    userExp === "entry" || userExp === "intern"
+      ? isJuniorOrEntry
+        ? "Entry/Junior seniority match"
+        : null
+      : userExp === "mid"
+        ? !isJuniorOrEntry && !isLeadOrPrincipal && !isSenior
+          ? "Mid-level seniority match"
+          : null
+        : userExp === "senior"
+          ? isSenior && !isLeadOrPrincipal
+            ? "Senior role match"
+            : null
+          : userExp === "director"
+            ? isDirectorTitle(job.title)
+              ? "Director/Executive role match"
+              : null
+            : userExp === "lead"
+              ? isLeadOrPrincipal
+                ? "Lead/Principal role match"
+                : null
+              : null;
+  if (levelReason) reasons.push(levelReason);
+  if (skillsScore > 0) reasons.push("Skills match on the job's listed skills");
 
   // 4. JOB TYPE / EMPLOYMENT TYPE MATCHING (0 - 10 pts)
   let jobTypeScore = 0;
@@ -1025,7 +1062,9 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) *
+    seniorityFactor *
+    seniorityStretchPenalty;
 
   return {
     job,
@@ -1034,6 +1073,8 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
       roleScore,
       locationScore,
       experienceScore,
+      experienceLevelScore: levelScore,
+      experienceSkillsScore: skillsScore,
       jobTypeScore,
       recencyScore,
       ...(p.resume ? { resumeScore: resume.score } : {}),
