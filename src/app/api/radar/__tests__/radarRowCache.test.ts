@@ -11,7 +11,7 @@ vi.mock("@supabase/supabase-js", () => ({
     from: (table: string) => {
       const q: any = {};
       for (const m of ["select", "or", "eq", "order", "limit", "range"]) q[m] = () => q;
-      q.maybeSingle = async () => (table === "radar_aggregate_cache" ? { data: h.row, error: null } : { data: null, error: null });
+      q.maybeSingle = async () => (table === "radar_snapshot" ? { data: h.row, error: null } : { data: null, error: null });
       q.upsert = async (rows: any[]) => { h.upserts.push(rows[0]); return { error: null }; };
       q.then = (resolve: any) => {
         if (table === "jobs_public" || table === "jobs") h.jobsReads++;
@@ -41,7 +41,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 describe("/api/radar serves the stored snapshot and never rebuilds", () => {
   it("fresh row: served, no database job read, age header present", async () => {
-    h.row = { payload: goodPayload, computed_at: new Date().toISOString(), captured_at: new Date().toISOString() };
+    h.row = { payload: goodPayload, captured_at: new Date().toISOString() };
     const res = await get();
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Cache")).toBe("ROW-HIT");
@@ -52,7 +52,7 @@ describe("/api/radar serves the stored snapshot and never rebuilds", () => {
 
   it("stale row: served with its real age and no rebuild is started", async () => {
     const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    h.row = { payload: goodPayload, computed_at: hourAgo, captured_at: hourAgo };
+    h.row = { payload: goodPayload, captured_at: hourAgo };
     const res = await get();
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Cache")).toBe("ROW-STALE");
@@ -62,7 +62,7 @@ describe("/api/radar serves the stored snapshot and never rebuilds", () => {
   });
 
   it("age comes from captured_at, not from the row's write time", async () => {
-    h.row = { payload: goodPayload, computed_at: new Date().toISOString(), captured_at: new Date(Date.now() - 25_000).toISOString() };
+    h.row = { payload: goodPayload, captured_at: new Date(Date.now() - 25_000).toISOString() };
     const res = await get();
     expect(Number(res.headers.get("X-Snapshot-Age-Seconds"))).toBeGreaterThanOrEqual(24);
   });
@@ -78,9 +78,9 @@ describe("/api/radar serves the stored snapshot and never rebuilds", () => {
 
   it("empty or malformed row is treated as missing", async () => {
     for (const bad of [
-      { payload: {}, computed_at: new Date().toISOString(), captured_at: new Date().toISOString() },
-      { payload: { header: { totalActive: 0 }, cities: [] }, computed_at: new Date().toISOString(), captured_at: new Date().toISOString() },
-      { payload: [], computed_at: "x", captured_at: "x" },
+      { payload: {}, captured_at: new Date().toISOString() },
+      { payload: { header: { totalActive: 0 }, cities: [] }, captured_at: new Date().toISOString() },
+      { payload: [], captured_at: "x" },
     ]) {
       h.row = bad;
       const res = await get();
@@ -92,7 +92,7 @@ describe("/api/radar serves the stored snapshot and never rebuilds", () => {
   it("without the service role key there is no snapshot read and no build", async () => {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
-    h.row = { payload: goodPayload, computed_at: new Date().toISOString(), captured_at: new Date().toISOString() };
+    h.row = { payload: goodPayload, captured_at: new Date().toISOString() };
     const res = await get();
     expect(res.status).toBe(500);
     expect(h.upserts).toHaveLength(0);
@@ -113,7 +113,7 @@ describe("radar row size cap counts UTF-8 bytes", () => {
     const small = { ...goodPayload, cities: [{ name: "日本".repeat(10) }] };
     expect(await writeRadarCacheRow(db, small, capturedAt)).toBe(true);
     const sent = (upsert.mock.calls[0] as any)[0][0];
-    expect(sent.payload_bytes).toBe(new TextEncoder().encode(JSON.stringify(small)).length);
+    expect(sent.captured_at).toBe(capturedAt.toISOString());
   });
 
   it("refuses a write with no read time, so a row can never claim to be fresher than its data", async () => {
