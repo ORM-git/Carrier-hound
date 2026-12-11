@@ -18,6 +18,9 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { isExplicitClear, savedOrExplicit } from "@/lib/preferences/savedValueOverride";
+import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
+import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
@@ -177,6 +180,13 @@ export interface GetJobsOptions {
   tailCursor?: string | null;
   eligibility?: "on" | "off" | string;
   currency?: string;
+  /**
+   * The country equality rule, as the SERVER resolved it (GET /api/jobs/capabilities). Inside a "use client"
+   * bundle countryEqualityOnly() reads process.env, which cannot see a flag set on the deployment, so the
+   * client pool and the route would silently disagree the day the flag is switched on. Callers that have the
+   * server's answer pass it here; undefined keeps the old read for server-side callers.
+   */
+  countryEqualityOnly?: boolean;
 }
 
 /** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
@@ -202,6 +212,8 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
+  /** Set with error "forbidden": which existing surface the rejection belongs on. */
+  forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
@@ -491,6 +503,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
@@ -557,25 +570,11 @@ export interface FeedTailCursor {
   id: string;
 }
 
-const FEED_TAIL_TAG = "t1";
-const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
-const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
-/** Cursor is a plain delimited string, not base64: it is read in the browser bundle too, and every part is
- *  validated on the way back in before it reaches a PostgREST filter. */
-export function encodeFeedTailCursor(c: FeedTailCursor): string {
-  return [FEED_TAIL_TAG, c.at ?? "", c.id].join("|");
-}
-
-export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
-  if (!raw || typeof raw !== "string") return null;
-  const parts = raw.split("|");
-  if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
-  const at = parts[1] ? parts[1] : null;
-  if (at !== null && !FEED_TAIL_TS.test(at)) return null;
-  if (!FEED_TAIL_ID.test(parts[2])) return null;
-  return { at, id: parts[2] };
-}
+// The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
+// same encoding rather than a second one. Re-exported here for the browser path that still reads it.
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */
 function oldestFeedKey(rows: any[]): FeedTailCursor | null {
@@ -636,6 +635,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     cursor,
     tailCursor,
   } = options;
+
+  // One value for the whole request: the caller's (the server's own answer), else this environment's.
+  const countryEquality = options.countryEqualityOnly ?? countryEqualityOnly();
 
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
@@ -704,9 +706,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         });
         if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
-        if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
+        // A saved Work model the reader removed arrives as workModel="all". It is not a hard filter, so there is
+        // no clause to drop - but it is a RANKING input, and a chip you can dismiss that still reorders the list
+        // is the same lie as one that still filters. If they removed it, it stops being used.
+        if (preferences?.remotePreference && !isExplicitClear(workModel)) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
-        if (preferences?.employmentTypes?.length) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+        // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
+        if (preferences?.employmentTypes?.length && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
@@ -718,9 +724,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
           if (normLevel) recParams.set("level", normLevel);
         }
-        if (jobType && jobType !== "all") recParams.set("jobType", jobType);
+        // An explicit clear travels too: without the parameter the route falls back to the saved value.
+        if (jobType) recParams.set("jobType", jobType);
         if (workModel && workModel !== "all") recParams.set("workModel", workModel);
-        if (countryCode && countryCode !== "all") recParams.set("country_code", countryCode);
+        if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
         appendRequiredYearsParams(recParams, requiredYears);
@@ -760,9 +767,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
           if (!recRes) return { retryable: true };
           if (recRes.status === 403) {
+            // A rejected request is an authorization answer, not a load failure: it carries which
+            // surface it belongs on, so the page never paints "no jobs" for it.
             return {
               retryable: false,
-              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "forbidden",
+                forbiddenSurface: await readForbiddenSurface(recRes),
+              },
             };
           }
           if (!recRes.ok) {
@@ -890,6 +906,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
+          forbiddenSurface: await readForbiddenSurface(res),
         };
       }
       if (res.status === 503) {
@@ -942,13 +959,31 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       ? extractCandidateRelevanceTerms(candidate, preferences)
       : [];
 
-    const jobTypeClause = jobTypeOrClause(jobType);
+    // What this request asks for, once the reader's explicit choice and their saved row are resolved. Resolved
+    // once here and threaded into the browse path below. The saved country used to be resolved inside the pool
+    // alone, so the title-list queries that actually run on a category page asked for nothing and the chip said
+    // Country (saved) IN over a global request.
+    const identity = feedRequestIdentity({ countryCode, jobType, workModel }, preferences as any);
+    // Saved preferences are a HARD filter on the browse path only - the page whose chips say "Country (saved):
+    // IN" and "Full-time" over a request that went global. The recommended path keeps explicit parameters and
+    // treats saved preferences as ranking inputs, which is its own contract (route.test.ts:1409): a
+    // resume-carrying reader is ranked by their saved country and job types, not intersected by them.
+    const browsing = !(isMatchSort && candidate && relevanceTerms.length > 0);
+    const browseCountry = browsing ? identity.country : countryCode;
+    // The resolved country and job type are therefore threaded per call site: the base query and the category
+    // builder take them on a browse, and only the explicit parameters on the recommended path. The saved work
+    // model stays out of the predicate on both, because a saved "remote" would drop every on-site row instead
+    // of ranking it - a filter the reader never asked for.
+    const jobTypeClause = jobTypeOrClause(browsing ? identity.jobTypes : jobType);
     const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    const buildBaseQuery = () => {
+    // `withCount` is false only for the client pool read: the exact count is the half that measured 25.7s on
+    // jobs directly (a 594k-row index-only scan that goes to 30s while an autovacuum dirties the visibility
+    // map), and the pool draws cards from rows, never from a total. Every other caller keeps its count.
+    const buildBaseQuery = (withCount = true) => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      .select(PUBLIC_SELECT_COLUMNS, withCount ? { count: "exact" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -1006,10 +1041,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       query = query.eq("remote", true);
     }
 
-    if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-      const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+    if (browseCountry && browseCountry.trim() && browseCountry.toLowerCase() !== "all") {
+      const code = browseCountry.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
-        const countryClause = countryFilter(code, countryEqualityOnly());
+        const countryClause = countryFilter(code, countryEquality);
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
         } else {
@@ -1082,7 +1117,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     return query;
     };
-    const query = buildBaseQuery();
+    // The client pool is the one read that must not ask for an exact count: it draws cards from rows, and the
+    // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
+    // visibility map. Every other path here still reports a total and keeps its count.
+    const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
+    const query = buildBaseQuery(!poolOnlyPath);
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1107,7 +1146,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+          // Same reason as the base builder: no exact count on the pool read.
+          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
           .eq("is_active", true)
           .eq("status", "active")
           .in("category", preferences.categories);
@@ -1115,10 +1155,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (remoteOnly) {
           catQuery = catQuery.eq("remote", true);
         }
-        if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-          const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+        if (browseCountry && browseCountry.trim() && browseCountry.toLowerCase() !== "all") {
+          const code = browseCountry.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
-            const countryClause = countryFilter(code, countryEqualityOnly());
+            const countryClause = countryFilter(code, countryEquality);
             if (countryClause.kind === "or") {
               catQuery = catQuery.or(countryClause.expr);
             } else {
@@ -1321,7 +1361,28 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const poolLimit = 1000;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
-        const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
+        // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was
+        // only in the select list, so the browser pulled a thousand rows, discarded most of them and filtered ten by
+        // hand. The reader's own country and job type belong in the predicate: it asks for the rows they asked for,
+        // and it is the difference between a pool of their jobs and a pool of everyone's. Same clauses the server
+        // route applies, no ranking change.
+        let poolBase = relevancePrefilter ? query.or(relevancePrefilter.orClause) : query;
+        // Explicit beats saved, and an explicit clear (countryCode=all, the value the filter bar sends when a
+        // saved chip is removed) means no country clause at all. Without that, removing a saved country sent
+        // nothing, the pool fell back to the saved row, and the chip came back on the next request.
+        const poolCountry = identity.country;
+        if (poolCountry) {
+          // Resolve a name the way the eligibility code does ("Germany" -> DE, "United States" -> US). Truncating the
+          // first two letters turned Germany into GE, which is Georgia, and the United States into UN, which is
+          // nothing (QA, 11 Dec).
+          const poolCodes = normalizeUserCountries([String(poolCountry)]).codes;
+          const clause = countryFilter(poolCodes[0] ?? "", countryEquality);
+          if (clause.kind === "or") poolBase = poolBase.or(clause.expr);
+          else if (clause.code) poolBase = poolBase.eq("country_code", clause.code);
+        }
+        const poolJobType = jobTypeOrClause(identity.jobTypes);
+        if (poolJobType) poolBase = poolBase.or(poolJobType);
+        const poolQuery = poolBase
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
           .range(0, poolLimit - 1);
@@ -1332,7 +1393,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const ranked = rankJobsByRecommendation(poolRes.data || [], preferences, scoredAt);
         const capped = capJobsPerCompany(ranked, 3, 30);
         data = capped.slice(from, to + 1);
-        count = capped.length;
+        // The capped pool length is not a corpus total, and the read no longer asks for one: unknown, so the
+        // page cannot print a total it did not measure and cannot read "no count" as "no more pages".
+        count = null;
       } else {
         // Guest or profile without confirmed resume or preferences: sensible global relevance (verified roles first, then newest)
         const res = await query
@@ -1368,7 +1431,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // feed stopping on an empty page and rescanning the same rows on the next load.
         return {
           jobs: [],
-          totalCount: count ?? 0,
+          totalCount: count,
           nextCursor: null,
           ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
           hasNextPage: moreAfterMatches ?? false,
@@ -1446,10 +1509,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       return {
         jobs: filteredJobs,
-        totalCount: count ?? 0,
+        // A count we did not ask for is unknown, not zero: reporting 0 claims there are no more jobs.
+        totalCount: count,
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
-        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+        // A feed that cannot prove it is finished must not say it is finished. With no count, a full page means
+        // there is more to ask for and a short page means there is not.
+        hasNextPage: moreAfterMatches ?? (count === null ? filteredJobs.length >= pageSize : (page * pageSize) < count),
       };
     }
   } catch (err) {
@@ -1747,6 +1813,11 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       }
       if (res.ok) {
         const json = await res.json();
+        // The route answers definitively when it read the base jobs table: no row means no such job, so the
+        // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
+        // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
+        // ambiguous, so the fallback still runs.
+        if (json?.jobLookup === "not-found") return null;
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {
