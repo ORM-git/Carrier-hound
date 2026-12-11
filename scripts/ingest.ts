@@ -880,7 +880,10 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
  */
 const KNOWN_JOB_REUSE_HOURS = 24;
 
-async function loadKnownJobsForSource(source: SourceConfig): Promise<Map<string, KnownJob>> {
+// The client is a parameter, not a module global: it is created inside main(), so a bare reference here
+// compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
+// silently disabled detail reuse.
+async function loadKnownJobsForSource(supabase: SupabaseClient, source: SourceConfig): Promise<Map<string, KnownJob>> {
   const known = new Map<string, KnownJob>();
   if (!hasSourceIdColumn) return known; // legacy schema: no reliable per-target key, so no reuse
   const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
@@ -1428,8 +1431,8 @@ async function main() {
       const adapter = capture ? withRawCapture(sourceAdapter, capture) : sourceAdapter;
 
       const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
-      if ((adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
-        fetchCtx.knownJobs = await loadKnownJobsForSource(source);
+      if (supabase && (adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
+        fetchCtx.knownJobs = await loadKnownJobsForSource(supabase, source);
       }
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
