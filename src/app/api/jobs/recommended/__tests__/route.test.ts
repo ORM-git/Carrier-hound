@@ -1033,8 +1033,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       for (const job of json.jobs) {
         expect(typeof job.matchScore).toBe("number");
         if (relaxedOf(job).length === 0) {
-          expect(job.remote).not.toBe(false);
-          expect(job.remote).toBe(true);
+          expect(job.remote, `${job.id} ${job.location}`).not.toBe(false);
+          expect(job.remote, `${job.id} ${job.location}`).toBe(true);
         } else {
           // The rung that let it in is named. It is not always work_model: a row relaxed by a later rung can still
           // disagree with an earlier chip (a seniority-tier row came back on-site in this fixture), which is the
