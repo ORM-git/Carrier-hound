@@ -162,6 +162,8 @@ export interface GetJobsOptions {
   countryCode?: string;
   experience?: string;
   salaryMin?: number | string | null;
+  /** Currency the salary minimum is expressed in (the user's Preferences target currency), so it is not read as USD. */
+  salaryCurrency?: string | null;
   sourceType?: string | null;
   company?: string | null;
   /** Transient repeatable list filters; sent only when savedFeedConstraintsEnforced() (owner flag). */
@@ -178,9 +180,14 @@ export interface GetJobsOptions {
 }
 
 /** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
-export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number | null; totalCountScope: "matched" | "unfiltered_estimate" } {
   if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
-  return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
+  // An explicit null is the server saying "not counted": keep it null. Substituting the loaded row count would
+  // print one page as the whole result ("We found 25 roles"). Only a response that omits totalCount entirely
+  // falls back to the rows it carried.
+  if (json.totalCount === null) return { totalCount: null, totalCountScope: "matched" };
+  if (typeof json.totalCount === "number") return { totalCount: json.totalCount, totalCountScope: "matched" };
+  return { totalCount: json.jobs?.length || 0, totalCountScope: "matched" };
 }
 
 export interface GetJobsResult {
@@ -492,7 +499,8 @@ export { capJobsPerCompany };
 
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
-  totalCount: 0,
+  // A degraded answer did not count anything, so it reports no total rather than a false zero.
+  totalCount: null,
   nextCursor: null,
   hasNextPage: false,
   isDegraded: true,
@@ -618,6 +626,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     countryCode,
     experience,
     salaryMin,
+    salaryCurrency,
     sourceType,
     company,
     excludedTitles,
@@ -753,7 +762,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           if (recRes.status === 403) {
             return {
               retryable: false,
-              result: { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
             };
           }
           if (!recRes.ok) {
@@ -766,16 +775,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
+          // An explicit null is the server saying the total is unknown (FEED_NO_COUNT): keep it null rather than
+          // substituting the rows we hold, which would claim the whole result is one page long. An absent field
+          // keeps the older fallback below.
           const count: number | null = typeof json.totalCount === "number"
             ? json.totalCount
-            : degraded ? null : (json.jobs?.length || 0);
+            : json.totalCount === null ? null : degraded ? null : (json.jobs?.length || 0);
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
           if (degraded && rows.length === 0) return { retryable: true };
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.
-          const degradedShort = degraded && rows.length < pageSize;
+          // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
+          // The recommended route answers 200 with x-cm-degraded and a full page when the pool query runs long,
+          // and the page was painting the failure block over 25 real rows. The block is for zero rows only; a
+          // degraded answer with no rows is still retried below, and the retryable state stays where it was.
+          const degradedShort = degraded && rows.length === 0;
           trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
           return {
             retryable: false,
@@ -825,7 +841,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
-      if (salaryMin) params.set("salaryMin", String(salaryMin));
+      if (salaryMin) {
+        params.set("salaryMin", String(salaryMin));
+        if (salaryCurrency && String(salaryCurrency).trim()) {
+          params.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
+        }
+      }
       if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
       if (company && company !== "all") params.set("company", company);
       if (cursor) params.set("cursor", cursor);
@@ -835,11 +856,37 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
       const sessionToken = sessionTokenFor(params);
-      const res = await fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
+      const requestSearch = () =>
+        fetch(searchUrl, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      let res = await requestSearch();
+      let json: any = null;
+      let bodyUnreadable = false;
+      if (res.ok) {
+        try {
+          json = await res.json();
+        } catch (readErr) {
+          // An abort is the caller changing its mind, never a damaged body: no re-request, and no fall-through
+          // to the direct query, which would turn a cancelled page into a degraded one.
+          if (options.signal?.aborted) throw readErr;
+          // The server answered 200 and the body did not survive the trip. That is a failed read of THIS
+          // response, not a failed search, so read the same URL once more before calling the search failed.
+          // Exactly one re-request per attempt: a second damaged body ends the search as degraded, honestly.
+          res = await requestSearch();
+          if (res.ok) {
+            try {
+              json = await res.json();
+            } catch (readErr2) {
+              if (options.signal?.aborted) throw readErr2;
+              bodyUnreadable = true;
+            }
+          }
+        }
+      }
       if (res.status === 403) {
         return {
           jobs: [],
-          totalCount: 0,
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
@@ -849,15 +896,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         await res.json().catch(() => ({}));
         return {
           jobs: [],
-          totalCount: 0,
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           isDegraded: true,
           error: "degraded",
         };
       }
-      if (res.ok) {
-        const json = await res.json();
+      if (res.ok && !bodyUnreadable) {
         rememberSearchSession(params, json);
         trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
@@ -865,14 +911,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
-          isDegraded: Boolean(json.degraded),
+          // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
+          isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
           appliedEligibility: json.appliedEligibility || null,
           ...(json.degraded ? { error: "degraded" } : {}),
         };
+      } else if (res.ok) {
+        // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
+        // failed, but there is nothing to show, so the degraded state is now the honest one.
+        log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
       } else {
         log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
       }
     } catch (searchErr) {
+      if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
       log.warn("Server search failed, falling back to public preview query:", { error: searchErr });
     }
   }
@@ -1506,10 +1558,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   }
 
 
-  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs)
+  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs). No total: the
+  // query never completed, so reporting 0 would claim there are none.
   return {
     jobs: [],
-    totalCount: 0,
+    totalCount: null,
   };
 }
 

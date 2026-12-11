@@ -10,7 +10,7 @@
     ".github/workflows/claude.yml": "6f230b96abc58e52493db66228469a4daede2056e41c38210047aeedb383a4ec",
     ".github/workflows/ci.yml": "66e5d921d462f9d98538e21931f651cc478517f06e271a3d976dc64f5bcbeed0",
     ".github/workflows/daily-digest-cron.yml": "3bc0da18fe530e53d51cc05923a126307e94fd1387fb40a4a5148f34ddfd1cb4",
-    ".github/workflows/ingest.yml": "e571718acd357a6fac803bf712a1967d1f39951ebb6f251538c51bcb1f4d4311",
+    ".github/workflows/ingest.yml": "fdc1dca77f8ebf433222dee89a350254c85c971b447a9780d9d8e6f642450fb2",
     ".github/workflows/plan-regression.yml": "60e1cde0e388fc46a871fca81138d5c963a730f3fa9e8f08c8e08718ea2b7b69",
     ".github/workflows/quality-advisory.yml": "915fd58a520f0178636725a4cfc6d0b924c213d880d6b622f2afaa6c95f023c0",
     ".github/workflows/retention-cron.yml": "7683c6e28e98c806693322ff70e4ef34d934cb8ee44bb6ad23964f9603e0a9cb",

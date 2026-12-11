@@ -348,10 +348,25 @@ async function runSuite() {
   // decides pass/fail with its own message. This replaces fixed sleeps after history navigation, which raced
   // the client router on a loaded CI runner (same tree passed on the push event and failed on pull_request).
   async function settle(page: any, predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-    try {
-      await page.waitForFunction(predicate, { timeout: timeoutMs, polling: 100 });
-    } catch {
-      /* the following assertion reports the real state */
+    // A waitForFunction started right after a history step or a reload can throw because the document it was
+    // injected into is being replaced. That is not the predicate being false: returning on it made this gate a
+    // no-op, so the step's real wait became the following selector timeout (CI flake, 10 Dec - the 35s reload
+    // failures had no room in their runtime for this 20s gate to have run at all). Keep waiting on the new
+    // document instead, up to the same deadline.
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return; // the following assertion reports the real state
+      try {
+        await page.waitForFunction(predicate, { timeout: remaining, polling: 100 });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const documentReplaced = /Execution context was destroyed|Cannot find context|frame was detached|Target closed|navigat/i.test(msg);
+        // A plain timeout means the predicate is still false: the following assertion reports the real state.
+        if (!documentReplaced) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
     }
   }
 
