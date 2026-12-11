@@ -8,6 +8,7 @@
 
 import {
   COUNTRY_CODE_TO_NAME,
+  COUNTRY_NAME_ALIASES,
   matchCountryWithStrictFallback,
   getCountryName,
   isRemoteAnywhereCode,
@@ -70,9 +71,16 @@ function getCountryTables() {
   return (countryTables ??= {
     // Inverted map: lowercase country name -> code
     nameToCode: Object.fromEntries(Object.entries(COUNTRY_CODE_TO_NAME).map(([code, name]) => [name.toLowerCase(), code])),
-    matchers: Object.entries(COUNTRY_CODE_TO_NAME).map(
-      ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
-    ),
+    matchers: [
+      ...Object.entries(COUNTRY_CODE_TO_NAME).map(
+        ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
+      ),
+      // Names that mean the same country as a canonical name ("Czech Republic" for Czechia). Same shape so the
+      // caller needs no second loop; the code regex is the alias itself, word-bounded, never the bare 2-letter code.
+      ...Object.entries(COUNTRY_NAME_ALIASES).map(
+        ([alias, code]) => [code as string, alias, new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")] as const
+      ),
+    ],
   });
 }
 
@@ -152,10 +160,29 @@ export function normalizeUserCountries(locations: string[] | null | undefined): 
  * Checks whether a job location contains an explicit reference to a foreign country
  * outside the user's allowed country list.
  */
+// Short spellings of a country that are not its name in COUNTRY_CODE_TO_NAME. Only these, and only in the
+// "Remote - <tail>" position: a region word (APAC, EMEA, LATAM) must stay unknown rather than resolving to a country.
+const SHORT_COUNTRY_TAILS: Record<string, string> = {
+  us: "US", usa: "US", "u.s.": "US", "u.s": "US", "u.s.a.": "US", "u.s.a": "US", "united states": "US",
+  "united states of america": "US",
+  uk: "GB", "u.k.": "GB", "u.k": "GB", gb: "GB", "great britain": "GB", "united kingdom": "GB",
+};
+
 function hasForeignCountryRestriction(location: string, allowedCodes: string[]): boolean {
   if (!location) return false;
   const loc = location.toLowerCase();
   const allowedSet = new Set(allowedCodes.map((c) => c.toUpperCase()));
+
+  // "Remote - US", "Remote - USA", "Remote - UK" name a country in the tail. The loop below used to skip the
+  // two-letter code matcher for every string containing "remote", so all three passed for a reader in another
+  // country (QA, 11 Dec) - the common spellings, not the rare ones. The tail is resolved against short country
+  // spellings and the country-name table only, so "Remote - APAC", "Remote - EMEA" and "Remote - Global" stay
+  // unknown and keep passing.
+  const tail = (/^remote\s*[-\u2013\u2014:]\s*(.+)$/i.exec(loc)?.[1] || "").trim().replace(/[.\s]+$/, "");
+  if (tail) {
+    const tailCode = SHORT_COUNTRY_TAILS[tail] || getCountryTables().nameToCode[tail];
+    if (tailCode && !allowedSet.has(tailCode)) return true;
+  }
 
   for (const [code, name, codeRegex] of getCountryTables().matchers) {
     if (allowedSet.has(code)) continue;
