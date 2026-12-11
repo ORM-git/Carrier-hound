@@ -98,7 +98,9 @@ describe("flag off (default)", () => {
     const { body } = await call();
     expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
     expect(state.jobQueries).toBe(1);
-    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
+    // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path. Nothing else is added.
+    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize"]);
+    expect(typeof body.hasNextPage).toBe("boolean");
   });
 });
 
@@ -122,7 +124,9 @@ describe("flag on", () => {
     expect(ids(p1).sort()).toEqual(["t0-known", "t0-unknown"]);
     expect(p1.hasNextPage).toBe(true);
     expect(ids(p2)).toEqual(["t2-in-sales"]);
-    expect(p2.hasNextPage).toBeUndefined();
+    // A short page now says so with a boolean instead of omitting the field: undefined read as false in the client,
+    // which is exactly the lie this contract removes.
+    expect(p2.hasNextPage).toBe(false);
   });
 
   it("a failed continuation query serves the matched list", async () => {
