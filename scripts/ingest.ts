@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import { analyzeWork, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext } from './adapters/types';
 
@@ -1876,13 +1877,17 @@ async function main() {
   // migration 20261106q). Fail-open: until the migration is applied the
   // function is missing - warn and skip without failing the run.
   // Full ANALYZE of jobs costs ~6s per call and runs once per shard (700 calls observed). Autovacuum
-  // already covers small loads, so only refresh stats when this run inserted a meaningful batch.
+  // already covers small loads, so only refresh stats when this run wrote a meaningful batch of rows.
+  // Updates count: they move n_mod_since_analyze exactly as inserts do, and gating on inserts alone
+  // skipped the refresh for a shard that wrote 100 inserts and 4,446 updates (run 48637859403).
+  // The variable keeps its old name so an existing workflow env keeps working; the value is rows.
   // INGEST_ANALYZE_MIN_INSERTS=0 restores the old always-analyze behavior.
-  const analyzeMinInserts = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
-  const analyzeThreshold = Number.isFinite(analyzeMinInserts) && analyzeMinInserts >= 0 ? analyzeMinInserts : 1000;
-  const shouldAnalyze = summary.totalInserted >= analyzeThreshold;
+  const analyzeMinRows = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
+  const analyzeThreshold = Number.isFinite(analyzeMinRows) && analyzeMinRows >= 0 ? analyzeMinRows : 1000;
+  const analyzeRows = analyzeWork(summary.totalInserted, summary.totalUpdated);
+  const shouldAnalyze = shouldAnalyzeAfterIngest(summary.totalInserted, summary.totalUpdated, analyzeThreshold);
   if (supabase && !isDryRun && !shouldAnalyze) {
-    console.log(`- Skipping post-ingest ANALYZE: ${summary.totalInserted} inserts < ${analyzeThreshold} (autovacuum covers it).`);
+    console.log(`- Skipping post-ingest ANALYZE: ${analyzeRows} rows written < ${analyzeThreshold} (autovacuum covers it).`);
   }
   if (supabase && !isDryRun && shouldAnalyze) {
     try {
