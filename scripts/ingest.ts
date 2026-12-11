@@ -23,7 +23,7 @@ import type { FetchContext, KnownJob } from './adapters/types';
 /** Row 78: evidence persistence is best-effort and can never break or hang ingestion. */
 let fetchEvidenceDisabled = false;
 const FETCH_EVIDENCE_RPC_TIMEOUT_MS = 10_000;
-async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
+export async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEvidenceInput): Promise<void> {
   if (fetchEvidenceDisabled) return;
   try {
     const evidence = buildSourceRunEvidence(input);
