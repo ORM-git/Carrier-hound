@@ -458,6 +458,44 @@ paths:
         "401": { description: Missing or invalid session }
         "429": { description: Rate limited }
         "503": { description: Billing off or offers not available yet }
+  /api/billing/razorpay/order-status:
+    get:
+      tags: [billing]
+      summary: Read-only status of one of the caller's own payment orders
+      description: >-
+        The pending panel's own view of the order, by the provider order id the checkout
+        already holds. Answers "did this order become paid", never "is this user Pro":
+        entitlement can lag a grant. Never creates an order, charges or writes. Every
+        response sends Cache-Control: no-store; errors are { error, code }.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Razorpay order id, as handed to the checkout (at most 64 characters).
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: The order's status; when paid, the plan name and the stored period end
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, paid]
+                properties:
+                  status: { type: string, description: payment_orders.status, or paid }
+                  paid: { type: boolean }
+                  planName: { type: string, nullable: true }
+                  planCode: { type: string, nullable: true }
+                  addonCode: { type: string, nullable: true }
+                  paidAt: { type: string, format: date-time, nullable: true }
+                  periodEnd: { type: string, format: date-time, nullable: true }
+        "400": { description: "INVALID_ORDER_ID" }
+        "401": { description: "UNAUTHORIZED: missing, invalid or expired session" }
+        "404": { description: "ORDER_NOT_FOUND: no such order for this caller (including another user's order)" }
+        "500": { description: "STATUS_CHECK_FAILED" }
+        "503": { description: "BILLING_DISABLED or BILLING_CONFIG_MISSING" }
+
   /api/billing/razorpay/receipt:
     get:
       tags: [billing]

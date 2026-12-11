@@ -19,6 +19,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/billing/razorpay/order-status"
+  to = "/.netlify/functions/billing-razorpay-order-status"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/billing/razorpay/subscription"
   to = "/.netlify/functions/billing-razorpay-subscription"
   status = 200

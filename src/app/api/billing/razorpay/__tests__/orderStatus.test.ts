@@ -1,8 +1,9 @@
 // The pending panel's own view of the order: one of the caller's own orders, by the provider order id the
 // checkout already holds. Read-only. It answers "did this order become paid", never "is this user Pro".
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 import { GET } from "@/app/api/billing/razorpay/order-status/route";
+import { createHandler as createNetlifyHandler } from "../../../../../../netlify/functions/billing-razorpay-order-status";
 
 const CF_ENV = {
   NEXT_PUBLIC_BILLING_ENABLED: "true",
@@ -160,5 +161,61 @@ describe("GET /api/billing/razorpay/order-status", () => {
   it("billing disabled: 503, no order read", async () => {
     const res = await GET(req({ id: "order_a", auth: "Bearer tok", cfEnv: { ...CF_ENV, NEXT_PUBLIC_BILLING_ENABLED: "false" } }));
     expect(res.status).toBe(503);
+  });
+});
+
+// The Netlify mirror must answer exactly like the Next route: same auth, same ownership, same body. This host
+// serves no functions today, so the parity is what keeps the mirror from rotting into a second, different answer.
+describe("netlify mirror of order-status", () => {
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    saved.billing = process.env.NEXT_PUBLIC_BILLING_ENABLED;
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+  });
+  afterEach(() => {
+    if (saved.billing === undefined) delete process.env.NEXT_PUBLIC_BILLING_ENABLED;
+    else process.env.NEXT_PUBLIC_BILLING_ENABLED = saved.billing;
+  });
+
+  async function call(o: { id?: string; auth?: string; admin?: any }) {
+    const handler = createNetlifyHandler({ getSupabaseAdmin: () => o.admin ?? admin() });
+    const headers: Record<string, string> = {};
+    if (o.auth !== undefined) headers.authorization = o.auth;
+    const res = await handler({
+      httpMethod: "GET",
+      headers,
+      queryStringParameters: o.id === undefined ? null : { id: o.id },
+    });
+    return { status: res.statusCode, headers: res.headers, body: JSON.parse(res.body) };
+  }
+
+  it("refuses without a session, with no-store", async () => {
+    const res = await call({ id: "order_a" });
+    expect(res.status).toBe(401);
+    expect(res.headers["Cache-Control"]).toBe("no-store");
+  });
+
+  it("is scoped to the caller: another user's paid order is not found", async () => {
+    const res = await call({ id: "order_other", auth: "Bearer tok", admin: admin({ order: { user_id: "u-2", status: "paid", plan_code: "monthly" } }) });
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe("ORDER_NOT_FOUND");
+  });
+
+  it("reports an unpaid order as not paid", async () => {
+    const res = await call({ id: "order_p", auth: "Bearer tok", admin: admin({ order: { status: "created", plan_code: "monthly" } }) });
+    expect(res).toMatchObject({ status: 200, body: { status: "created", paid: false } });
+  });
+
+  it("reports a paid order with the plan name and the stored end date, like the route", async () => {
+    const res = await call({
+      id: "order_q",
+      auth: "Bearer tok",
+      admin: admin({
+        order: { status: "paid", plan_code: "monthly", addon_code: null, paid_at: "2026-12-10T05:00:00Z" },
+        sub: { plan_id: "monthly", current_period_end: "2027-01-09T05:00:00Z", status: "active" },
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "paid", paid: true, planName: "Monthly", periodEnd: "2027-01-09T05:00:00Z" });
   });
 });
