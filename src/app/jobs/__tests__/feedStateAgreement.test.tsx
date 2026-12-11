@@ -2,7 +2,8 @@
 // Three surfaces that disagreed with the state they describe:
 //  - the Current filters panel said "No filters applied" while a salary filter was active (row 19)
 //  - the Active strip showed no chip for the search keyword the box and the panel both showed (row 20)
-//  - a guest desktop card rendered an empty MATCH SCORE panel where the phone shows a "+Score" pill (row 25)
+// Row 25 is not fixed here: the guest card's "Scored on your preferences." panel is owner-approved copy
+// and scripts/test-jobs-match-percentage.ts enforces it, so replacing it is the owner's call, not ours.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -94,11 +95,5 @@ describe("the feed's surfaces agree with the filter state", () => {
     expect(after === null || within(after).queryByText(/Search: engineer/) === null).toBe(true);
   });
 
-  it("a guest desktop card offers a compact +Score prompt instead of an empty match panel", async () => {
-    await mount("/jobs");
-    const prompt = screen.getAllByTestId("desktop-card-score-prompt")[0];
-    expect(prompt.textContent).toBe("+Score");
-    expect(prompt.getAttribute("href")).toBe("/resume");
-    expect(screen.queryByText("Scored on your preferences.")).toBeNull();
-  });
+
 });
