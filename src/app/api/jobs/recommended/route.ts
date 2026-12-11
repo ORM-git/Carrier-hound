@@ -33,7 +33,8 @@ import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCache";
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
-import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
+import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation, answersFromCandidate } from "@/lib/jobs/recommendations";
+import type { CandidateProfile } from "@/lib/resume/types";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
@@ -51,7 +52,14 @@ const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
 export const runtime = "edge";
 
-const RECOMMENDED_POOL_SIZE = 1000;
+const RECOMMENDED_POOL_SIZE = 400;
+/**
+ * Was 1000. The pool is the ranked list's depth, not the feed's length: past it the tail continues newest-first
+ * (live pages 41-45 of a personalized feed return rows), so a shorter pool costs ranked order on deep pages and
+ * never removes a job. At 1000 the personalized pool measured 3.5-5.5s against the route's own 4s strict budget
+ * and answered degraded:"pool-timeout", which the page can only render as an error card. 400 covers 16 pages at
+ * the default page size, twice the 200-card continuation budget the feed applies past the ranked list.
+ */
 /**
  * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
  * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
@@ -67,6 +75,39 @@ function sanitizeSearchQuery(input: string): string {
     .replace(/[%_(),"'`;\\$]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * The ranking signals of a user's confirmed candidate profile, read with the service client for candidate=1
+ * requests only. Same table and columns the page's getCandidateProfile reads in the browser, so the server and
+ * the page rank with the same profile. Never throws: null means "rank with what we already have".
+ */
+async function loadCandidateRankingProfile(supabaseAdmin: any, userId: string): Promise<CandidateProfile | null> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("candidate_profiles")
+      .select("name, email, phone, location, headline, summary, skills, experience_json, education_json, certifications, raw_resume_text, confirmed_at, updated_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error || !data || !data.confirmed_at) return null;
+    return {
+      name: data.name || "",
+      email: data.email || "",
+      phone: data.phone || "",
+      location: data.location || "",
+      headline: data.headline || "",
+      summary: data.summary || "",
+      skills: Array.isArray(data.skills) ? data.skills : [],
+      experience: Array.isArray(data.experience_json) ? data.experience_json : [],
+      education: Array.isArray(data.education_json) ? data.education_json : [],
+      certifications: Array.isArray(data.certifications) ? data.certifications : [],
+      rawText: data.raw_resume_text || "",
+      confirmedAt: data.confirmed_at,
+      updatedAt: data.updated_at || data.confirmed_at,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -130,6 +171,9 @@ async function getHandler(req: Request) {
     const { searchParams } = new URL(req.url);
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    // The signed-in page ranks with the user's confirmed candidate profile (the same profile it used to rank
+    // locally). Opt-in, so no other caller of this route pays for the read or changes ordering.
+    const wantsCandidateRanking = searchParams.get("candidate") === "1";
 
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     const pageSize = Number.isFinite(rawPageSize) && rawPageSize >= 1 ? Math.min(50, Math.floor(rawPageSize)) : 25;
@@ -157,6 +201,7 @@ async function getHandler(req: Request) {
     let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
+    let candidateProfile: CandidateProfile | null = null;
 
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
@@ -170,7 +215,7 @@ async function getHandler(req: Request) {
           // 16.9s vs 0.65-1.09s plain). Entitlement, the display-score profile, the onboarding
           // preferences and the flag-gated resume profile used to be 3-5 sequential round trips
           // before the pool query could even start.
-          const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile] = await Promise.all([
+          const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile, loadedCandidate] = await Promise.all([
             getServerEntitlement(user.id),
             loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv),
             supabaseAdmin
@@ -179,9 +224,11 @@ async function getHandler(req: Request) {
               .eq("user_id", user.id)
               .maybeSingle(),
             isOnboardingStep2EnabledServer(cfEnv) ? loadResumeProfileForRanking(supabaseAdmin, user.id) : Promise.resolve(null),
+            wantsCandidateRanking ? loadCandidateRankingProfile(supabaseAdmin, user.id) : Promise.resolve(null),
           ]);
           isPro = Boolean(entitlement.isPro);
           displayAnswers = loadedDisplayAnswers;
+          candidateProfile = loadedCandidate;
           const prefs = prefsResult.data;
 
           if (prefs) {
@@ -229,7 +276,7 @@ async function getHandler(req: Request) {
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
-    const answers: OnboardingAnswers = {
+    let answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
       remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
@@ -243,6 +290,16 @@ async function getHandler(req: Request) {
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
+
+    // candidate=1: rank with the confirmed candidate profile through the same answersFromCandidate the page used
+    // when it ranked locally, so moving the ranking to the server does not change which jobs a resume surfaces.
+    // An explicit roles param still wins (it is the caller's filter), exactly as it did before.
+    if (candidateProfile) {
+      const rankedWithCandidate = answersFromCandidate(candidateProfile, answers);
+      if (hasResumeSignals(rankedWithCandidate.resumeProfile)) {
+        answers = { ...rankedWithCandidate, roles: queryRoles ? answers.roles : rankedWithCandidate.roles };
+      }
+    }
 
     const isPersonalized = hasOnboardingAnswers(answers);
 

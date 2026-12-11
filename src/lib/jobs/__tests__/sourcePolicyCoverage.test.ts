@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, "../../../..");
 // file -> expected number of filtered job reads
 const SITES: Record<string, number> = {
   "src/lib/api/jobs.ts": 2,
-  "src/lib/jobs/service.ts": 6,
+  "src/lib/jobs/service.ts": 7, // + the last-resort rescue read (source policy applied, no count)
   "src/app/api/jobs/search/route.ts": 2,
   "src/app/api/jobs/pro/route.ts": 4,
   "src/app/api/jobs/top10/route.ts": 3,
