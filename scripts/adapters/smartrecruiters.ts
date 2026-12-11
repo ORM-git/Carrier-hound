@@ -368,7 +368,10 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         salaryMax = stored.salary_max ?? null;
         currency = stored.currency ?? undefined;
         salaryPeriod = (stored.salary_period as typeof salaryPeriod) ?? undefined;
-        salaryPeriodStated = salaryPeriod !== undefined;
+        // Never infer statedness from the presence of a period. The stored row keeps salary_period,
+        // which adapters default to 'yearly', and keeps no record of whether the source stated it, so
+        // a reused row claims nothing: the period is carried, the provenance is not.
+        salaryPeriodStated = false;
       }
 
       return {
