@@ -7,6 +7,7 @@ import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedCo
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyRequiredYears } from "@/lib/preferences/advancedFilters";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 export function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -34,7 +35,7 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
   const { category, remoteOnly, countryCodeParam, locationParam, jobTypeParam, levelParam, experienceParam, workModelParam, dateParam, feedConstraints, requiredYears, companyParam, salaryMinParam, sourceTypeParam, hasServiceKey, cleanQuery } = ctx;
       // Category filter matching getLiveJobs logic
       if (category && category !== "all") {
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
         } else if (c === "tech") {
@@ -79,7 +80,12 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only (see categoryParam.ts). Unresolved values keep the historical
+        // wildcard so the capture recorder still mirrors what an unrecognised slug used to do; the routes reject it.
+        const resolvedCategory = resolveCategoryParam(sanitizeSearchQuery(category));
+        query = resolvedCategory.kind === "resolved"
+          ? query.in("category", resolvedCategory.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
