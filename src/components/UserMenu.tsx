@@ -29,7 +29,9 @@ export default function UserMenu({
 }: UserMenuProps) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
-  const [isPro, setIsPro] = useState(false);
+  // null means the plan answer is not known: no read has landed, it failed, or it came back
+  // non-definitive. Only a definitive answer may label the account Pro or Free.
+  const [isPro, setIsPro] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -40,7 +42,9 @@ export default function UserMenu({
       supabase.auth.getUser().then(({ data, error }: any) => {
         if (data?.user && !error) {
           setUser(data.user);
-          getProAccessStatus().then((res) => setIsPro(res.isPro));
+          getProAccessStatus()
+            .then((res) => setIsPro(res.isDefinitive === false ? null : res.isPro))
+            .catch(() => setIsPro(null));
         } else {
           setUser(null);
           setIsPro(false);
@@ -174,7 +178,7 @@ export default function UserMenu({
                 <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">
                   Signed in as
                 </p>
-                {isPro ? (
+                {isPro === null ? null : isPro ? (
                   <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
                     PRO ACTIVE
                   </span>
