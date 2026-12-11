@@ -34,7 +34,7 @@ vi.mock("@/lib/security/progressiveLockout", () => ({
   recordFailureAndMaybeLock: async () => ({ locked: false }),
 }));
 
-import { ADMIN_EMAIL } from "@/lib/admin/constants";
+import { ADMIN_EMAIL } from "@/lib/admin/allowList.server";
 
 const ADMIN = {
   id: "00000000-0000-4000-8000-000000000001",
