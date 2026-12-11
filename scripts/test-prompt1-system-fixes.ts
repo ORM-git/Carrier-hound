@@ -7,6 +7,8 @@ import { verifyAdminSession, isUserBlocked } from "../src/lib/admin/auth";
 import {
   isVerifiedAdminUser,
   isEmailInAdminList,
+} from "../src/lib/admin/allowList.server";
+import {
   isUserEmailVerified,
   hasAdminGoogleProvider,
 } from "../src/lib/admin/constants";
@@ -66,13 +68,13 @@ async function run() {
     console.log("\n--- (a) Testing Admin Routes & APIs Server-Side Verification ---");
 
     const constantsSrc = fs.readFileSync(
-      path.resolve(process.cwd(), "src/lib/admin/constants.ts"),
+      path.resolve(process.cwd(), "src/lib/admin/allowList.server.ts"),
       "utf-8"
     );
     assert.ok(
       !constantsSrc.includes("user_metadata.email_verified") &&
         !constantsSrc.includes("user_metadata?.email_verified"),
-      "src/lib/admin/constants.ts must not check user_metadata.email_verified"
+      "src/lib/admin/allowList.server.ts must not check user_metadata.email_verified"
     );
 
     assert.strictEqual(isEmailInAdminList("xbsuryakant@gmail.com"), true);
