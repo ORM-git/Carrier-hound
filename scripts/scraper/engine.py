@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -201,6 +201,32 @@ def keep_existing_years(job: dict[str, Any], existing: dict[str, Any]) -> None:
             job[f] = existing.get(f)
 
 
+def fingerprint_instant(value: Any) -> str:
+    """A timestamp compared as an instant, not as a string.
+
+    A source states its own offset ("2026-10-25T22:42:49-04:00") and Postgres stores that moment in UTC
+    ("2026-10-26T02:42:49+00:00"). Compared as strings they never match, so every row the pipeline re-read
+    counted as changed and was rewritten on every run: 6,372 full-row updates for 6,618 rows and zero
+    unchanged on the 2026-12-11 non-workday cohort. Normalising here changes only the comparison - what gets
+    written is untouched.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        ts = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return ""
+        try:
+            ts = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text  # unparseable: compare as before rather than pretend it matches
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
 def compute_content_fingerprint(row: dict[str, Any]) -> str:
     """Fingerprint of all mutable job fields used for set-diff comparison."""
     skills = sorted(str(s).strip().lower() for s in (row.get("skills") or []) if str(s).strip())
@@ -209,7 +235,7 @@ def compute_content_fingerprint(row: dict[str, Any]) -> str:
         str(row.get("company") or "").strip(),
         str(row.get("company_id") or "").strip(),
         str(row.get("title") or "").strip(),
-        str(row.get("posted_at") or "").strip(),
+        fingerprint_instant(row.get("posted_at")),
         str(row.get("description") or "").strip(),
         str(row.get("location") or "").strip(),
         str(row.get("country") or "").strip(),
@@ -382,6 +408,18 @@ def partition_set_diff(
             to_update.append((ex_id, job))
 
     return to_insert, to_update, unchanged_ids
+
+
+# A 57014 is query_canceled: the database cancelled our statement. On this project that is IO contention under
+# the authenticator role's 15s statement_timeout, not a bad row. Retrying costs a few seconds; counting it as a
+# failed write burns the source's write budget, withholds the rest of that source and vetoes expiry, which is
+# how a saturated database failed the whole non-workday cohort on 2026-12-11.
+STATEMENT_TIMEOUT_RETRY_DELAYS: tuple[float, ...] = (1.0, 3.0)
+
+
+def is_statement_timeout(resp: httpx.Response) -> bool:
+    """True only when the database itself cancelled the statement (SQLSTATE 57014)."""
+    return resp.status_code >= 500 and "57014" in (resp.text or "")
 
 
 class SupabaseSetDiffWriter:
@@ -658,14 +696,44 @@ class SupabaseSetDiffWriter:
             except Exception:  # noqa: BLE001 - reporting only, never fatal
                 pass
 
-    async def _post_jobs(self, client: httpx.AsyncClient, rows: list[dict[str, Any]]) -> tuple[str, Any]:
+    async def _send_with_timeout_retry(
+        self,
+        send: Callable[[], Awaitable[httpx.Response]],
+        stats: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        """Send a write, retrying only a 57014 the database issued, before anyone counts it as a failure."""
+        delays = STATEMENT_TIMEOUT_RETRY_DELAYS
+        resp = await send()
+        for attempt, delay in enumerate(delays, start=1):
+            if not is_statement_timeout(resp):
+                return resp
+            if stats is not None:
+                stats["statement_timeout_retries"] = int(stats.get("statement_timeout_retries") or 0) + 1
+            print(
+                f"   [Write Retry] statement timeout (57014) on attempt {attempt}, retrying in {delay}s",
+                file=sys.stderr,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+            resp = await send()
+        return resp
+
+    async def _post_jobs(
+        self,
+        client: httpx.AsyncClient,
+        rows: list[dict[str, Any]],
+        stats: dict[str, Any] | None = None,
+    ) -> tuple[str, Any]:
         """One atomic insert. Returns ("ok", confirmed_rows) / ("check", reason) for a definitive 23514
         rejection (nothing was written) / ("error", reason) for anything else, including ambiguous ones."""
         try:
-            resp = await client.post(
-                f"{self.base_url}/jobs",
-                headers={**self.headers, "Prefer": "return=representation"},
-                json=rows,
+            resp = await self._send_with_timeout_retry(
+                lambda: client.post(
+                    f"{self.base_url}/jobs",
+                    headers={**self.headers, "Prefer": "return=representation"},
+                    json=rows,
+                ),
+                stats,
             )
         except Exception as exc:  # timeout / connection reset: outcome unknown, never retried
             # Type only: exception text can carry the request URL or key.
@@ -704,7 +772,7 @@ class SupabaseSetDiffWriter:
                         break
                     start = end
             return persisted
-        outcome, payload = await self._post_jobs(client, clean)
+        outcome, payload = await self._post_jobs(client, clean, stats)
         if outcome in ("check", "duplicate") and len(clean) > 1:
             persisted: list[dict[str, Any]] = []
             for row in to_insert:
@@ -759,6 +827,25 @@ class SupabaseSetDiffWriter:
         return found
 
     @staticmethod
+    def _update_guard(ex_id: str, observed: dict[str, Any]) -> dict[str, str]:
+        """Query filter that makes an update conditional on the row not having moved since the lookup.
+
+        Two ingest runs can overlap - a long run and the next fire - and the write is `PATCH /jobs?id=eq.{id}`
+        with no version column and no updated_at guard. Without this, both writers patch the same row, the
+        later write wins even when it carries the older fetch, and changed-column writes from the two runs
+        interleave into a row no single fetch produced.
+
+        last_seen_at is the row's version: every update rewrites it (changed_columns_only always keeps it),
+        so comparing it to the value this run read turns the write into a compare-and-swap. The loser matches
+        no row and is reported as a skipped race instead of overwriting or being counted as a write error.
+        """
+        params = {"id": f"eq.{ex_id}"}
+        observed_last_seen = observed.get("last_seen_at")
+        if isinstance(observed_last_seen, str) and observed_last_seen:
+            params["last_seen_at"] = f"eq.{observed_last_seen}"
+        return params
+
+    @staticmethod
     def source_write_error_budget(rows_in_source: int) -> int:
         """Failed writes one source may carry before the run counts as failed.
 
@@ -808,6 +895,8 @@ class SupabaseSetDiffWriter:
             "persisted_source_keys": [],
             "rejected": [],
             "duplicate_skipped": [],
+            "write_race_skipped": [],
+            "statement_timeout_retries": 0,
             "salary_sanitized": [],
         }
         persisted_source_keys: set[tuple[str, str]] = set()
@@ -855,7 +944,7 @@ class SupabaseSetDiffWriter:
             quoted_sids = ",".join(f'"{sid}"' for sid in sids)
             q_url = (
                 f"{self.base_url}/jobs"
-                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain{YEARS_SELECT if years_columns_enabled() else ''}"
+                f"?select=id,company,company_id,title,posted_at,location,country,country_code,currency,remote,is_remote,remote_scope,remote_eligibility,job_type,category,role_category,status,description,logo_url,apply_url,salary_text,salary_min,salary_max,salary_period,is_active,verified,source,source_id,source_type,source_job_id,source_url,source_priority,dedupe_hash,top_keywords,skills,canonical_domain,last_seen_at{YEARS_SELECT if years_columns_enabled() else ''}"
                 f"&or=(source_job_id.in.({quoted_sids}))"
             )
             try:
@@ -1001,11 +1090,16 @@ class SupabaseSetDiffWriter:
                     full_upd = clean_upd
                     clean_upd = changed_columns_only(full_upd, existing_by_id.get(str(ex_id), {}))
                     stats["diff_columns_dropped"] += len(full_upd) - len(clean_upd)
+                observed = existing_by_id.get(str(ex_id), {})
                 try:
-                    upd_resp = await client.patch(
-                        f"{self.base_url}/jobs?id=eq.{ex_id}",
-                        headers={**self.headers, "Prefer": "return=representation"},
-                        json=clean_upd,
+                    upd_resp = await self._send_with_timeout_retry(
+                        lambda: client.patch(
+                            f"{self.base_url}/jobs",
+                            params=self._update_guard(ex_id, observed),
+                            headers={**self.headers, "Prefer": "return=representation"},
+                            json=clean_upd,
+                        ),
+                        stats,
                     )
                     if upd_resp.status_code < 300:
                         try:
@@ -1014,11 +1108,18 @@ class SupabaseSetDiffWriter:
                             updated_rows = None
                         confirmed_ids = [item["id"] for item in updated_rows if isinstance(item, dict) and item.get("id")] if isinstance(updated_rows, list) else []
                         if ex_id not in confirmed_ids:
-                            self.record_row_write_error(
-                                str(row.get("source_id") or ""),
-                                f"Job update response did not confirm row {ex_id}",
-                                rows_by_source,
-                            )
+                            if isinstance(updated_rows, list) and not updated_rows:
+                                # The row moved between our lookup and this write: another run owns it now.
+                                # Skipped visibly, not counted as a failed write and not retried.
+                                stats["write_race_skipped"].append(
+                                    rejection(row, "update", "row changed since the identity lookup", "race")
+                                )
+                            else:
+                                self.record_row_write_error(
+                                    str(row.get("source_id") or ""),
+                                    f"Job update response did not confirm row {ex_id}",
+                                    rows_by_source,
+                                )
                         else:
                             stats["updated"] += 1
                             stats["persisted_ids"].append(ex_id)
@@ -1061,6 +1162,7 @@ class SupabaseSetDiffWriter:
         stats["write_errors_by_source"] = {key: len(vals) for key, vals in self.write_errors_by_source.items()}
         stats["write_error_budget_by_source"] = {key: self.source_write_error_budget(n) for key, n in rows_by_source.items()}
         stats["stopped_sources"] = sorted(self.stopped_sources)
+        stats["write_race_skipped_count"] = len(stats["write_race_skipped"])
         return stats
 
 

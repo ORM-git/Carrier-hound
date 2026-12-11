@@ -124,6 +124,11 @@ export interface AdvancedCapabilities {
    * do not depend on this column.
    */
   workAuthRequirementsQueryable: boolean;
+  /**
+   * The country equality rule as resolved by the server (CM_COUNTRY_EQUALITY_ONLY). The client pool passes
+   * this into getLiveJobs so its own query and the route's answer cannot diverge.
+   */
+  countryEqualityOnly: boolean;
 }
 
 /** Pure: callers pass the server-side values (nothing here reads the client). */
@@ -139,6 +144,8 @@ export function computeAdvancedCapabilities(input: {
   preferenceExclusionsFlag?: string | undefined | null;
   /** Result of probeWorkAuthRequirementsColumn; false when not probed. */
   workAuthRequirementsQueryable?: boolean;
+  /** The server's own countryEqualityOnly() answer, resolved from the deployment env by the caller. */
+  countryEquality?: boolean;
 }): AdvancedCapabilities {
   return {
     savedConstraintsApplied: input.enforced,
@@ -148,6 +155,10 @@ export function computeAdvancedCapabilities(input: {
     requiredYearsFilter: input.enforced && input.hasServiceKey && input.requiredYearsQueryable === true,
     preferenceExclusions: input.enforced && input.hasServiceKey && input.preferenceExclusionsFlag === "true",
     workAuthRequirementsQueryable: input.workAuthRequirementsQueryable === true,
+    // Not an owner gate on a filter: this is the country rule the SERVER applies, published so the client's
+    // own jobs_public pool applies the same one. Without it the two resolve the flag from different places
+    // (cfEnv on the route, process.env inside a client bundle) and disagree the day it is switched on.
+    countryEqualityOnly: input.countryEquality === true,
   };
 }
 

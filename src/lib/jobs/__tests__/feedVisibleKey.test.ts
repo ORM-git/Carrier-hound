@@ -104,7 +104,29 @@ describe("the visible feed key", () => {
 describe("the jobs page derives its visible key from the membership rule", () => {
   it("uses visibleFeedKey and no longer spreads the whole field set into the key", () => {
     const source = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../app/jobs/page.tsx"), "utf8");
-    expect(source).toContain("const visibleKey = visibleFeedKey(queryFields);");
+    // The page calls the key builder, and what it hands over is queryFields with exactly three membership
+    // values replaced by their resolved form. Assert both halves rather than the old one-line shape: the
+    // builder must still be called, and the call must still be a named field set and not a spread of
+    // everything the page holds - that spread is the regression this guard exists for.
+    expect(source).toContain("const visibleKey = visibleFeedKey({");
+    expect(source).toContain("...queryFields,");
+    const call = source.slice(source.indexOf("const visibleKey = visibleFeedKey({"));
+    const callBody = call.slice(0, call.indexOf("});"));
+    expect(callBody).toContain("countryCode: requestIdentity.country");
+    expect(callBody).toContain("jobType: requestIdentity.jobTypes");
+    expect(callBody).toContain("workModel: requestIdentity.workModel");
+    // Nothing else may ride along: the only entries allowed are the spread of queryFields and those three.
+    const entries = callBody
+      .split("\n")
+      .map((l) => l.trim().replace(/,$/, ""))
+      .filter((l) => l && !l.startsWith("const visibleKey") && l !== "});");
+    for (const entry of entries) {
+      expect(
+        entry === "...queryFields," || entry === "...queryFields" ||
+        /^(countryCode|jobType|workModel): requestIdentity\.(country|jobTypes|workModel)$/.test(entry),
+        `unexpected entry in the visible key: ${entry}`
+      ).toBe(true);
+    }
     // The saved preferences the service folds into the request are membership inputs too: a preference sheet
     // save must clear the rows, so the scope the page hands the key has to be built from all of them.
     expect(source).toContain("const savedFeedScope = savedFeedConstraintsEnforced()");
