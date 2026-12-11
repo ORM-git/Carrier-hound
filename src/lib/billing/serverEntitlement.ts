@@ -67,7 +67,7 @@ export async function getServerEntitlement(userId: string): Promise<ProAccessSta
     const decision = decideEntitlement(sub, new Date(), "free");
 
     if (decision.reason === "malformed") {
-      log.warn("[getServerEntitlement] Malformed subscription row: active with no period end and a non-manual provider", {
+      log.warn("[getServerEntitlement] Malformed subscription row: active with no period end on a provider that always sets one", {
         userId,
         planId: sub?.plan_id ?? null,
         provider: sub?.provider ?? null,

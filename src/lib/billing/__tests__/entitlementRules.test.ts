@@ -70,8 +70,22 @@ describe("decideEntitlement: a null period end", () => {
     expect(d.expirationDate).toBeUndefined();
   });
 
-  it("is malformed for any other provider: not Pro, not Free, not definitive", () => {
-    for (const provider of ["razorpay", "stripe", null]) {
+  it("stays Pro when there is no provider at all: the older hand-made grants", () => {
+    // Six rows in production are active, amount 0, no provider and no period end, from the same
+    // 6 December batch as the cmtest1 grant (one of them is the owner's own test account). The public
+    // jobs view counts them as paid, so reading them as malformed would make the app and the view
+    // disagree about the same user. Same answer as provider 'manual': a perpetual grant.
+    for (const provider of [null, undefined, ""]) {
+      const d = decideEntitlement({ status: "active", provider, current_period_end: null }, NOW);
+      expect(d).toMatchObject({ isPro: true, reason: "perpetual_grant", isDefinitive: true });
+      expect(d.expirationDate).toBeUndefined();
+    }
+    const trialing = decideEntitlement({ status: "trialing", provider: null, current_period_end: null }, NOW);
+    expect(trialing).toMatchObject({ isPro: true, reason: "perpetual_grant", isDefinitive: true });
+  });
+
+  it("is malformed for a provider that always writes a period end: not Pro, not Free, not definitive", () => {
+    for (const provider of ["razorpay", "stripe", "payu"]) {
       const d = decideEntitlement({ status: "active", provider, current_period_end: null }, NOW);
       expect(d.isPro).toBe(false);
       expect(d.reason).toBe("malformed");

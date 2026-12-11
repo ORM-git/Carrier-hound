@@ -217,7 +217,7 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
         const decision = decideEntitlement(sub, new Date(), "unknown");
 
         if (decision.reason === "malformed") {
-          log.warn("[Billing] Malformed subscription row: active with no period end and a non-manual provider", {
+          log.warn("[Billing] Malformed subscription row: active with no period end on a provider that always sets one", {
             userId: resolvedUserId,
             planId: sub?.plan_id ?? null,
             provider: sub?.provider ?? null,

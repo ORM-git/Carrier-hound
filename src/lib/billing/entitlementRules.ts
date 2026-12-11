@@ -10,9 +10,10 @@ import { SubscriptionStatus } from "./types";
  * Three outcomes, not two:
  *
  *   pro      - the row grants Pro. Either a live period, a live grace window, or
- *              a manual grant with no end date (the owner writes those by hand:
- *              provider 'manual', amount 0, metadata note). A manual grant is
- *              deliberate and must stay Pro; expiring it would be a regression.
+ *              a grant with no end date (the owner writes those by hand:
+ *              provider 'manual', amount 0, metadata note; the older ones have no
+ *              provider at all). Such a grant is deliberate and must stay Pro;
+ *              expiring it would be a regression.
  *   free     - the row says the subscription is over (period ended, or the status
  *              is canceled / past_due / unpaid).
  *   unknown  - the row does not answer the question: a missing row the reader
@@ -122,10 +123,14 @@ export function decideEntitlement(
       };
     }
 
-    // No period end on an active row. Only a manual grant may be open-ended: the
-    // owner writes those by hand and means them to last. Every other provider
-    // always writes a period end, so a null there is a malformed row.
-    if (sub.provider === "manual") {
+    // No period end on an active row. A manual grant may be open-ended: the owner writes
+    // those by hand and means them to last. A row with NO provider is the same thing, older:
+    // the 6 December batch of hand-made grants carries neither a provider nor a period end,
+    // and the public jobs view still counts those rows as paid, so calling them malformed
+    // would make the app and the view disagree about the same user. Every provider that
+    // writes subscriptions itself (razorpay above all) always sets a period end, so a null
+    // there still means something failed.
+    if (sub.provider === "manual" || !sub.provider) {
       return {
         isPro: true,
         status: sub.status,
