@@ -113,7 +113,9 @@ describe("SEARCH_SKIP_VERIFIED_FIRST_ENABLED", () => {
   it("flag OFF, unindexed filter: verified-first query as before", async () => {
     const res = await get("pageSize=4&jobType=full-time");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(1);
+    // Two reads per page since the id-first pass became unconditional: the id pass carries the order, then the
+    // full-column fetch by id. The order under test is the first one.
+    expect(state.queries).toHaveLength(2);
     expect(state.queries[0].orders).toEqual(["verified", "posted_at", "id"]);
   });
 
@@ -121,7 +123,7 @@ describe("SEARCH_SKIP_VERIFIED_FIRST_ENABLED", () => {
     process.env[FLAG] = "true";
     const res = await get("pageSize=4&jobType=full-time");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(1);
+    expect(state.queries).toHaveLength(2);
     expect(state.queries[0].orders).toEqual(["posted_at", "id"]);
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.title)).toEqual(["Role 2", "Role 4", "Role 1", "Role 3"]);

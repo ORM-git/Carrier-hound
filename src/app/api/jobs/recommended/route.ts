@@ -26,7 +26,6 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
-import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -291,17 +290,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
     const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
-    // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
-    // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
-    // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
-    const dbPaging = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && hasExplicitFilterParams(searchParams);
-    // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
-    const feedNoCount = feedNoCountEnabled();
+    // With explicit filters the feed is filtered, ordered and paged IN THE DATABASE (newest first among the filters,
+    // no relevance gate, no 1000-row pool). The scorer only labels the returned page.
+    const dbPaging = hasExplicitFilterParams(searchParams);
     const pageFrom = (page - 1) * pageSize;
-    // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
-    // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
-    const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
-      && excludedSkillKeys.length === 0;
+    // Unfiltered For You: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays, then the list
+    // continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
+    const dbTail = !hasExplicitFilterParams(searchParams) && excludedSkillKeys.length === 0;
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
@@ -331,7 +326,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
-      .select(selectCols, dbPaging && !excludedSkillKeys.length && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      .select(selectCols).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
     if (hasServiceKey) {
@@ -590,8 +585,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let cachedIds: string[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
     if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
-      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
+      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
       for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
         if (k === "page" || k === "pageSize") continue;
@@ -630,8 +624,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
     if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
-      && (!tierContinuationOn || !(isPersonalized || hasResume))
-      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
+      && (!tierContinuationOn || !(isPersonalized || hasResume))) {
       const paramsSignature = Array.from(searchParams.entries())
         .filter(([k]) => k !== "page" && k !== "pageSize")
         .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
@@ -781,7 +774,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // dbPaging: the rows ARE the page (DB order, newest first); one extra probe row only tells hasNextPage.
     const dbPageRows: any[] = dbPaging ? (rawJobs || []).slice(0, pageSize) : [];
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
-    const dbCount = dbPaging && typeof poolOutcome.result?.count === "number" ? poolOutcome.result.count : null;
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
@@ -903,13 +895,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
     serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
-    totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
+    totalCount = dbPaging ? Math.max(0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
     let moreAfterMatches = false;
     let continuationRows: any[] = [];
-    const continuationFlagOn = getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) === "true";
-    let underfillFilled = false;
     // dbTail: append DB-paged rows after the ranked pool (cache hits and degraded pools never reach here).
     let tailRows: any[] = [];
     let tailHasNext = false;
@@ -937,13 +927,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
     if (!dbPaging && !tailActive && continuationPoolActive({
-      flagOn: continuationFlagOn,
+      flagOn: true,
       hasCachedIds: Boolean(cachedIds),
       explicitFilters: hasExplicitFilterParams(searchParams),
       matchedCount: cappedJobs.length,
       pageSize,
     })) {
-      underfillFilled = !continuationFlagOn;
       const matchedCount = cappedJobs.length;
       if (to + 1 >= matchedCount) {
         const contOutcome = await withQueryBudget(buildPoolQuery(answers, true));
@@ -968,9 +957,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
-    // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
-    // request would lose the filled rows and differ from the first response.
-    if (cacheKeyInput && !cachedIds && !underfillFilled) {
+    // The ranked-list cache holds the matched id order. That is the whole list for anyone whose continuation is a
+    // pass-through (no relevance terms, no onboarding answers); a personal requester never reaches this cache.
+    if (cacheKeyInput && !cachedIds) {
       try {
         const value = encodeRankedListValue({
           contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,
@@ -1108,8 +1097,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
 
     return respond({
       jobs: formattedJobs,
-      // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
-      totalCount: feedNoCount ? null : totalCount,
+      // Null, not 0: no count is requested anywhere on the feed, and 0 would claim there are none.
+      totalCount: null,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,

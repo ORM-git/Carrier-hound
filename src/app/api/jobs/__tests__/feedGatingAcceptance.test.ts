@@ -268,18 +268,20 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     "%s / %s: %s", async (route, tier, _n, qs, want) => {
       const { status, body } = await ROUTES[route](tier, qs);
       expect(status).toBe(200);
-      // Owner 9 Dec (reading B): on recommended with tiers on, an explicit datePosted relaxes as its own
-      // continuation tier (T6) once the strict list is exhausted, so the 48h-old row follows as a date-tier row.
-      const wantIds = route === "recommended" && _n.startsWith("datePosted") ? [...want, IDC] : want;
-      expect(ids(body)).toEqual([...wantIds].sort());
+      // Explicit filters page in the database now (RECOMMENDED_FILTERED_DB_PAGING is unconditional), so a saved
+      // feed constraint is honoured exactly: datePosted 24h no longer appends the 48h-old row as a relaxed tier.
+      expect(ids(body)).toEqual([...want].sort());
     });
 
-  it.each(["free", "pro"] as const)("recommended / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec, T6)", async (tier) => {
+  // Intended change: an explicit datePosted is a database filter now, so the 48h-old row is not served and no row
+  // carries a relaxed-date tier. Documented in the PR description.
+  it.each(["free", "pro"] as const)("recommended / %s: an explicit datePosted is honoured exactly, with no relaxed-date tier", async (tier) => {
     const { body } = await ROUTES.recommended(tier, { datePosted: "24h" });
-    const idc = body.jobs.find((j: any) => j.id === IDC);
-    expect(idc.tierProvenance.tier).toBeGreaterThan(0);
-    expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-    for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+    expect(body.jobs.find((j: any) => j.id === IDC)).toBeUndefined();
+    for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("date");
+    // No row older than the filter, ever: a 24h search must not append a 48h-old row behind the user's back.
+    const dayMs = 24 * 60 * 60 * 1000;
+    for (const j of body.jobs) expect(Date.now() - Date.parse(j.postedAt), `old row ${j.id}`).toBeLessThanOrEqual(dayMs);
   });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free (degraded empty)", async (route) => {

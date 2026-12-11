@@ -72,6 +72,7 @@ vi.mock("@supabase/supabase-js", () => {
           return b;
         };
         if (prop === "or") return (expr: string) => { if (/(^|,)(posted_at\.(lt|is)\.|and\(posted_at\.|verified\.|and\(verified)/.test(expr)) ors.push(parseOr(expr)); return b; };
+        if (prop === "in") return (c: string, vals: unknown[]) => { const set = new Set((vals as any[]).map((v) => String(v))); ors.push((r: any) => set.has(String(r[c]))); return b; };
         if (prop === "limit") return (n: number) => ((lim = n), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
         return () => b;

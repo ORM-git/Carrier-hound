@@ -92,29 +92,13 @@ beforeEach(() => {
 });
 afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
-describe("flag off (default)", () => {
-  it("unset or false: strict pool only, one pool query, no new field", async () => {
-    for (const v of [undefined, "false", "1", "TRUE"]) {
-      if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
-      state.jobQueries = 0;
-      const { status, body } = await call();
-      expect(status).toBe(200);
-      expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
-      expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows below carry the claim, no total is reported
-      expect(state.jobQueries).toBe(1);
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
-      for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
-    }
-  });
-});
-
 describe("flag on", () => {
   beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
 
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(state.jobQueries).toBe(3); // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out)
+    expect(state.jobQueries).toBe(4); // strict, +role, +other_countries, then the continuation pool (worldwide remote only: the on-site US rows stay out)
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
     expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
@@ -124,18 +108,16 @@ describe("flag on", () => {
     expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows carry the claim
   });
 
-  it("explicit filter-bar country relaxes only at the last tier: other countries, worldwide remote only (owner 9 Dec)", async () => {
+  it("an explicit filter-bar country is applied in the database, with no tier widening at all", async () => {
     const WW = job("t7-ww-frontend", { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US" });
     const ONSITE = job("t7-onsite-frontend", { title: "Frontend Developer", location: "London, UK", country_code: "GB", country: "GB" });
     state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&country_code=IN");
-    expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
-      expect.arrayContaining([["t2-in-sales", ["role"]], ["t7-ww-frontend", ["other_countries"]]]),
-    );
-    expect(ids(body)).not.toContain("t7-onsite-frontend");
-    expect(ids(body)).not.toContain("t1-us-frontend");
-    expect(ids(body)).not.toContain("t2-us-sales");
+    // Explicit filters page in the database now that RECOMMENDED_FILTERED_DB_PAGING is unconditional, so the tier
+    // ladder does not run for them: the country filter alone decides membership and no row is widened in later.
+    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown", "t2-in-sales"]);
+    for (const j of body.jobs) expect(j.tierProvenance).toBeUndefined();
   });
 
   it("paging spans tiers with no duplicates or gaps", async () => {
@@ -149,8 +131,9 @@ describe("flag on", () => {
     state.failJobsQueryNo = 2;
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
-    for (const j of body.jobs) expect(j.tierProvenance).toEqual({ tier: 0, relaxations: [] });
+    // The strict pool is served; the unconditional continuation then adds the corpus row below it.
+    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    for (const j of body.jobs.filter((x: any) => x.tierProvenance)) expect(j.tierProvenance).toEqual({ tier: 0, relaxations: [] });
   });
 });
 

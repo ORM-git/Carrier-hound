@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 import { resetGuestRankedListStoreForTests } from "@/lib/jobs/guestRankedListCache";
 
 // FEED_NO_COUNT (A6): the list read stops asking Postgres for a total, because on an unfiltered or salary-filtered
@@ -129,12 +128,10 @@ beforeEach(() => {
   };
 });
 
-describe("FEED_NO_COUNT stops the list read asking for a total", () => {
+describe("the list read asks for no total at all", () => {
   const URL_ = "http://localhost/api/jobs/search?page=1&pageSize=3&sortBy=newest";
-  afterEach(() => __setFeedNoCountForTests(null));
 
   it("requests no count at all and answers totalCount null, not 0", async () => {
-    __setFeedNoCountForTests(true);
     const res = await search(req(URL_, "tok-in"));
     const body = await res.json();
 
@@ -146,14 +143,12 @@ describe("FEED_NO_COUNT stops the list read asking for a total", () => {
   });
 
   it("takes hasNextPage from the lookahead row when there is another page", async () => {
-    __setFeedNoCountForTests(true);
     const body = await (await search(req(URL_, "tok-in"))).json();
     expect(body.jobs).toHaveLength(3);
     expect(body.hasNextPage).toBe(true);
   });
 
   it("says hasNextPage false on a last page that is exactly full", async () => {
-    __setFeedNoCountForTests(true);
     // Three rows and a page size of three: the page is full and nothing follows it. Guessing from "the page is
     // full" would claim another page here; the lookahead row is what makes it right.
     state.tables.jobs = state.tables.jobs.slice(0, 3);
@@ -164,13 +159,6 @@ describe("FEED_NO_COUNT stops the list read asking for a total", () => {
     expect(body.hasNextPage).toBe(false);
     expect(body.hasMore).toBe(false);
     expect(body.totalCount).toBeNull();
-  });
-
-  it("with the flag off the request and the payload are today's", async () => {
-    __setFeedNoCountForTests(false);
-    const body = await (await search(req(URL_, "tok-in"))).json();
-    expect(typeof body.totalCount).toBe("number");
-    expect(state.selectCounts.some((c) => c !== null)).toBe(true);
   });
 
   it("a degraded answer carries totalCount null, never a false zero", async () => {

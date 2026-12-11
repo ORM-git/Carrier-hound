@@ -71,9 +71,8 @@ const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search
 const ids = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.id);
 const QS = "country=IN&jobType=full-time&workModel=remote";
 
-describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
+describe("id-first page read (unconditional)", () => {
   beforeEach(() => {
-    delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
     state.selects = [];
     state.inFilters = [];
     state.shuffleOnIn = false;
@@ -81,19 +80,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
   });
 
-  it("flag OFF: one jobs query with the full column list, no id-only pass, no id IN filter", async () => {
-    const res = await get(QS);
-    expect(res.status).toBe(200);
-    const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
-    expect(jobsSelects.length).toBe(1);
-    expect(jobsSelects[0].cols).not.toBe("id");
-    expect(jobsSelects[0].cols).toContain("title");
-    expect(state.inFilters.filter((f) => f.table.startsWith("jobs")).length).toBe(0);
-    expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
-  });
-
-  it("flag ON: id-only pass first, then a full-column fetch by id; rows and order identical", async () => {
-    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+  it("id-only pass first, then a full-column fetch by id; rows and order identical", async () => {
     const res = await get(QS);
     expect(res.status).toBe(200);
     const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
@@ -107,8 +94,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
   });
 
-  it("flag ON: a shuffled pass-2 result is re-sorted into the pass-1 id order (orderSurvivors)", async () => {
-    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+  it("a shuffled pass-2 result is re-sorted into the pass-1 id order (orderSurvivors)", async () => {
     state.shuffleOnIn = true;
     const res = await get(QS);
     expect(res.status).toBe(200);

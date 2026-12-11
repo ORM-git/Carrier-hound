@@ -111,10 +111,11 @@ const get = (qs: string) => search(req(`http://localhost/api/jobs/search?${qs}`)
 const titles = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.title);
 
 describe("guest list: statement-timeout fallback", () => {
-  it("normal search: verified-first order, one query, no fallback", async () => {
+  it("normal search: verified-first order, one page read, no fallback", async () => {
     const res = await get("pageSize=4");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(1);
+    // The id pass and the full-column fetch by id; no retry, no rung.
+    expect(state.queries).toHaveLength(2);
     expect((await res.json()).jobs.length).toBeGreaterThan(0);
     expect(state.queries[0].orders).toEqual(["verified", "posted_at", "id"]);
   });
@@ -122,7 +123,8 @@ describe("guest list: statement-timeout fallback", () => {
     state.failVerifiedOrder = true;
     const res = await get("pageSize=4");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(2);
+    // verified-first id pass, the plain posted_at id pass, then the fetch by id for that pass.
+    expect(state.queries).toHaveLength(3);
     expect(state.queries[0].orders).toEqual(["verified", "posted_at", "id"]);
     expect(state.queries[1].orders).toEqual(["posted_at", "id"]);
     expect(state.queries[1].limit).toBe(5); // pageSize + 1
@@ -147,7 +149,8 @@ describe("guest list: statement-timeout fallback", () => {
     state.failTimes = 2;
     const res = await get("pageSize=4");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(3);
+    // two failed id passes, the windowed rung, then the fetch by id for it.
+    expect(state.queries).toHaveLength(4);
     const rung = state.queries[2];
     expect(rung.postedAfter).toBeDefined();
     const ageDays = (Date.now() - Date.parse(String(rung.postedAfter))) / 86_400_000;

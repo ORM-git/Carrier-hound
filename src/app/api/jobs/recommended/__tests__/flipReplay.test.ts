@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
-import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
 
@@ -88,8 +87,6 @@ beforeAll(async () => {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
-  // A replay of recorded bodies, so FEED_NO_COUNT (on by default since #1627) is pinned off to keep them replayable.
-  __setFeedNoCountForTests(false);
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
 }, 30000);
 beforeEach(() => {
@@ -105,17 +102,22 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); for (const f of FLAGS) delete process.env[f]; });
 
 describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
-  it("995.1 baseline (flag unset): strict pool only, no tierProvenance", async () => {
+  it("995.1 baseline (no widening flag): the strict pool, then the corpus below the last match", async () => {
     const b = await call();
-    expect(ids(b).sort()).toEqual(["t0-known", "t0-unknown"]);
-    expect(b.totalCount).toBe(2);
+    // The two strict matches lead; the continuation pool is unconditional, so the list continues past them instead
+    // of ending at the last match (the on-site US row is in the corpus, not a tier-widened row).
+    expect(ids(b).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    // The relaxed continuation keeps the saved country (India), so the on-site US row stays out; the in-India sales
+    // row that the relevance gate held back is what follows the matches.
+    expect(ids(b)).toEqual(expect.arrayContaining(["t0-known", "t0-unknown", "t2-in-sales"]));
+    expect(b.totalCount).toBeNull(); // no count is requested anywhere on the feed
     for (const j of b.jobs) expect(j).not.toHaveProperty("tierProvenance");
   });
   it("995.2 flag on: widened jobs appear after the strict pool, each with tierProvenance", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const b = await call();
-    expect(b.totalCount).toBe(3);
-    expect(b.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations])).toEqual([
+    expect(b.totalCount).toBeNull();
+    expect(b.jobs.slice(0, 3).map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations])).toEqual([
       [b.jobs[0].id, 0, []], [b.jobs[1].id, 0, []], ["t2-in-sales", 1, ["role"]],
     ]);
   });
@@ -147,6 +149,9 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
     delete process.env.TIER_CONTINUATION_ENABLED;
     expect(JSON.stringify(await call())).toBe(before);
   });
+  // The shared ranked-list cache is unreachable from the feed now: its own guard needs !dbPaging && !dbTail, and
+  // with db paging and the corpus tail unconditional one of those always holds. The replays below pin that it is
+  // bypassed rather than silently serving a matched id order that no longer describes the page.
 });
 
 describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING_POOL_VERSION)", () => {
@@ -155,26 +160,23 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     await call(); await call();
     expect(state.redisCalls).toEqual([]);
   });
-  it("1000.2 with a pool version: first load is a miss (one write), second is a hit with an identical body and one by-id query", async () => {
+  it("1000.2 with a pool version: the feed is never served from it (no write, the pool runs again)", async () => {
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
     const first = await call();
-    expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
+    expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(0);
     state.jobQueries = [];
     const second = await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
+    expect(state.jobQueries).toContain("pool");
     expect(second).toEqual(first);
   });
-  it("1000.3 bumping RANKING_POOL_VERSION forces a new key (miss), then hits again", async () => {
+  it("1000.3 bumping RANKING_POOL_VERSION changes nothing: no key is ever written", async () => {
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
     await call();
     process.env.RANKING_POOL_VERSION = "wave-43";
     state.jobQueries = [];
     await call();
     expect(state.jobQueries).toContain("pool");
-    expect(new Set(state.redisCalls.filter((c) => c.startsWith("set ")).map((c) => c.split(":pool-")[1].split(":")[0]))).toEqual(new Set(["wave-42", "wave-43"]));
-    state.jobQueries = [];
-    await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
+    expect(state.redisCalls.filter((c) => c.startsWith("set "))).toEqual([]);
   });
   it("1000.4 flip back (unset): no cache calls and the flag-off body", async () => {
     const off = JSON.stringify(await call());

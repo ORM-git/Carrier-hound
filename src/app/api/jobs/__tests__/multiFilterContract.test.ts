@@ -5,8 +5,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
-import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
-afterEach(() => __setFeedNoCountForTests(null));
 
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
@@ -301,27 +299,23 @@ describe("AND across dimensions = intersection of each dimension alone", () => {
 });
 
 describe("API counts and the page's card filter agree", () => {
-  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
-  it(`every returned card survives the page's secondary filter, and totalCount equals the filtered set (${label})`, async () => {
-    __setFeedNoCountForTests(flag);
+  // totalCount is null on every list answer now (no count is requested), so the cards are the whole contract.
+  it("every returned card survives the page's secondary filter and the count is not requested", async () => {
     for (const [jobType, workModel] of [["full-time, contract", "remote, hybrid"], ["contract", ""], ["part-time", "onsite"], ["", "remote, hybrid, onsite"]]) {
       for (const via of [viaNext, viaRecommended]) {
         const body = await via(qs({ jobType, workModel }));
         const want = titlesWhere(...(jobType ? [oracleType(jobType)] : []), ...(workModel ? [oracleWork(workModel)] : []));
         expect(titles(body), `${jobType}|${workModel}`).toEqual(want);
-        expect(body.totalCount, `${jobType}|${workModel}`).toBe(feedNoCountEnabled() ? null : want.length);
+        expect(body.totalCount, `${jobType}|${workModel}`).toBeNull();
         const visible = (body.jobs as any[]).filter((j) => matchesJobTypeFilter(j.type, jobType) && matchesWorkModelFilter(j, workModel));
         expect(visible.length, `${jobType}|${workModel} cards`).toBe(body.jobs.length);
       }
     }
   });
-}
 });
 
 describe("getLiveJobs: real request serialization and direct queries", () => {
-  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
-  it(`search and recommended requests carry the multi-select unchanged and return both types (${label})`, async () => {
-    __setFeedNoCountForTests(flag);
+  it("search and recommended requests carry the multi-select unchanged and return both types", async () => {
     const opts = { jobType: "full-time, contract", workModel: "remote, hybrid", pageSize: 50, baseUrl: "http://localhost" };
     const want = titlesWhere(oracleType(opts.jobType), oracleWork(opts.workModel));
     const viaSearch = await getLiveJobs({ ...opts, sortBy: "newest" });
@@ -336,9 +330,8 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
     }
     expect(viaSearch.jobs.map((j) => j.title).sort()).toEqual(want);
     expect(viaRec.jobs.map((j) => j.title).sort()).toEqual(want);
-    expect(viaSearch.totalCount).toBe(feedNoCountEnabled() ? null : want.length);
+    expect(viaSearch.totalCount).toBeNull();
   });
-}
 
   it("direct jobs_public query (no server) ORs Job Type and keeps the card types filterable", async () => {
     const res = await getLiveJobs({ jobType: "full-time, contract", workModel: "remote, hybrid", pageSize: 50 });
@@ -371,20 +364,16 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect(res.status).toBe(200);
     return res.json();
   }
-  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
-  it(`full-time + hybrid returns real rows with a real total on guest, Free and Pro (${label})`, async () => {
-    __setFeedNoCountForTests(flag);
+  it("full-time + hybrid returns real rows on guest, Free and Pro, with no count requested", async () => {
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     expect(want.length).toBeGreaterThan(0);
     for (const token of [undefined, "tok-free", "tok-pro"]) {
       const body = await page(1, 50, token);
       expect(titles(body), String(token)).toEqual(want);
-      if (feedNoCountEnabled()) expect(body.totalCount, String(token)).toBeNull();
-      else expect(body.totalCount, String(token)).toBeGreaterThanOrEqual(want.length);
+      expect(body.totalCount, String(token)).toBeNull();
       expect(body.degraded).toBeUndefined();
     }
   });
-}
   it("pages are disjoint, newest first, hasNextPage only when more rows exist", async () => {
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const FT = titlesWhere(oracleType("full-time")).length;
@@ -415,10 +404,6 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
       expect(on[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 }))).toEqual(off[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 })));
     }
   });
-  it("flag off leaves the ranked-pool answer unchanged", async () => {
-    const off = await page(1, 50, "tok-pro");
-    expect(titles(off)).toEqual(want);
-  });
 });
 
 describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 1000-row ranked pool", () => {
@@ -435,14 +420,8 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(res.status).toBe(200);
     return res.json();
   };
-  it("flag off: the list ends at the 1000-row pool (unchanged)", async () => {
+  it("pages continue to the end of inventory with no duplicates", async () => {
     seed();
-    expect((await getPage(20)).jobs).toHaveLength(50);
-    expect((await getPage(21)).jobs).toHaveLength(0);
-  });
-  it("flag on: pages continue to the end of inventory with no duplicates", async () => {
-    seed();
-    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const ids: string[] = [];
     let last: any = null;
     for (let p = 1; p <= 24; p++) {
@@ -458,7 +437,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
 });
 
 // Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
-describe("Filter combination matrix: job type x work model / country / category on search, recommended (flag off) and recommended (DB-paging)", () => {
+describe("Filter combination matrix: job type x work model / country / category on search and recommended (pool and DB-paging)", () => {
   const TYPES: Array<string | null> = ["full-time", "part-time", "contract", "internship", "other", "job", null];
   const MODELS = [
     { loc: "Austin, TX (Hybrid)", scope: "hybrid", remote: false },
@@ -512,7 +491,7 @@ describe("Filter combination matrix: job type x work model / country / category 
         const qs = `jobType=${sel}${o.qs ? "&" + o.qs : ""}`;
         const want = meta.filter((m) => typeOk(m, sel) && o.ok(m)).map((m) => m.title).sort();
         for (const token of [undefined, "tok-free", "tok-pro"]) {
-          for (const [label, flag, path] of [["search", "", "search"], ["rec-off", "", "rec"], ["rec-dbpaging", "1", "rec"]] as const) {
+          for (const [label, flag, path] of [["search", "", "search"], ["rec-pool", "", "rec"], ["rec-dbpaging", "1", "rec"]] as const) {
             if (flag) process.env.RECOMMENDED_FILTERED_DB_PAGING = flag; else delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
             const got = titles(await run(path, qs, token));
             if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`${label} ${token ?? "guest"} ${qs}: got ${got.length} want ${want.length}`);
