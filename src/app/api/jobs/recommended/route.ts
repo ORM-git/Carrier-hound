@@ -1260,6 +1260,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         ? (() => {
             const pageRows = dbPageRows.slice(0, pageSize);
             const lastRow = pageRows[pageRows.length - 1];
+            // No probe row past this page means nothing follows it, so there is no cursor to hand back. Without this
+            // a list that ends exactly at a page boundary (or ends on its dated segment with no null-posted rows)
+            // still returned a cursor, and the next request walked into an empty page to find that out.
+            if (!dbHasNext) return {};
             if (dbCursor && dbCursor.at === null) {
               return lastRow ? { nextCursor: encodeFeedTailCursor({ at: null, id: String(lastRow.id) }) } : {};
             }

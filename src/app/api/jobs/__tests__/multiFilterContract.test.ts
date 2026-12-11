@@ -428,10 +428,22 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
       byCursor.push(...kb.jobs.map((j: any) => j.id));
       cursor = kb.nextCursor ?? null;
       expect(kb.jobs.map((j: any) => j.id), `page ${p}`).toEqual(nb.jobs.map((j: any) => j.id));
+      // The walk is over when the cursor is: asking again would re-request page 1 and compare the list's start with
+      // the page-number walk's empty tail.
+      if (!cursor) break;
     }
     // Same rows, same order, both ways - the cursor is a page-number substitute, not a different list.
     expect(byCursor).toEqual(byPage);
     expect(new Set(byCursor).size).toBe(byCursor.length);
+  });
+  it("a page with nothing after it hands back no cursor", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    // Every full-time row fits on one page, so the list ends here: a cursor would send the reader into an empty page.
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=1&pageSize=50`, auth("tok-pro")));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.hasNextPage).toBe(false);
+    expect(body.nextCursor).toBeUndefined();
   });
 
   it("guest and Free rows are formatted exactly as on the ranked path (same lock rules)", async () => {
@@ -482,6 +494,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(new Set(ids).size).toBe(TOTAL);
     expect(last.hasNextPage).toBe(false);
   });
+
   // QA, 11 Dec: the probe row is counted BEFORE the id filter. A tail probe that happens to be a row this list
   // already served is still proof that the query had more rows; filtering first and then comparing reported the end of
   // the list one page early - the lying end the owner photographed. This seed makes that probe a duplicate on purpose:
