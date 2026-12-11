@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-10
--- Migrations Count: 116
+-- Freshness Header: Generated on 2026-12-11
+-- Migrations Count: 117
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -15823,4 +15823,62 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_flag_overrides TO ser
 
 -- ROLLBACK (every switch then returns to its environment value by itself):
 -- DROP TABLE IF EXISTS public.admin_flag_overrides;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212a_jobs_active_countable_idx.sql
+-- ------------------------------------------------------------------------------
+-- Migration: a narrow partial index for the exact count over the active corpus
+-- Date: 2026-12-12
+--
+-- Status: PROPOSAL, not applied. Do not ship until the shared count cache is live (PR #1703); the
+-- cache takes the count off the request path, and this index is what makes the warm job cheap.
+--
+-- Why: the exact count the globe drawer asks for is count(*) over the active corpus. Measured on
+-- production 2026-12-11 with the base predicate alone and no location filter, the planner answers
+-- it with jobs_active_country_type_posted_idx:
+--
+--   Parallel Index Only Scan using jobs_active_country_type_posted_idx on jobs
+--     rows=634,022  width=744  Heap Fetches: 59,168  Buffers: 490,798  Execution: 2,835 ms
+--
+-- The count needs no column values at all, so a wide index is the wrong shape for it: 490,798
+-- buffers to answer a count of rows. A narrow index on the predicate alone answers it from index
+-- pages only.
+--
+-- Proxy measurement, same session, on the closest existing index of the same shape
+-- (idx_jobs_active_role_category, one column, WHERE is_active):
+--
+--   Parallel Index Only Scan using idx_jobs_active_role_category on jobs
+--     rows=634,022  Heap Fetches: 66,785  Buffers: 31,382  Execution: 707 ms
+--
+-- Same row count, same visibility map, 15.6x fewer buffers and 4.0x less time. That is the shape
+-- this index has. The after-plan must still be captured when it is applied: the plan depends on the
+-- visibility map, and heap fetches do not go to zero while the map is behind.
+--
+-- Columns named from the plan rather than from the WHERE clause as written: the plan's filter reads
+-- source_type and nothing else, so source_type is the column. The predicate is the base predicate
+-- the count and the feed share: is_active, status, and the source_type visibility rule.
+--
+-- CONCURRENTLY, and this file deliberately has no BEGIN/COMMIT: CREATE INDEX CONCURRENTLY cannot
+-- run inside a transaction block. Production takes ~16 inserts a minute and a plain build would
+-- hold a write lock that stalls ingest.
+--
+-- If the build is interrupted it leaves an INVALID index behind:
+--   SELECT indisvalid FROM pg_index WHERE indexrelid = 'jobs_active_countable_idx'::regclass;
+-- An invalid index is worse than none (it is maintained on every write and used by nothing), so an
+-- interrupted build has to be removed with DROP INDEX CONCURRENTLY before it is retried. That
+-- removal is the owner's call, not an agent's.
+--
+-- Verify after applying, in this order:
+--   1. SELECT indisvalid FROM pg_index WHERE indexrelid = 'jobs_active_countable_idx'::regclass;
+--   2. EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM public.jobs
+--        WHERE is_active = true AND status = 'active'
+--          AND (source_type IS NULL OR source_type <> 'jobspy');
+--      Expect Index Only Scan using jobs_active_countable_idx and buffers in the low tens of
+--      thousands, not ~490,000.
+--   3. Re-run the drawer count for one city and confirm the number did not change.
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_countable_idx
+  ON public.jobs USING btree (source_type)
+  WHERE ((is_active = true) AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
 
