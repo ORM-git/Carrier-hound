@@ -326,3 +326,72 @@ describe("run coverage a run records about itself", () => {
     });
   });
 });
+
+describe("intermittent failures: a flap the consecutive rule cannot see", () => {
+  const flapPolicy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
+  const nowFlap = "2026-11-06T12:00:00.000Z";
+  // oldest first; the array is ordered newest-first for evaluateSourceHealth
+  const runsFor = (statuses: string[]) =>
+    statuses.map((status, i) => ({
+      started_at: new Date(Date.parse("2026-11-06T00:00:00Z") + i * 60 * 60 * 1000).toISOString(),
+      finished_at: new Date(Date.parse("2026-11-06T00:30:00Z") + i * 60 * 60 * 1000).toISOString(),
+      status,
+    })).reverse();
+
+  it("reports degraded when the newest cycle is healthy but the window keeps failing", () => {
+    // oldest -> newest: f f f s f s
+    const result = evaluateSourceHealth(runsFor(["failed", "failed", "failed", "success", "failed", "success"]), flapPolicy, nowFlap);
+    expect(result.status).toBe("degraded");
+    expect(result.reason).toBe("intermittent: 4 of the last 6 cycles failed");
+    expect(result.consecutiveFailures).toBe(0);
+    expect(result.failureWindowCycles).toBe(6);
+  });
+
+  it("recovers on its own once the failures age out of the window", () => {
+    // the same flap, then six quiet cycles
+    const statuses = ["failed", "failed", "failed", "success", "failed", "success", ...Array(6).fill("success")];
+    const result = evaluateSourceHealth(runsFor(statuses), flapPolicy, nowFlap);
+    expect(result.status).toBe("healthy");
+  });
+
+  it("still reports degraded for three consecutive failures", () => {
+    const result = evaluateSourceHealth(runsFor(["success", "success", "failed", "failed", "failed"]), flapPolicy, nowFlap);
+    expect(result.status).toBe("degraded");
+    expect(result.consecutiveFailures).toBe(3);
+    expect(result.reason).not.toContain("intermittent");
+  });
+
+  it("applies its own floor of two when maxFailuresInWindow is 1", () => {
+    // maxFailuresInWindow 1 is what the worker alert path passes. One failure inside the window is the consecutive
+    // rule's business; the intermittent rule waits for a second one.
+    const floorPolicy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
+    // oldest -> newest: f s f s s s
+    const result = evaluateSourceHealth(runsFor(["failed", "success", "failed", "success", "success", "success"]), floorPolicy, nowFlap);
+    expect(result.status).toBe("degraded");
+    expect(result.reason).toBe("intermittent: 2 of the last 6 cycles failed");
+    expect(result.consecutiveFailures).toBe(0);
+  });
+
+  it("stays healthy on a single failure in the window even at maxFailuresInWindow 1", () => {
+    const floorPolicy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
+    // oldest -> newest: s s f s s s
+    const result = evaluateSourceHealth(runsFor(["success", "success", "failed", "success", "success", "success"]), floorPolicy, nowFlap);
+    expect(result.status).toBe("healthy");
+  });
+
+  it("does not call a source intermittent on a history shorter than the window", () => {
+    const floorPolicy = { maxFailuresInWindow: 1, staleAfterHours: 4 };
+    const runs = [
+      { started_at: "2026-11-06T08:00:00Z", finished_at: "2026-11-06T08:00:00Z", status: "failed" },
+      { started_at: "2026-11-06T09:00:00Z", finished_at: "2026-11-06T09:00:00Z", status: "failed" },
+      { started_at: "2026-11-06T10:00:00Z", finished_at: "2026-11-06T10:00:00Z", status: "success" },
+    ] as IngestRunSnapshot[];
+    const result = evaluateSourceHealth(runs, floorPolicy, "2026-11-06T10:30:00.000Z");
+    expect(result.status).toBe("healthy");
+  });
+
+  it("does not alert on a single isolated failure", () => {
+    const result = evaluateSourceHealth(runsFor(["success", "success", "failed", "success", "success", "success"]), flapPolicy, nowFlap);
+    expect(result.status).toBe("healthy");
+  });
+});
