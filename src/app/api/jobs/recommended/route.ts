@@ -27,6 +27,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -44,6 +45,8 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { tierContinuationEnabled } from "@/lib/jobs/feedLadder";
+
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
@@ -257,6 +260,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // preferences (experienceLevel, remotePreference, countryCode, locations) arrive under their own
     // names and only rank; they never activate a hard filter.
     const categoryParam = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias before any query is built, and answer an unrecognised value with an
+    // explicit 400 instead of a wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(categoryParam));
+    if (categoryResolution.kind === "unknown") {
+      return respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const countryCodeParam = searchParams.get("country_code") || "";
     const locationParam = searchParams.get("location") || "";
@@ -353,7 +363,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Apply HARD filters before ranking:
     // 1. Category hard filter
     if (filters.category && filters.category !== "all") {
-      const c = sanitizeSearchQuery(filters.category).toLowerCase().trim();
+      const c = resolveCategoryParam(sanitizeSearchQuery(filters.category)).key;
       if (c === "trending") {
         query = query.in("category", ["ai", "engineering", "devops"]);
       } else if (c === "tech") {
@@ -398,7 +408,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard ILIKE on category was the accidental match (a location
+        // "Mobile, AL" for the mobile chip, "Production" for product) and the reason the plan walked 98% of the rows it
+        // read. Title bridges stay where a category deliberately declares one, above.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
@@ -609,7 +624,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let cachedIds: string[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
     if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
+      && !tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
       for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
@@ -645,7 +660,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // empty and the block below is a pass-through over the strict pool. So non-personal guests use
     // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
     // list); personal requesters keep bypassing it, since their per-request tier composition is real.
-    const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
+    const tierContinuationOn = tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv));
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
     if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
@@ -866,18 +881,34 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
     // Skip widening when the strict pool was slow, or already covers rows beyond this page (QA, owner
     // P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract, row 49).
-    const skipTierContinuation = dbPaging || poolDegraded || strictMs > STRICT_SLOW_MS || cappedJobs.length > to + 1;
-    if (strictMs > STRICT_SLOW_MS) {
-      log.warn("Strict pool slow; skipping tier continuation", { strictMs, thresholdMs: STRICT_SLOW_MS });
+    // A slow strict pool must not get slower, but it must not switch the ladder off either - hr and logistics are
+    // exactly the categories that need it. When the strict query was slow the ladder runs on its own short budget
+    // (the cheap-rung budget), so the page still answers.
+    const strictSlow = strictMs > STRICT_SLOW_MS;
+    const skipTierContinuation = dbPaging || poolDegraded || cappedJobs.length > to + 1;
+    if (strictSlow) {
+      log.warn("Strict pool slow; the ladder runs on the cheap-rung budget", { strictMs, thresholdMs: STRICT_SLOW_MS });
     }
+    const ladderDeadline = strictSlow ? Date.now() + CHEAP_FALLBACK_BUDGET_MS : tierDeadline;
     const tierStart = Date.now();
-    if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true" && !skipTierContinuation) {
+    if (tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv)) && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
       // filter stays strict, and the feed steps down one filter at a time. Approved ladder: role, salary,
       // seniority, place, work model, date, job type, then other countries last. Explicit filter-bar choices
       // relax the same way, one at a time, only as continuation after the strict list is exhausted. Never
       // relaxed: excluded titles/companies, the paid-only company filter, the non-paid display rule.
-      const relaxTier: Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }> = {
+      // Owner, 11 Dec: the ladder lightens the filters instead of ending the list. Most optional first: salary and
+      // date are preferences, work model and job type are conveniences, seniority narrows the field, and category is
+      // intent - the reader picked it deliberately, so it goes last. There is no other-countries rung: a job he cannot
+      // legally take is not a better answer than the end of the list.
+      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
+        salary: { filters: { salaryMin: "" } },
+        date: { filters: { date: "" } },
+        work_model: { filters: { workModel: "", remoteOnly: false } },
+        job_type: { filters: { jobType: "" } },
+        seniority: { filters: { level: "", experience: "" } }, // Level + Experience together are one seniority filter.
+        // "role" in the row-71 contract: clears the category filter and the profile's role answers together. Placed
+        // last, because the category is the reader's own statement and the salary/date/work-model filters are not.
         role: {
           filters: { category: "" },
           answers: (a) => ({
@@ -885,14 +916,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
           }),
         },
-        salary: { filters: { salaryMin: "" } },
-        seniority: { filters: { level: "", experience: "" } }, // Level + Experience together are one seniority filter.
-        place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
-        work_model: { filters: { workModel: "", remoteOnly: false } },
-        date: { filters: { date: "" } },
-        job_type: { filters: { jobType: "" } },
-        // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
-        // worldwideOnly scope keeps restricted-region and on-site rows out of this tier. No label.
+        // Owner, 9 Dec (and again 11 Dec): the last rung widens country to worldwide-remote only. An on-site job in a
+        // country he cannot work from never widens in; worldwideOnly keeps restricted-region rows out.
         other_countries: { filters: { countryCode: "", location: "" }, answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }), worldwideOnly: true },
       };
       const personal = isPersonalized || hasResume;
@@ -900,19 +925,17 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
       const salaryMinValue = parseInt(salaryMinParam || "", 10);
       const declaredOrder: Relaxation[] = [];
-      if (personal && (buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all"))) declaredOrder.push("role");
       if (salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0) declaredOrder.push("salary");
-      if (hasLevelFilter || hasExperienceFilter) declaredOrder.push("seniority");
-      if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") declaredOrder.push("place"); // saved country-level places open at T7
-      if ((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly) declaredOrder.push("work_model");
       if (dateParam && datePostedCutoff(dateParam)) declaredOrder.push("date");
+      if ((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly) declaredOrder.push("work_model");
       if (jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all") declaredOrder.push("job_type");
-      if ((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
-        || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
+      if (hasLevelFilter || hasExperienceFilter) declaredOrder.push("seniority");
+      if ((categoryParam && categoryParam !== "all") || (personal && Boolean(buildRelevancePrefilter(answers)))) declaredOrder.push("role");
+      if (countryCodeParam || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       const tierAnswersFor = (relaxation: string) => {
-        const spec = relaxTier[relaxation as Relaxation];
+        const spec = relaxTier[relaxation as Relaxation]!;
         return spec.answers ? spec.answers(answers) : answers;
       };
       // Owner, 10 Dec: the cascade runs at most TIER_QUERY_CONCURRENCY queries at a time instead of one after
@@ -924,16 +947,16 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         concurrency: TIER_QUERY_CONCURRENCY,
         covered: () => pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
         query: async (relaxation) => {
-          const spec = relaxTier[relaxation as Relaxation];
+          const spec = relaxTier[relaxation as Relaxation]!;
           const tierAnswers = tierAnswersFor(relaxation);
-          const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)));
+          const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)), undefined, ladderDeadline);
           if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };
           const { data: tierRows, error: tierError } = tierOutcome.result;
           if (tierError) return { kind: "error" as const, error: tierError };
           return { kind: "ok" as const, rows: tierRows || [] };
         },
         apply: (relaxation, index, tierRows) => {
-          const spec = relaxTier[relaxation as Relaxation];
+          const spec = relaxTier[relaxation as Relaxation]!;
           const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
           // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
           const ranked = spec.worldwideOnly
@@ -970,6 +993,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
+    // Which rungs were actually needed to fill this list, in the order they were tried. Empty means the strict filters
+    // filled it. This is what the notice line reads and what makes "how often did we need rung 3" measurable.
+    const relaxedRungs: string[] = tierProvenance
+      ? Array.from(new Set(Array.from(tierProvenance.values()).flatMap((v: any) => v.relaxations ?? [])))
+          .map((r: string) => (r === "role" ? "category" : r)) // "role" in the contract is the category/role gate
+      : [];
+    if (relaxedRungs.length) serverTiming.push(`relaxed;desc="${relaxedRungs.join("+")}"`);
     serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
     totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
@@ -1215,9 +1245,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
       ...(degradedReason ? { degraded: degradedReason } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
+      ...(relaxedRungs.length ? { relaxed: relaxedRungs } : {}),
     }, { headers: {
       "X-CM-Guest-Cache": guestCacheOutcome,
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
+      ...(relaxedRungs.length ? { "x-cm-relaxed": relaxedRungs.join(",") } : {}),
       ...(fallbackWindowDays ? { "x-cm-windowed": String(fallbackWindowDays) } : {}),
       "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
     } });

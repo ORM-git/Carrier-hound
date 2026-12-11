@@ -11,6 +11,7 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { FEED_LADDER_BUDGET_MS, FEED_RUNG_LABEL, declaredRungs, tierContinuationEnabled, type FeedRung } from "@/lib/jobs/feedLadder";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
@@ -57,6 +58,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -154,6 +156,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const rawInput = searchParams.get("q") || searchParams.get("search") || "";
     const rawQuery = isLegacy ? rawInput : rawInput.slice(0, 100);
     const category = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias, and answer an unrecognised value with an explicit 400 rather than a
+    // wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(category));
+    if (categoryResolution.kind === "unknown") {
+      return NextResponse.json({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
@@ -559,6 +568,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
 
+    // The ladder (owner, 11 Dec): when the strict filters return less than a page, lighten them one rung at a time
+    // instead of ending the list. The flag defaults ON and an explicit off value disables it (feedLadder.ts), so the
+    // behaviour ships with the deploy instead of waiting on an environment variable nobody can read.
+    const ladderOn = tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv));
+    const ladderRungs = declaredRungs({
+      salary: Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0),
+      date: Boolean(dateParam && datePostedCutoff(dateParam)),
+      work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
+      job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+      seniority: Boolean(
+        (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") ||
+        (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience")
+      ),
+      category: Boolean((category && category !== "all") || jobFunctionExpr),
+      // NOT relaxed here yet (QA, 11 Dec): the rung below only gates the country and location clauses out, which makes
+      // the page country-agnostic instead of widening it to worldwide-remote, and the rows the ladder adds skip the
+      // eligibility filter. A job the reader cannot take must never widen in, so country stays strict on this route
+      // until the rung widens properly (worldwide-remote only) and its rows are eligibility-filtered.
+      other_countries: false,
+    });
+
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -566,8 +596,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeLimit?: number,
       selectOverride?: string,
       titleOnlyOr?: string,
-      postedAfter?: string | null
+      postedAfter?: string | null,
+      relaxed?: ReadonlySet<FeedRung>
     ) => {
+      // The ladder re-runs this builder with one more rung in `relaxed` each time. Nothing else about the query
+      // changes: same table, same columns, same count mode, same ordering.
+      const relaxedRung = (rung: FeedRung) => relaxed?.has(rung) === true;
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
         ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, countMode ? { count: countMode } : undefined)
@@ -581,10 +615,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
 
       // Category filter matching getLiveJobs logic
-      if (jobFunctionExpr) {
+      if (!relaxedRung("category") && jobFunctionExpr) {
         query = query.or(jobFunctionExpr);
-      } else if (category && category !== "all") {
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
+      } else if (!relaxedRung("category") && category && category !== "all") {
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
         } else if (c === "tech") {
@@ -629,15 +663,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard on the category column was the accidental match
+        // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
-    if (remoteOnly) {
+    if (!relaxedRung("work_model") && remoteOnly) {
       query = query.eq("remote", true);
     }
 
-    if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
+    if (!relaxedRung("other_countries") && countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
       const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
       if (code) {
         // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
@@ -653,7 +691,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
+    if (!relaxedRung("other_countries") && locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
       const loc = sanitizeSearchQuery(locationParam);
       if (loc.toLowerCase() === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
@@ -663,13 +701,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     const jobTypeClause = jobTypeOrClause(jobTypeParam);
-    if (jobTypeClause) query = query.or(jobTypeClause);
+    if (!relaxedRung("job_type") && jobTypeClause) query = query.or(jobTypeClause);
 
-    if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
+    if (!relaxedRung("seniority") && levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
       query = applyExperienceLevelQuery(query, levelParam);
     }
 
-    if (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
+    if (!relaxedRung("seniority") && experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
       const exp = experienceParam.trim().toLowerCase();
       if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
         query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
@@ -696,13 +734,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     const workModelClause = workModelOrClause(workModelParam);
-    if (workModelClause) query = query.or(workModelClause);
+    if (!relaxedRung("work_model") && workModelClause) query = query.or(workModelClause);
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
     const postedCutoff = datePostedCutoff(dateParam);
     // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
 
-    if (postedCutoff) query = query.gte("posted_at", postedCutoff);
+    if (!relaxedRung("date") && postedCutoff) query = query.gte("posted_at", postedCutoff);
     // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
     if (postedAfter) query = query.gte("posted_at", postedAfter);
 
@@ -730,7 +768,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Salary Min filter (only where salary exists). The threshold is converted to USD-yearly first, because the number
     // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
     // USD let almost every rupee row through. A request without salaryMinCurrency keeps the old behaviour exactly.
-    if (salaryMinParam) {
+    if (!relaxedRung("salary") && salaryMinParam) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
@@ -1271,6 +1309,43 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // Cap jobs per company server-side (max 3 per company in visible top-30)
     // Ensures mass postings are capped even for free users using opaque company_id
+    // Ladder: first page, no cursor. A cursor never spans tiers - that is where load-more duplicates come from - so a
+    // page the ladder filled is the last page of this list and says so (no cursor, no next page).
+    let relaxedRungs: string[] = [];
+    if (ladderOn && !cursorParam && page === 1 && rows.length < pageSize && ladderRungs.length > 0) {
+      const ladderDeadline = Date.now() + FEED_LADDER_BUDGET_MS;
+      const seenIds = new Set(rows.map((r: any) => String(r.id)));
+      const relaxed = new Set<FeedRung>();
+      for (const rung of ladderRungs) {
+        if (rows.length >= pageSize || Date.now() > ladderDeadline) break;
+        relaxed.add(rung);
+        let data: any[] = [];
+        try {
+          const outcome: any = await buildSearchQuery(null, null, 0, pageSize, undefined, undefined, undefined, relaxed);
+          data = (outcome?.data as any[]) || [];
+        } catch {
+          continue;
+        }
+        let added = 0;
+        for (const row of data) {
+          if (rows.length >= pageSize) break;
+          // Ladder rows get the same eligibility test as the strict page: the strict path filters before assembling
+          // rows, and a row that widens in through a relaxed filter must clear the same bar.
+          if (isEligibilityFilterActive && !isJobEligible(row, normalizedUserCountries.codes, { filterEnabled: true })) continue;
+          const id = String(row.id);
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+          rows.push(row);
+          added += 1;
+        }
+        if (added > 0) relaxedRungs.push(FEED_RUNG_LABEL[rung]);
+      }
+      if (relaxedRungs.length > 0) {
+        hasNextPage = false;
+        nextCursor = null;
+      }
+    }
+
     rows = capJobsPerCompany(rows, 3, 30);
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
@@ -1454,6 +1529,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
+      // Named, never silent: a reader can see the page is wider than what they asked for.
+      ...(relaxedRungs.length > 0 ? { relaxed: relaxedRungs } : {}),
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
     }, {
       headers: {
@@ -1461,6 +1538,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
         // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
         ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
+        ...(relaxedRungs.length > 0
+          ? { "x-cm-relaxed": relaxedRungs.join(","), "Server-Timing": `relaxed;desc="${relaxedRungs.join("+")}"` }
+          : {}),
       },
     }));
   } catch (err: any) {

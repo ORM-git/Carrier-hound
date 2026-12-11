@@ -8,6 +8,7 @@
 
 import {
   COUNTRY_CODE_TO_NAME,
+  COUNTRY_NAME_ALIASES,
   matchCountryWithStrictFallback,
   getCountryName,
   isRemoteAnywhereCode,
@@ -70,9 +71,16 @@ function getCountryTables() {
   return (countryTables ??= {
     // Inverted map: lowercase country name -> code
     nameToCode: Object.fromEntries(Object.entries(COUNTRY_CODE_TO_NAME).map(([code, name]) => [name.toLowerCase(), code])),
-    matchers: Object.entries(COUNTRY_CODE_TO_NAME).map(
-      ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
-    ),
+    matchers: [
+      ...Object.entries(COUNTRY_CODE_TO_NAME).map(
+        ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
+      ),
+      // Names that mean the same country as a canonical name ("Czech Republic" for Czechia). Same shape so the
+      // caller needs no second loop; the code regex is the alias itself, word-bounded, never the bare 2-letter code.
+      ...Object.entries(COUNTRY_NAME_ALIASES).map(
+        ([alias, code]) => [code as string, alias, new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")] as const
+      ),
+    ],
   });
 }
 
