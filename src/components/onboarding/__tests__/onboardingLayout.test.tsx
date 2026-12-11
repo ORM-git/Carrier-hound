@@ -520,7 +520,8 @@ describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", (
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const finishBtn = () => screen.getByTestId("btn-onboarding-finish-mobile");
+  // Typed as the element it is, so a `.disabled` read is checked by tsc rather than cast around.
+  const finishBtn = () => screen.getByTestId("btn-onboarding-finish-mobile") as HTMLButtonElement;
   const saveLinkedIn = async () => {
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: URL_IN } });
     fireEvent.click(screen.getByTestId("btn-save-linkedin-mobile"));
@@ -538,7 +539,7 @@ describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", (
     expect(screen.getByTestId("input-linkedin-url-mobile")).toBeTruthy();
     expect(screen.getByTestId("resume-dropzone-mobile")).toBeTruthy();
     expect(finishBtn().textContent).toBe(RESUME_REQUIRED_ACTION);
-    expect((finishBtn() as HTMLButtonElement).disabled).toBe(true);
+    expect(finishBtn().disabled).toBe(true);
     expect(screen.getByTestId("resume-required-hint-mobile").textContent).toBe(RESUME_REQUIRED_HINT);
     fireEvent.click(finishBtn());
     expect(onFinish).not.toHaveBeenCalled();
@@ -564,7 +565,7 @@ describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", (
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: URL_IN } });
     expect(finishBtn().textContent).toBe(RESUME_REQUIRED_ACTION);
-    expect((finishBtn() as HTMLButtonElement).disabled).toBe(true);
+    expect(finishBtn().disabled).toBe(true);
   });
 
   it("both filled: saved CV plus saved LinkedIn shows Finish and both stay marked saved", async () => {
