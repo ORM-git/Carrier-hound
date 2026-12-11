@@ -1,20 +1,89 @@
+// @vitest-environment jsdom
 import { readFileSync } from "fs";
-import { describe, expect, it } from "vitest";
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...p }: any) => <a href={typeof href === "string" ? href : "#"} {...p}>{children}</a>,
+}));
+vi.mock("@/components/CompanyLogo", () => ({ default: () => <div data-testid="company-logo" /> }));
+
+import JobCardContent from "@/components/jobs/JobCardContent";
 
 // CM mobile item 19: the mobile card score is a 56px CM-blue ring (J01 weight) from the same matchScore; no invented score.
 const page = readFileSync("src/app/jobs/page.tsx", "utf8");
 const card = readFileSync("src/components/jobs/JobCardContent.tsx", "utf8");
 const ring = card.slice(card.indexOf("function CircularMatchRing("));
 
+// The card's own salary gate: `salaryVisible ?? isPro`, and a masked row stays masked even when visible.
+const job: any = {
+  id: "card-1",
+  title: "Analyst",
+  company: "Co",
+  location: "Remote",
+  salary: "$120k",
+  category: "engineering",
+  remote: true,
+  remoteScope: "worldwide",
+  country: "US",
+  type: "full-time",
+  postedAt: new Date().toISOString(),
+  skills: [],
+};
+
+function renderCard(salaryVisible: boolean) {
+  return render(
+    <JobCardContent
+      job={job}
+      index={0}
+      isPro={salaryVisible}
+      salaryVisible={salaryVisible}
+      locationVisible={salaryVisible}
+      isSaved={false}
+      matchScore={82}
+      cardZeroSkills={false}
+      isRecent
+      postedRelative="1d ago"
+      companyPills={[]}
+      locInfo={{ primary: "Remote", extraCount: 0, all: ["Remote"] }}
+      jobLevel="Mid"
+      formattedJobType="Full-time"
+      getTagColorClass={() => ""}
+      formatRelativeTime={() => "1d ago"}
+      handleHideJob={() => {}}
+      handleToggleApplied={() => {}}
+      handleSaveJob={() => {}}
+      handleSelectJob={() => {}}
+      handleLockedAction={() => {}}
+    />
+  );
+}
+
+afterEach(cleanup);
+
 describe("mobile card score weight (item 19)", () => {
-  it("Jobs page adopts the shared renderer with the computed real score and entitlement", () => {
+  it("Jobs page adopts the shared renderer with the computed real score", () => {
     expect(page).toContain('import JobCardContent from "@/components/jobs/JobCardContent"');
     const adoption = page.match(/<JobCardContent\b[\s\S]*?\/>/)?.[0];
     expect(adoption).toBeDefined();
-    for (const prop of ["job", "isPro", "matchScore", "cardZeroSkills"]) expect(adoption).toContain(`${prop}={${prop}}`);
+    // Data props only. Entitlement is asserted by mounting the card below: a source grep for the prop name
+    // broke the moment the page started passing a derived value, and it never tested the behaviour anyway.
+    for (const prop of ["job", "matchScore", "cardZeroSkills"]) expect(adoption).toContain(`${prop}={${prop}}`);
     for (const previewOnly of ["scoreDescription=", "footerActions=", "footerText="]) expect(adoption).not.toContain(previewOnly);
     expect(card).toContain('export default function JobCardContent(');
     expect(card).toContain('<CircularMatchRing');
+  });
+
+  it("the card shows the salary when the plan can see it and masks it when it cannot", () => {
+    renderCard(true);
+    expect(screen.queryAllByLabelText("Salary locked").length).toBe(0);
+    expect(screen.getAllByText("$120k").length).toBeGreaterThan(0);
+
+    cleanup();
+    renderCard(false);
+    expect(screen.getAllByLabelText("Salary locked").length).toBeGreaterThan(0);
+    expect(screen.queryByText("$120k")).toBeNull();
   });
 
   it("renders the real matchScore in a 56px light ring with an accessible label", () => {

@@ -11,6 +11,7 @@ import {
   ADMIN_USERS_PER_PAGE,
   DB_CHUNK_SIZE,
 } from "../src/lib/admin/analytics";
+import { isEmailInAdminList } from "../src/lib/admin/allowList.server";
 
 // If invoked with --negative-control, run the failing single-page assert and exit non-zero
 if (process.argv.includes("--negative-control")) {
@@ -328,6 +329,7 @@ async function runSuite() {
         lastSignInAt: u.last_sign_in_at,
         isPro,
         isBlocked,
+        isAdmin: isEmailInAdminList(u.email),
         totalViews: userViewsCount.get(u.id) || 0,
         blockedAt: blockedRecord?.blockedAt || u.user_metadata?.blocked_at,
         blockedReason: blockedRecord?.reason || u.user_metadata?.blocked_reason,
