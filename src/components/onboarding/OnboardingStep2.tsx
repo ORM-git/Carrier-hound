@@ -512,7 +512,7 @@ export default function OnboardingStep2({
           ============================================================ */}
       <div className="hidden lg:flex min-h-screen w-full bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
         {/* 1. LEFT WELCOME PANEL (Consistent split shell with Step 1) */}
-        <aside className="w-[42%] xl:w-[40%] bg-gradient-to-br from-brand-50/90 via-brand-50/70 to-brand-100/50 dark:from-zinc-950 dark:via-brand-900/20 dark:to-zinc-900 border-r border-brand-100/80 dark:border-zinc-800/80 flex flex-col justify-between p-12 sticky top-0 h-screen flex-shrink-0">
+        <aside className="w-[42%] xl:w-[40%] bg-[#D8FF49] dark:bg-zinc-950 border-r border-brand-100/80 dark:border-zinc-800/80 flex flex-col justify-between p-12 sticky top-0 h-screen flex-shrink-0">
           <div>
             <div className="flex items-center gap-3">
               <div>
