@@ -45,6 +45,65 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
+/**
+ * The session token the Pro enrichment needs, waiting briefly for a refresh that is still landing. A cold load can
+ * reach the feed while supabase-js is still refreshing the cookie session; `getSession()` then answers null, and the
+ * enrichment used to be skipped in silence: no retry, no error, and the rows kept no company or logo source, which
+ * the #44 policy then hid, so the feed came back empty with hasNextPage true. Four tries over about a second covers
+ * a refresh that is already in flight; a caller with no session at all pays that second once, not per page.
+ */
+// A cold load can spend several seconds refreshing the auth token: QA measured the refresh at 5.5s on a first load
+// and 4.5s on a second, with the pool read not leaving until 12.6s. The ceiling here is the page's own bootstrap
+// budget (JOBS_CONTEXT_CAP_MS, default 6000), so a cold load has one deadline rather than a number per subsystem.
+// It is deliberately NOT the 3s feed gate: QA's probe shows a session arriving at 5.5s unlocks the enrichment and one
+// at 8.5s does not, so a 3s ceiling would time out inside the case this exists for.
+export const FEED_SESSION_WAIT_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
+const SESSION_WAIT_POLL_MS = 300;
+
+async function waitForSessionToken(supabase: any): Promise<string | null> {
+  const startedAt = Date.now();
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      // The moment a session arrives, stop waiting: the deadline is a ceiling, not a schedule.
+      if (token) return token;
+    } catch {
+      // A failed read is the same as no session here: try again, then give up quietly.
+    }
+    const elapsed = Date.now() - startedAt;
+    if (elapsed >= FEED_SESSION_WAIT_MS && attempt >= 4) return null;
+    await new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_POLL_MS));
+  }
+}
+
+// One wait per page load, not one per call. A cold load calls the feed up to four times (page 1 plus the auto
+// hidden-page budget), and a wait per call would cost an expired-session Pro the ceiling four times over, which is
+// worse than the hole it fixes. The wait is shared until a session actually arrives; a wait that timed out stays
+// shared too, so the rest of that load does not wait again, and each later call only spends one direct read looking
+// for a session that has since appeared.
+let sharedSessionWait: Promise<string | null> | null = null;
+
+/** Test hook: forget the shared wait so a test starts from a clean page load. */
+export function __resetSessionWaitForTests() {
+  sharedSessionWait = null;
+}
+
+async function sessionTokenForUnlock(supabase: any): Promise<string | null> {
+  if (sharedSessionWait) {
+    const cached = await sharedSessionWait;
+    if (cached) return cached;
+    const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }) as any);
+    const token = data?.session?.access_token ?? null;
+    if (token) sharedSessionWait = null;
+    return token;
+  }
+  sharedSessionWait = waitForSessionToken(supabase);
+  const token = await sharedSessionWait;
+  if (token) sharedSessionWait = null;
+  return token;
+}
+
 export interface LiveJob {
   id: string;
   isExpired?: boolean;
@@ -1433,8 +1492,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // If user is verified as Pro on the client, fetch unlocked details from server endpoint
       if (isPro && mappedJobs.length > 0) {
         try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const token = session?.access_token;
+          // A session that is still refreshing must not cost the enrichment: without it there is no logo source
+          // on any row, and the #44 policy hides all of them.
+          const token = await sessionTokenForUnlock(supabase);
           if (token) {
             let proRes: Response | null = null;
             try {

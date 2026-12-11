@@ -24,6 +24,7 @@ flagged cron follow-up below.
 | `src/app/api/admin/promo-codes/route.ts` | `for (let i = 0; i < MAX_TRIES; i++)` | Bounded: a retry loop, not per-record. At most 5 tries (MAX_TRIES) to find a free random code name after a unique-key clash; normally one pass. Admin-only, one code per request. |
 | `src/lib/billing/pendingMandate.ts` | `for (const invoice of paid)` | Bounded: the paid invoices of one Razorpay subscription (at most its total_count, 52 for weekly; normally one) when a stale pending mandate turns out to be paid. Each payment must go through the idempotent per-payment `fulfil_subscription_renewal` RPC; rare reconcile path, not a hot path. |
 | `src/lib/companies/logoQueue.ts` | `for (let i = 0; i < unique.length; i += BATCH)` | Bounded batching, not per-record: the loop walks the id list in slices of 500 and makes ONE `enqueue_company_logos` RPC per slice (a set-based call), so N ids cost ceil(N/500) round trips. Callers pass one ingest run's company ids; fail-open and stops on the first error. |
+| `src/lib/jobs/service.ts` | `for (let attempt = 1; ; attempt += 1)` | Bounded poll, not per-record: at most one wait per page load, polling `getSession()` every 300ms until a session arrives or the page's bootstrap budget (6s) runs out. It exists so a cold load's token refresh does not cost the Pro enrichment; the loop is over time, not over rows, and a shared promise means later pages of the same load do not start another. |
 
 <!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
 ```guard
@@ -38,4 +39,5 @@ pattern: src/lib/events/failedEvents.ts | for (const event of events)
 pattern: src/lib/billing/pendingMandate.ts | for (const invoice of paid)
 pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i += BATCH)
 pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
+pattern: src/lib/jobs/service.ts | for (let attempt = 1; ; attempt += 1)
 ```
