@@ -340,6 +340,17 @@ class RunTests(unittest.TestCase):
         report, _ = self.run_cohort([row("greenhouse:acme", 1), row("greenhouse:acme", 2)], [])
         self.assertEqual(report["expiry_reports"][0]["status"], "completed")
 
+    def test_one_duplicate_is_visible_per_source_every_run_and_is_not_an_alert(self):
+        """Five is the line where a skip becomes a warning, not the line where it becomes visible: one skip a
+        run for a week is a pattern nobody should have to go looking for."""
+        report, _ = self.run_cohort([row("greenhouse:acme", 1), row("greenhouse:acme", 2)], [], duplicates_for={"2"})
+        s = ingest_report.cohort_summary(report, 0, "non-workday")
+        self.assertEqual(s["duplicate_skip_alerts"], [], "one skip is a duplicate, not an identity signal")
+        text = ingest_report.render_cohort(s)
+        self.assertIn("Duplicate-key rows skipped per source (1 total; existing row kept)", text)
+        self.assertIn("- `greenhouse:acme`: 1", text)
+        self.assertNotIn("identity model needs fixing", text)
+
 
 if __name__ == "__main__":
     unittest.main()

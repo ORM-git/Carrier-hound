@@ -201,8 +201,13 @@ def render_cohort(s: dict[str, Any]) -> str:
                   "|" + "---|" * len(WORKDAY_BOARD_COLUMNS)]
         lines += ["| " + " | ".join(("-" if k == "deferred_reason" else "unknown") if b.get(k) is None else json.dumps(b[k]) if isinstance(b[k], (dict, list)) else str(b[k])
                                     for k in WORKDAY_BOARD_COLUMNS) + " |" for b in s["workday_boards"]]
+    dup_sources = [p for p in (s.get("per_source") or []) if p.get("duplicate_skipped")]
+    if dup_sources:
+        # Visible on every run, not only above the alert threshold: one skip a run for a week is a pattern.
+        lines += ["", f"**Duplicate-key rows skipped per source ({s.get('duplicate_skipped', 0)} total; existing row kept):**", ""]
+        lines += [f"- `{p['source']}`: {p['duplicate_skipped']}" for p in dup_sources]
     if s.get("duplicate_samples"):
-        lines += ["", f"**Duplicate apply_url rows skipped ({s.get('duplicate_skipped', 0)}; existing job kept):**", ""]
+        lines += ["", f"**Duplicate-key skip samples ({s.get('duplicate_skipped', 0)} total; existing job kept):**", ""]
         lines += [f"- `{r['source_key']}` [{r['stage']}] {r['reason']}" for r in s["duplicate_samples"]]
     if s.get("duplicate_skip_alerts"):
         lines += ["", "**Duplicate-key skips above the handful that a duplicate explains (identity model needs fixing):**", ""]
