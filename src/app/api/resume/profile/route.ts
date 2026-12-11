@@ -10,6 +10,7 @@
 // It only ever writes the columns the profile itself owns.
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { upsertCandidateProfileRow } from "@/lib/resume/serverProfileWrite";
 
 export const runtime = "edge";
 
@@ -83,12 +84,12 @@ async function handlePost(req: Request) {
     if (!row.updated_at) row.updated_at = new Date().toISOString();
     if (!row.email) row.email = user.email ?? null;
 
-    let { error } = await supabaseAdmin.from("candidate_profiles").upsert(row);
+    let { error } = await upsertCandidateProfileRow(supabaseAdmin, row);
 
     // Deployed schema may predate the location column; drop it and retry once rather than fail the save.
     if (error && (error.message?.includes("location") || error.code === "42703")) {
       delete row.location;
-      const retry = await supabaseAdmin.from("candidate_profiles").upsert(row);
+      const retry = await upsertCandidateProfileRow(supabaseAdmin, row);
       error = retry.error;
     }
 
