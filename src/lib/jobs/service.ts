@@ -1378,7 +1378,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
-        const poolLimit = 1000;
+        // Owner, 11 Dec, measured: the window decides the plan. The same predicate at LIMIT 1000 reads the whole
+        // active set (665k rows removed by filter, 22k heap fetches) to keep 1,827; at LIMIT 25 the planner walks
+        // the posted_at index and stops. The page draws 25 cards and its load-ahead fetches two more pages, so 200
+        // fills the first screen and the ahead pages with headroom for ranking, and asks for a fifth of the rows.
+        const poolLimit = 200;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
         // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was
