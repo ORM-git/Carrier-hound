@@ -883,9 +883,13 @@ const KNOWN_JOB_REUSE_HOURS = 24;
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
 // silently disabled detail reuse.
-async function loadKnownJobsForSource(supabase: SupabaseClient, source: SourceConfig): Promise<Map<string, KnownJob>> {
+async function loadKnownJobsForSource(
+  supabase: SupabaseClient,
+  source: SourceConfig
+): Promise<{ known: Map<string, KnownJob>; degraded: string | null }> {
   const known = new Map<string, KnownJob>();
-  if (!hasSourceIdColumn) return known; // legacy schema: no reliable per-target key, so no reuse
+  // legacy schema: no reliable per-target key, so no reuse. Not a degradation - nothing was promised.
+  if (!hasSourceIdColumn) return { known, degraded: null };
   const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
   try {
     const { data, error } = await supabase
@@ -895,16 +899,20 @@ async function loadKnownJobsForSource(supabase: SupabaseClient, source: SourceCo
       .gte('last_seen_at', since)
       .limit(2000);
     if (error) {
-      console.warn(`   ⚠️ [Detail Reuse] ${source.name}: known-job preload failed (${error.message}); fetching every detail.`);
-      return known;
+      const why = `known-job preload failed (${error.message})`;
+      console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
+      return { known, degraded: why };
     }
     for (const row of (data || []) as Array<{ source_job_id: string | null } & KnownJob>) {
       if (row.source_job_id) known.set(row.source_job_id, row);
     }
   } catch (err) {
-    console.warn(`   ⚠️ [Detail Reuse] ${source.name}: known-job preload threw (${err instanceof Error ? err.message : String(err)}); fetching every detail.`);
+    // Counted, not swallowed: a feature that turned itself off must not leave the run looking green.
+    const why = `known-job preload threw (${err instanceof Error ? err.message : String(err)})`;
+    console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
+    return { known, degraded: why };
   }
-  return known;
+  return { known, degraded: null };
 }
 
 /** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
@@ -1432,7 +1440,11 @@ async function main() {
 
       const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
       if (supabase && (adapter as { preloadsKnownJobs?: boolean }).preloadsKnownJobs) {
-        fetchCtx.knownJobs = await loadKnownJobsForSource(supabase, source);
+        const preload = await loadKnownJobsForSource(supabase, source);
+        fetchCtx.knownJobs = preload.known;
+        // Detail reuse falling back to "fetch every detail" is a degraded source, not a silent one: it lands
+        // in the same counter a source failure uses, so the run reports warning instead of success.
+        if (preload.degraded) recordSourceFailure(stats, new Error(preload.degraded));
       }
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
