@@ -116,6 +116,20 @@ describe("row 29: flag OFF is byte-identical; wiring and policy", () => {
       expect(JSON.stringify(out)).toBe(before);
     });
   }
+  // The mechanism this whole change exists for: ingest must write the adapter's classification of the FULL text, not
+  // a re-classification of the stored, truncated copy. Deleting the preference branch in workAuthorizationIngestColumns
+  // makes ingest fall back to the stored text - the original bug - and this test is what fails.
+  it("ingest prefers the adapter's full-text classification over the stored truncated description", () => {
+    const carried = extract({ description: "Active TS/SCI clearance required." });
+    const storedOnly = "We build products for customers worldwide. No security clearance is required.";
+    expect(extract({ description: storedOnly }).clearance.status).toBe("stated_no");
+    const fromAdapter = workAuthorizationIngestColumns({ description: storedOnly, workAuthorizationRequirements: carried }, "true");
+    expect(fromAdapter).toEqual({ work_authorization_requirements: carried });
+    expect((fromAdapter as any).work_authorization_requirements.clearance.status).toBe("requirement_stated");
+    // With no carried classification the stored text is the honest fallback, not a fabrication.
+    const fromStored = workAuthorizationIngestColumns({ description: storedOnly }, "true");
+    expect((fromStored as any).work_authorization_requirements.clearance.status).toBe("stated_no");
+  });
   it("ingest columns OFF add nothing; ON add one jsonb value", () => {
     expect(workAuthorizationIngestColumns(job, undefined)).toEqual({});
     expect(workAuthorizationIngestColumns(job, "1")).toEqual({});
