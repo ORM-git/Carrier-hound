@@ -23,16 +23,18 @@ function walk(dir: string): string[] {
   return out;
 }
 
-// Allowlist: exact "relative/path.ts:line" keys, mirrored in the doc.
-const ALLOWLIST = new Set([
-  "src/lib/account/exportHandler.ts:163",
-  "src/lib/account/exportHandler.ts:177",
-  "src/lib/account/deleteHandler.ts:418",
-  "src/lib/resume/storage.ts:155",
-  "src/lib/tracker/storage.ts:133",
-  "src/lib/cron/digestStorage.ts:61",
-  "src/lib/events/failedEvents.ts:670",
-]);
+// Allowlist: relative path -> the number of reviewed .select("*") sites in it. Keyed by file and count
+// rather than by line: a line number moves whenever anything above it changes, and a moved call is not a
+// new review. A new site in a listed file still fails (the count no longer matches), and a file that is
+// not listed fails outright.
+const ALLOWLIST: Record<string, number> = {
+  "src/lib/account/exportHandler.ts": 2,
+  "src/lib/account/deleteHandler.ts": 1,
+  "src/lib/resume/storage.ts": 1,
+  "src/lib/tracker/storage.ts": 1,
+  "src/lib/cron/digestStorage.ts": 1,
+  "src/lib/events/failedEvents.ts": 1,
+};
 
 const STAR_RE = /\.select\(\s*(["'`])\*\1\s*\)/g;
 
@@ -47,24 +49,34 @@ function findSites(file: string): string[] {
   return hits;
 }
 
+/** relative path -> number of sites, for every file that has at least one. */
+function countByFile(sites: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const site of sites) {
+    const file = site.slice(0, site.lastIndexOf(":"));
+    out[file] = (out[file] || 0) + 1;
+  }
+  return out;
+}
+
 describe("SELECT * discipline guard (DB sheet rank 73)", () => {
   it("every .select(\"*\") site is allowlisted and documented", () => {
     const found: string[] = [];
     walk(join(ROOT, "src")).forEach((file) => found.push(...findSites(file)));
-    const undocumented = found.filter((s) => !ALLOWLIST.has(s));
+    const byFile = countByFile(found);
+    const unreviewed = Object.keys(byFile).filter((file) => ALLOWLIST[file] !== byFile[file]);
     expect(
-      undocumented,
-      `new unreviewed .select("*") site(s): ${undocumented.join(", ")} - ` +
-        `name the columns instead, or record the justification in docs/select-star-discipline.md and this allowlist`,
+      unreviewed,
+      `unreviewed .select("*") site(s): ${unreviewed
+        .map((f) => `${f} has ${byFile[f]}, allowlisted ${ALLOWLIST[f] ?? 0}`)
+        .join("; ")} - name the columns instead, or record the justification in docs/select-star-discipline.md and this allowlist`,
     ).toEqual([]);
-    expect(found.length).toBe(ALLOWLIST.size);
   });
 
-  it("the doc records every allowlisted site", () => {
+  it("the doc records every allowlisted file", () => {
     const doc = readFileSync(join(ROOT, "docs", "select-star-discipline.md"), "utf8");
-    ALLOWLIST.forEach((site) => {
-      const [file, line] = site.split(":");
-      expect(doc.includes(`${file}:${line}`), `${site} missing from docs/select-star-discipline.md`).toBe(true);
+    Object.keys(ALLOWLIST).forEach((file) => {
+      expect(doc.includes(file), `${file} missing from docs/select-star-discipline.md`).toBe(true);
     });
   });
 });
