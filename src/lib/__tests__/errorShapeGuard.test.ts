@@ -45,6 +45,7 @@ const LEGACY = new Set([
   "error,jobs,totalCount",
   "error,parameter",
   "error,ok,retryAfter",
+  "category,code,error,hasMore,hasNextPage,jobs,nextCursor,totalCount",
 ]);
 // String-aware top-level key aliases for the documented invite-only 403 shapes
 // whose `message: "Invite-only access: ..."` string previously contributed `access`
@@ -749,6 +750,7 @@ describe("uniform error shape guard (Backend sheet rank 72)", () => {
       "error, jobs, totalCount",
       "error, parameter",
       "ok, error, retryAfter",
+      "error, code, category, jobs, totalCount, hasNextPage, hasMore, nextCursor",
     ];
     expect(docOrder.length).toBe(LEGACY.size);
     docOrder.forEach((human) => {
