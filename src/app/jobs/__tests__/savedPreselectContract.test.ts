@@ -19,7 +19,9 @@ describe("jobs page saved preselection is display only", () => {
   });
   it("desktop bar note removed (owner, 28 Nov); the drawer note keeps edit opening Preferences", () => {
     expect(src).not.toContain('<SavedPrioritiesNote where="bar"');
-    expect(src).toMatch(/savedPriorities=\{[\s\S]{0,200}setPreferencesOpen\(true\)/);
+    // Both sheets render the same note, and its edit opens the preferences editor.
+    expect(src).toMatch(/const savedNote = useMemo[\s\S]{0,700}setPreferencesOpen\(true\)/);
+    expect(src).toContain("savedPriorities={savedNote}");
   });
   it("dismisses saved display on patch and reset, and on apply only for a value the reader changed", () => {
     expect(src).toMatch(/handleFilterChange[\s\S]{0,160}dismissSaved\(/);

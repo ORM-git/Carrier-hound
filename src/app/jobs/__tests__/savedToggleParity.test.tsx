@@ -8,12 +8,16 @@
  * The shared answer is the saved value plus the tap, because that is what the controls show: the saved job type is
  * ticked before the tap and both are ticked after it. Submitting the tap alone would contradict the checkbox.
  */
+import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import JobFilterBar, { type JobFilterValues } from "@/components/jobs/JobFilterBar";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
+
+// The repo's jsdom tests put React on the global for the JSX transform the test config uses.
+(globalThis as unknown as { React: typeof React }).React = React;
 
 const EMPTY: JobFilterValues = {
   countryCode: "",

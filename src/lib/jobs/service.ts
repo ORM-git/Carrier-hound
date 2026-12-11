@@ -660,11 +660,28 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // A saved value the reader cleared on this visit stops being sent, so clearing a chip is a one-off and the feed
   // matches the controls. The saved row itself is untouched.
   const clearedSaved = new Set((clearedSavedList ?? []).filter((k): k is string => typeof k === "string" && k.length > 0));
+  // A saved list term the reader cleared ("excludedTitles:Sales") is dropped from the saved list for this visit, so a
+  // cleared chip stops narrowing the feed without touching the saved row.
+  const clearedListTerms = (key: string) =>
+    new Set(
+      [...clearedSaved]
+        .filter((t) => t.startsWith(`${key}:`))
+        .map((t) => t.slice(key.length + 1).trim().toLowerCase())
+        .filter(Boolean)
+    );
+  const withoutCleared = (list: unknown, key: string): string[] => {
+    const items = Array.isArray(list) ? list.map((v) => String(v)) : [];
+    const cleared = clearedListTerms(key);
+    return cleared.size ? items.filter((v) => !cleared.has(v.trim().toLowerCase())) : items;
+  };
   const savedForFeed: UserPreferences | null | undefined = clearedSaved.size
     ? {
         ...(preferences as UserPreferences),
         experienceLevel: clearedSaved.has("level") ? "" : (preferences?.experienceLevel ?? ""),
         datePosted: clearedSaved.has("datePosted") ? "" : (preferences?.datePosted ?? ""),
+        excludedTitles: withoutCleared(preferences?.excludedTitles, "excludedTitles"),
+        includedCompanies: withoutCleared(preferences?.includedCompanies, "includedCompanies"),
+        excludedCompanies: withoutCleared(preferences?.excludedCompanies, "excludedCompanies"),
       }
     : preferences;
   const feedConstraints = savedFeedConstraintsEnforced()

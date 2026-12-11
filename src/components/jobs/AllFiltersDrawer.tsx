@@ -49,9 +49,12 @@ interface AllFiltersDrawerProps {
   activeCount: number;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   /** Saved-priorities context (display only; never merged into the draft or Apply). */
-  savedPriorities?: { summary: string; onEdit: () => void };
+  savedPriorities?: { summary?: string; narrowing?: string; onEdit: () => void };
   /** Saved preferences the bar shows pre-selected. Seeded into the draft so the sheet and the bar agree. */
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin">>;
+  /** Saved list terms (excluded titles, companies) shown as dashed tags. Clearing one clears it for this visit only. */
+  savedListTerms?: Array<{ key: "excludedTitles" | "includedCompanies" | "excludedCompanies"; value: string }>;
+  onDismissSaved?: (id: string) => void;
   /**
    * Required-years control state, supplied by the page. Absent = unavailable (control disabled, nothing applied).
    * ready: server says the years predicate can run. tabSupported: only the Recommended feed applies it.
@@ -74,6 +77,8 @@ export default function AllFiltersDrawer({
   triggerRef,
   savedPriorities,
   savedDisplay,
+  savedListTerms,
+  onDismissSaved,
   yearsControl,
   onYearsRecheck,
   isPro = true,
@@ -385,6 +390,30 @@ export default function AllFiltersDrawer({
   const textList = (key: ListKey) => (
     <div className="space-y-2">
       <span className={LABEL}>{LIST_LABELS[key]}</span>
+      {!!savedListTerms?.some((t) => t.key === key && !(draft[key] ?? []).some((v) => v.toLowerCase() === t.value.toLowerCase())) && (
+        <div className="flex flex-wrap gap-2">
+          {savedListTerms!
+            .filter((t) => t.key === key && !(draft[key] ?? []).some((v) => v.toLowerCase() === t.value.toLowerCase()))
+            .map((t) => (
+              <span
+                key={`saved-${t.value}`}
+                data-saved="true"
+                title="From your saved preferences. Clearing it here applies to this visit only."
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-dashed border-[#BFDBFE] bg-[#EFF6FF] text-[12px] text-[#1E40AF]"
+              >
+                {t.value}
+                <button
+                  type="button"
+                  aria-label={`Hide saved ${LIST_LABELS[key]} ${t.value}`}
+                  onClick={() => onDismissSaved?.(`${key}:${t.value}`)}
+                  className="text-[#1E40AF] hover:text-[#0B1437] cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+        </div>
+      )}
       {!!draft[key]?.length && (
         <div className="flex flex-wrap gap-2">
           {draft[key]!.map((v) => (
@@ -503,7 +532,14 @@ export default function AllFiltersDrawer({
           </nav>
 
           <div ref={panelRef} onScroll={onPanelScroll} className="flex-1 p-5 overflow-y-auto space-y-6 bg-[#F1F3F7]">
-            {savedPriorities && <SavedPrioritiesNote where="drawer" summary={savedPriorities.summary} onEdit={savedPriorities.onEdit} />}
+            {savedPriorities && (
+              <SavedPrioritiesNote
+                where="drawer"
+                summary={savedPriorities.summary}
+                narrowing={savedPriorities.narrowing}
+                onEdit={savedPriorities.onEdit}
+              />
+            )}
 
             {/* 1. BASIC JOB CRITERIA */}
             <section data-section="basic" aria-label="Basic Job Criteria" className="space-y-4">

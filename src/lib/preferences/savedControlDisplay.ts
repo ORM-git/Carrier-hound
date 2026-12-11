@@ -26,6 +26,32 @@ export interface SavedControlDisplay {
 }
 
 export type SavedControlKey = keyof SavedControlDisplay;
+
+export interface SavedListTerm {
+  key: "excludedTitles" | "includedCompanies" | "excludedCompanies";
+  value: string;
+}
+
+/**
+ * The saved list terms the feed applies as NOT/ONLY title and company predicates. They are shown as dashed tags inside
+ * the sheets (they are list fields, not bar controls), and clearing one is a one-off for the visit like any other.
+ */
+export function savedListTerms(prefs: UserPreferences | null | undefined): SavedListTerm[] {
+  if (!prefs) return [];
+  const out: SavedListTerm[] = [];
+  const seen = new Set<string>();
+  for (const key of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const) {
+    for (const raw of prefs[key] ?? []) {
+      const value = String(raw ?? "").trim();
+      if (!value) continue;
+      const id = `${key}:${value.toLowerCase()}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ key, value });
+    }
+  }
+  return out;
+}
 export const SAVED_CONTROL_KEYS: SavedControlKey[] = [
   "countryCode",
   "jobType",

@@ -102,6 +102,7 @@ export default function PhoneVideoFilters({
   isPro = true,
   savedDisplay,
   onDismissSaved,
+  savedListTerms,
   savedPriorities,
 }: {
   isOpen: boolean;
@@ -114,9 +115,11 @@ export default function PhoneVideoFilters({
   /** Saved preferences shown as pre-selected on these controls only. Display only: never sent, never counted twice. */
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin">>;
   /** The reader cleared a saved value on this visit: hide it here too, and stop sending it. */
-  onDismissSaved?: (key: "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin") => void;
+  onDismissSaved?: (id: string) => void;
+  /** Saved list terms (excluded titles, companies) shown as dashed tags. */
+  savedListTerms?: Array<{ key: "excludedTitles" | "includedCompanies" | "excludedCompanies"; value: string }>;
   /** Same row the All Filters drawer shows, so the saved-preferences editor is one tap away on a phone. */
-  savedPriorities?: { summary: string; onEdit: () => void };
+  savedPriorities?: { summary?: string; narrowing?: string; onEdit: () => void };
 }) {
   const { present, exiting } = useSheetPresence(isOpen);
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
@@ -248,6 +251,20 @@ export default function PhoneVideoFilters({
   const textList = (key: ListKey) => (
     <div className="cm-vf-field">
       <div className="cm-vf-label">{LIST_LABELS[key]}</div>
+      {!!savedListTerms?.some((t) => t.key === key && !(draft[key] ?? []).some((v) => v.toLowerCase() === t.value.toLowerCase())) && (
+        <div className="cm-vf-tags">
+          {savedListTerms!
+            .filter((t) => t.key === key && !(draft[key] ?? []).some((v) => v.toLowerCase() === t.value.toLowerCase()))
+            .map((t) => (
+              <span key={`saved-${t.value}`} className="cm-vf-tag" data-saved="true" title={savedTitle}>
+                {t.value}
+                <button type="button" aria-label={`Hide saved ${LIST_LABELS[key]} ${t.value}`} onClick={() => onDismissSaved?.(`${key}:${t.value}`)}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+        </div>
+      )}
       {!!draft[key]?.length && (
         <div className="cm-vf-tags">
           {draft[key]!.map((v) => (
@@ -512,7 +529,12 @@ export default function PhoneVideoFilters({
             </div>
             <div className="cm-vf-scroll">
               {savedPriorities && (
-                <SavedPrioritiesNote where="phone" summary={savedPriorities.summary} onEdit={savedPriorities.onEdit} />
+                <SavedPrioritiesNote
+                  where="phone"
+                  summary={savedPriorities.summary}
+                  narrowing={savedPriorities.narrowing}
+                  onEdit={savedPriorities.onEdit}
+                />
               )}
               {GROUPS.map(([id, title, summary]) => (
                 <section className="cm-vf-group" key={id}>
