@@ -1055,6 +1055,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
+          // Additive logo evidence on the Pro payload. Nothing consumes these yet (#1677's three-valued policy
+          // reads the employer's masked/known state instead), so they change no rendering on their own.
+          // canonical_domain is not in PRO_HYDRATE_COLS: read it when the select carries it and fall back to
+          // domain, rather than widening the hydrate select for a field no reader asks for yet.
+          company_logo_url: row.companies?.logo_url || null,
+          company_domain: row.companies?.canonical_domain || row.companies?.domain || null,
+          logo_known: true,
           matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
@@ -1087,6 +1094,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
+        // The server never fetched a logo for this row, so its logo is unknown, not absent: a row must not be
+        // hidden for a logo nobody looked for.
+        logo_known: false,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
         matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
