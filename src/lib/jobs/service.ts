@@ -560,7 +560,7 @@ export interface FeedTailCursor {
 
 // The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
 // same encoding rather than a second one. Re-exported here for the browser path that still reads it.
-import { encodeFeedTailCursor, parseFeedTailCursor, type FeedTailCursor as SharedFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */

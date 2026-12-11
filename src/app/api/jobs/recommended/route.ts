@@ -321,10 +321,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Owner, 11 Dec: a signed-in reader keeps a tail past the ranked pool, filtered or not, because that is what the
     // browser path served them before it is retired - the feed must not start ending early as a side effect of a
     // latency fix. Guests are untouched: they already come through this route and a tail would change their results.
-    const signedInTail = Boolean(signedInUserId) && excludedSkillKeys.length === 0;
-    const dbTail = signedInTail
-      || (getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
-        && excludedSkillKeys.length === 0);
+    // Owner, 11 Dec (answer B): when the strict matches run out the feed continues with rows that relaxed one filter -
+    // the ladder - and says nothing about it. So the corpus tail stays behind its flag: the continuation for a
+    // signed-in reader is the ladder, which is on by default, not a newest-first block of unrelated jobs.
+    const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
+      && excludedSkillKeys.length === 0;
+    const tailOn = dbTail;
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
@@ -1016,8 +1018,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const lastPoolRow = poolRaw[poolRaw.length - 1];
     // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
     // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
-    const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE || signedInTail;
-    if (dbTail && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
+    const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE;
+    if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
       tailActive = true;
       const matched = cappedJobs.length;
       // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
@@ -1036,9 +1038,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at as string, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
           const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
-          const data: any[] = (tailOutcome.result?.data || []).filter((j: any) => !seenIds.has(j.id));
+          const rawTail: any[] = tailOutcome.result?.data || [];
+          // The probe row is counted BEFORE any id filtering: a probe that happens to be a row this page already
+          // shows is still proof that the query had more rows, and filtering first reported the end of the list early
+          // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
+          tailHasNext = rawTail.length > take;
+          const data: any[] = rawTail.filter((j: any) => !seenIds.has(j.id));
           tailRows = data.slice(0, take);
-          tailHasNext = data.length > take;
 
         } else {
           log.warn("Unfiltered tail query failed; serving the ranked pool only");

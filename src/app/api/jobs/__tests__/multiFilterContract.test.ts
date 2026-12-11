@@ -407,6 +407,33 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect([...dates].sort().reverse()).toEqual(dates);
     expect((await get(FT + 1)).jobs).toHaveLength(0);
   });
+  it("cursor paging returns the same rows in the same order as page-number paging", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const byPage: string[] = [];
+    const byCursor: string[] = [];
+    let cursor: string | null = null;
+    for (let p = 1; p <= 8; p++) {
+      const numbered = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=${p}&pageSize=3`, auth("tok-pro")));
+      expect(numbered.status).toBe(200);
+      const nb = await numbered.json();
+      byPage.push(...nb.jobs.map((j: any) => j.id));
+
+      const qs = cursor
+        ? `http://localhost/api/jobs/recommended?jobType=full-time&pageSize=3&cursor=${encodeURIComponent(cursor)}`
+        : `http://localhost/api/jobs/recommended?jobType=full-time&page=1&pageSize=3`;
+      // Walking continues until the cursor runs out, which includes the null-posted segment at the end of the list.
+      const keyed = await nextRecommended(new Request(qs, auth("tok-pro")));
+      expect(keyed.status).toBe(200);
+      const kb = await keyed.json();
+      byCursor.push(...kb.jobs.map((j: any) => j.id));
+      cursor = kb.nextCursor ?? null;
+      expect(kb.jobs.map((j: any) => j.id), `page ${p}`).toEqual(nb.jobs.map((j: any) => j.id));
+    }
+    // Same rows, same order, both ways - the cursor is a page-number substitute, not a different list.
+    expect(byCursor).toEqual(byPage);
+    expect(new Set(byCursor).size).toBe(byCursor.length);
+  });
+
   it("guest and Free rows are formatted exactly as on the ranked path (same lock rules)", async () => {
     const off = [await page(1, 50), await page(1, 50, "tok-free")];
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
