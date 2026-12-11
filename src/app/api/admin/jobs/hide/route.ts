@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin, verifyAdminSession } from "@/lib/admin/auth";
 import { logAdminAction } from "@/lib/admin/auditLog";
 import { adminError, NO_STORE } from "@/lib/admin/routeGuard";
+import { getRedis } from "@/lib/cache/redis";
+import { purgeSharedResponseCache } from "@/lib/cache/sharedResponseCache";
 
 export const runtime = "edge";
 
@@ -14,8 +16,12 @@ export const runtime = "edge";
 //
 // Unhide restores what the hide recorded, never a guessed "active": a job that was already expired when it was
 // hidden goes back to expired, so moderation cannot resurrect a dead listing. The prior state is read from the
-// newest job.hide audit row for that job; if there is none the route restores the live state and says so in the
-// response and in its own audit row.
+// newest job.hide audit row for that job. With no such row the route fails closed to expired and is_active false:
+// a listing nobody verified as live is never put back in front of job seekers, and the response plus the route's
+// own audit row say which path ran.
+//
+// Ingest must not undo a hide either: public.jobs is rewritten to is_active true / status 'active' on every run
+// of its source, so both ingest write paths exclude hidden rows (src/lib/jobs/moderationWrite.ts).
 //
 // Audit-first and fail-closed: if the audit row cannot be written, nothing changes.
 
@@ -51,9 +57,22 @@ async function priorState(db: any, jobId: string): Promise<{ status: string; isA
       return { status: meta.from_status, isActive: meta.from_is_active, source: "audit" };
     }
   } catch {
-    // No audit trail reachable: fall through to the documented default rather than guessing a column value.
+    // No audit trail reachable: fail closed to the state that cannot resurrect an unverified listing.
   }
-  return { status: "active", isActive: true, source: "default" };
+  return { status: "expired", isActive: false, source: "default" };
+}
+
+// A hidden row leaves public.jobs_public, but a page cached before the hide still contains it, so the search
+// response cache is dropped after every successful change. Worst case after the bust is the next request: the
+// page that used to be a hit becomes a miss and refills from the database. Best-effort - the mutation is
+// already audited and applied by the time this runs, so a cache failure is reported, never thrown.
+async function purgeSearchCache(): Promise<{ deleted: number; complete: boolean }> {
+  try {
+    const result = await purgeSharedResponseCache(getRedis());
+    return { deleted: result.deleted, complete: result.complete };
+  } catch {
+    return { deleted: 0, complete: false };
+  }
 }
 
 function checkConstraintError(err: any): boolean {
@@ -128,7 +147,8 @@ export async function POST(req: Request) {
         }
         return NextResponse.json({ error: "Could not hide the job; nothing changed" }, { status: 503, headers: NO_STORE });
       }
-      return NextResponse.json({ ok: true, jobId, status: "hidden", isActive: false, reason }, { headers: NO_STORE });
+      const cache = await purgeSearchCache();
+      return NextResponse.json({ ok: true, jobId, status: "hidden", isActive: false, reason, cache }, { headers: NO_STORE });
     }
 
     // unhide
@@ -166,6 +186,7 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({ error: "Could not unhide the job; nothing changed" }, { status: 503, headers: NO_STORE });
     }
+    const cache = await purgeSearchCache();
     return NextResponse.json(
       {
         ok: true,
@@ -173,8 +194,9 @@ export async function POST(req: Request) {
         status: prior.status,
         isActive: prior.isActive,
         restoredFrom: prior.source,
+        cache,
         note: prior.source === "default"
-          ? "No hide record found for this job, so it was restored to the live state (status active, is_active true)."
+          ? "No hide record found for this job, so it was restored to expired (is_active false) rather than live: a listing nobody verified as live is never put back in front of job seekers."
           : null,
       },
       { headers: NO_STORE },

@@ -28,6 +28,13 @@ export interface RedisAdapter {
   del(key: string): Promise<boolean>;
   /** Atomic increment; returns the new value, or null when disabled/failed. */
   incr(key: string): Promise<number | null>;
+  /**
+   * One SCAN page. Best-effort like every other call: a disabled adapter or a failure returns an empty page
+   * with cursor "0", which callers must read as "nothing more to scan", not as "the keyspace is empty".
+   */
+  scan(pattern: string, cursor?: string, count?: number): Promise<{ cursor: string; keys: string[] }>;
+  /** DEL with several keys in one call; returns how many were deleted (0 when disabled/failed). */
+  delMany(keys: string[]): Promise<number>;
   /** True when a real backend is configured (not when it is merely reachable). */
   isEnabled(): boolean;
 }
@@ -55,6 +62,8 @@ class NoopRedis implements RedisAdapter {
   async set(): Promise<boolean> { return false; }
   async del(): Promise<boolean> { return false; }
   async incr(): Promise<number | null> { return null; }
+  async scan(): Promise<{ cursor: string; keys: string[] }> { return { cursor: "0", keys: [] }; }
+  async delMany(): Promise<number> { return 0; }
   isEnabled(): boolean { return false; }
 }
 
@@ -123,6 +132,25 @@ class UpstashRestRedis implements RedisAdapter {
     if (typeof r === "string" && !/^-?\d+$/.test(r)) return null;
     const n = typeof r === "string" ? Number(r) : r;
     return typeof n === "number" && Number.isSafeInteger(n) ? n : null;
+  }
+
+  async scan(pattern: string, cursor = "0", count = 200): Promise<{ cursor: string; keys: string[] }> {
+    const safeCount = Number.isSafeInteger(count) && count > 0 && count <= 1000 ? count : 200;
+    // call() encodes each argument; encodeURIComponent leaves `*` alone, which is exactly what a MATCH
+    // pattern needs in the path, so the pattern is passed through unmodified.
+    const r = await this.call(["SCAN", cursor, "MATCH", pattern, "COUNT", safeCount]);
+    // Upstash returns [nextCursor, [keys...]]; anything else is treated as the end of the scan.
+    if (!Array.isArray(r) || r.length !== 2 || !Array.isArray(r[1])) return { cursor: "0", keys: [] };
+    const next = String(r[0] ?? "0");
+    const keys = (r[1] as unknown[]).filter((k): k is string => typeof k === "string");
+    return { cursor: next, keys };
+  }
+
+  async delMany(keys: string[]): Promise<number> {
+    if (!Array.isArray(keys) || keys.length === 0) return 0;
+    const r = await this.call(["DEL", ...keys]);
+    const n = typeof r === "string" ? Number(r) : r;
+    return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
   }
 }
 

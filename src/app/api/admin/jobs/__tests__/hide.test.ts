@@ -8,6 +8,9 @@ const state = {
   updateError: null as any,
   priorMeta: null as any,
   updates: [] as any[],
+  cachePages: [] as Array<{ cursor: string; keys: string[] }>,
+  cacheThrows: false,
+  deleted: 0,
 };
 
 const audit = vi.fn(async (_o: any) => state.audit);
@@ -50,6 +53,17 @@ vi.mock("@/lib/admin/auth", () => ({
   }),
 }));
 vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: (o: any) => audit(o) }));
+vi.mock("@/lib/cache/redis", () => ({
+  getRedis: () => ({
+    isEnabled: () => true,
+    scan: async () => {
+      if (state.cacheThrows) throw new Error("redis down");
+      const page = state.cachePages.shift();
+      return page ?? { cursor: "0", keys: [] };
+    },
+    delMany: async (keys: string[]) => { state.deleted += keys.length; return keys.length; },
+  }),
+}));
 vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 
 import { POST } from "../hide/route";
@@ -65,6 +79,9 @@ beforeEach(() => {
   state.updateError = null;
   state.priorMeta = null;
   state.updates = [];
+  state.cachePages = [];
+  state.cacheThrows = false;
+  state.deleted = 0;
   audit.mockClear();
 });
 
@@ -153,12 +170,15 @@ describe("POST /api/admin/jobs/hide", () => {
     expect(state.updates).toEqual([{ status: "expired", is_active: false }]);
   });
 
-  it("says so when there is no hide record to restore from", async () => {
+  it("fails closed to expired, not live, when there is no hide record to restore from", async () => {
     state.job = { status: "hidden", is_active: false };
     const res = await post({ jobId: "job-1", action: "unhide" });
     const body = await res.json();
     expect(body.restoredFrom).toBe("default");
-    expect(String(body.note)).toContain("restored to the live state");
+    expect(body).toMatchObject({ status: "expired", isActive: false });
+    expect(state.updates).toEqual([{ status: "expired", is_active: false }]);
+    expect(audit.mock.calls[0][0]).toMatchObject({ action: "job.unhide", metadata: { to_status: "expired", to_is_active: false, restored_from: "default" } });
+    expect(String(body.note)).toContain("restored to expired");
   });
 
   it("refuses to unhide a job that is not hidden", async () => {
@@ -172,5 +192,33 @@ describe("POST /api/admin/jobs/hide", () => {
     state.audit = false;
     expect((await post({ jobId: "job-1", action: "unhide" })).status).toBe(503);
     expect(state.updates).toEqual([]);
+  });
+
+  it("drops the cached search pages after a hide, so the next request is a miss", async () => {
+    state.cachePages = [
+      { cursor: "42", keys: ["cc:v1:resp:a", "cc:v1:resp:b"] },
+      { cursor: "0", keys: ["cc:v1:resp:c"] },
+    ];
+    const body = await (await post(HIDE)).json();
+    expect(body.cache).toEqual({ deleted: 3, complete: true });
+    expect(state.deleted).toBe(3);
+  });
+
+  it("still hides the job when the cache cannot be reached, and says the purge did not complete", async () => {
+    state.cacheThrows = true;
+    const res = await post(HIDE);
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.status).toBe("hidden");
+    expect(body.cache).toEqual({ deleted: 0, complete: false });
+    expect(state.updates).toEqual([{ status: "hidden", is_active: false }]);
+  });
+
+  it("drops the cached search pages after an unhide too", async () => {
+    state.job = { status: "hidden", is_active: false };
+    state.priorMeta = { from_status: "active", from_is_active: true };
+    state.cachePages = [{ cursor: "0", keys: ["cc:v1:resp:a"] }];
+    const body = await (await post({ jobId: "job-1", action: "unhide" })).json();
+    expect(body.cache).toEqual({ deleted: 1, complete: true });
   });
 });
