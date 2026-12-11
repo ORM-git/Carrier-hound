@@ -19,6 +19,7 @@ import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { isExplicitClear, savedOrExplicit } from "@/lib/preferences/savedValueOverride";
+import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
@@ -1355,7 +1356,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Explicit beats saved, and an explicit clear (countryCode=all, the value the filter bar sends when a
         // saved chip is removed) means no country clause at all. Without that, removing a saved country sent
         // nothing, the pool fell back to the saved row, and the chip came back on the next request.
-        const poolCountry = savedOrExplicit(countryCode, preferences?.countryCode || preferences?.country || "");
+        const identity = feedRequestIdentity({ countryCode, jobType, workModel }, preferences as any);
+        const poolCountry = identity.country;
         if (poolCountry) {
           // Resolve a name the way the eligibility code does ("Germany" -> DE, "United States" -> US). Truncating the
           // first two letters turned Germany into GE, which is Georgia, and the United States into UN, which is
@@ -1365,7 +1367,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           if (clause.kind === "or") poolBase = poolBase.or(clause.expr);
           else if (clause.code) poolBase = poolBase.eq("country_code", clause.code);
         }
-        const poolJobType = jobTypeOrClause(savedOrExplicit(jobType, (preferences?.employmentTypes || []).join(",")));
+        const poolJobType = jobTypeOrClause(identity.jobTypes);
         if (poolJobType) poolBase = poolBase.or(poolJobType);
         const poolQuery = poolBase
           .order("posted_at", { ascending: false, nullsFirst: false })
