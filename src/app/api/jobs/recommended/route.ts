@@ -1,4 +1,5 @@
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
+import { filterCheapRows } from "@/lib/jobs/degradedRowFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -789,9 +790,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         poolDegraded = true;
         const cheapStart = Date.now();
         const cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, Date.now() + CHEAP_FALLBACK_BUDGET_MS);
-        const cheap = cheapOutcome.kind === "ok" && !cheapOutcome.result?.error && Array.isArray(cheapOutcome.result?.data)
+        const cheapRaw = cheapOutcome.kind === "ok" && !cheapOutcome.result?.error && Array.isArray(cheapOutcome.result?.data)
           ? cheapOutcome.result.data
           : [];
+        // Owner report 11 Dec (filter matrix): this read carries only the category, so serving it as-is showed rows
+        // that contradicted the chips the reader had set (country=US + jobType=full-time answered 8 rows, 8 of them
+        // not full-time). Every row now has to survive the same strict filters the pool runs, using the client-side
+        // twins of that SQL; whatever cannot be shown to satisfy a chip is dropped. Nothing surviving is the 503
+        // below, so a degraded page either shows rows that honour the chips or shows the retry card - never a page
+        // that quietly disagrees with its own filter bar.
+        const cheap = filterCheapRows(cheapRaw as any[], strictFilters);
+        if (cheapRaw.length > cheap.length) {
+          log.warn("Degraded cheap read dropped rows that contradicted the active filters", { reason: degradedReason, read: cheapRaw.length, kept: cheap.length });
+        }
         serverTiming.push(`cheap;dur=${Date.now() - cheapStart}`);
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
@@ -801,7 +812,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
-          log.error("Recommended pool, windowed pool and cheap recent read all failed; answering 503", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
+          log.error("Recommended pool, windowed pool and cheap recent read all failed or contradicted the active filters; answering 503", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
           degradedReason = "pool-timeout-empty";
           serverTiming.push(`total;dur=${Date.now() - strictStart}`);
           return respond(
