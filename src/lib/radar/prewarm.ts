@@ -9,8 +9,10 @@
  * placeholder waiting on that chain.
  *
  * Both calls below only warm caches. Mounting is still gated on the access check, so this changes no state
- * and no pixels. They run after the auth answer arrives and before the pro read resolves, so they overlap the
- * slower half of the chain without making a signed-out visitor pay for any of it.
+ * and no pixels. They run after the auth answer arrives and before the pro read resolves, and only when the
+ * session cache already says Pro: the returning Pro visitor - the one who reloads this page - gets the overlap,
+ * while a Free visitor (the majority of signed-in traffic) and a signed-out visitor download neither the chunk
+ * nor the texture. With no cached answer the page takes the serial path it always had.
  */
 
 /** The default map style's texture, warmed alongside the chunk so the two arrive in parallel. */

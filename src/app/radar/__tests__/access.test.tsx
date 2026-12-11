@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ user: null as any, pro: false, definitive: true, replace: vi.fn(), prewarm: vi.fn(), prewarmTexture: vi.fn(), proPending: null as null | Promise<void> }));
+const h = vi.hoisted(() => ({ user: null as any, pro: false, definitive: true, cachedPro: null as any, replace: vi.fn(), prewarm: vi.fn(), prewarmTexture: vi.fn(), proPending: null as null | Promise<void> }));
 vi.mock("next/navigation", () => {
   const router = { replace: h.replace };
   return { useRouter: () => router };
@@ -18,6 +18,7 @@ vi.mock("@/components/billing/ProLockScreen", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => h.user }));
 vi.mock("@/lib/billing/subscription", () => ({
+  getCachedProAccessStatus: () => h.cachedPro,
   getProAccessStatus: async () => {
     if (h.proPending) await h.proPending;
     return { isPro: h.pro, isDefinitive: h.definitive };
@@ -29,6 +30,7 @@ beforeEach(() => {
   h.user = { id: "fixture-owner" };
   h.pro = false;
   h.definitive = true;
+  h.cachedPro = null;
   h.replace.mockReset();
   h.prewarm.mockReset();
   h.prewarmTexture.mockReset();
@@ -53,8 +55,9 @@ describe("Radar route access stays closed", () => {
     expect(screen.queryByTestId("radar-globe")).toBeNull();
     expect(screen.queryByTestId("upgrade")).toBeNull();
   });
-  it("starts the 3D chunk while the entitlement read is still in flight", async () => {
+  it("starts the 3D chunk while the entitlement read is still in flight, when the cache says Pro", async () => {
     h.pro = true;
+    h.cachedPro = { isPro: true, isDefinitive: true };
     let release: () => void = () => {};
     h.proPending = new Promise<void>((r) => { release = r; });
     render(<RadarPage />);
@@ -74,6 +77,39 @@ describe("Radar route access stays closed", () => {
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/login?returnTo=/radar"));
     expect(h.prewarm).not.toHaveBeenCalled();
     expect(h.prewarmTexture).not.toHaveBeenCalled();
+  });
+
+  it("warms nothing for a signed-in Free visitor with no cached entitlement", async () => {
+    render(<RadarPage />);
+    await screen.findByTestId("upgrade");
+    expect(h.prewarm).not.toHaveBeenCalled();
+    expect(h.prewarmTexture).not.toHaveBeenCalled();
+  });
+
+  it("warms nothing when the cached entitlement says Free", async () => {
+    h.cachedPro = { isPro: false, isDefinitive: true };
+    render(<RadarPage />);
+    await screen.findByTestId("upgrade");
+    expect(h.prewarm).not.toHaveBeenCalled();
+    expect(h.prewarmTexture).not.toHaveBeenCalled();
+  });
+
+  it("warms nothing when the cached entitlement is not definitive", async () => {
+    h.cachedPro = { isPro: true, isDefinitive: false };
+    h.definitive = false;
+    render(<RadarPage />);
+    await screen.findByTestId("radar-access-retry");
+    expect(h.prewarm).not.toHaveBeenCalled();
+    expect(h.prewarmTexture).not.toHaveBeenCalled();
+  });
+
+  it("warms the Pro path once for a returning Pro visitor whose cache says Pro", async () => {
+    h.pro = true;
+    h.cachedPro = { isPro: true, isDefinitive: true };
+    render(<RadarPage />);
+    await screen.findByTestId("radar-globe");
+    expect(h.prewarm).toHaveBeenCalledTimes(1);
+    expect(h.prewarmTexture).toHaveBeenCalledTimes(1);
   });
 
   it("renders only after confirmed Pro check", async () => {

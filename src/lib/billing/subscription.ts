@@ -33,6 +33,20 @@ let activeProStatusPromise: Promise<ProAccessStatus> | null = null;
 let activeProStatusUserId: string | null = null;
 const CACHE_TTL_MS = 60 * 1000; // 60 seconds session cache
 
+/**
+ * The last definitive server answer for this user, if it is still inside the session cache window.
+ * Read-only: it never starts a request and never returns a guess. Callers use it to decide whether a route
+ * may start Pro-only work before its own entitlement read resolves, so a visitor with no cached answer
+ * pays nothing.
+ */
+export function getCachedProAccessStatus(userId?: string): ProAccessStatus | null {
+  if (!cachedProStatus) return null;
+  if (userId && cachedProStatus.userId !== userId) return null;
+  if (!cachedProStatus.status.isDefinitive) return null;
+  if (Date.now() - cachedProStatus.timestamp >= CACHE_TTL_MS) return null;
+  return cachedProStatus.status;
+}
+
 export function invalidateProAccessCache(): void {
   cachedProStatus = null;
   activeProStatusPromise = null;
