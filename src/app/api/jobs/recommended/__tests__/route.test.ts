@@ -1375,8 +1375,17 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     const idsOf = (b: any) => b.jobs.map((j: any) => j.id).sort();
 
     expect(idsOf(byName)).toEqual(idsOf(bySlug)); // same set both ways
-    expect(idsOf(byName)).toEqual(["mkt-1", "mkt-2"]); // only the category, no title or location accidents
-    expect(idsOf(byName)).not.toContain("eng-1");
+    // QA, 11 Dec: assert the ORDER, not the set. The category's own rows come first, and anything the ladder adds
+    // comes after them and says which rung it came from. Asserting the exact set made this pass on the shape of the
+    // query instead of on what the reader sees first, and a guard that passes on shape is how "the label renders" was
+    // once mistaken for "the filter applies".
+    const ids = byName.jobs.map((j: any) => j.id);
+    const own = ids.filter((id: string) => id.startsWith("mkt-"));
+    expect(own.sort()).toEqual(["mkt-1", "mkt-2"]); // the category matched its own rows, no title or location accidents
+    expect(ids.slice(0, own.length).sort()).toEqual(["mkt-1", "mkt-2"]); // and they are first
+    for (const j of byName.jobs.slice(own.length)) {
+      expect(j.tierProvenance.relaxations).toContain("role"); // everything after them came from the category rung
+    }
 
     const bad = await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&category=not-a-category"));
     expect(bad.status).toBe(400);
