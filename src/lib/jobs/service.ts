@@ -678,6 +678,45 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
+  // One builder for the server search query string: the server path and the page-one fallback below must ask
+  // the server the same question, so neither can drift from the other's filter list.
+  const buildSearchParams = () => {
+    const params = new URLSearchParams({
+      q: (search || '').trim(),
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (category && category !== "all") params.set("category", category);
+    if (remoteOnly) params.set("remoteOnly", "true");
+    if (location && location !== "all") params.set("location", location);
+    if (effectiveLevel && effectiveLevel !== "all") {
+      const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
+      if (normLevel) params.set("level", normLevel);
+    }
+    if (jobType && jobType !== "all") params.set("jobType", jobType);
+    if (workModel && workModel !== "all") params.set("workModel", workModel);
+    if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
+    appendFeedConstraintParams(params, feedConstraints);
+    appendRequiredYearsParams(params, requiredYears);
+    appendExcludedSkillParams(params, excludedSkills);
+    appendIndustryParams(params, industriesInclude, industriesExclude);
+    appendPreferenceExclusionParams(params, prefExclusions);
+    if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
+    if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
+    if (salaryMin) {
+      params.set("salaryMin", String(salaryMin));
+      if (salaryCurrency && String(salaryCurrency).trim()) {
+        params.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
+      }
+    }
+    if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
+    if (company && company !== "all") params.set("company", company);
+    if (cursor) params.set("cursor", cursor);
+    if (sortBy) params.set("sortBy", sortBy);
+    if (options.eligibility) params.set("eligibility", options.eligibility);
+    if (options.currency) params.set("currency", options.currency);
+    return params;
+  };
   const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
   const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
   if (shouldUseServer) {
@@ -819,40 +858,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         return DEGRADED_JOBS_RESULT;
       }
 
-      const params = new URLSearchParams({
-        q: (search || '').trim(),
-        page: String(page),
-        pageSize: String(pageSize),
-      });
-      if (category && category !== "all") params.set("category", category);
-      if (remoteOnly) params.set("remoteOnly", "true");
-      if (location && location !== "all") params.set("location", location);
-      if (effectiveLevel && effectiveLevel !== "all") {
-        const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
-        if (normLevel) params.set("level", normLevel);
-      }
-      if (jobType && jobType !== "all") params.set("jobType", jobType);
-      if (workModel && workModel !== "all") params.set("workModel", workModel);
-      if (effectiveDatePosted) params.set("datePosted", effectiveDatePosted);
-      appendFeedConstraintParams(params, feedConstraints);
-      appendRequiredYearsParams(params, requiredYears);
-      appendExcludedSkillParams(params, excludedSkills);
-      appendIndustryParams(params, industriesInclude, industriesExclude);
-      appendPreferenceExclusionParams(params, prefExclusions);
-      if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
-      if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
-      if (salaryMin) {
-        params.set("salaryMin", String(salaryMin));
-        if (salaryCurrency && String(salaryCurrency).trim()) {
-          params.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
-        }
-      }
-      if (sourceType && sourceType !== "all") params.set("sourceType", sourceType);
-      if (company && company !== "all") params.set("company", company);
-      if (cursor) params.set("cursor", cursor);
-      if (sortBy) params.set("sortBy", sortBy);
-      if (options.eligibility) params.set("eligibility", options.eligibility);
-      if (options.currency) params.set("currency", options.currency);
+      const params = buildSearchParams();
 
       // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
       const sessionToken = sessionTokenFor(params);
@@ -1079,6 +1085,37 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     return query;
     };
     const query = buildBaseQuery();
+
+    // Owner report 11 Dec (signed in as Pro, /jobs?level=mid): the browser path composed an empty page and
+    // answered jobs: [] with no server request and no error, so the page painted zero cards with nothing to
+    // act on. The server applies the same filters against the whole corpus, so page one asks it once before an
+    // empty page is allowed to stand. This is not a retry of a failed read: nothing failed, and the request is a
+    // different one (the server search route), which is the only path that can answer a filter the browser
+    // cannot. A later page keeps its cursor walk; an empty window there is not a skipped request.
+    const runServerSearchFallback = async (): Promise<GetJobsResult | null> => {
+      let token: string | undefined;
+      try { token = (await supabase.auth.getSession())?.data?.session?.access_token; } catch { token = undefined; }
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      let res: Response;
+      try {
+        res = await fetch(`${baseUrl}/api/jobs/search?${buildSearchParams().toString()}`, { headers, signal: options.signal });
+      } catch {
+        return null;
+      }
+      if (!res.ok) return null;
+      let json: any;
+      try { json = await res.json(); } catch { return null; }
+      const rows = (json.jobs || []).map(normalizeLeanWireRow);
+      return {
+        jobs: rows,
+        ...resolveSearchTotal(json),
+        nextCursor: json.nextCursor ?? null,
+        hasNextPage: Boolean(json.hasNextPage),
+        isDegraded: Boolean(json.degraded) && rows.length === 0,
+        appliedEligibility: json.appliedEligibility || null,
+        ...(json.degraded ? { error: "degraded" } : {}),
+      };
+    };
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1362,6 +1399,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // A page the gate allowed nothing in is not the end of the list. The tail cursor points below the rows
         // this request already read, so the client asks again and the walk continues from there instead of the
         // feed stopping on an empty page and rescanning the same rows on the next load.
+        // Page one has answered nothing yet, so it asks the server instead of skipping the request.
+        if (from === 0 && !isLegacyBehavior) {
+          const serverAnswer = await runServerSearchFallback();
+          if (serverAnswer) return serverAnswer;
+        }
         return {
           jobs: [],
           totalCount: count ?? 0,
