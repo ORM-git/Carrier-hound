@@ -114,28 +114,45 @@ describe("flag on", () => {
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(state.jobQueries).toBe(3); // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out)
+    // Owner, 11 Dec: the ladder lightens the filters instead of ending the list, and there is no other-countries
+    // rung any more - a job he cannot take is not better than the end of the list. With no optional filter on this
+    // request, the only rung left is the category/role gate: strict, then +role.
+    expect(state.jobQueries).toBe(2);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
     expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
-    // Owner 9 Dec: the other-countries tier is worldwide/open remote only - an on-site US row never widens in.
+    expect(body.relaxed).toEqual(["category"]); // "role" in the contract is the category/role gate
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
     expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows carry the claim
   });
 
-  it("explicit filter-bar country relaxes only at the last tier: other countries, worldwide remote only (owner 9 Dec)", async () => {
+  it("country is never relaxed: the list ends rather than showing a job he cannot take (owner, 11 Dec)", async () => {
     const WW = job("t7-ww-frontend", { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US" });
     const ONSITE = job("t7-onsite-frontend", { title: "Frontend Developer", location: "London, UK", country_code: "GB", country: "GB" });
     state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&country_code=IN");
-    expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
-      expect.arrayContaining([["t2-in-sales", ["role"]], ["t7-ww-frontend", ["other_countries"]]]),
-    );
+    // Reverses the 9 Dec other-countries tier. Nothing outside the country filter comes back, and no rung claims to
+    // have relaxed it: the end of the list is the honest answer here.
+    for (const j of body.jobs) expect(j.tierProvenance.relaxations).not.toContain("other_countries");
+    expect(ids(body)).not.toContain("t7-ww-frontend");
     expect(ids(body)).not.toContain("t7-onsite-frontend");
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
+  });
+
+  // The one that matters: the strict filters match nothing and the ladder is what fills the page. It fails when the
+  // ladder is off (0 jobs, no `relaxed`), so it cannot pass by accident.
+  it("strict filters return nothing: the ladder fills the page and the response names the rung", async () => {
+    const on = await call("&jobType=contract");
+    expect(ids(on.body).length).toBeGreaterThan(0);
+    expect(on.body.relaxed).toEqual(expect.arrayContaining(["job_type"]));
+
+    delete process.env.TIER_CONTINUATION_ENABLED;
+    const off = await call("&jobType=contract");
+    expect(ids(off.body)).toEqual([]);
+    expect(off.body.relaxed).toBeUndefined();
   });
 
   it("paging spans tiers with no duplicates or gaps", async () => {
