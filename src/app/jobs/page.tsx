@@ -505,6 +505,14 @@ function JobsPageInner() {
   // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
   const lastVisibleKeyRef = useRef<string>("");
 
+  // The id a cold load was asked for, held across the URL-init effect's re-runs on [isPro]. The URL-sync
+  // effect drops id= while the first detail read is still in flight (selectedJob is null and the read clears
+  // pendingJobIdRef), and the re-run must not read that as "there is no job to restore".
+  const urlJobIdRef = useRef<string | null>(null);
+  // A detail read that has been superseded by a later one must not write state: the locked read and the Pro
+  // read answer the same question and only the newest may decide.
+  const detailReadAttemptRef = useRef(0);
+
   // Static export safe: Read URL query parameters client-side via window.location.search
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -556,12 +564,17 @@ function JobsPageInner() {
       setActiveTab("recommended");
     }
 
-    if (qId) {
-      pendingJobIdRef.current = qId;
+    if (qId) urlJobIdRef.current = qId;
+    // Prefer the URL, then the id this load started with: the sync may already have deleted it.
+    const restoreId = qId || urlJobIdRef.current;
+    if (restoreId) {
+      const attempt = ++detailReadAttemptRef.current;
+      pendingJobIdRef.current = restoreId;
       setDetailLoading(true);
       setDetailStatus(null);
-      getLiveJobById(qId, isPro)
+      getLiveJobById(restoreId, isPro)
         .then((job) => {
+          if (attempt !== detailReadAttemptRef.current) return;
           pendingJobIdRef.current = null;
           setDetailLoading(false);
           if (job) {
@@ -574,6 +587,7 @@ function JobsPageInner() {
           }
         })
         .catch(() => {
+          if (attempt !== detailReadAttemptRef.current) return;
           pendingJobIdRef.current = null;
           setDetailLoading(false);
           setDetailStatus("not-found");
@@ -797,6 +811,7 @@ function JobsPageInner() {
         }
       } else {
         pendingJobIdRef.current = null;
+        urlJobIdRef.current = null;
         setSelectedJob(null);
         setDetailLoading(false);
         setDetailStatus(null);
@@ -2169,6 +2184,8 @@ function JobsPageInner() {
   const handleBackToList = () => {
     jobSelectionGateRef.current!.cancel();
     pendingJobIdRef.current = null;
+    // Closing the detail ends the restore: a later re-run must not reopen it.
+    urlJobIdRef.current = null;
     setSelectedJob(null);
     setDetailLoading(false);
     setDetailStatus(null);
