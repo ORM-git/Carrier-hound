@@ -83,7 +83,7 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
-import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
+import { arrivalAgeLabel, postedAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -2938,7 +2938,9 @@ function JobsPageInner() {
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = isEarlyApplicant(job);
-                        const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
+                        // Arrival where the row has one, feed date where it does not: the badge above and the label
+                        // here must read the same clock, or a card shows a fresh chip beside no age at all.
+                        const postedRelative = arrivalAgeLabel(job.firstSeenAt) || postedAgeLabel(job.postedAt || job.date) || null;
                         const companyPills = getCompanyTagPills(job.category);
                         const locInfo = parseJobLocation(job.location);
                         const jobLevel = inferJobLevel(job.title);
