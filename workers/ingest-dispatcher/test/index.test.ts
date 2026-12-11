@@ -30,9 +30,9 @@ describe("declared fires", () => {
   });
 
   it("matches a light fire at :17 inside the declared hours", () => {
-    const fires = firesAt(at("2026-12-11T05:17:00Z"));
+    const fires = firesAt(at("2026-12-11T04:17:00Z"));
     expect(fires).toHaveLength(1);
-    expect(fires[0]).toMatchObject({ workflow: "ingest.yml", cron: "17 1-17 * * *", profile: "light", hour: 5 });
+    expect(fires[0]).toMatchObject({ workflow: "ingest.yml", cron: "17 1-17/3 * * *", profile: "light", hour: 4 });
   });
 
   it("does not fire a light run outside 01:00-17:00 UTC", () => {
@@ -40,9 +40,9 @@ describe("declared fires", () => {
     expect(firesAt(at("2026-12-11T00:17:00Z"))).toHaveLength(0);
   });
 
-  it("matches python-ingest at :47 on its four-hourly hours only", () => {
-    expect(firesAt(at("2026-12-11T02:47:00Z"))).toMatchObject([{ workflow: "python-ingest.yml", cron: "47 2-23/4 * * *" }]);
-    expect(firesAt(at("2026-12-11T04:47:00Z"))).toHaveLength(0);
+  it("matches python-ingest at :20 on its six-hourly hours only", () => {
+    expect(firesAt(at("2026-12-11T00:20:00Z"))).toMatchObject([{ workflow: "python-ingest.yml", cron: "20 0-23/6 * * *" }]);
+    expect(firesAt(at("2026-12-11T04:20:00Z"))).toHaveLength(0);
   });
 
   it("does nothing on a tick that matches no declared fire", () => {
@@ -108,8 +108,8 @@ describe("idempotency", () => {
 });
 
 describe("light fires wait for the workflow to be able to reproduce them", () => {
-  const light: DeclaredFire = { workflow: "ingest.yml", cron: "17 1-17 * * *", minute: 17, hour: 5, profile: "light" };
-  const fireTime = at("2026-12-11T05:17:00Z");
+  const light: DeclaredFire = { workflow: "ingest.yml", cron: "17 1-17/3 * * *", minute: 17, hour: 4, profile: "light" };
+  const fireTime = at("2026-12-11T04:17:00Z");
 
   it("is refused while LIGHT_FIRES_ENABLED is off, and says why", () => {
     const decision = decideFire(light, [], fireTime, 20, false);
@@ -119,7 +119,7 @@ describe("light fires wait for the workflow to be able to reproduce them", () =>
 
   it("dispatches the fire input once it is enabled", () => {
     const decision = decideFire(light, [], fireTime, 20, true);
-    expect(decision).toMatchObject({ action: "dispatch", inputs: { fire: "17 1-17 * * *" } });
+    expect(decision).toMatchObject({ action: "dispatch", inputs: { fire: "17 1-17/3 * * *" } });
   });
 });
 
@@ -129,7 +129,7 @@ describe("dispatch inputs are the scheduled fire's own", () => {
   });
 
   it("python-ingest gets the same inputs the existing watchdog proves work", () => {
-    expect(dispatchInputs({ workflow: "python-ingest.yml", cron: "47 2-23/4 * * *", minute: 47, hour: 2, profile: "python" })).toEqual({
+    expect(dispatchInputs({ workflow: "python-ingest.yml", cron: "20 0-23/6 * * *", minute: 20, hour: 0, profile: "python" })).toEqual({
       cohort: "both",
       mode: "write-production-expire",
       confirm: "WRITE PRODUCTION AND EXPIRE",
