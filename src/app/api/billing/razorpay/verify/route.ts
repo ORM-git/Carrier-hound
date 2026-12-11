@@ -107,8 +107,49 @@ export async function POST(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const deps = (req as any).__testDeps || {};
   const cfEnv = await getCloudflareEnv(deps);
+  // Read the body once, before any rejection: every early return below has to leave a durable record of
+  // WHICH order it refused, and the pending panel's "Check payment status" sends the same body again.
+  const body: VerifyPayload = await req.json().catch(() => ({} as VerifyPayload));
+  const bodyOrderId = body.order_id || body.razorpay_order_id;
+  const bodyPaymentId = body.payment_id || body.razorpay_payment_id;
+
+  /**
+   * A rejected verify used to leave nothing behind: the buyer's stuck screen had to be inferred from a log
+   * line that was never written. Each early return below records its reason, the order and payment it was
+   * about, and whether a session was present. Never the signature, card data or any secret.
+   */
+  const recordRejection = async (input: {
+    reason: string;
+    status: number;
+    sessionPresent: boolean;
+    sessionValid?: boolean;
+    admin?: any;
+    extra?: Record<string, any>;
+  }) => {
+    try {
+      await recordFailedEvent({
+        source: "razorpay_verify_rejected",
+        eventId: `verify-reject:${input.reason}:${bodyOrderId || bodyPaymentId || "no-ids"}`,
+        payload: {
+          order_id: bodyOrderId || null,
+          payment_id: bodyPaymentId || null,
+          reason: input.reason,
+          http_status: input.status,
+          session_present: input.sessionPresent,
+          session_valid: input.sessionValid ?? null,
+          ...(input.extra || {}),
+        },
+        error: new Error(`verify rejected: ${input.reason}`),
+        supabaseClient: input.admin,
+      });
+    } catch (_) {
+      // A recorder failure never changes the response.
+    }
+  };
+
   try {
     if (getRuntimeEnv("NEXT_PUBLIC_BILLING_ENABLED", cfEnv) !== "true") {
+      await recordRejection({ reason: "billing_disabled", status: 503, sessionPresent: false });
       return NextResponse.json(
         { error: "Billing is currently unavailable", code: "BILLING_DISABLED" },
         { status: 503 }
@@ -117,6 +158,8 @@ export async function POST(req: Request) {
 
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      // No session at all: the case a UPI return produces. Recorded so a stuck buyer is readable, not inferred.
+      await recordRejection({ reason: "no_auth_header", status: 401, sessionPresent: false });
       return NextResponse.json({ error: "Missing or invalid authorization header" }, { status: 401 });
     }
 
@@ -135,6 +178,7 @@ export async function POST(req: Request) {
         getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv);
 
       if (!supabaseUrl || !serviceRoleKey) {
+        await recordRejection({ reason: "config_missing", status: 500, sessionPresent: true, sessionValid: false });
         return NextResponse.json({ error: "Supabase service configuration missing" }, { status: 500 });
       }
 
@@ -150,6 +194,14 @@ export async function POST(req: Request) {
     } = await supabaseAdmin.auth.getUser(token);
 
     if (userError || !user) {
+      await recordRejection({
+        reason: "invalid_session",
+        status: 401,
+        sessionPresent: true,
+        sessionValid: false,
+        admin: supabaseAdmin,
+        extra: { session_error: String((userError as any)?.message || "no user").slice(0, 120) },
+      });
       return NextResponse.json({ error: "Invalid user session token" }, { status: 401 });
     }
 
@@ -160,6 +212,7 @@ export async function POST(req: Request) {
     const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", cfEnv);
 
     if (!keySecret || !keyId) {
+      await recordRejection({ reason: "keys_missing", status: 503, sessionPresent: true, sessionValid: true, admin: supabaseAdmin });
       return NextResponse.json(
         { error: "test keys not configured", code: "RAZORPAY_TEST_KEYS_NOT_CONFIGURED" },
         { status: 503 }
@@ -168,18 +221,26 @@ export async function POST(req: Request) {
 
     const serverMode = getRazorpayKeyMode(keyId);
     if (serverMode === "unknown") {
+      await recordRejection({ reason: "keys_missing", status: 503, sessionPresent: true, sessionValid: true, admin: supabaseAdmin });
       return NextResponse.json(
         { error: "test keys not configured", code: "RAZORPAY_TEST_KEYS_NOT_CONFIGURED" },
         { status: 503 }
       );
     }
 
-    const body: VerifyPayload = await req.json().catch(() => ({}));
-    const orderId = body.order_id || body.razorpay_order_id;
-    const paymentId = body.payment_id || body.razorpay_payment_id;
+    const orderId = bodyOrderId;
+    const paymentId = bodyPaymentId;
     const signature = body.razorpay_signature;
 
     if (!orderId || !paymentId || !signature) {
+      await recordRejection({
+        reason: "missing_fields",
+        status: 400,
+        sessionPresent: true,
+        sessionValid: true,
+        admin: supabaseAdmin,
+        extra: { has_order_id: Boolean(orderId), has_payment_id: Boolean(paymentId), has_signature: Boolean(signature) },
+      });
       return NextResponse.json(
         { error: "Missing required order_id, payment_id or razorpay_signature" },
         { status: 400 }
@@ -189,6 +250,13 @@ export async function POST(req: Request) {
     // Verify HMAC-SHA256 signature
     const isValid = await verifySignature(orderId, paymentId, signature, keySecret);
     if (!isValid) {
+      await recordRejection({
+        reason: "invalid_signature",
+        status: 400,
+        sessionPresent: true,
+        sessionValid: true,
+        admin: supabaseAdmin,
+      });
       return NextResponse.json(
         { error: "Invalid payment signature", code: "INVALID_SIGNATURE" },
         { status: 400 }
@@ -204,6 +272,14 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (orderErr || !orderRow) {
+      await recordRejection({
+        reason: "order_not_found",
+        status: 404,
+        sessionPresent: true,
+        sessionValid: true,
+        admin: supabaseAdmin,
+        extra: { user_id: user.id, order_error: String((orderErr as any)?.message || "").slice(0, 120) },
+      });
       return NextResponse.json(
         { error: "Payment order record not found or access denied", code: "ORDER_NOT_FOUND" },
         { status: 404 }
