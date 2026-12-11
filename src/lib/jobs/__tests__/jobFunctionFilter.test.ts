@@ -37,6 +37,25 @@ describe("job function v2", () => {
     expect(m("Strategy Lead", "strategy-management")).toBe(true);
     expect(m("Pastry Chef", "consulting")).toBe(false);
   });
+  it("customer-support matches the function, not the words support and customer", () => {
+    // Sweep of 11 Dec: the bare-word hints returned 7 customer-support rows out of 25 (8 other, 5 sales, 2 ai).
+    expect(m("Technical Support Engineer", "customer-support")).toBe(true);
+    expect(m("Customer Service Representative", "customer-support")).toBe(true);
+    expect(m("Help Desk Analyst", "customer-support")).toBe(true);
+    expect(m("Contact Center Team Lead", "customer-support")).toBe(true);
+    expect(m("Large Customer Sales Manager", "customer-support")).toBe(false);
+    expect(m("Legal Counsel (Korean Speaking)", "customer-support")).toBe(false);
+    // QA, 11 Dec: tightening the list dropped four genuine roles the loose predicate matched. Phrase-level hints put
+    // them back without returning to the bare words that caused the false positives above.
+    expect(m("Support Analyst", "customer-support")).toBe(true);
+    expect(m("Support Manager", "customer-support")).toBe(true);
+    expect(m("Desktop Support Technician", "customer-support")).toBe(true);
+    expect(m("Customer Success Manager", "customer-support")).toBe(true);
+    expect(m("Customer Success Manager", "customer-success")).toBe(true);
+    const expr = jobFunctionOrExpression("customer-support")!;
+    expect(expr).not.toContain("title.ilike.%support%");
+    expect(expr).not.toContain("title.ilike.%customer%");
+  });
   it("short hints are whole-word: ai, ops, ui", () => {
     expect(m("Maintenance Technician", "ai-ml")).toBe(false);
     expect(m("AI Engineer", "ai-ml")).toBe(true);
