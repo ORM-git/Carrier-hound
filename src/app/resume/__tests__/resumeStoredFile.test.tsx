@@ -10,6 +10,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 const h = vi.hoisted(() => ({
   profile: null as any,
   storedFile: null as string | null,
+  pro: { isPro: false, isDefinitive: true } as any,
 }));
 
 vi.mock("@/lib/resume/storage", () => ({
@@ -20,10 +21,17 @@ vi.mock("@/lib/resume/storage", () => ({
   getLatestResumeFile: async () => h.storedFile,
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "resume-user", email: "fixture@example.invalid" }) }));
-vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: false }) }));
+vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => h.pro }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }) }));
 vi.mock("@/lib/resume/tailor", () => ({ downloadAtsResumeDocx: vi.fn(), downloadAtsResumeText: vi.fn() }));
-vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: any) => <div>{children}</div> }));
+vi.mock("@/components/shell/LoggedInAppShell", () => ({
+  default: ({ children, isPro }: any) => (
+    <div>
+      <span data-testid="shell-plan">{isPro === undefined ? "unknown" : String(isPro)}</span>
+      {children}
+    </div>
+  ),
+}));
 vi.mock("@/components/resume/MobileResumeDesktopNotice", () => ({ default: () => null }));
 vi.mock("@/components/resume/ResumeUploadAndConfirm", () => ({ default: () => null }));
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
@@ -38,6 +46,7 @@ beforeEach(() => {
   localStorage.clear();
   h.profile = null;
   h.storedFile = null;
+  h.pro = { isPro: false, isDefinitive: true };
 });
 afterEach(() => cleanup());
 
@@ -84,5 +93,30 @@ describe("/resume when the file is stored but no profile row was confirmed", () 
 
     await waitFor(() => expect(screen.getByTestId("resume-card")).toBeTruthy());
     expect(screen.queryByText("Your resume file is uploaded")).toBeNull();
+  });
+
+  it("never hands the header a plan it has not read", async () => {
+    h.pro = { isPro: false, isDefinitive: false };
+    render(<ResumePage />);
+    await flush();
+
+    await waitFor(() => expect(screen.getByTestId("shell-plan")).toBeTruthy());
+    expect(screen.getByTestId("shell-plan").textContent).toBe("unknown");
+  });
+
+  it("hands the header a definitive Free once the read answers", async () => {
+    h.pro = { isPro: false, isDefinitive: true };
+    render(<ResumePage />);
+    await flush();
+
+    await waitFor(() => expect(screen.getByTestId("shell-plan").textContent).toBe("false"));
+  });
+
+  it("hands the header a definitive Pro once the read answers", async () => {
+    h.pro = { isPro: true, isDefinitive: true };
+    render(<ResumePage />);
+    await flush();
+
+    await waitFor(() => expect(screen.getByTestId("shell-plan").textContent).toBe("true"));
   });
 });
