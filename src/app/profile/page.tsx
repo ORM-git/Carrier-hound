@@ -12,6 +12,7 @@ import { getCandidateProfile, saveConfirmedCandidateProfile } from "@/lib/resume
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
+import { createClient } from "@/lib/supabase/client";
 import {
   User as UserIcon,
   Pencil,
@@ -47,6 +48,26 @@ export default function ProfilePage() {
   const [activeDrawer, setActiveDrawer] = useState<ProfileSection | null>(null);
   const [openerElement, setOpenerElement] = useState<HTMLElement | null>(null);
 
+  // The browser's plan read is the RLS read: it is the fast answer, but it cannot see a row RLS
+  // withholds and it is the only source this page used to have. The server reader sees every row,
+  // so when it answers, it wins. That is what stops this page rendering Free while the server says Pro.
+  const readServerEntitlement = useCallback(async (): Promise<boolean | null> => {
+    try {
+      const { data: { session } } = await createClient().auth.getSession();
+      if (!session?.access_token) return null;
+      const res = await fetch("/api/billing/entitlement", {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const body = await res.json();
+      if (body?.isDefinitive === false) return null;
+      return typeof body?.isPro === "boolean" ? body.isPro : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Load user session and candidate profile
   const loadProfileData = useCallback(async (userId?: string) => {
     try {
@@ -54,7 +75,8 @@ export default function ProfilePage() {
         getProAccessStatus(userId),
         getCandidateProfile(userId),
       ]);
-      setIsPro(Boolean(proRes.isPro));
+      const serverAnswer = await readServerEntitlement();
+      setIsPro(serverAnswer !== null ? serverAnswer : Boolean(proRes.isPro));
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
       } else {

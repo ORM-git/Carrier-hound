@@ -1297,7 +1297,12 @@ function JobsPageInner() {
           // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
-          if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          // The feed's isPro comes from the server reader (service role, every row visible), so it is
+          // definitive: it settles an unknown browser answer instead of leaving the page guessing.
+          if (!isProDefinitive && typeof res.isPro === "boolean") {
+            setIsPro(res.isPro);
+            setIsProDefinitive(true);
+          }
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);

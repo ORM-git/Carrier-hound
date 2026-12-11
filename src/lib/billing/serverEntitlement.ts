@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { ProAccessStatus } from "./types";
+import { decideEntitlement } from "./entitlementRules";
 
 import { createLogger } from "@/lib/observability/logger";
 
@@ -50,49 +51,39 @@ export async function getServerEntitlement(userId: string): Promise<ProAccessSta
 
     const { data: sub, error } = await supabaseAdmin
       .from("subscriptions")
-      .select("status, plan_id, current_period_end, grace_period_end")
+      .select("status, plan_id, provider, current_period_end, grace_period_end")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
 
-    if (error || !sub) {
-      return freeDefault;
+    if (error) {
+      // A failed read is not an answer: leave the caller in the unknown state rather than Free.
+      log.warn("[getServerEntitlement] Subscription read failed", { userId });
+      return { isPro: false, status: "unknown", inGracePeriod: false, isLoading: false, isDefinitive: false };
     }
 
-    const now = new Date();
-    const periodEnd = sub.current_period_end ? new Date(sub.current_period_end) : null;
-    const graceEnd = sub.grace_period_end ? new Date(sub.grace_period_end) : null;
+    // The service role sees every row, so an absent row is the final answer here.
+    const decision = decideEntitlement(sub, new Date(), "free");
 
-    // 1. In Grace Period check (7 days past expiration)
-    if (sub.status === "in_grace_period" && graceEnd) {
-      const diffMs = graceEnd.getTime() - now.getTime();
-      const daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-
-      if (diffMs > 0) {
-        return {
-          isPro: true,
-          status: "in_grace_period",
-          planName: resolvePlanName(sub.plan_id),
-          inGracePeriod: true,
-          graceDaysLeft: daysLeft,
-          expirationDate: graceEnd.toISOString(),
-        };
-      }
+    if (decision.reason === "malformed") {
+      log.warn("[getServerEntitlement] Malformed subscription row: active with no period end and a non-manual provider", {
+        userId,
+        planId: sub?.plan_id ?? null,
+        provider: sub?.provider ?? null,
+      });
     }
 
-    // 2. Active or Trialing subscription check
-    if (sub.status === "active" || sub.status === "trialing") {
-      if (!periodEnd || periodEnd > now) {
-        return {
-          isPro: true,
-          status: sub.status,
-          planName: resolvePlanName(sub.plan_id),
-          inGracePeriod: false,
-          expirationDate: periodEnd ? periodEnd.toISOString() : undefined,
-        };
-      }
-    }
+    return {
+      isPro: decision.isPro,
+      status: decision.status,
+      planName: decision.isPro ? resolvePlanName(sub?.plan_id) : "Free Tier",
+      inGracePeriod: decision.reason === "grace",
+      graceDaysLeft: decision.graceDaysLeft,
+      expirationDate: decision.expirationDate,
+      isLoading: false,
+      isDefinitive: decision.isDefinitive,
+    };
   } catch (err) {
     log.error("[getServerEntitlement] Unexpected error checking entitlement:", { error: err });
   }

@@ -6,6 +6,7 @@ import {
 } from "./types";
 import { withJitter } from "../reliability/jitter";
 import { normalizePlanCode, PLAN_DEFINITIONS, PlanCode } from "./quota";
+import { decideEntitlement } from "./entitlementRules";
 
 import { createLogger } from "@/lib/observability/logger";
 
@@ -63,7 +64,7 @@ async function querySubscriptionWithRetry(
     try {
       const fetchPromise = supabase
         .from("subscriptions")
-        .select("status, plan_id, current_period_end, grace_period_end")
+        .select("status, plan_id, provider, current_period_end, grace_period_end")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -212,89 +213,27 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
           };
         }
 
-        // Definitive response from the server:
-        let resultStatus: ProAccessStatus = {
-          isPro: false,
-          status: "none",
-          planName: "Free Tier",
-          inGracePeriod: false,
-          isLoading: false,
-          isDefinitive: true,
-        };
+        // One decision table for both readers (see entitlementRules.ts): Pro, free, or unknown.
+        const decision = decideEntitlement(sub, new Date(), "unknown");
 
-        if (sub) {
-          const nowDate = new Date();
-          const nowMs = nowDate.getTime();
-          const periodEnd = sub.current_period_end ? new Date(sub.current_period_end) : null;
-          const graceEnd = sub.grace_period_end ? new Date(sub.grace_period_end) : null;
-
-          // 1. Check if within 7-day grace period
-          if (sub.status === "in_grace_period" && graceEnd) {
-            const diffMs = graceEnd.getTime() - nowMs;
-            const daysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-
-            if (diffMs > 0) {
-              resultStatus = {
-                isPro: true,
-                status: "in_grace_period",
-                planName: resolvePlanName(sub.plan_id),
-                inGracePeriod: true,
-                graceDaysLeft: daysLeft,
-                expirationDate: graceEnd.toISOString(),
-                isLoading: false,
-                isDefinitive: true,
-              };
-            } else {
-              // Grace period expired
-              resultStatus = {
-                isPro: false,
-                status: "canceled",
-                planName: "Free Tier",
-                inGracePeriod: false,
-                expirationDate: graceEnd.toISOString(),
-                isLoading: false,
-                isDefinitive: true,
-              };
-            }
-          } else if (sub.status === "active" || sub.status === "trialing") {
-            // Requirement 2: Client-side subscription period end expiry check
-            const isPeriodExpired = Boolean(periodEnd && periodEnd.getTime() <= nowMs);
-
-            if (!isPeriodExpired) {
-              resultStatus = {
-                isPro: true,
-                status: sub.status,
-                planName: resolvePlanName(sub.plan_id),
-                inGracePeriod: false,
-                expirationDate: periodEnd ? periodEnd.toISOString() : undefined,
-                isLoading: false,
-                isDefinitive: true,
-              };
-            } else {
-              // Period has ended -> Expired!
-              resultStatus = {
-                isPro: false,
-                status: "canceled",
-                planName: "Free Tier",
-                inGracePeriod: false,
-                expirationDate: periodEnd?.toISOString(),
-                isLoading: false,
-                isDefinitive: true,
-              };
-            }
-          } else {
-            // Explicitly inactive subscription row: canceled, past_due, unpaid
-            resultStatus = {
-              isPro: false,
-              status: sub.status || "none",
-              planName: "Free Tier",
-              inGracePeriod: false,
-              expirationDate: periodEnd ? periodEnd.toISOString() : undefined,
-              isLoading: false,
-              isDefinitive: true,
-            };
-          }
+        if (decision.reason === "malformed") {
+          log.warn("[Billing] Malformed subscription row: active with no period end and a non-manual provider", {
+            userId: resolvedUserId,
+            planId: sub?.plan_id ?? null,
+            provider: sub?.provider ?? null,
+          });
         }
+
+        const resultStatus: ProAccessStatus = {
+          isPro: decision.isPro,
+          status: decision.status,
+          planName: decision.isPro ? resolvePlanName(sub?.plan_id) : "Free Tier",
+          inGracePeriod: decision.reason === "grace",
+          graceDaysLeft: decision.graceDaysLeft,
+          expirationDate: decision.expirationDate,
+          isLoading: false,
+          isDefinitive: decision.isDefinitive,
+        };
 
         // Requirement 3: ONLY cache definitive server answers
         if (resultStatus.isDefinitive) {
