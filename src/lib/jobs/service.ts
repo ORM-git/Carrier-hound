@@ -18,7 +18,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
-import { savedOrExplicit } from "@/lib/preferences/savedValueOverride";
+import { isExplicitClear, savedOrExplicit } from "@/lib/preferences/savedValueOverride";
 import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
@@ -719,10 +719,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // A saved Work model the reader removed arrives as workModel="all". It is not a hard filter, so there is
         // no clause to drop - but it is a RANKING input, and a chip you can dismiss that still reorders the list
         // is the same lie as one that still filters. If they removed it, it stops being used.
-        if (preferences?.remotePreference && workModel !== "all") recParams.set("remotePreference", preferences.remotePreference);
+        if (preferences?.remotePreference && !isExplicitClear(workModel)) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
         // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
-        if (preferences?.employmentTypes?.length && jobType !== "all") recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+        if (preferences?.employmentTypes?.length && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;

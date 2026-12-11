@@ -234,4 +234,17 @@ describe("a dismissed saved Work model stops being used, ranking included", () =
     const url = await recommendedUrl({ workModel: "all" });
     expect(url).not.toContain("remotePreference=");
   });
+
+  // QA, 11 Dec: disabling isExplicitClear left every suite green, which means the rule that fixes the
+  // two-card end-of-list could be deleted next month and nothing would notice. This is that test.
+  it("applies no work-model clause and drops the saved work model when the reader sends workModel=all", async () => {
+    const url = await recommendedUrl({ workModel: "all" });
+    const params = new URL(url, "http://t").searchParams;
+    // No work-model clause of any spelling, and the saved remote preference does not ride along in its place.
+    expect(params.get("workModel")).not.toBe("remote");
+    expect(params.get("workModel")).not.toBe("hybrid");
+    expect(params.get("remotePreference")).toBeNull();
+    // The reader's other saved values are untouched: this is one clear, not a blanket reset.
+    expect(params.get("employmentTypes")).toBe("full-time");
+  });
 });
