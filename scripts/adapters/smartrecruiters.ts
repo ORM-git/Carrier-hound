@@ -1,5 +1,5 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter, FetchContext } from './types';
+import { SourceAdapter, FetchContext, KnownJob } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -115,6 +115,8 @@ function setCachedDetail(cacheKey: string, detail: SmartRecruitersPostingDetail)
 
 export class SmartRecruitersAdapter implements SourceAdapter {
   readonly type = 'smartrecruiters';
+  /** Detail fetches are the expensive half, so this adapter reuses what the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
 
   /**
    * Maximum detailed posting lookups per board run to stay bounded within request budgets.
@@ -124,6 +126,15 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
+    // Detail fetching is one request per posting, paced at one per second per domain and shared with
+    // every other board queued on that host, so a board's wall clock is mostly queue time. Being
+    // killed at the per-source timeout writes nothing: that is how 141 boards contributed zero jobs.
+    // These deadlines make the adapter finish first and hand over what it has.
+    const now = ctx?.now ?? Date.now;
+    const startedAt = now();
+    const budgetMs = Math.max(5_000, ctx?.timeoutMs ?? 60_000);
+    const detailDeadline = startedAt + budgetMs * 0.6;
+    const hardDeadline = startedAt + budgetMs * 0.9;
     const limit = 100;
     let offset = 0;
     let totalFound: number | null = null;
@@ -135,7 +146,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     let pagingConsistent = true; // false if any page echoed a different offset than requested
 
     // Paginate through listings using offset and totalFound
-    while (pageCount < MAX_PAGES) {
+    while (pageCount < MAX_PAGES && now() < hardDeadline) {
       pageCount++;
       const listUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=${limit}&offset=${offset}`;
       const data = await politeFetchJson<SmartRecruitersResponse>(listUrl);
@@ -185,28 +196,56 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
     const validJobs = allListJobs.filter((j) => j && j.name && j.id);
 
-    // Bounded cached detail fetching: fetch details up to maxDetailFetchesPerBoard
+    // Bounded cached detail fetching, with two rules that keep the board inside its budget:
+    //   1. never fetch a detail we already hold: the pipeline passes what it stored last run;
+    //   2. stop starting new ones once the board is 60% through its budget, and return what we have.
     let detailFetchesCount = 0;
+    let detailReused = 0;
+    let detailDeferred = 0;
     const detailMap = new Map<string, SmartRecruitersPostingDetail>();
+    const storedMap = new Map<string, KnownJob>();
 
-    for (const j of validJobs) {
+    for (let idx = 0; idx < validJobs.length; idx++) {
+      const j = validJobs[idx];
       const cacheKey = `${slug}:${j.id}`;
       const cached = getCachedDetail(cacheKey);
       if (cached) {
         detailMap.set(j.id, cached);
-      } else if (detailFetchesCount < this.maxDetailFetchesPerBoard) {
-        detailFetchesCount++;
-        try {
-          const detailUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings/${j.id}`;
-          const detail = await politeFetchJson<SmartRecruitersPostingDetail>(detailUrl);
-          if (detail && detail.id) {
-            setCachedDetail(cacheKey, detail);
-            detailMap.set(j.id, detail);
-          }
-        } catch {
-          // Graceful fallback: detail fetch failure leaves detailMap empty for this job
-        }
+        continue;
       }
+      const stored = ctx?.knownJobs?.get(`${slug}-${j.id}`);
+      // A stored row is only "a detail we already have" when its description is not the list-only
+      // stub this adapter writes when it runs out of budget. Otherwise a deferred posting would be
+      // treated as fetched forever and never get its real description.
+      const listStub = `${cleanText(j.name)} at ${companyName}`;
+      if (stored && stored.description && stored.description.trim().length > 0 && stored.description !== listStub) {
+        storedMap.set(j.id, stored);
+        detailReused++;
+        continue;
+      }
+      if (detailFetchesCount >= this.maxDetailFetchesPerBoard) continue;
+      if (now() >= detailDeadline) {
+        detailDeferred = validJobs.length - idx;
+        break;
+      }
+      detailFetchesCount++;
+      try {
+        const detailUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings/${j.id}`;
+        const detail = await politeFetchJson<SmartRecruitersPostingDetail>(detailUrl);
+        if (detail && detail.id) {
+          setCachedDetail(cacheKey, detail);
+          detailMap.set(j.id, detail);
+        }
+      } catch {
+        // Graceful fallback: detail fetch failure leaves detailMap empty for this job
+      }
+    }
+
+    if (detailReused || detailDeferred) {
+      console.log(
+        `   ⏱ [Detail Budget] ${slug}: ${detailFetchesCount} fetched, ${detailReused} reused from storage, ` +
+          `${detailDeferred} left for the next run.`
+      );
     }
 
     return validJobs.map((j): NormalizedJob => {
@@ -318,6 +357,18 @@ export class SmartRecruitersAdapter implements SourceAdapter {
           salaryPeriod = fallback.salary_period;
           salaryPeriodStated = fallback.salary_period_stated;
         }
+      }
+
+      const stored = storedMap.get(j.id);
+      if (stored) {
+        // Reuse the detail we already hold instead of overwriting a real description with the list stub.
+        description = stored.description ?? description;
+        salaryText = stored.salary_text ?? null;
+        salaryMin = stored.salary_min ?? null;
+        salaryMax = stored.salary_max ?? null;
+        currency = stored.currency ?? undefined;
+        salaryPeriod = (stored.salary_period as typeof salaryPeriod) ?? undefined;
+        salaryPeriodStated = salaryPeriod !== undefined;
       }
 
       return {
