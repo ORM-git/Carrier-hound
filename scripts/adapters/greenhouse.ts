@@ -31,6 +31,12 @@ export interface GreenhouseJob {
   location?: {
     name?: string;
   };
+  /**
+   * When the board first published the job. This is the posting date.
+   * updated_at is the last-modified date and is deliberately NOT used: it made an edited old job
+   * rank as freshly posted. The production fetcher takes first_published too.
+   */
+  first_published?: string;
   updated_at?: string;
   content?: string;
   metadata?: Array<{ name: string; value: any }>;
@@ -142,7 +148,10 @@ export class GreenhouseAdapter implements SourceAdapter {
           }
         }
 
-        const postedAt = normalizeDate(j.updated_at);
+        // first_published is the posting date; updated_at is when the board last touched the row and
+        // using it here made old jobs look newly posted. When the field is absent the date stays
+        // unknown rather than borrowing a different one - the same rule the production fetcher applies.
+        const postedAt = normalizeDate(j.first_published);
         const category = source.category || detectCategory(title);
         const seniority = detectSeniority(title);
         const countryCode = detectCountryCode(location);

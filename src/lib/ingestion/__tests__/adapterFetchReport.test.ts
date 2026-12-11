@@ -33,6 +33,19 @@ describe("greenhouse adapter fetch report (row 78)", () => {
   });
 });
 
+describe("greenhouse posting date", () => {
+  it("takes first_published, not updated_at", async () => {
+    mock({ jobs: [job(1, { first_published: "2026-01-02T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" })] });
+    const [j] = await new GreenhouseAdapter().fetchJobs(src);
+    expect(Date.parse(j.posted_at as string)).toBe(Date.parse("2026-01-02T00:00:00Z"));
+  });
+  it("stays unknown when first_published is absent, never borrowing updated_at", async () => {
+    mock({ jobs: [job(1, { updated_at: "2026-12-01T00:00:00Z" })] });
+    const [j] = await new GreenhouseAdapter().fetchJobs(src);
+    expect(j.posted_at).toBeNull();
+  });
+});
+
 describe("source run evidence with adapter report", () => {
   const rep = (total: number | null, returned: number) => ({ pages: [{ index: 0, status: "ok" as const, httpStatus: null, jobsReturned: returned }], reportedTotal: total });
   it("complete only when returned == mapped == provider total", () => {
