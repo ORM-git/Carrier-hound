@@ -311,85 +311,7 @@ export default function OnboardingStep2({
           </div>
         ) : (
           <div className="space-y-3">
-            {/* CARD 1: LinkedIn URL (validated + normalized only; never scraped) */}
-            <section data-testid="card-linkedin-mobile" aria-labelledby="linkedin-card-title-mobile" className={profileCardClass}>
-              <div className="w-16 h-16 mx-auto rounded-full bg-[#E6F2FF] flex items-center justify-center text-[#0020B0]">
-                <LinkedInIcon className="w-8 h-8" />
-              </div>
-              <h3 id="linkedin-card-title-mobile" className="sr-only">
-                LinkedIn profile URL
-              </h3>
-              <form onSubmit={handleSaveLinkedIn} className="space-y-3 text-left" noValidate>
-                <div className="relative">
-                  <input
-                    type="url"
-                    inputMode="url"
-                    autoComplete="url"
-                    data-testid="input-linkedin-url-mobile"
-                    aria-label="LinkedIn profile URL (mobile)"
-                    aria-invalid={Boolean(linkedinError)}
-                    aria-describedby={linkedinError ? "linkedin-error-mobile" : undefined}
-                    value={linkedinInput}
-                    onChange={(e) => {
-                      setLinkedinInput(e.target.value);
-                      onLinkedinDraftChange?.(e.target.value);
-                      setLinkedinError(null);
-                      setLinkedinSaved(false);
-                    }}
-                    placeholder="linkedin.com/in/your-name"
-                    className="w-full min-h-[48px] pl-4 pr-10 text-sm bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#0082FF]"
-                  />
-                  {validateAndNormalizeLinkedInUrl(linkedinInput).valid && (
-                    <Check
-                      data-testid="linkedin-valid-check-mobile"
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#0020B0]"
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
-                {linkedinError && (
-                  <p
-                    id="linkedin-error-mobile"
-                    role="alert"
-                    data-testid="linkedin-error-mobile"
-                    className="text-xs text-red-700 dark:text-red-300 flex items-center gap-1.5 [overflow-wrap:anywhere]"
-                  >
-                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{linkedinError}</span>
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  disabled={linkedinSaving || !linkedinInput.trim() || linkedinSaved}
-                  data-testid="btn-save-linkedin-mobile"
-                  className="w-full min-h-[48px] rounded-xl text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white disabled:opacity-50 inline-flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0082FF] focus-visible:ring-offset-2"
-                >
-                  {linkedinSaving && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {linkedinSaving ? "Saving..." : linkedinEverSaved ? "Update your LinkedIn URL" : "Save LinkedIn URL"}
-                </button>
-                {linkedinSaved && (
-                  <p role="status" className="sr-only">
-                    Saved
-                  </p>
-                )}
-              </form>
-              <button
-                type="button"
-                onClick={() => setShowLinkedinHelp((v) => !v)}
-                aria-expanded={showLinkedinHelp}
-                aria-controls="linkedin-help-mobile"
-                data-testid="btn-linkedin-help-mobile"
-                className="min-h-[44px] px-2 text-sm font-semibold text-[#0020B0] underline underline-offset-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0082FF]"
-              >
-                Where do I find my profile URL?
-              </button>
-              {showLinkedinHelp && (
-                <p id="linkedin-help-mobile" className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Open your own profile on LinkedIn. The address that starts with linkedin.com/in/ is your profile URL.
-                </p>
-              )}
-            </section>
-
-            {/* CARD 2: Resume upload (stored privately; text parsed server-side for ranking) */}
+            {/* CARD 1: Resume upload, required to finish (stored privately; text parsed server-side for ranking) */}
             <section data-testid="card-resume-mobile" aria-labelledby="resume-card-title-mobile" className={profileCardClass}>
               <div className="relative w-16 h-16 mx-auto rounded-full bg-[#E6F2FF] flex items-center justify-center text-[#0020B0]">
                 <FileText className="w-8 h-8" aria-hidden="true" />
@@ -490,6 +412,84 @@ export default function OnboardingStep2({
                 </p>
               )}
             </section>
+            {/* CARD 2: LinkedIn URL, optional (validated + normalized only; never scraped) */}
+            <section data-testid="card-linkedin-mobile" aria-labelledby="linkedin-card-title-mobile" className={profileCardClass}>
+              <div className="w-16 h-16 mx-auto rounded-full bg-[#E6F2FF] flex items-center justify-center text-[#0020B0]">
+                <LinkedInIcon className="w-8 h-8" />
+              </div>
+              <h3 id="linkedin-card-title-mobile" className="sr-only">
+                LinkedIn profile URL
+              </h3>
+              <form onSubmit={handleSaveLinkedIn} className="space-y-3 text-left" noValidate>
+                <div className="relative">
+                  <input
+                    type="url"
+                    inputMode="url"
+                    autoComplete="url"
+                    data-testid="input-linkedin-url-mobile"
+                    aria-label="LinkedIn profile URL (mobile)"
+                    aria-invalid={Boolean(linkedinError)}
+                    aria-describedby={linkedinError ? "linkedin-error-mobile" : undefined}
+                    value={linkedinInput}
+                    onChange={(e) => {
+                      setLinkedinInput(e.target.value);
+                      onLinkedinDraftChange?.(e.target.value);
+                      setLinkedinError(null);
+                      setLinkedinSaved(false);
+                    }}
+                    placeholder="linkedin.com/in/your-name"
+                    className="w-full min-h-[48px] pl-4 pr-10 text-sm bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#0082FF]"
+                  />
+                  {validateAndNormalizeLinkedInUrl(linkedinInput).valid && (
+                    <Check
+                      data-testid="linkedin-valid-check-mobile"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#0020B0]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+                {linkedinError && (
+                  <p
+                    id="linkedin-error-mobile"
+                    role="alert"
+                    data-testid="linkedin-error-mobile"
+                    className="text-xs text-red-700 dark:text-red-300 flex items-center gap-1.5 [overflow-wrap:anywhere]"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{linkedinError}</span>
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={linkedinSaving || !linkedinInput.trim() || linkedinSaved}
+                  data-testid="btn-save-linkedin-mobile"
+                  className="w-full min-h-[48px] rounded-xl text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white disabled:opacity-50 inline-flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0082FF] focus-visible:ring-offset-2"
+                >
+                  {linkedinSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {linkedinSaving ? "Saving..." : linkedinEverSaved ? "Update your LinkedIn URL" : "Save LinkedIn URL"}
+                </button>
+                {linkedinSaved && (
+                  <p role="status" className="sr-only">
+                    Saved
+                  </p>
+                )}
+              </form>
+              <button
+                type="button"
+                onClick={() => setShowLinkedinHelp((v) => !v)}
+                aria-expanded={showLinkedinHelp}
+                aria-controls="linkedin-help-mobile"
+                data-testid="btn-linkedin-help-mobile"
+                className="min-h-[44px] px-2 text-sm font-semibold text-[#0020B0] underline underline-offset-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0082FF]"
+              >
+                Where do I find my profile URL?
+              </button>
+              {showLinkedinHelp && (
+                <p id="linkedin-help-mobile" className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                  Open your own profile on LinkedIn. The address that starts with linkedin.com/in/ is your profile URL.
+                </p>
+              )}
+            </section>
+
           </div>
         )}
 
