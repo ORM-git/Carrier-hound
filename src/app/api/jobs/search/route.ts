@@ -725,7 +725,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const postedCutoff = datePostedCutoff(dateParam);
     // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
 
-    if (!relaxedRung("date") && postedCutoff) query = query.gte("posted_at", postedCutoff);
+    // The date window is never relaxed: an explicit 3-day window that runs out is a true end of the feed.
+    if (postedCutoff) query = query.gte("posted_at", postedCutoff);
     // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
     if (postedAfter) query = query.gte("posted_at", postedAfter);
 

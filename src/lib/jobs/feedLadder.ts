@@ -13,7 +13,9 @@
 export type FeedRung = "salary" | "date" | "work_model" | "job_type" | "seniority" | "category" | "other_countries";
 
 /** Declared order. Relaxation k happens only after every rung before it has been tried. */
-export const FEED_LADDER: readonly FeedRung[] = ["salary", "date", "work_model", "job_type", "seniority", "category", "other_countries"];
+export const FEED_LADDER: readonly FeedRung[] = ["salary", "work_model", "job_type", "seniority", "category", "other_countries"];
+// `date` is deliberately not a rung (owner, 11 Dec): he sets a specific number in a control, and serving rows outside
+// it makes the page state something untrue about the results. A 3-day window that runs out is a true end of the feed.
 
 /** The word the response uses for a rung. `category` is the row-71 contract's `role`. */
 export const FEED_RUNG_LABEL: Record<FeedRung, string> = {

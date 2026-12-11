@@ -944,7 +944,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const salaryMinValue = parseInt(salaryMinParam || "", 10);
       const declaredOrder: Relaxation[] = [];
       if (salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0) declaredOrder.push("salary");
-      if (dateParam && datePostedCutoff(dateParam)) declaredOrder.push("date");
+      // No date rung: an explicit window is a number he set, and rows outside it make the page state something untrue.
+      // The pool running out under a 3-day window is a true end of the feed.
       if ((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly) declaredOrder.push("work_model");
       if (jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all") declaredOrder.push("job_type");
       if (hasLevelFilter || hasExperienceFilter) declaredOrder.push("seniority");
