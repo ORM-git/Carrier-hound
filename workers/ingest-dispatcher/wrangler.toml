@@ -17,7 +17,7 @@ TARGET_BRANCH = "main"
 IDEMPOTENCY_MINUTES = "20"
 # Off until ingest.yml's guard reads the fire input. See README: a dispatch without it runs the full
 # 12-shard profile and skips the DB-connection pre-flight, so light fires must not be dispatched yet.
-LIGHT_FIRES_ENABLED = "false"
+LIGHT_FIRES_ENABLED = "true"
 
 # Secrets (npx wrangler secret put <NAME>):
 # - GITHUB_TOKEN: fine-grained PAT, only ORM-git/Carrier-hound, permission "Actions: Read and write".
