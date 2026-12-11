@@ -117,6 +117,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/ai/stream asks the provider for a streamed completion and assembles it server-side before sanitizing." },
   { envVar: "SHARED_RANKING_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: shared ranked-list cache on /api/jobs/recommended for signed-in users; needs RANKING_POOL_VERSION and is skipped while either continuation flag is on." },
+  { envVar: "FEED_WIDENING_LADDER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended widens through the ladder (salary, location/remote, seniority, corpus tail) when the strict pool cannot fill the page; supersedes TIER_CONTINUATION_ENABLED while on and emits widenedBy per row plus endOfList." },
   { envVar: "TIER_CONTINUATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended widens through later tiers when the first pool runs short." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

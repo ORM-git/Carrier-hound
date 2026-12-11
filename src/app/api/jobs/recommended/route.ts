@@ -44,6 +44,7 @@ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
+import { composeLadderPage, type RungFetch, type WideningRung } from "@/lib/jobs/wideningLadder";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 
@@ -327,7 +328,7 @@ async function getHandler(req: Request) {
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
     // other-countries guarantee: worldwide/open remote rows only, never restricted-region or on-site.
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, limit?: number) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
@@ -574,7 +575,7 @@ async function getHandler(req: Request) {
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("id", { ascending: false })
-      .range(tail ? tail.from : dbPaging ? pageFrom : 0, tail ? tail.to : dbPaging ? pageFrom + pageSize : RECOMMENDED_POOL_SIZE - 1);
+      .range(tail ? tail.from : dbPaging ? pageFrom : 0, tail ? tail.to : dbPaging ? pageFrom + pageSize : (limit && limit > 0 ? limit : RECOMMENDED_POOL_SIZE) - 1);
     };
 
     const from = (page - 1) * pageSize;
@@ -627,9 +628,13 @@ async function getHandler(req: Request) {
     // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
     // list); personal requesters keep bypassing it, since their per-request tier composition is real.
     const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
+    // Widening ladder (replaces the tier cascade when on): strict pool, then salary, location/remote, seniority,
+    // then the corpus tail. One LIMIT-ed query per rung, appended in rung order.
+    const ladderOn = getRuntimeEnv("FEED_WIDENING_LADDER_ENABLED", cfEnv) === "true";
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
     if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
+      && !ladderOn
       && (!tierContinuationOn || !(isPersonalized || hasResume))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const paramsSignature = Array.from(searchParams.entries())
@@ -803,7 +808,7 @@ async function getHandler(req: Request) {
       log.warn("Strict pool slow; skipping tier continuation", { strictMs, thresholdMs: STRICT_SLOW_MS });
     }
     const tierStart = Date.now();
-    if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true" && !skipTierContinuation) {
+    if (tierContinuationOn && !ladderOn && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
       // filter stays strict, and the feed steps down one filter at a time. Approved ladder: role, salary,
       // seniority, place, work model, date, job type, then other countries last. Explicit filter-bar choices
@@ -903,6 +908,98 @@ async function getHandler(req: Request) {
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
     }
     serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
+
+    // Widening ladder (owner's approved 9 Dec ladder, reading B): role, salary, seniority, place, work model, date,
+    // job type, then other countries. One rung at a time, stopping as soon as the page fills. Runs only when the
+    // strict pool could not fill this page, and it does not depend on the pool being fast: each rung is its own
+    // LIMIT-ed query sized to one page, appended after every strict match. An explicit datePosted window, the
+    // visible-source filter, saved exclusions, the paid-only company filter and the free-text search term are never
+    // relaxed by any rung; a failed rung keeps the rows already composed rather than failing the feed.
+    let widenedBy: Map<string, WideningRung | null> | null = null;
+    let ladderEndOfList = false;
+    let ladderHasMore = false;
+    const ladderStart = Date.now();
+    if (ladderOn && !dbPaging && !poolDegraded && !cachedIds && cappedJobs.length <= to) {
+      const personal = isPersonalized || hasResume;
+      const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
+      const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
+      const salaryMinValue = parseInt(salaryMinParam || "", 10);
+      // Each rung relaxes its own filter in the query AND in the ranking inputs: a row the rung admits must not then
+      // be scored 0 by the same preference it just relaxed.
+      const rungSpec: Record<WideningRung, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; skipRelevance?: boolean; worldwideOnly?: boolean }> = {
+        role: {
+          filters: { category: "" },
+          skipRelevance: true,
+          answers: (a) => ({
+            ...a, roles: [], categories: [],
+            resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
+          }),
+        },
+        salary: { filters: { salaryMin: "" }, answers: (a) => ({ ...a, minSalary: null }) },
+        seniority: { filters: { level: "", experience: "" }, answers: (a) => ({ ...a, experienceLevel: null }) },
+        place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
+        work_model: { filters: { workModel: "", remoteOnly: false }, answers: (a) => ({ ...a, remotePreference: null }) },
+        // Declared, never active: an explicit datePosted window is never widened (see wideningLadder.ts).
+        date: { filters: {} },
+        job_type: { filters: { jobType: "" }, answers: (a) => ({ ...a, employmentTypes: [] }) },
+        // Other countries last (owner 9 Dec): Free and paid alike, the mask applies as usual, and worldwide/open
+        // remote only - never a restricted-region or on-site row.
+        other_countries: {
+          filters: { countryCode: "", location: "" },
+          answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }),
+          worldwideOnly: true,
+        },
+      };
+      const activeRungs: WideningRung[] = [];
+      if (personal && (buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all"))) activeRungs.push("role");
+      if (salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0) activeRungs.push("salary");
+      if (hasLevelFilter || hasExperienceFilter) activeRungs.push("seniority");
+      if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") activeRungs.push("place");
+      if ((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly) activeRungs.push("work_model");
+      if (jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all") activeRungs.push("job_type");
+      if ((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
+        || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) activeRungs.push("other_countries");
+      const ladderRowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
+      const strictIds = cappedJobs.map((j: any) => j.id);
+      const composedIds = [...strictIds];
+      const rungFetches: RungFetch[] = [];
+      for (const rung of activeRungs) {
+        const need = to + 1 - composedIds.length;
+        if (need <= 0) break;
+        const spec = rungSpec[rung];
+        const rungAnswers = spec.answers ? spec.answers(answers) : answers;
+        const rungOutcome = await withQueryBudget(
+          buildPoolQuery(rungAnswers, Boolean(spec.skipRelevance), false, undefined, { ...strictFilters, ...spec.filters }, false, undefined, pageSize),
+        );
+        if (rungOutcome.kind !== "ok" || rungOutcome.result?.error) {
+          log.warn("Widening rung query failed; keeping the rows already composed", {
+            rung,
+            reason: rungOutcome.kind !== "ok" ? rungOutcome.kind : (rungOutcome.result?.error as any)?.message,
+          });
+          break;
+        }
+        const rankedAll = rankPool(rungOutcome.result.data || [], rungAnswers);
+        // Other-countries rung hard guarantee: no restricted-region or on-site row, ever.
+        const ranked = (spec.worldwideOnly
+          ? rankedAll.filter((j: any) => j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide"))
+          : rankedAll
+        ).filter((j: any) => !ladderRowsById.has(j.id));
+        ranked.forEach((j: any) => ladderRowsById.set(j.id, j));
+        rungFetches.push({ rung, ids: ranked.map((j: any) => j.id), asked: pageSize });
+        composedIds.push(...ranked.map((j: any) => j.id));
+      }
+      const ladderPage = composeLadderPage({
+        strictIds,
+        rungFetches,
+        need: to + 1,
+        allRungsConsulted: rungFetches.length === activeRungs.length,
+      });
+      cappedJobs = ladderPage.rows.map((r) => ladderRowsById.get(r.id)).filter(Boolean);
+      widenedBy = new Map(ladderPage.rows.map((r) => [r.id, r.widenedBy]));
+      ladderEndOfList = ladderPage.endOfList;
+      ladderHasMore = ladderPage.filled && !ladderPage.endOfList;
+    }
+    serverTiming.push(`ladder;dur=${Date.now() - ladderStart}`);
     totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : cappedJobs.length; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
@@ -1069,6 +1166,7 @@ async function getHandler(req: Request) {
           matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
+          ...(widenedBy ? { widenedBy: widenedBy.get(row.id) ?? null } : {}),
         }, lockOn, true);
       }
 
@@ -1103,6 +1201,7 @@ async function getHandler(req: Request) {
         matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
+        ...(widenedBy ? { widenedBy: widenedBy.get(row.id) ?? null } : {}),
       }, lockOn, false);
     });
 
@@ -1111,7 +1210,16 @@ async function getHandler(req: Request) {
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
       totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
-      ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      ...(dbPaging
+        ? { hasNextPage: dbHasNext }
+        : ladderOn
+          ? (ladderHasMore ? { hasNextPage: true } : {})
+          : tailActive
+            ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) }
+            : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      // True only when every widening rung was consulted and none had another row: the page.tsx end-of-list copy
+      // may render on this flag and on nothing else.
+      ...(ladderOn ? { endOfList: ladderEndOfList } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       page,
