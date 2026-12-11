@@ -520,7 +520,7 @@ describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", (
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const finishBtn = () => screen.getByTestId("btn-onboarding-finish-mobile");
+  const finishBtn = () => screen.getByTestId("btn-onboarding-finish-mobile") as HTMLButtonElement;
   const saveLinkedIn = async () => {
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: URL_IN } });
     fireEvent.click(screen.getByTestId("btn-save-linkedin-mobile"));
