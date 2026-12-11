@@ -30,6 +30,23 @@ Finalize Aggregate  (actual time=707.297..729.190 rows=1 loops=1)
 
 31,382 buffers and 707 ms against 490,798 and 2,835 ms. 15.6x fewer buffers, 4.0x less time. Heap fetches stay high in both because the visibility map is behind, so this index buys fewer pages, not zero heap reads.
 
+## Why the predicate keeps `is_active` (QA review)
+
+QA objected that the count query goes through `jobs_public` and only adds `status = 'active'`, so it would not imply a predicate containing `is_active`. That is right about the view it tested: **20261203a** defines `WHERE is_active = true OR status = 'active'`, a disjunction that proves nothing. It is the stale repository definition that 20261206b replaces. The definition production runs is `WHERE jobs.is_active = true`, and through it the count query does imply the predicate.
+
+Reproduced on Postgres (PGlite), 200,000 rows, 5,000 where `is_active = true AND status <> 'active'` and 5,000 where the reverse, both view definitions verbatim, `enable_seqscan = off`:
+
+| View | Count query as the route sends it | With `is_active = true` added |
+| --- | --- | --- |
+| 20261206b (production) | **Index Only Scan using this index** | Index Only Scan using this index |
+| 20261203a (stale) | Seq Scan | Index Only Scan using this index |
+
+The counts do not change with the shape of the index: view 20261203a returns 195,000 and view 20261206b returns 190,000 for the same statement, the 5,000 difference being the rows where `is_active = false AND status = 'active'` that the OR view includes and the production view does not.
+
+The alternative shape, dropping `is_active` from the predicate, is chosen on both views, but on the production view it becomes an `Index Scan` that reads `is_active` from the heap for every matching row (190,000 heap fetches in the fixture, against zero for the index-only scan above). On production that is 634,955 rows. It buys nothing in size either: measured 2026-12-11, rows with `status = 'active' AND NOT is_active` number **0**. So the predicate keeps `is_active`, and the count query is left alone: adding `is_active` to it would make the number depend on which view is deployed, which is a correctness decision and not this PR's.
+
+One correction to the measurements below: the 2,835 ms before-plan and the 707 ms proxy were run on `public.jobs` with the predicate written out, which is the form the index serves, but it is not the statement the route sends. The route's statement through `jobs_public` plans as `Index Only Scan using jobs_active_country_type_posted_idx` with 488,220 buffers, which is the number to compare against.
+
 ## The proposal
 
 ```sql
