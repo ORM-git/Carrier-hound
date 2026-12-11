@@ -7,6 +7,8 @@
  *
  * A short coalescing window lets the page view and the metrics that arrive a second later travel in one body. A page
  * the user leaves before the window closes still reports: `pagehide` and a hidden `visibilitychange` flush immediately.
+ * The listeners and the timer are released as soon as the queue drains, so a singleton queue on every page holds
+ * nothing while it is idle (owner, 11 Dec: the lifecycle audit is right to require the pair).
  */
 
 import { readClientSession } from "@/lib/analytics/trackAuth";
@@ -23,13 +25,64 @@ let queue: TrackEvent[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 let listenersAttached = false;
 
+/** Named so the listener is removed by the same reference that was added. */
+function onPageHide(): void {
+  flushTrackEvents();
+}
+
+function onVisibilityChange(): void {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") flushTrackEvents();
+}
+
+/**
+ * Adds or removes the flush listeners. Both directions live in one function on purpose: a listener added and never
+ * removed is a leak, and the lifecycle audit pairs them per scope.
+ */
+function syncFlushListeners(active: boolean): void {
+  // A bare or partial window (SSR, a test double) has no listener API: the queue still works, it just has no
+  // page-hide flush to attach.
+  if (typeof window === "undefined" || typeof (window as any).addEventListener !== "function") return;
+  if (typeof document === "undefined" || typeof (document as any).addEventListener !== "function") return;
+  if (active) {
+    if (listenersAttached) return;
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    listenersAttached = true;
+    return;
+  }
+  if (!listenersAttached) return;
+  window.removeEventListener("pagehide", onPageHide);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  listenersAttached = false;
+}
+
+/**
+ * Arms the coalescing window. The clear and the set are in one scope so the timer is always paired with its release,
+ * and an idle queue holds neither a timer nor a listener.
+ */
+function scheduleFlush(): void {
+  if (timer !== null) clearTimeout(timer);
+  timer = setTimeout(() => {
+    timer = null;
+    flushTrackEvents();
+  }, FLUSH_DELAY_MS);
+}
+
+function releaseQueueResources(): void {
+  if (timer !== null) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  syncFlushListeners(false);
+}
+
 function post(events: TrackEvent[]): void {
   if (typeof fetch !== "function" || events.length === 0) return;
   // One event keeps the original body shape, so the route's single-event path is unchanged for it.
   const body = JSON.stringify(events.length === 1 ? events[0] : { events });
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   try {
-    const token = readToken();
+    const token = readClientSession()?.accessToken ?? null;
     if (token) headers.Authorization = `Bearer ${token}`;
   } catch {
     // No session read available: the server attributes what it can.
@@ -41,50 +94,23 @@ function post(events: TrackEvent[]): void {
   }
 }
 
-/** The session token, read at flush time so a token restored after the page view is still used. */
-function readToken(): string | null {
-  try {
-    return readClientSession()?.accessToken ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export function flushTrackEvents(): void {
-  if (timer) {
-    clearTimeout(timer);
-    timer = null;
-  }
-  if (queue.length === 0) return;
   const events = queue;
   queue = [];
+  releaseQueueResources();
   post(events);
-}
-
-function attachFlushListeners(): void {
-  if (listenersAttached || typeof window === "undefined") return;
-  listenersAttached = true;
-  window.addEventListener("pagehide", () => flushTrackEvents());
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushTrackEvents();
-  });
 }
 
 /** Queue one analytics event. Everything queued in the window leaves in a single request. */
 export function enqueueTrackEvent(event: TrackEvent): void {
   if (!event || typeof event !== "object") return;
   queue.push(event);
-  attachFlushListeners();
-  if (timer) return;
-  timer = setTimeout(() => {
-    timer = null;
-    flushTrackEvents();
-  }, FLUSH_DELAY_MS);
+  syncFlushListeners(true);
+  scheduleFlush();
 }
 
-/** Test seam: forget anything queued without sending it. */
+/** Test seam: forget anything queued without sending it, and release the listeners and timer. */
 export function resetTrackQueue(): void {
-  if (timer) clearTimeout(timer);
-  timer = null;
   queue = [];
+  releaseQueueResources();
 }
