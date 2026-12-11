@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -325,6 +327,39 @@ class RunTests(unittest.TestCase):
     def test_clean_board_still_expires(self):
         report, _ = self.run_cohort([row("greenhouse:acme", 1), row("greenhouse:acme", 2)], [])
         self.assertEqual(report["expiry_reports"][0]["status"], "completed")
+
+
+class WriteRaceReportingTests(unittest.TestCase):
+    """A skipped compare-and-swap write must be visible, and must never fail the run."""
+
+    def test_a_lost_race_is_announced_and_written_to_the_step_summary(self):
+        report = {
+            "write_race_skipped_count": 2,
+            "write_race_skipped": [{"source_key": "greenhouse:acme/1"}, {"source_key": "greenhouse:acme/2"}],
+        }
+        with tempfile.NamedTemporaryFile("r", suffix=".md", delete=False) as fh:
+            path = fh.name
+        try:
+            err = io.StringIO()
+            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}), contextlib.redirect_stderr(err):
+                run_ingestion.report_write_races(report)
+            self.assertIn("::warning::", err.getvalue(), "an annotation is what a person sees on the run page")
+            self.assertIn("2 write(s) lost a compare-and-swap race", err.getvalue())
+            written = open(path, encoding="utf-8").read()
+            self.assertIn("Write races skipped", written)
+            self.assertIn("greenhouse:acme/1", written)
+        finally:
+            os.unlink(path)
+
+    def test_no_race_means_no_annotation(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            run_ingestion.report_write_races({"write_race_skipped_count": 0, "write_race_skipped": []})
+        self.assertEqual(err.getvalue(), "", "no races must stay silent, so the two states stay distinguishable")
+
+    def test_a_skipped_race_does_not_change_the_exit_code(self):
+        report = {"write_race_skipped_count": 3, "write_race_skipped": [], "failed_sources": [], "db": {}}
+        self.assertEqual(run_ingestion.exit_code_for(report), 0)
 
 
 if __name__ == "__main__":

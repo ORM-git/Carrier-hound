@@ -1,0 +1,72 @@
+import { createLogger } from "@/lib/observability/logger";
+
+const log = createLogger({ context: { module: "api/responseDeadline" } });
+
+/**
+ * A route must answer inside a wall-clock budget, or the caller waits on a request that will never settle.
+ *
+ * The bug this closes (feed path, 10-11 Dec): every await before a route's own pool budget was unbounded -
+ * auth.getUser, the entitlement/preferences/resume group, the shared rate-limit RPC, and the Redis reads.
+ * A pool watchdog bounds only the queries it wraps, so one stuck call above it produced a request with no
+ * response at all: the client's stall guard never fired (nothing aborted), the handler's timing entry never
+ * finished, and the feed sat on skeletons until the tab was reloaded. The fix is one deadline around the
+ * whole handler, not one timeout per await, because the class of bug is "anything on this path can wait
+ * forever", not "this particular call is slow".
+ *
+ * The work is NOT cancelled on expiry (a Response cannot be un-sent, and a handler that is merely slow is
+ * allowed to finish its writes): the losing branch is detached with a catch so a late rejection can never
+ * surface as an unhandled rejection after the response went out.
+ */
+
+/** Env name that overrides the recommended feed's deadline. Unset or unparsable keeps the default bound. */
+export const RECOMMENDED_DEADLINE_ENV = "RECOMMENDED_RESPONSE_DEADLINE_MS";
+
+/** Route-level default. Above the route's own query budget (8s) so a slow-but-healthy answer still lands. */
+export const DEFAULT_RESPONSE_DEADLINE_MS = 20000;
+export const MIN_RESPONSE_DEADLINE_MS = 500;
+
+/** An unset, empty or unparsable override keeps the default: a bad env value must not remove the bound. */
+export function resolveResponseDeadlineMs(raw: string | undefined | null): number {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_RESPONSE_DEADLINE_MS;
+  return Math.max(MIN_RESPONSE_DEADLINE_MS, parsed);
+}
+
+type Outcome<T> = { kind: "settled"; value: T } | { kind: "expired" };
+
+/**
+ * Runs `work` under a wall-clock budget. Resolves with work's value when it settles in time, otherwise with
+ * `onExpire(elapsedMs)` - which must return the same type, normally a degraded answer the client handles.
+ * The timer is always cleared, and a rejection from the losing branch is swallowed rather than left dangling.
+ */
+export async function withResponseDeadline<T>(
+  work: () => Promise<T>,
+  budgetMs: number,
+  onExpire: (elapsedMs: number) => T,
+): Promise<T> {
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settled: Promise<Outcome<T>> = Promise.resolve()
+    .then(work)
+    .then((value): Outcome<T> => ({ kind: "settled", value }));
+  // Detach the losing branch: after the deadline answers, this promise's rejection has no owner.
+  settled.catch(() => {});
+  const expiry = new Promise<Outcome<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: "expired" }), budgetMs);
+  });
+  // try/finally, not .finally(): the timer is acquired and cleared in this function's own scope, so
+  // the cleanup cannot outlive the deadline and a lifecycle guard can pair the two by binding.
+  try {
+    const outcome = await Promise.race([settled, expiry]);
+    if (outcome.kind === "settled") return outcome.value;
+    const elapsedMs = Date.now() - started;
+    try {
+      log.error("RESPONSE_DEADLINE_EXCEEDED", { budgetMs, elapsedMs });
+    } catch {
+      // Telemetry never changes the response.
+    }
+    return onExpire(elapsedMs);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

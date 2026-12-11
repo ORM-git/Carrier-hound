@@ -35,7 +35,7 @@ const routeFiles = routes.filter((f) => /route\.ts$/.test(f));
 check("there are admin routes to check", routeFiles.length >= 8);
 check("every admin route file calls verifyAdminSession", routeFiles.every((f) => fs.readFileSync(f, "utf8").indexOf("verifyAdminSession") >= 0));
 
-const constants = fs.readFileSync("src/lib/admin/constants.ts", "utf8");
+const constants = fs.readFileSync("src/lib/admin/allowList.server.ts", "utf8");
 const fnStart = constants.indexOf("export function isVerifiedAdminUser");
 const fnBody = fnStart >= 0 ? constants.slice(fnStart) : "";
 check("isVerifiedAdminUser still needs admin-list email, confirmed email and a Google identity",
