@@ -1,6 +1,7 @@
 /** Scheduled source-health gate: service-role read of recent ingest_runs.
  * Exit 1 on degraded evidence, 2 on missing/unavailable evidence; never 0
  * silently. Alert delivery/paging is intentionally outside this script. */
+import fs from "fs";
 import { createClient } from "@supabase/supabase-js";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
@@ -15,6 +16,52 @@ const EXPECTED_SOURCES = (process.env.SOURCE_HEALTH_EXPECTED_SOURCES || "")
   .map((s) => s.trim())
   .filter(Boolean);
 const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_HOURS) || 24;
+
+// The verdict also lands in the run's summary panel. The alert workflow already files a GitHub issue and a
+// Sentry message on a failure conclusion, but the issue body carries only the run URL, so the reason itself
+// was one click away in the log. A step summary puts it on the run page with no credential and no mail route.
+function writeStepSummary(lines: string[]): void {
+  const target = process.env.GITHUB_STEP_SUMMARY;
+  if (!target) return;
+  try {
+    fs.appendFileSync(target, lines.join("\n") + "\n");
+  } catch (error) {
+    // Visibility aid, never a gate: a failed write must not change the exit code.
+    console.error(`::warning::source-health step summary not written: ${(error as Error).message}`);
+  }
+}
+
+function summarizeStep(
+  verdict: "HEALTHY" | "DEGRADED" | "UNAVAILABLE",
+  result: { status: string; reason?: string; lastSuccessAt?: string; lastFailureAt?: string; consecutiveFailures?: number },
+  freshness: {
+    status: string;
+    staleSources: Array<{ source: string; lastSuccessAt: string }>;
+    neverSeenSources: string[];
+    insufficientEvidenceSources: string[];
+  },
+  overrideReason?: string
+): void {
+  const reason = overrideReason || result.reason;
+  const lines = [`## Source health: ${verdict}`, "", `- **Status**: \`${result.status}\``];
+  if (reason) lines.push(`- **Reason**: ${reason}`);
+  if (result.lastSuccessAt) lines.push(`- **Last success**: ${result.lastSuccessAt}`);
+  if (result.lastFailureAt) lines.push(`- **Last failure**: ${result.lastFailureAt}`);
+  if (typeof result.consecutiveFailures === "number") lines.push(`- **Consecutive failures**: ${result.consecutiveFailures}`);
+  if (freshness.status !== "not_configured") lines.push(`- **Per-source freshness**: \`${freshness.status}\``);
+  if (freshness.staleSources.length) {
+    lines.push(`- **Stale sources**: ${freshness.staleSources.map((s) => `${s.source} (last success ${s.lastSuccessAt})`).join(", ")}`);
+  }
+  if (freshness.neverSeenSources.length) lines.push(`- **Never seen**: ${freshness.neverSeenSources.join(", ")}`);
+  if (freshness.insufficientEvidenceSources.length) {
+    lines.push(`- **Insufficient evidence**: ${freshness.insufficientEvidenceSources.join(", ")}`);
+  }
+  if (process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID) {
+    lines.push(`- **Run**: ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`);
+  }
+  lines.push("");
+  writeStepSummary(lines);
+}
 
 // Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
 // existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash.
@@ -52,6 +99,7 @@ async function main() {
   console.log(JSON.stringify({ ...result, freshness }));
   if (result.status === "degraded") {
     console.error(`[SOURCE-HEALTH-ALERT] ${result.reason}`);
+    summarizeStep("DEGRADED", result, freshness);
     await emailAlert("degraded", String(result.reason ?? "degraded"));
     process.exit(1);
   }
@@ -60,31 +108,38 @@ async function main() {
       freshness.staleSources.length ? `stale: ${freshness.staleSources.map((s) => `${s.source} (last success ${s.lastSuccessAt})`).join(", ")}` : "",
       freshness.neverSeenSources.length ? `never seen: ${freshness.neverSeenSources.join(", ")}` : "",
     ].filter(Boolean);
-    console.error(`[SOURCE-HEALTH-ALERT] per-source freshness degraded - ${parts.join("; ")}`);
-    await emailAlert("degraded", `per-source freshness degraded - ${parts.join("; ")}`);
+    const reason = `per-source freshness degraded - ${parts.join("; ")}`;
+    console.error(`[SOURCE-HEALTH-ALERT] ${reason}`);
+    summarizeStep("DEGRADED", result, freshness, reason);
+    await emailAlert("degraded", reason);
     process.exit(1);
   }
   if (result.status !== "healthy") {
     console.error(`[SOURCE-HEALTH-UNAVAILABLE] ${result.reason || result.status}`);
+    summarizeStep("UNAVAILABLE", result, freshness);
     await emailAlert("unavailable", String(result.reason || result.status));
     process.exit(2);
   }
   if (freshness.status === "insufficient_evidence" || freshness.status === "invalid") {
-    console.error(
-      `[SOURCE-HEALTH-UNAVAILABLE] per-source freshness ${freshness.status}` +
-        (freshness.insufficientEvidenceSources.length ? `: ${freshness.insufficientEvidenceSources.join(", ")}` : "")
-    );
+    const reason =
+      `per-source freshness ${freshness.status}` +
+      (freshness.insufficientEvidenceSources.length ? `: ${freshness.insufficientEvidenceSources.join(", ")}` : "");
+    console.error(`[SOURCE-HEALTH-UNAVAILABLE] ${reason}`);
+    summarizeStep("UNAVAILABLE", result, freshness, reason);
     process.exit(2);
   }
   // not_configured keeps the pre-#791 verdict text; configured+healthy names the sources it judged.
-  console.log(
+  const healthyText =
     freshness.status === "healthy"
       ? `Source health is healthy; per-source freshness healthy for ${EXPECTED_SOURCES.length} configured source(s).`
-      : "Source health is healthy."
-  );
+      : "Source health is healthy.";
+  console.log(healthyText);
+  summarizeStep("HEALTHY", result, freshness, healthyText);
 }
 
 main().catch((error) => {
-  console.error("[SOURCE-HEALTH-UNAVAILABLE]", error.message || error);
+  const message = error.message || String(error);
+  console.error("[SOURCE-HEALTH-UNAVAILABLE]", message);
+  writeStepSummary(["## Source health: UNAVAILABLE", "", `- **Reason**: ${message}`, ""]);
   process.exit(2);
 });
