@@ -43,7 +43,13 @@ for (const [path, label] of cited) {
 
 // The CI test command the doc points at must still exist.
 const ci = readFileSync(".github/workflows/ci.yml", "utf8");
-check("ci.yml still defines the test suite run (npm run test:all)", ci.includes("npm run test:all"));
+// The suite runs as sharded script-suite jobs plus one vitest job; assert both
+// commands are still wired rather than one combined npm script.
+check(
+  "ci.yml still runs the script suites (npm run test:suite)",
+  ci.includes("npm run test:suite")
+);
+check("ci.yml still runs the unit tests (npm run test:unit)", ci.includes("npm run test:unit"));
 check("package.json still defines test:all", readFileSync("package.json", "utf8").includes('"test:all"'));
 
 // Honesty markers.
