@@ -161,8 +161,16 @@ export async function runJobCleanup(
 
   let markedExpired = 0;
   let permanentlyDeleted = 0;
+  let preservedTotal = 0;
 
   // Find active jobs that meet expiration criteria
+  const PAGE_SIZE = 1000;
+  // Bounded drain: at most 10 pages (10,000 rows) per cleanup run, so a full run is never held
+  // open by cleanup and the backlog still drains in one cycle instead of 1,000 rows a day.
+  const MAX_PAGES = 10;
+  const seenIds = new Set<string>();
+  let pagesRun = 0;
+  for (let page = 1; page <= MAX_PAGES; page++) {
   let expiredJobs: any[] | null = null;
   let selectExpiredError: any = null;
 
@@ -260,7 +268,7 @@ export async function runJobCleanup(
         console.log(`   - [EXPIRE] "${j.title}" at ${j.company} (${j.source}) | reason: ${j.expiration_reason}`);
       }
 
-      markedExpired = jobsToExpire.length;
+      markedExpired += jobsToExpire.length;
 
       if (!dryRun) {
         const idsToExpire = jobsToExpire.map((j) => j.id);
@@ -279,7 +287,7 @@ export async function runJobCleanup(
             console.error(`❌ [Cleanup] Failed marking batch inactive:`, updateError.message);
           }
         }
-        console.log(`   ✅ Marked ${markedExpired} jobs as is_active = false / expired.`);
+        console.log(`   ✅ Marked ${jobsToExpire.length} jobs as is_active = false / expired (${markedExpired} this run).`);
       } else {
         console.log(`   [DRY RUN] Would mark ${markedExpired} jobs as is_active = false.`);
       }
@@ -289,6 +297,16 @@ export async function runJobCleanup(
   } else {
     console.log(`   ✨ No active jobs found matching expiration criteria.`);
   }
+
+    const pageIds: string[] = (expiredJobs || []).map((j: any) => j.id);
+    const newIds = pageIds.filter((id: string) => !seenIds.has(id));
+    for (const id of newIds) seenIds.add(id);
+    preservedTotal += preservedBoardJobs.length;
+    pagesRun = page;
+    console.log(`   - [Cleanup] Page ${page}: selected ${pageIds.length}, new ${newIds.length}, expired ${jobsToExpire.length}, preserved ${preservedBoardJobs.length}`);
+    if (pageIds.length < PAGE_SIZE || newIds.length === 0) break;
+  }
+  console.log(`   ✅ [Cleanup] Expiry drain finished after ${pagesRun} page(s): ${markedExpired} job(s) marked inactive/expired.`);
 
   // Find inactive jobs eligible for permanent deletion
   let purgeJobs: any[] | null = null;
@@ -342,5 +360,5 @@ export async function runJobCleanup(
     console.log(`   ✨ No old inactive jobs need permanent purging.`);
   }
 
-  return { markedExpired, permanentlyDeleted, preservedBoardJobs: preservedBoardJobs.length };
+  return { markedExpired, permanentlyDeleted, preservedBoardJobs: preservedTotal };
 }
