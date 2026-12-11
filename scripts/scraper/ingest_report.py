@@ -155,7 +155,7 @@ def render_cohort(s: dict[str, Any]) -> str:
         ("fetched (not new jobs)", s.get("fetched")), ("unique after dedupe", s.get("deduped")),
         ("validated / rejected", f"{s.get('validated')} / {s.get('rejected', 0)}"),
         ("salary sanitized (non-finite -> null, job kept)", s.get("salary_sanitized", 0)),
-        ("duplicate apply_url skipped (existing job kept; not a failure)", s.get("duplicate_skipped", 0)),
+        ("duplicate key skipped (apply_url or source key; existing job kept, not a failure)", s.get("duplicate_skipped", 0)),
     ]
     wd = s.get("workday")
     if isinstance(wd, dict):

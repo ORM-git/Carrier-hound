@@ -333,7 +333,7 @@ class RunTests(unittest.TestCase):
         s = ingest_report.cohort_summary(report, 0, "non-workday")
         self.assertEqual((s["status"], s["duplicate_skipped"], s["salary_sanitized"]), ("ok", 1, 0))
         text = ingest_report.render_cohort(s)
-        self.assertIn("duplicate apply_url skipped (existing job kept; not a failure) | 1", text)
+        self.assertIn("duplicate key skipped (apply_url or source key; existing job kept, not a failure) | 1", text)
         self.assertIn("| greenhouse:acme | ok | 2 | 2 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |", text)
 
     def test_clean_board_still_expires(self):

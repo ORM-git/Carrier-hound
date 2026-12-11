@@ -35,8 +35,8 @@ SALARY_PERIOD_ALIASES = {"year": "yearly", "month": "monthly", "hour": "hourly"}
 APPLY_URL_CONSTRAINT = "jobs_apply_url_unique"
 
 # public.jobs enforces two unique rules over the source key, and the writer's identity model is only one of
-# them: (source, source_job_id) and (source_id, source_job_id). A violation of either is a duplicate row.
-SOURCE_KEY_CONSTRAINTS = ("jobs_source_source_job_id_unique", "idx_jobs_source_id_source_job_id_uniq")
+# them: (source, source_job_id) and (source_id, source_job_id). A violation of either is a duplicate row, which
+# is why duplicate_key_constraint() classifies any 23505 rather than matching a list of constraint names.
 
 # More than a handful of duplicate-key skips for one source in one run is not a duplicate: it means the
 # identity model is wrong and rows are being skipped instead of deduplicated. That has to be loud.
