@@ -37,6 +37,7 @@ import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guest
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
+import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
@@ -44,6 +45,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
@@ -55,6 +57,12 @@ const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+
+/** Largest possible uuid: the starting anchor for the null-posted segment, so `id.lt` covers every row in it. */
+const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+
+/** Cards a signed-in feed may serve past its matches, the same budget the browser tail used. */
+const FEED_TAIL_CARD_BUDGET = 200;
 /**
  * Owner, 11 Dec: how long the degraded page waits for its one cheap read. It runs after a budget has already been
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
@@ -236,17 +244,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
+    // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
+    // row: without this the saved country or job type came straight back and the chip could not be dismissed.
+    const countryCleared = isExplicitClear(queryCountryCode);
+    const employmentCleared = isExplicitClear(queryEmployment);
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
       remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
-      locations: queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || []),
-      employmentTypes: queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || []),
+      locations: countryCleared ? [] : (queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || [])),
+      employmentTypes: employmentCleared ? [] : (queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || [])),
       categories: dbAnswers.categories || [],
       minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
       salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
-      country: queryCountry || dbAnswers.country || null,
-      countryCode: queryCountryCode || dbAnswers.countryCode || null,
+      country: countryCleared ? null : (queryCountry || dbAnswers.country || null),
+      countryCode: countryCleared ? null : (queryCountryCode || dbAnswers.countryCode || null),
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
@@ -305,10 +317,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
+    // Owner, 11 Dec: a deep page must not walk everything above it. With a cursor the db-paged feed reads the rows
+    // after that anchor instead of OFFSETting into the list: same (posted_at DESC, id DESC) order, same rows, but the
+    // cost stops growing with depth. The page param stays for a first request and for any caller without a cursor.
+    const dbCursor = dbPaging ? parseFeedTailCursor(searchParams.get("cursor")) : null;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
+    // Owner, 11 Dec: a signed-in reader keeps a tail past the ranked pool, filtered or not, because that is what the
+    // browser path served them before it is retired - the feed must not start ending early as a side effect of a
+    // latency fix. Guests are untouched: they already come through this route and a tail would change their results.
+    // Owner, 11 Dec (answer B): when the strict matches run out the feed continues with rows that relaxed one filter -
+    // the ladder - and says nothing about it. So the corpus tail stays behind its flag: the continuation for a
+    // signed-in reader is the ladder, which is on by default, not a newest-first block of unrelated jobs.
     const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
       && excludedSkillKeys.length === 0;
+    const tailOn = dbTail;
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
@@ -589,11 +612,23 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     if (tail) {
       // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
       query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
+    } else if (dbCursor) {
+      // Strictly after the anchor in the list's own order (posted_at DESC NULLS LAST, id DESC). The null-posted rows
+      // are a separate terminal segment: a dated anchor never includes them, so they cannot be re-served page after
+      // page, and a null anchor walks only within them.
+      query = query.or(
+        dbCursor.at
+          ? `posted_at.lt."${dbCursor.at}",and(posted_at.eq."${dbCursor.at}",id.lt.${dbCursor.id})`
+          : `and(posted_at.is.null,id.lt.${dbCursor.id})`
+      );
     }
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("id", { ascending: false })
-      .range(tail ? tail.from : dbPaging ? pageFrom : 0, tail ? tail.to : dbPaging ? pageFrom + pageSize : RECOMMENDED_POOL_SIZE - 1);
+      .range(
+        tail ? tail.from : dbPaging ? (dbCursor ? 0 : pageFrom) : 0,
+        tail ? tail.to : dbPaging ? (dbCursor ? pageSize : pageFrom + pageSize) : RECOMMENDED_POOL_SIZE - 1
+      );
     };
 
     const from = (page - 1) * pageSize;
@@ -986,20 +1021,36 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let tailPageRows: any[] = [];
     const poolRaw: any[] = rawJobs || [];
     const lastPoolRow = poolRaw[poolRaw.length - 1];
-    if (dbTail && !dbPaging && !cachedIds && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
+    // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
+    // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
+    const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE;
+    if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
       tailActive = true;
       const matched = cappedJobs.length;
       // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
       // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
-      if (to + 1 >= matched) {
+      // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
+      // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
+      const tailServed = Math.max(0, from - matched);
+      const tailRemaining = Math.max(0, FEED_TAIL_CARD_BUDGET - tailServed);
+      // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
+      // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
+      // version is parked in /downloads/keyset-paging-state.md.
+      const tailAnchor = { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
+      if (to + 1 >= matched && tailRemaining > 0) {
         const tailFrom = Math.max(0, from - matched);
-        const take = Math.max(0, to + 1 - Math.max(from, matched));
-        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: lastPoolRow.posted_at, id: lastPoolRow.id }, from: tailFrom, to: tailFrom + take }));
+        const take = Math.min(tailRemaining, Math.max(0, to + 1 - Math.max(from, matched)));
+        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at as string, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
           const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
-          const data: any[] = (tailOutcome.result?.data || []).filter((j: any) => !seenIds.has(j.id));
+          const rawTail: any[] = tailOutcome.result?.data || [];
+          // The probe row is counted BEFORE any id filtering: a probe that happens to be a row this page already
+          // shows is still proof that the query had more rows, and filtering first reported the end of the list early
+          // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
+          tailHasNext = rawTail.length > take;
+          const data: any[] = rawTail.filter((j: any) => !seenIds.has(j.id));
           tailRows = data.slice(0, take);
-          tailHasNext = data.length > take;
+
         } else {
           log.warn("Unfiltered tail query failed; serving the ranked pool only");
           tailActive = false;
@@ -1207,6 +1258,28 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
       totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
+      // The anchor for the next request. A dated page hands back its last dated row; when the dated segment runs out
+      // it hands back a null anchor, so the next request reads the null-posted segment once instead of re-walking it.
+      // A null-anchored page advances within that segment by id, so a full page of nulls cannot loop either.
+      ...(dbPaging
+        ? (() => {
+            const pageRows = dbPageRows.slice(0, pageSize);
+            const lastRow = pageRows[pageRows.length - 1];
+            // No probe row past this page means nothing follows it, so there is no cursor to hand back. Without this
+            // a list that ends exactly at a page boundary (or ends on its dated segment with no null-posted rows)
+            // still returned a cursor, and the next request walked into an empty page to find that out.
+            if (!dbHasNext) return {};
+            if (dbCursor && dbCursor.at === null) {
+              return lastRow ? { nextCursor: encodeFeedTailCursor({ at: null, id: String(lastRow.id) }) } : {};
+            }
+            if (lastRow?.posted_at) {
+              return pageRows.length < pageSize
+                ? { nextCursor: encodeFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }) }
+                : { nextCursor: encodeFeedTailCursor({ at: lastRow.posted_at, id: String(lastRow.id) }) };
+            }
+            return {};
+          })()
+        : {}),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
