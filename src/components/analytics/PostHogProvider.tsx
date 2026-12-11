@@ -84,26 +84,31 @@ function PostHogProviderInner() {
       const supabase = createClient();
       const { data } = supabase.auth.onAuthStateChange((event: string, session: any) => {
         try {
-          if (event === "SIGNED_IN" && session?.user?.id) {
-            // Mark our own accounts at identify, so PostHog can exclude internal traffic. The address is
-            // judged here and never sent; only the boolean property goes. Everyone else's identify call stays
-            // exactly as it was, with no properties argument at all. The address check is a SHA-256 digest
-            // (async), so identify and the sign-in event both run inside it, in order.
+          if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session?.user?.id) {
             const userId = session.user.id;
             const email = session.user.email;
             // supabase-js re-fires SIGNED_IN on refocus/session recovery: claim the sign-in synchronously,
-            // so two events in the same tick cannot both record one sign-in, then record it below.
-            const kind = claimSignIn("posthog", session.user);
-            void (async () => {
-              try {
-                const internal = await internalTrafficProperties(email);
-                if (Object.keys(internal).length > 0) phIdentify(userId, internal);
-                else phIdentify(userId);
-                if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
-              } catch {
-                // fail-open
-              }
-            })();
+            // so two events in the same tick cannot both record one sign-in. INITIAL_SESSION is a page
+            // load with a session already in hand, not a sign-in, so it never claims one.
+            const kind = event === "SIGNED_IN" ? claimSignIn("posthog", session.user) : null;
+            // Identify and the sign-in event must never depend on the digest below. A rejected or hung
+            // crypto.subtle call used to swallow both, which silently dropped analytics for exactly the
+            // customers we care about. Identify first with what we have, unconditionally.
+            try {
+              phIdentify(userId);
+              if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
+            } catch {
+              // fail-open
+            }
+            // The internal marker is additive: it rides a second identify when the digest resolves, and a
+            // failure here costs only the marker. The address is judged locally and never sent.
+            void internalTrafficProperties(email)
+              .then((props) => {
+                if (Object.keys(props).length > 0) phIdentify(userId, props);
+              })
+              .catch(() => {
+                // fail-open: no marker, everything above already happened
+              });
           } else if (event === "SIGNED_OUT") {
             phReset();
           }

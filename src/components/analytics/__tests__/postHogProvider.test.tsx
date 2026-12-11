@@ -168,6 +168,30 @@ describe("PostHogProvider", () => {
     expect(JSON.stringify(facade.phIdentify.mock.calls)).not.toContain(email);
   });
 
+  it("identifies and records the sign-in even when the internal-traffic digest rejects", async () => {
+    facade.internalTrafficProperties.mockRejectedValue(new Error("crypto unavailable"));
+    render(<PostHogProvider />);
+    await flush();
+    const user = { id: "u-customer", email: "buyer@example.com", created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
+    act(() => authCb?.("SIGNED_IN", { user }));
+    await flush();
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-customer");
+    expect(facade.phCapture).toHaveBeenCalledWith("login");
+  });
+
+  it("marks an existing session on INITIAL_SESSION without claiming a sign-in", async () => {
+    facade.internalTrafficProperties.mockResolvedValue({ $internal_or_test_user: true });
+    render(<PostHogProvider />);
+    await flush();
+    const user = { id: "u-owner2", email: "owner@careermonke.com", created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
+    act(() => authCb?.("INITIAL_SESSION", { user }));
+    await flush();
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-owner2");
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-owner2", { $internal_or_test_user: true });
+    expect(facade.phCapture).not.toHaveBeenCalledWith("login");
+    expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed");
+  });
+
   it("sign-out resets the anonymous identity, and unmount unsubscribes", async () => {
     const { unmount } = render(<PostHogProvider />);
     await flush();
