@@ -71,6 +71,8 @@ const billingSubscription = (over: Record<string, any>) => ({
   userId: "u-1",
   provider: "razorpay",
   planId: "monthly",
+  // getUserSubscription resolves the display name where the plan catalogue lives; settings only renders it.
+  planName: "Monthly",
   currency: "INR",
   amount: 799,
   status: "active",

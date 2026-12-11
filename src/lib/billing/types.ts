@@ -37,6 +37,8 @@ export interface UserSubscription {
   provider: BillingProvider;
   subscriptionId?: string;
   planId?: string;
+  /** Display name for planId, resolved where the catalogue already lives. Never a price. */
+  planName?: string;
   currency: string;
   amount?: number;
   status: SubscriptionStatus;

@@ -12,7 +12,6 @@ import { UserPreferences } from "@/lib/auth/types";
 import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import { workModelsFromLegacy } from "@/lib/preferences/feedConstraints";
 import { getUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
-import { normalizePlanCode, PLAN_DEFINITIONS } from "@/lib/billing/quota";
 import BillingAccessSummary from "@/components/billing/BillingAccessSummary";
 import { UserSubscription } from "@/lib/billing/types";
 import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storage";
@@ -36,12 +35,6 @@ import { isWorkAuthComplete, parseWorkAuth, toggleWorkAuth, type WorkAuthId } fr
 
 /** Flag: an ended plan shows as expired, with its own name and the stored end date. OFF = today's Free. */
 const PLAN_EXPIRY_VISIBLE = process.env.NEXT_PUBLIC_PLAN_EXPIRY_VISIBLE === "true";
-
-/** The plan's own name for the expired line; the id is normalised the same way the entitlement readers do. */
-function planNameForDisplay(planId?: string | null): string {
-  const code = normalizePlanCode(planId);
-  return code ? PLAN_DEFINITIONS[code].name : "Pro";
-}
 
 function SettingsPageInner() {
   const { isExpanded } = useSidebarMode();
@@ -323,7 +316,7 @@ function SettingsPageInner() {
   // not silently Free either: it keeps the plan's name and shows the end date the server stored, never a
   // countdown computed here.
   const isExpired = PLAN_EXPIRY_VISIBLE && subscription?.status === "expired";
-  const expiredPlanName = isExpired ? planNameForDisplay(subscription?.planId) : "";
+  const expiredPlanName = isExpired ? subscription?.planName || "Pro" : "";
   const expiredEndDate =
     isExpired && subscription?.currentPeriodEnd
       ? new Date(subscription.currentPeriodEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })

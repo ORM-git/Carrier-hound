@@ -413,6 +413,7 @@ export async function getUserSubscription(
           provider: sub.provider || "manual",
           subscriptionId: sub.subscription_id || sub.metadata?.razorpay_subscription_id,
           planId: normalizedPlan || sub.plan_id || undefined,
+          planName: resolvePlanName(sub.plan_id),
           currency: rawCurrency,
           amount: resolvedAmount,
           status: resolvedStatus,
