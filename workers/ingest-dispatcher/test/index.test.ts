@@ -58,12 +58,12 @@ describe("the schedule copy cannot drift from the workflow files", () => {
 
   it("ingest.yml declares exactly the cron expressions the worker carries", () => {
     const declared = new Set(DECLARED_FIRES.filter((f) => f.workflow === "ingest.yml").map((f) => f.cron));
-    expect([...declared].sort()).toEqual(cronsIn("ingest.yml").sort());
+    expect(Array.from(declared).sort()).toEqual(cronsIn("ingest.yml").sort());
   });
 
   it("python-ingest.yml declares exactly the cron expressions the worker carries", () => {
     const declared = new Set(DECLARED_FIRES.filter((f) => f.workflow === "python-ingest.yml").map((f) => f.cron));
-    expect([...declared].sort()).toEqual(cronsIn("python-ingest.yml").sort());
+    expect(Array.from(declared).sort()).toEqual(cronsIn("python-ingest.yml").sort());
   });
 
   it("every declared fire has a valid UTC minute and hour", () => {
