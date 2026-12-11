@@ -5,6 +5,7 @@ import {
   DECLARED_FIRES,
   decideFire,
   dispatchInputs,
+  dueFires,
   firesAt,
   readConfig,
   runFire,
@@ -66,6 +67,11 @@ describe("the schedule copy cannot drift from the workflow files", () => {
     expect(Array.from(declared).sort()).toEqual(cronsIn("python-ingest.yml").sort());
   });
 
+  it("radar-refresh-cron.yml declares exactly the cron expressions the worker carries", () => {
+    const declared = new Set(DECLARED_FIRES.filter((f) => f.workflow === "radar-refresh-cron.yml").map((f) => f.cron));
+    expect(Array.from(declared).sort()).toEqual(cronsIn("radar-refresh-cron.yml").sort());
+  });
+
   it("every declared fire has a valid UTC minute and hour", () => {
     for (const fire of DECLARED_FIRES) {
       expect(fire.minute).toBeGreaterThanOrEqual(0);
@@ -73,6 +79,44 @@ describe("the schedule copy cannot drift from the workflow files", () => {
       expect(fire.hour).toBeGreaterThanOrEqual(0);
       expect(fire.hour).toBeLessThan(24);
     }
+  });
+});
+
+describe("due fires inside a window", () => {
+  it("serves the 03:15 radar slot on a tick that arrives a minute late", () => {
+    const due = dueFires(at("2026-12-11T03:16:00Z"), 10);
+    expect(due).toHaveLength(1);
+    expect(due[0].fire).toMatchObject({ workflow: "radar-refresh-cron.yml", minute: 15, hour: 3 });
+    expect(new Date(due[0].fireTimeMs).toISOString()).toBe("2026-12-11T03:15:00.000Z");
+  });
+
+  it("still serves the slot on a tick five minutes late, with the slot time not the tick time", () => {
+    const due = dueFires(at("2026-12-11T03:20:30Z"), 10);
+    expect(due.map((d) => new Date(d.fireTimeMs).toISOString())).toEqual([
+      "2026-12-11T03:15:00.000Z",
+      "2026-12-11T03:17:00.000Z",
+    ]);
+    expect(due[0].fire).toMatchObject({ workflow: "radar-refresh-cron.yml" });
+  });
+
+  it("never serves a slot that has not happened yet", () => {
+    expect(dueFires(at("2026-12-11T03:10:00Z"), 10)).toHaveLength(0);
+  });
+
+  it("serves a slot exactly once on the tick that lands on it", () => {
+    expect(dueFires(at("2026-12-11T03:15:00Z"), 10)).toHaveLength(1);
+  });
+
+  it("returns slots oldest first so a backlog is served in order", () => {
+    const due = dueFires(at("2026-12-11T03:20:00Z"), 20);
+    const times = due.map((d) => d.fireTimeMs);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(due.map((d) => d.fire.workflow)).toEqual(["radar-refresh-cron.yml", "ingest.yml"]);
+  });
+
+  it("refuses an unreadable tick or a nonsense window rather than guessing", () => {
+    expect(dueFires(Number.NaN, 10)).toHaveLength(0);
+    expect(dueFires(at("2026-12-11T03:15:00Z"), 0)).toHaveLength(0);
   });
 });
 

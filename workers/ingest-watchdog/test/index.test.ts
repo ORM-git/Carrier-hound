@@ -11,6 +11,9 @@ import worker, {
   inspectIngestionStatus,
   validateConfig,
   validateHealthTargetConfig,
+  validateExtraTargets,
+  openMissedCadenceIssue,
+  clearMissedCadenceIssueAttempts,
   sendAlert,
   fetchWithRetry,
   parseRetryAfter,
@@ -768,5 +771,91 @@ describe("Secondary target: a scheduled workflow heartbeat", () => {
     expect(posts).toHaveLength(1);
     const alerted = fn.mock.calls.some((c: any[]) => String(c[0]).includes("alerts.example.com"));
     expect(alerted).toBe(true);
+  });
+});
+
+describe("extra heartbeat targets and the visible signal", () => {
+  const env = { GITHUB_TOKEN: "ghp_fake_token_for_testing_123", REPO_OWNER: "ORM-git", REPO_NAME: "Carrier-hound" } as Env;
+  const cfg = {
+    owner: "ORM-git",
+    repo: "Carrier-hound",
+    workflow: "radar-refresh-cron.yml",
+    branch: "main",
+    cadenceMinutes: 180,
+    graceMinutes: 60,
+    overdueThresholdMinutes: 240,
+    attemptCooldownMinutes: 60,
+  };
+  const now = Date.parse("2026-12-11T06:00:00Z");
+
+  it("parses EXTRA_TARGETS and derives the overdue threshold from cadence plus grace", () => {
+    const targets = validateExtraTargets({
+      ...env,
+      EXTRA_TARGETS: JSON.stringify([
+        { workflow: "radar-refresh-cron.yml", cadenceMinutes: 180, graceMinutes: 60, attemptCooldownMinutes: 60 },
+        { workflow: "inbound-poll-cron.yml" },
+      ]),
+    } as Env);
+    expect(targets.map((t) => t.workflow)).toEqual(["radar-refresh-cron.yml", "inbound-poll-cron.yml"]);
+    expect(targets[0].overdueThresholdMinutes).toBe(240);
+    expect(targets[1]).toMatchObject({ cadenceMinutes: 240, graceMinutes: 60, attemptCooldownMinutes: 60 });
+  });
+
+  it("treats an absent or off EXTRA_TARGETS as no extra targets", () => {
+    expect(validateExtraTargets(env)).toEqual([]);
+    expect(validateExtraTargets({ ...env, EXTRA_TARGETS: "off" } as Env)).toEqual([]);
+  });
+
+  it("refuses a malformed target rather than running with a guess", () => {
+    expect(() => validateExtraTargets({ ...env, EXTRA_TARGETS: "{oops" } as Env)).toThrow(/JSON/);
+    expect(() => validateExtraTargets({ ...env, EXTRA_TARGETS: JSON.stringify([{ workflow: "nope" }]) } as Env)).toThrow(/workflow file name/);
+    expect(() =>
+      validateExtraTargets({ ...env, EXTRA_TARGETS: JSON.stringify([{ workflow: "a.yml", cadenceMinutes: 1 }]) } as Env)
+    ).toThrow(/cadenceMinutes/);
+  });
+
+  it("opens one issue for the workflow and day, then stays quiet", async () => {
+    clearMissedCadenceIssueAttempts();
+    const created: any[] = [];
+    const fn = vi.fn(async (url: string, init?: any) => {
+      if (init?.method === "POST" && String(url).endsWith("/issues")) {
+        created.push(JSON.parse(init.body));
+        return new Response(JSON.stringify({ html_url: "https://github.com/ORM-git/Carrier-hound/issues/1" }), { status: 201 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    const first = await openMissedCadenceIssue(env, cfg, "newest run is 300m old", fn as any, now);
+    const second = await openMissedCadenceIssue(env, cfg, "newest run is 300m old", fn as any, now + 60_000);
+    expect(first.opened).toBe(true);
+    expect(first.url).toContain("/issues/1");
+    expect(second.opened).toBe(false);
+    expect(created).toHaveLength(1);
+    expect(created[0].title).toContain("radar-refresh-cron.yml");
+    expect(created[0].title).toContain("2026-12-11");
+    expect(created[0].labels).toContain("cron-missed");
+  });
+
+  it("does not open a second issue when one is already open for the day", async () => {
+    clearMissedCadenceIssueAttempts();
+    const fn = vi.fn(async (url: string) => {
+      if (String(url).includes("/issues?")) {
+        return new Response(JSON.stringify([{ title: "[cron] radar-refresh-cron.yml missed its cadence (2026-12-11)" }]), { status: 200 });
+      }
+      return new Response("{}", { status: 201 });
+    });
+    const res = await openMissedCadenceIssue(env, cfg, "newest run is 300m old", fn as any, now);
+    expect(res.opened).toBe(false);
+    expect(fn.mock.calls.some((c: any[]) => c[1]?.method === "POST")).toBe(false);
+  });
+
+  it("reports a token that cannot open issues instead of throwing", async () => {
+    clearMissedCadenceIssueAttempts();
+    const fn = vi.fn(async (url: string, init?: any) => {
+      if (init?.method === "POST") return new Response("{}", { status: 403 });
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    const res = await openMissedCadenceIssue(env, cfg, "newest run is 300m old", fn as any, now);
+    expect(res.opened).toBe(false);
+    expect(res.reason).toMatch(/Issues: Read and write/);
   });
 });
