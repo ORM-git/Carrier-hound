@@ -283,7 +283,10 @@ describe("three-page warm-up and bounded look-ahead", () => {
     expect(pagesRequested()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it("stops at the true end: end message, no sentinel, and nothing more is requested", async () => {
+  // Owner's direct instruction (11 Dec 2026): the end-of-list copy is removed outright, not made conditional.
+  // This case used to read the line; it now proves the line never appears while keeping what it was written for:
+  // the feed stops at the true end, renders no sentinel, and fires no further request.
+  it("stops at the true end: no sentinel, no end-of-list copy, and nothing more is requested", async () => {
     h.transport = async ({ page: p }) =>
       p === 1 ? page(jobs(range(1, 25)), true) : p === 2 ? page(jobs(range(26, 50)), true) : page(jobs(range(51, 60)), false);
     await mount();
@@ -291,7 +294,8 @@ describe("three-page warm-up and bounded look-ahead", () => {
     expect(pagesRequested()).toEqual([1, 2, 3]);
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
     expect(loadMoreButton()).toBeNull();
-    expect(screen.getByTestId("jobs-list-end").textContent).toContain("end of this recommended list for your current search and filters");
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
     await act(async () => io.enter());
     await flush();
     expect(pagesRequested()).toEqual([1, 2, 3]);
@@ -539,11 +543,14 @@ describe("reset and isolation", () => {
 });
 
 describe("visible first-page end and idle continuation recovery", () => {
-  it("shows a scoped end even when the first page is the entire eligible list", async () => {
+  it("a first page that is the entire eligible list: 25 cards, no sentinel, no load-more, no end-of-list copy", async () => {
     h.transport = async () => ({ jobs: jobs(range(1,25)), totalCount:25, hasNextPage:false, nextCursor:null });
     await mount();
     expect(uniqueTitles()).toHaveLength(25);
-    expect(screen.getByTestId("jobs-list-end").textContent).toContain("this recommended list for your current search and filters");
+    // The end-of-list copy is gone (owner, 11 Dec 2026); what this case is for is that a single page which is the
+    // whole eligible list settles: nothing to scroll to, nothing to click, and no second request.
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
     expect(screen.queryByTestId("jobs-load-more-sentinel")).toBeNull();
     expect(loadMoreButton()).toBeNull();
     expect(pagesRequested().every(p => p===1)).toBe(true);
@@ -563,6 +570,8 @@ describe("visible first-page end and idle continuation recovery", () => {
     await idle();
     expect(stats.max).toBe(1);
     expect(uniqueTitles()).toHaveLength(100);
-    expect(screen.getByTestId("jobs-list-end")).toBeTruthy();
+    // The chain still ends exactly once, with no copy announcing it (owner, 11 Dec 2026).
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/reached the end/i);
   });
 });

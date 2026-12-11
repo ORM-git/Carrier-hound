@@ -141,6 +141,28 @@ describe("logo hide policy on the real jobs page (#44)", () => {
   };
   const shown = () => screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"));
   const logoJob = (i: number, tag: string) => fixtureJob(i, { companyDomain: null, applyUrl: "", companyLogoUrl: `https://cdn.fixture.invalid/${tag}.png` });
+  // The browser's own jobs_public pool carries no logo column and masks the employer as "Verified Employer"; the
+  // Pro unlock fills both in afterwards. Before 11 Dec the policy read that gap as "no logo" and withheld every
+  // card on the feed, so a signed-in Pro user saw an empty list while a guest saw fifty rows.
+  const maskedJob = (i: number) => fixtureJob(i, { company: "Verified Employer", logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" });
+
+  it("Pro: a row whose employer is still masked is not a hide candidate, it renders with its letter tile", async () => {
+    h.isPro = true;
+    h.transport = async () => page([maskedJob(1), maskedJob(2)], false, 2);
+    render(<JobsPage />);
+    await flush();
+    expect(shown()).toEqual(["fx-1", "fx-2"]);
+  });
+
+  it("Pro: an employer that was fetched and has no logo source is still hidden", async () => {
+    h.isPro = true;
+    h.transport = async () => page([maskedJob(1), fixtureJob(2, { logoUrl: null, companyLogoUrl: null, companyDomain: null })], false, 2);
+    render(<JobsPage />);
+    await flush();
+    // fx-1 is masked (unknown, shown), fx-2 names its employer and has nothing to show a logo from (hidden).
+    expect(shown()).toEqual(["fx-1"]);
+  });
+
 
   it("each job's failure expires on its own clock: a job that failed later stays hidden after an earlier one is back", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

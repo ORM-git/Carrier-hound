@@ -1692,6 +1692,9 @@ function JobsPageInner() {
 
   // #44: jobs whose logo has nothing left to show (every candidate failed to load), reported by the rendered cards.
   const [unresolvedLogoIds, setUnresolvedLogoIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Ids this list has already put on screen. The logo policy never removes one of these: a card the reader can
+  // see stays put, even when the Pro unlock later reveals an employer that turns out to have no logo.
+  const revealedLogoIdsRef = useRef<ReadonlySet<string>>(new Set());
   const autoHiddenFetchesRef = useRef(0);
   const [hiddenFetchCapped, setHiddenFetchCapped] = useState(false);
   // Expiry time per unresolved job, drained by ONE sweep timer (kept in a ref and cleared on reset and unmount).
@@ -1732,6 +1735,7 @@ function JobsPageInner() {
     if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
     logoSweepTimerRef.current = null;
     logoUnresolvedExpiryRef.current.clear();
+    revealedLogoIdsRef.current = new Set();
     autoHiddenFetchesRef.current = 0;
     setHiddenFetchCapped(false);
     setUnresolvedLogoIds((prev) => (prev.size ? new Set() : prev));
@@ -1768,8 +1772,15 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
-    // #44 hide policy: display-only, Pro (employer visible) feed tabs only.
-    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds });
+    // #44 hide policy: display-only, Pro (employer visible) feed tabs only. A row whose employer is still masked
+    // is not a candidate (its logo was never fetched), and a row already on screen is never taken away.
+    result = applyLogoHidePolicy(result, {
+      isPro,
+      activeTab,
+      viewingHidden: Boolean(effectiveViewHiddenJobs),
+      unresolvedIds: unresolvedLogoIds,
+      keepIds: revealedLogoIdsRef.current,
+    });
 
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
@@ -1857,6 +1868,18 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+
+  // Everything the list renders is remembered, so the logo policy can never remove it later in the same query.
+  useEffect(() => {
+    if (displayedJobs.length === 0) return;
+    let next: Set<string> | null = null;
+    for (const job of displayedJobs) {
+      if (revealedLogoIdsRef.current.has(job.id)) continue;
+      next = next ?? new Set(revealedLogoIdsRef.current);
+      next.add(job.id);
+    }
+    if (next) revealedLogoIdsRef.current = next;
+  }, [displayedJobs]);
   // True when the #44 policy removed something from this feed. An empty page then still has more to fetch, so it
   // must show the continuation tail (sentinel / Retry / Load More), never a false "no jobs" empty state.
   const logoHidAny = useMemo(() => {
@@ -3040,11 +3063,6 @@ function JobsPageInner() {
                             </button>
                           )}
                         </div>
-                      )}
-                      {activeTab === "recommended" && !canLoadMore && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
-                        <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
-                          {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
-                        </p>
                       )}
                     </div>
                   )}
