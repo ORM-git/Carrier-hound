@@ -27,6 +27,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+import { resolveCategoryParam, UNKNOWN_CATEGORY_ERROR } from "@/lib/jobs/categoryParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -262,6 +263,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // preferences (experienceLevel, remotePreference, countryCode, locations) arrive under their own
     // names and only rank; they never activate a hard filter.
     const categoryParam = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias before any query is built, and answer an unrecognised value with an
+    // explicit 400 instead of a wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(categoryParam));
+    if (categoryResolution.kind === "unknown") {
+      return respond({ ...UNKNOWN_CATEGORY_ERROR, category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const countryCodeParam = searchParams.get("country_code") || "";
     const locationParam = searchParams.get("location") || "";
@@ -358,7 +366,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Apply HARD filters before ranking:
     // 1. Category hard filter
     if (filters.category && filters.category !== "all") {
-      const c = sanitizeSearchQuery(filters.category).toLowerCase().trim();
+      const c = resolveCategoryParam(sanitizeSearchQuery(filters.category)).key;
       if (c === "trending") {
         query = query.in("category", ["ai", "engineering", "devops"]);
       } else if (c === "tech") {
@@ -403,7 +411,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard ILIKE on category was the accidental match (a location
+        // "Mobile, AL" for the mobile chip, "Production" for product) and the reason the plan walked 98% of the rows it
+        // read. Title bridges stay where a category deliberately declares one, above.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
