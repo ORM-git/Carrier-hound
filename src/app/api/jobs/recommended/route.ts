@@ -332,11 +332,13 @@ async function getHandler(req: Request) {
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
       : supabaseAdmin.from(targetTable))
       .select(selectCols, dbPaging && !excludedSkillKeys.length && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      // is_active next to status on BOTH branches. The signed-in read already had it; the guest read goes through
+      // jobs_public, whose own predicate is `is_active = true OR status = 'active'`, and a disjunction cannot use the
+      // partial index on is_active, so the view seq-scanned and sorted every matching row. The explicit conjunct
+      // simplifies that OR to `is_active = true`, which the index can serve. It also stops the view serving a row that
+      // says status='active' while is_active is false: the view allowed it, this does not.
+      .eq("is_active", true)
       .eq("status", "active");
-
-    if (hasServiceKey) {
-      query = query.eq("is_active", true);
-    }
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
     // Apply HARD filters before ranking:
