@@ -95,7 +95,9 @@ describe("job function v2", () => {
 
   it("route: flag OFF keeps the old branches, flag ON goes through the helper", () => {
     const s = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    expect(s).toContain("if (jobFunctionExpr) {\n        query = query.or(jobFunctionExpr);\n      } else if (category && category !== \"all\") {");
+    // Owner, 11 Dec: both branches are now gated on the ladder's `category` rung, which is how the feed lightens the
+    // filter instead of ending the list. The branches themselves are unchanged; only the gate is in front of them.
+    expect(s).toContain("if (!relaxedRung(\"category\") && jobFunctionExpr) {\n        query = query.or(jobFunctionExpr);\n      } else if (!relaxedRung(\"category\") && category && category !== \"all\") {");
     expect(s).toContain('category.ilike.%${c}%,title.ilike.%${c}%'); // old default branch untouched
     expect(s).toContain("jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv))");
   });

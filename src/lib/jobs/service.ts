@@ -1321,7 +1321,21 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const poolLimit = 1000;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
-        const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
+        // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was
+        // only in the select list, so the browser pulled a thousand rows, discarded most of them and filtered ten by
+        // hand. The reader's own country and job type belong in the predicate: it asks for the rows they asked for,
+        // and it is the difference between a pool of their jobs and a pool of everyone's. Same clauses the server
+        // route applies, no ranking change.
+        let poolBase = relevancePrefilter ? query.or(relevancePrefilter.orClause) : query;
+        const poolCountry = (countryCode && countryCode !== "all" ? String(countryCode) : "") || preferences?.countryCode || preferences?.country || "";
+        if (poolCountry) {
+          const clause = countryFilter(String(poolCountry).toUpperCase().slice(0, 2), countryEqualityOnly());
+          if (clause.kind === "or") poolBase = poolBase.or(clause.expr);
+          else if (clause.code) poolBase = poolBase.eq("country_code", clause.code);
+        }
+        const poolJobType = jobTypeOrClause((jobType && jobType !== "all" ? jobType : "") || (preferences?.employmentTypes || []).join(","));
+        if (poolJobType) poolBase = poolBase.or(poolJobType);
+        const poolQuery = poolBase
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
           .range(0, poolLimit - 1);
