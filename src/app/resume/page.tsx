@@ -68,6 +68,9 @@ export default function ResumePage() {
 
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // False while the billing answer is not definitive. Downstream surfaces must not read an unknown
+  // answer as Free, so they get no plan at all until this is true.
+  const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<User | null>(null);
 
@@ -101,6 +104,7 @@ export default function ResumePage() {
         getCandidateProfile(userId),
       ]);
       setIsPro(proRes.isPro);
+      setIsProDefinitive(Boolean(proRes.isDefinitive));
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
         if (typeof window !== "undefined") {
@@ -680,7 +684,7 @@ export default function ResumePage() {
 
       <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
       {selectedFile && <section aria-label="Review uploaded resume" className="w-full max-w-4xl mx-auto px-4 py-4">
-        <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isPro} onProfileConfirmed={handleProfileConfirmed} />
+        <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} />
       </section>}
 
       </div>
