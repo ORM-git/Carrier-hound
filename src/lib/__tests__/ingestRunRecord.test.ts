@@ -208,6 +208,34 @@ describe("recordIngestRun", () => {
     expect((getAdapter("smartrecruiters") as any).preloadsKnownJobs).toBe(true);
   });
 
+  it("a second schema detection does not inherit the first one's failure", async () => {
+    // Both slots are module state. A process that detects twice used to keep the first run's reason,
+    // so a healthy database could report a degradation it did not have.
+    const mod = await load();
+    const opts = { isDryRun: false, isShardedRun: true, isScheduledRun: true };
+
+    // Throws on the first capability probe (inside the guarded block), then behaves: probeJobsColumn
+    // runs outside that guard and is allowed to abort the run, so it must not be the one that throws.
+    let calls = 0;
+    const okChain = { select: () => okChain, limit: () => Promise.resolve({ data: [], error: null }) };
+    const flaky = { from: () => { calls += 1; if (calls === 1) throw new Error("probe boom"); return okChain; } };
+    await mod.detectSchemaCapabilities(flaky as any);
+    mod.__setIngestRunsCapabilityForTests(true);
+    const first = makeSupabase();
+    await mod.recordIngestRun(first.supabase as any, summary() as any, opts);
+    expect(first.inserted[0].status).toBe("warning");
+    expect(String(first.inserted[0].error)).toContain("probe boom");
+
+    // Same process, second detection, healthy database: the stale reason must be gone.
+    const chain = { select: () => chain, limit: () => Promise.resolve({ data: [], error: null }) };
+    const healthy = { from: () => chain };
+    await mod.detectSchemaCapabilities(healthy as any);
+    const second = makeSupabase();
+    await mod.recordIngestRun(second.supabase as any, summary() as any, opts);
+    expect(second.inserted[0].status).toBe("success");
+    expect(second.inserted[0].error).toBeUndefined();
+  });
+
   it("does not write anything on a dry run", async () => {
     const mod = await load();
     mod.__setIngestRunsCapabilityForTests(true);
