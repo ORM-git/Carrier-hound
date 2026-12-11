@@ -28,7 +28,7 @@ describe("category title fallback", () => {
   });
   it("covers the five bridged categories plus the six live chips that had no branch", () => {
     expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual([
-      "construction-trades", "design", "education", "finance", "hospitality", "hr", "logistics", "marketing", "product", "retail", "sales",
+      "construction-trades", "design", "education", "finance", "hospitality", "hr", "logistics", "marketing", "mobile-dev", "product", "retail", "sales",
     ]);
     expect(categoryFallbackOrClause("engineering")).toBeNull();
   });
@@ -124,3 +124,17 @@ describe("category title fallback", () => {
     }
   });
 });
+  // Owner, 11 Dec: mobile-dev was the last live chip with no branch, so the recommended route built
+  // `category.ilike.%mobile-dev%,title.ilike.%mobile-dev%` for it and the pool query timed out into a 503 while the
+  // search path answered in 1.2s. It now matches its category value exactly plus platform phrases, and never a bare
+  // "mobile" - "Mobile, AL" is a place, not a mobile job.
+  it("mobile-dev matches its category and platform phrases, never a bare mobile", () => {
+    const c = categoryFallbackOrClause("mobile-dev")!;
+    expect(c.startsWith("category.eq.mobile-dev,")).toBe(true);
+    expect(c).toContain("title.imatch.\\yios\\y");
+    expect(c).toContain("title.imatch.\\yandroid\\y");
+    expect(c).toContain("title.imatch.\\yreact native\\y");
+    expect(c).not.toContain("ilike");
+    expect(c).not.toMatch(/imatch\.\\ymobile\\y/);
+    expect(TERM_LIST_CATEGORY_SLUGS.has("mobile-dev")).toBe(true);
+  });
