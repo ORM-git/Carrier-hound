@@ -10,11 +10,29 @@ export interface AdapterFetchReport {
   /** Total the provider reported for the whole board, or null when it reports none. */
   reportedTotal: number | null;
 }
+/** What we already hold for one posting, so an adapter can reuse a detail instead of refetching it. */
+export interface KnownJob {
+  description: string | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  currency: string | null;
+  salary_period: string | null;
+  salary_text: string | null;
+}
+
 export interface FetchContext {
   report?: AdapterFetchReport;
+  /** The budget the pipeline races this fetch against, so an adapter can pace itself and still return rows. */
+  timeoutMs?: number;
+  /** Rows already stored for this source, keyed by source_job_id. Filled only for adapters that declare preloadsKnownJobs. */
+  knownJobs?: Map<string, KnownJob>;
+  /** Injectable clock, so a deadline can be tested without waiting for it. */
+  now?: () => number;
 }
 
 export interface SourceAdapter {
   readonly type: string;
+  /** Set when fetchJobs can reuse a stored detail; the pipeline then preloads knownJobs for this source. */
+  readonly preloadsKnownJobs?: boolean;
   fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]>;
 }
