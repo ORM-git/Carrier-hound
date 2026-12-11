@@ -47,14 +47,18 @@ describe("edgePayloadCache", () => {
 
 describe("radar route wiring", () => {
   const src = readFileSync("src/app/api/radar/route.ts", "utf8");
-  it("reads the edge cache before building credentials/clients, and writes only after a successful aggregation", () => {
+  it("reads the edge cache before creating a client, and writes it only after the stored snapshot was read", () => {
     expect(src.indexOf("readEdgePayload")).toBeGreaterThan(-1);
     expect(src.indexOf("readEdgePayload")).toBeLessThan(src.indexOf("createClient(supabaseUrl"));
-    expect(src.lastIndexOf("writeEdgePayload(edgeKey")).toBeGreaterThan(src.indexOf("const building = rebuild()"));
+    expect(src.lastIndexOf("writeEdgePayload(edgeKey")).toBeGreaterThan(src.indexOf("readRadarCacheRow(supabase)"));
   });
-  it("serves the expired in-isolate aggregate instead of a 500 when the rebuild fails", () => {
+  it("serves the last good in-isolate snapshot instead of a 500 when the row read throws", () => {
     expect(src).toContain("'X-Cache': 'STALE'");
-    expect(src.indexOf("'X-Cache': 'STALE'")).toBeLessThan(src.indexOf("status: 500", src.indexOf("Radar Aggregation Error")));
+    expect(src.indexOf("'X-Cache': 'STALE'")).toBeLessThan(src.indexOf("status: 500", src.indexOf("Radar Snapshot Read Error")));
+  });
+  it("never rebuilds on a request path: a missing row is a 503", () => {
+    expect(src).not.toContain("buildRadarPayload");
+    expect(src).toContain("has not been built yet");
   });
   it("keeps the pinned public cache header", () => {
     expect(src).toContain("'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600'");

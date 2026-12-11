@@ -4,83 +4,66 @@ import { createClient } from '@supabase/supabase-js';
 import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryErrorReporter';
 
 import { createLogger } from "@/lib/observability/logger";
-import { singleFlight } from "@/lib/cache/singleFlight";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
-import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
-import { readRadarCacheRow, writeRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
+import { readRadarCacheRow, RADAR_ROW_FRESH_MS } from "@/lib/cache/radarAggregateRow";
 
 const baseLog = createLogger({ context: { route: "/api/radar" } });
 
 export const runtime = 'edge';
 
-// In-memory cache for ultra-fast responses (5-minute TTL)
+/**
+ * GET /api/radar serves one stored snapshot row and never rebuilds.
+ *
+ * The rebuild is a job at the end of each ingest run (scripts/refresh-radar-cache.ts). Building here, on a user
+ * request path, is what put a 662-request aggregate read in front of a user and, when that read outran the route's
+ * budget, served a four-day-old aggregate. A missing row is a 503 that says so, and a stale row is served with its
+ * real age in X-Snapshot-Age-Seconds so staleness is visible rather than inferred.
+ */
 interface CachedRadarData {
   payload: any;
-  cachedAt: number;
+  capturedAt: number;
 }
 
 let memoryCache: CachedRadarData | null = null;
-// A cold rebuild is allowed this long inside one request before the client is asked to retry.
-const RADAR_BUILD_BUDGET_MS = 12_000;
-const STALE_REBUILD_COOLDOWN_MS = 60_000;
-let lastStaleRebuildAt = 0;
-// Cold-miss guard (RADAR_MISS_BUILD_COOLDOWN_ENABLED, default off). singleFlight is a per-call pass-through, so with
-// no stored row every request starts its own full aggregate read. When on, one isolate starts at most one such build
-// a minute; the other requests get the same 503 warming answer at once instead of piling on the database.
-const MISS_BUILD_COOLDOWN_MS = 60_000;
-let lastMissBuildAt = 0;
-
-/** Let a rebuild finish after the response (Cloudflare waitUntil). Never throws and never reaches the client. */
-async function deferRebuild(task: Promise<unknown>, req: Request): Promise<void> {
-  const run = task.catch((err) => reportRequestErrorToSentry(req, err));
-  try {
-    const mod = await import("@cloudflare/next-on-pages").catch(() => null);
-    const ctx = mod?.getRequestContext();
-    if (ctx?.ctx?.waitUntil) ctx.ctx.waitUntil(run);
-  } catch {}
-}
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-async function computeRadarPayload(supabase: any, now: number): Promise<any> {
-  const payload = await buildRadarPayload(supabase);
-  memoryCache = {
-    payload,
-    cachedAt: now,
-  };
-  return payload;
+function ageSeconds(capturedAt: number, now: number): string {
+  if (!Number.isFinite(capturedAt) || capturedAt <= 0) return '';
+  return String(Math.max(0, Math.round((now - capturedAt) / 1000)));
 }
 
 export async function GET(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const now = Date.now();
 
-  // Return in-memory cached aggregate if fresh
-  if (memoryCache && now - memoryCache.cachedAt < CACHE_TTL_MS) {
+  if (memoryCache && now - memoryCache.capturedAt < CACHE_TTL_MS) {
     return radarJsonResponse(req, memoryCache.payload, {
       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
       'X-Cache': 'HIT',
+      'X-Snapshot-Age-Seconds': ageSeconds(memoryCache.capturedAt, now),
     });
   }
 
-  // Shared edge cache (best effort): a cold isolate reuses a recent aggregate instead of re-reading ~78k rows.
+  // Shared edge cache (best effort): a cold isolate reuses the last snapshot it saw without touching the database.
   let edgeKey: Request | null = null;
   try {
-    edgeKey = edgeCacheKey(req.url, "radar:aggregate:v1");
+    edgeKey = edgeCacheKey(req.url, "radar:snapshot:v2");
   } catch {}
   if (edgeKey) {
-    const shared = await readEdgePayload<any>(edgeKey);
-    if (shared && typeof shared === "object" && shared.header) {
-      memoryCache = { payload: shared, cachedAt: now };
-      return radarJsonResponse(req, shared, {
+    const shared = await readEdgePayload<{ payload: any; capturedAt: number }>(edgeKey);
+    if (shared && typeof shared === 'object' && shared.payload?.header) {
+      memoryCache = { payload: shared.payload, capturedAt: shared.capturedAt };
+      return radarJsonResponse(req, shared.payload, {
         'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
         'X-Cache': 'EDGE-HIT',
+        'X-Snapshot-Age-Seconds': ageSeconds(shared.capturedAt, now),
       });
     }
   }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
     return NextResponse.json({ error: 'Supabase credentials not configured' }, { status: 500 });
@@ -90,66 +73,32 @@ export async function GET(req: Request) {
     auth: { persistSession: false },
   });
 
-  const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const publicHeaders = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
-
-  // Rebuild the aggregate and refresh the stored row. Used inline on a miss and in the background on a stale row.
-  const rebuild = () =>
-    singleFlight("radar:aggregate", async () => {
-      const fresh = await computeRadarPayload(supabase, Date.now());
-      if (hasServiceRole) await writeRadarCacheRow(supabase, fresh);
-      return fresh;
-    });
-
   try {
-    // Stored aggregate (one small row). Fresh: serve it. Stale: serve it now and rebuild after the response.
-    const row = hasServiceRole ? await readRadarCacheRow(supabase) : null;
-    if (row) {
-      memoryCache = { payload: row.payload, cachedAt: row.computedAt };
-      const stale = now - row.computedAt >= RADAR_ROW_FRESH_MS;
-      if (edgeKey) await writeEdgePayload(edgeKey, row.payload, stale ? 60 : CACHE_TTL_MS / 1000);
-      if (stale && now - lastStaleRebuildAt > STALE_REBUILD_COOLDOWN_MS) {
-        lastStaleRebuildAt = now; // at most one background rebuild per isolate per minute
-        await deferRebuild(rebuild(), req);
-      }
-      return radarJsonResponse(req, row.payload, {
-        'Cache-Control': stale ? 'public, s-maxage=60, stale-while-revalidate=120' : publicHeaders['Cache-Control'],
-        'X-Cache': stale ? 'ROW-STALE' : 'ROW-HIT',
-      });
+    const row = await readRadarCacheRow(supabase);
+    if (!row) {
+      return NextResponse.json(
+        { error: 'radar snapshot has not been built yet', retryAfter: 60 },
+        { status: 503, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } }
+      );
     }
 
-    // No usable row (first request after deploy, or the table is empty): build it, but never hold the request
-    // past the budget. Past it, the build keeps running after the response and the client is told to retry.
-    if (process.env.RADAR_MISS_BUILD_COOLDOWN_ENABLED === "true" && !memoryCache && now - lastMissBuildAt < MISS_BUILD_COOLDOWN_MS) {
-      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
-    }
-    lastMissBuildAt = now;
-    const building = rebuild();
-    let budgetTimer: ReturnType<typeof setTimeout> | undefined;
-    const payload = await Promise.race([building, new Promise<null>((r) => { budgetTimer = setTimeout(() => r(null), RADAR_BUILD_BUDGET_MS); })]);
-    if (budgetTimer) clearTimeout(budgetTimer);
-    if (!payload) {
-      await deferRebuild(building, req);
-      if (memoryCache) {
-        return radarJsonResponse(req, memoryCache.payload, { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120', 'X-Cache': 'STALE' });
-      }
-      return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
-    }
+    memoryCache = { payload: row.payload, capturedAt: row.capturedAt };
+    const stale = now - row.capturedAt >= RADAR_ROW_FRESH_MS;
+    if (edgeKey) await writeEdgePayload(edgeKey, { payload: row.payload, capturedAt: row.capturedAt }, stale ? 60 : CACHE_TTL_MS / 1000);
 
-    if (edgeKey) await writeEdgePayload(edgeKey, payload, CACHE_TTL_MS / 1000);
-
-    return radarJsonResponse(req, payload, {
-      ...publicHeaders,
-      'X-Cache': 'MISS',
+    return radarJsonResponse(req, row.payload, {
+      'Cache-Control': stale ? 'public, s-maxage=60, stale-while-revalidate=120' : 'public, s-maxage=300, stale-while-revalidate=600',
+      'X-Cache': stale ? 'ROW-STALE' : 'ROW-HIT',
+      'X-Snapshot-Age-Seconds': ageSeconds(row.capturedAt, now),
     });
   } catch (err: any) {
-    log.error("Radar Aggregation Error", { error: err?.message || String(err) });
+    log.error("Radar Snapshot Read Error", { error: err?.message || String(err) });
     reportRequestErrorToSentry(req, err);
-    // Stale-serve: an aggregation failure never replaces a usable (expired) in-isolate aggregate with a 500.
     if (memoryCache) {
       return radarJsonResponse(req, memoryCache.payload, {
         'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120',
         'X-Cache': 'STALE',
+        'X-Snapshot-Age-Seconds': ageSeconds(memoryCache.capturedAt, now),
       });
     }
     return NextResponse.json({ error: err.message }, { status: 500 });
