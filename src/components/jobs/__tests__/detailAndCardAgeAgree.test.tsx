@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 // Owner report, 11 Dec: the job card said "3 days ago" from the CM arrival while the detail view for the same job
 // said "2 hours ago", because JobDetailView read job.postedAt || job.date and posted_at is re-dated by the adapters
-// on every re-crawl. The requirement is that the two surfaces agree, so this test renders both for one job object
-// and compares what each one says, rather than checking that a particular field was used.
+// on every re-crawl. Where both surfaces have a clock, they must agree, so this test renders both for one job
+// object and compares what each one says rather than checking that a particular field was used. Where the row has
+// no arrival the two surfaces deliberately differ: owner decision of 9 Dec keeps the card's posted-time pill on
+// arrivalAgeLabel(firstSeenAt) alone, and the card never formats posted_at.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -96,15 +98,15 @@ describe("the card and the detail view agree on a job's age", () => {
     for (const text of detail) expect(text).toBe("2 hours ago");
   });
 
-  it("no arrival: both surfaces fall back to the feed date, so they still agree", async () => {
-    // Superseded rule: with no arrival, neither surface claimed an age. That left the detail view rendering nothing
-    // for a job whose feed date it has always shown, so main's header contract (an age label, and "Posted recently"
-    // for a feed literal) went missing on rows without first_seen_at. The rule now is one fallback for both surfaces:
-    // arrival where the row has one, the feed date where it does not. Agreement is the requirement, and it holds.
+  it("no arrival: the card invents no age, and the detail keeps the feed date it has always shown", async () => {
+    // Owner decision, 9 Dec: the card renders the posted-time pill only when arrivalAgeLabel(firstSeenAt) returned
+    // a label, and the card does not format posted_at. The detail header keeps its own fallback to the feed date,
+    // so on a row with no first_seen_at the surfaces differ on purpose: the card shows no age, the detail shows the
+    // feed date. Agreement is required where both surfaces have a clock, not by giving the card a second one.
     const job = { ...fixtureJob(1), postedAt: hoursAgo(2), date: hoursAgo(2), firstSeenAt: null } as LiveJob;
 
     const card = await cardAgeText(job);
-    expect(card).toContain("2 hours ago");
+    expect(card).toBeNull();
 
     const detail = detailAgeTexts(job);
     expect(detail.length).toBeGreaterThan(0);
