@@ -962,12 +962,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const jobTypeClause = jobTypeOrClause(jobType);
     const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    const buildBaseQuery = () => {
+    // `withCount` is false only for the client pool read: the exact count is the half that measured 25.7s on
+    // jobs directly (a 594k-row index-only scan that goes to 30s while an autovacuum dirties the visibility
+    // map), and the pool draws cards from rows, never from a total. Every other caller keeps its count.
+    const buildBaseQuery = (withCount = true) => {
     let query = supabase
       .from("jobs_public")
-      // No exact count on the pool read: it is the half that measured 25.7s on jobs directly and, on a
-      // country-plus-type filter, 30s and a 500. The page renders no total from this path.
-      .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
+      .select(PUBLIC_SELECT_COLUMNS, withCount ? { count: "exact" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -1101,7 +1102,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     return query;
     };
-    const query = buildBaseQuery();
+    // The client pool is the one read that must not ask for an exact count: it draws cards from rows, and the
+    // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
+    // visibility map. Every other path here still reports a total and keeps its count.
+    const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
+    const query = buildBaseQuery(!poolOnlyPath);
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1373,7 +1378,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const ranked = rankJobsByRecommendation(poolRes.data || [], preferences, scoredAt);
         const capped = capJobsPerCompany(ranked, 3, 30);
         data = capped.slice(from, to + 1);
-        count = capped.length;
+        // The capped pool length is not a corpus total, and the read no longer asks for one: unknown, so the
+        // page cannot print a total it did not measure and cannot read "no count" as "no more pages".
+        count = null;
       } else {
         // Guest or profile without confirmed resume or preferences: sensible global relevance (verified roles first, then newest)
         const res = await query
@@ -1409,7 +1416,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // feed stopping on an empty page and rescanning the same rows on the next load.
         return {
           jobs: [],
-          totalCount: count ?? 0,
+          totalCount: count,
           nextCursor: null,
           ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
           hasNextPage: moreAfterMatches ?? false,
@@ -1487,10 +1494,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       return {
         jobs: filteredJobs,
-        totalCount: count ?? 0,
+        // A count we did not ask for is unknown, not zero: reporting 0 claims there are no more jobs.
+        totalCount: count,
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
-        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+        // A feed that cannot prove it is finished must not say it is finished. With no count, a full page means
+        // there is more to ask for and a short page means there is not.
+        hasNextPage: moreAfterMatches ?? (count === null ? filteredJobs.length >= pageSize : (page * pageSize) < count),
       };
     }
   } catch (err) {

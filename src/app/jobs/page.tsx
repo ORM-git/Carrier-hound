@@ -3123,7 +3123,10 @@ function JobsPageInner() {
                           )}
                         </div>
                       )}
-                      {activeTab === "recommended" && !canLoadMore && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
+                      {/* Only claim the end when we know it: with an unknown count a short page is not proof of
+                          the end, and "You've reached the end of this list" over a truncated feed is a lie the
+                          reader cannot check. */}
+                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>
