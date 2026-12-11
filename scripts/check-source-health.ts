@@ -48,7 +48,7 @@ const DEAD_TARGET_WINDOW_HOURS = 24;
 const EVIDENCE_PAGE_SIZE = 1000;
 const EVIDENCE_MAX_ROWS = 200_000;
 
-type EvidenceRow = { source: string; board: string; completeness_reason: string | null; created_at: string };
+type EvidenceRow = { id: string; source: string; board: string; completeness_reason: string | null; created_at: string };
 
 /**
  * Reads the whole evidence window, page by page, in a stable order.
@@ -56,8 +56,12 @@ type EvidenceRow = { source: string; board: string; completeness_reason: string 
  * A single `.limit(1000)` is not a window: the known-failing boards alone write about that many
  * failure rows a day, so an unordered capped query returns an arbitrary subset and a board that
  * died this morning can fall outside it on every run. PostgREST has aggregates disabled here, so
- * the counts are built in memory from a complete, ordered read. If the window is larger than the
- * cap the read throws instead of quietly returning part of it.
+ * the counts are built in memory from a complete read.
+ *
+ * Paging is a keyset on `id`, not an offset: ordering by the primary key is index-backed, while an
+ * ORDER BY created_at over the window sorts every matching row and was measured hitting the
+ * statement timeout on this table. If the window is larger than the cap the read throws instead of
+ * quietly returning part of it.
  */
 async function readEvidenceWindow(
   client: ReturnType<typeof createClient>,
@@ -66,19 +70,19 @@ async function readEvidenceWindow(
   boards?: string[]
 ): Promise<EvidenceRow[]> {
   const rows: EvidenceRow[] = [];
-  for (let from = 0; ; from += EVIDENCE_PAGE_SIZE) {
+  let lastId: string | null = null;
+  for (;;) {
     let query = client
       .from("job_fetch_evidence")
-      .select("source,board,completeness_reason,created_at")
+      .select("id,source,board,completeness_reason,created_at")
       .gte("created_at", since)
-      .order("created_at", { ascending: true })
       .order("id", { ascending: true })
-      .range(from, from + EVIDENCE_PAGE_SIZE - 1);
-    query =
-      kind === "failures"
-        ? query.eq("completeness_reason", "page_error")
-        : query.neq("completeness_reason", "page_error");
+      .limit(EVIDENCE_PAGE_SIZE);
+    query = kind === "failures"
+      ? query.eq("completeness_reason", "page_error")
+      : query.neq("completeness_reason", "page_error");
     if (boards && boards.length) query = query.in("board", boards);
+    if (lastId) query = query.gt("id", lastId);
     const { data, error } = await query;
     if (error) throw new Error(`job_fetch_evidence query failed: ${error.message}`);
     const page = (data ?? []) as EvidenceRow[];
@@ -89,6 +93,7 @@ async function readEvidenceWindow(
         `job_fetch_evidence window exceeded ${EVIDENCE_MAX_ROWS} rows; refusing to judge dead targets from a partial read`
       );
     }
+    lastId = page[page.length - 1].id;
   }
 }
 
@@ -113,7 +118,8 @@ async function findDeadTargets(client: ReturnType<typeof createClient>, knownDea
   };
   if (candidates.length === 0) return empty;
 
-  // A board with even one non-error fetch in the window is alive, whatever else it did.
+  // A board with even one non-error fetch in the window is alive, whatever else it did. The read is
+  // narrowed to the candidate boards so it stays one page on a normal day.
   const boards = Array.from(new Set(candidates.map((c) => c.board)));
   const successes = await readEvidenceWindow(client, since, "successes", boards);
   const aliveKeys = new Set(successes.map((r) => `${String(r.source).toLowerCase()}:${String(r.board).toLowerCase()}`));
