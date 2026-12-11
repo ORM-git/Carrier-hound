@@ -1221,6 +1221,13 @@ function JobsPageInner() {
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
+      // The saved values that decide the request, not just the version marker. A saved row without an
+      // updatedAt left this key unchanged when preferences landed, so the feed kept the global answer it had
+      // already fetched while the filter bar displayed the saved country: a chip that said IN over a request
+      // that said global. These come from the same object the request uses, so the two cannot drift.
+      savedCountry: effectivePreferences?.countryCode || effectivePreferences?.country || null,
+      savedJobTypes: (effectivePreferences?.employmentTypes || []).join(","),
+      savedWorkModel: effectivePreferences?.remotePreference || null,
     };
     const queryKey = JSON.stringify(queryFields);
 
