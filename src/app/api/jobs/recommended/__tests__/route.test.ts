@@ -2276,3 +2276,22 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     }
   });
 });
+
+// Owner, 11 Dec: "after that I still want a wider listing". The relevance pre-filter narrows on the account's saved
+// roles, resume titles, fields and skills - none of which the reader filtered - and ANDs that with the filter they did
+// set. An explicit category is the reader saying what they want, so the pre-filter must not narrow it.
+describe("an explicit category is not narrowed by the profile pre-filter", () => {
+  it("returns a full page for a category the saved profile is not about", async () => {
+    const prefs = state.tables.user_preferences.find((p: any) => p.user_id === "u_pro_answers");
+    prefs.roles = ["Registered Nurse"];
+    prefs.categories = ["healthcare"];
+
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?category=engineering&pageSize=25", "tok-pro-with-answers")
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(25);
+    for (const job of body.jobs) expect(job.category).toBe("engineering");
+  });
+});

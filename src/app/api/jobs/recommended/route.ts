@@ -334,6 +334,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
     // other-countries guarantee: worldwide/open remote rows only, never restricted-region or on-site.
+    // Owner, 11 Dec: an explicit category is the reader's own relevance statement. Everything downstream of the SQL
+    // (the pool pre-filter and the profile's role/field gate) must not narrow it.
+    const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
+
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
@@ -564,7 +568,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
-    const relevancePrefilter = skipRelevance ? null : buildRelevancePrefilter(tierAnswers);
+    // Owner, 11 Dec: this narrows on the account's saved roles, resume titles, fields and skills - none of which the
+    // reader filtered - and ANDs that with the filter they DID set. With an explicit category the reader has already
+    // said what they want, so the pre-filter is off: that AND is what turned a category with hundreds of rows into a
+    // page of 19 for a paying account whose profile is about something else. Ranking still scores the full profile.
+    const relevancePrefilter = skipRelevance || explicitCategory ? null : buildRelevancePrefilter(tierAnswers);
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter.orClause);
     }
@@ -814,7 +822,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
     const rankPool = (candidateJobs: any[], tierAnswers: OnboardingAnswers) => {
-      const rankedJobs = isPersonalized || hasResume
+      // Owner, 11 Dec: with an explicit category the reader has already stated what they want, so the profile's
+      // role/field gate must not reject the rows inside it. rankContinuation is exactly that relaxation - the hard
+      // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
+      // is why a category with 1,935 matching rows was returning 19.
+      const rankedJobs = explicitCategory && (isPersonalized || hasResume)
+        ? rankContinuation(candidateJobs, tierAnswers, scoredAt)
+        : isPersonalized || hasResume
         ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt)
         : rankJobsByRecommendation(candidateJobs, null, scoredAt);
 
