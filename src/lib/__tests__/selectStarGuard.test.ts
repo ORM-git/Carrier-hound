@@ -31,7 +31,6 @@ const ALLOWLIST = new Set([
   "src/lib/resume/storage.ts:158",
   "src/lib/tracker/storage.ts:133",
   "src/lib/cron/digestStorage.ts:61",
-  "src/lib/events/failedEvents.ts:670",
 ]);
 
 const STAR_RE = /\.select\(\s*(["'`])\*\1\s*\)/g;
