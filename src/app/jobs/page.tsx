@@ -294,6 +294,11 @@ function readScrollAnchor(): { id: string; top: number } | null {
 // route's query budget; prod never sets it.
 const CONTEXT_BOOTSTRAP_CAP_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
 
+// How long the rows from before the saved feed constraints arrived may stay on screen while the re-keyed request
+// runs. They can show jobs those constraints would exclude, so the window is bounded on purpose: the answer, an
+// error, or this deadline ends it. Env override is for tests, like the context cap above; prod never sets it.
+const PROVISIONAL_ROWS_MAX_MS = Math.max(200, parseInt(process.env.JOBS_PROVISIONAL_ROWS_MS || "15000", 10) || 15000);
+
 function JobsPageInner() {
   const { isExpanded } = useSidebarMode();
   const router = useRouter();
@@ -510,6 +515,16 @@ function JobsPageInner() {
   // The query the reader can see, without the version markers that re-key the feed when preferences or the
   // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
   const lastVisibleKeyRef = useRef<string>("");
+  // The same key with the saved feed constraints left out. The gate-deadline attempt runs before those constraints
+  // are known, so the re-key that lands them changes the visible key without being a filter change the reader made.
+  const lastVisibleKeyIgnoringSavedScopeRef = useRef<string>("");
+  // Whether the attempt whose key is stored above ran without the saved preferences (the deadline path).
+  const lastAttemptRanWithoutPreferencesRef = useRef<boolean>(false);
+  // The timer that closes the provisional window described at PROVISIONAL_ROWS_MAX_MS.
+  const provisionalRowsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // True while the column shows rows the current key has not answered for yet. The skeleton must not be able to
+  // replace them: only a query the reader actually changed may empty a column that has content.
+  const [rowsHeldDuringRekey, setRowsHeldDuringRekey] = useState<boolean>(false);
 
   // The id a cold load was asked for, held across the URL-init effect's re-runs on [isPro]. The URL-sync
   // effect drops id= while the first detail read is still in flight (selectedJob is null and the read clears
@@ -1073,6 +1088,11 @@ function JobsPageInner() {
     return () => cancelAnimationFrame(id);
   }, [liveJobs]);
 
+  // The provisional-rows timer must not outlive the page.
+  useEffect(() => () => {
+    if (provisionalRowsTimerRef.current) clearTimeout(provisionalRowsTimerRef.current);
+  }, []);
+
   // The feed gate itself: open when the context settles, or on the deadline once the session is known. A read that
   // never settles must not keep the page-1 request from being issued at all (cold deploy, 11 Dec).
   useEffect(() => {
@@ -1182,6 +1202,9 @@ function JobsPageInner() {
     // carries only the fields that decide which rows come back (see visibleFeedKey), because that is the one
     // allowed to take the rows off screen: a field that cannot change the rows must not be able to clear them.
     const visibleKey = visibleFeedKey(queryFields);
+    // The same key minus the saved feed constraints. Equal keys here mean the only thing that changed is the
+    // constraints arriving, not a filter the reader touched.
+    const visibleKeyIgnoringSavedScope = visibleFeedKey({ ...queryFields, savedFeedScope: null });
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
@@ -1214,6 +1237,7 @@ function JobsPageInner() {
       setTotalCount(restored.totalCount);
       setTotalCountScope(restored.totalCountScope);
       setHasNextPage(restored.hasNextPage);
+      setRowsHeldDuringRekey(false);
       setLoadingJobs(false);
       return;
     }
@@ -1243,8 +1267,43 @@ function JobsPageInner() {
     // then repaint it, which is a flicker the reader reads as the site breaking. Skeletons are for a query with
     // nothing to show; a re-attempt for the same query keeps what is there. A failed re-attempt keeps the rows
     // too, and stops: the block is for when there is nothing to show.
-    const keepRowsOnScreen = liveJobsRef.current.length > 0 && visibleKey === lastVisibleKeyRef.current;
+    const sameQuery = visibleKey === lastVisibleKeyRef.current;
+    // The gate deadline issues page 1 before the saved preferences are known, so their arrival re-keys the feed for
+    // a query the reader never changed. #1640's rule ("a re-attempt for the same query keeps the rows") did not cover
+    // that path: the visible key DID change, so the column blanked to skeletons for the whole re-keyed request. The
+    // rows on screen are still the best answer there is until the constrained page arrives, so they stay.
+    const provisionalRekey =
+      !sameQuery &&
+      visibleKeyIgnoringSavedScope === lastVisibleKeyIgnoringSavedScopeRef.current &&
+      lastAttemptRanWithoutPreferencesRef.current;
+    const keepRowsOnScreen = liveJobsRef.current.length > 0 && (sameQuery || provisionalRekey);
     lastVisibleKeyRef.current = visibleKey;
+    lastVisibleKeyIgnoringSavedScopeRef.current = visibleKeyIgnoringSavedScope;
+    lastAttemptRanWithoutPreferencesRef.current = effectivePreferences === null;
+    if (provisionalRowsTimerRef.current) clearTimeout(provisionalRowsTimerRef.current);
+    provisionalRowsTimerRef.current = null;
+    if (provisionalRekey && keepRowsOnScreen) {
+      // Bounded on purpose: these rows predate the constraints, so the answer, an error, or this deadline ends the
+      // window. If the re-keyed request is still in flight at the deadline, the column stops pretending and shows
+      // the loading state it would have shown anyway.
+      provisionalRowsTimerRef.current = setTimeout(() => {
+        provisionalRowsTimerRef.current = null;
+        if (attempt === feedAttemptRef.current) {
+          setRowsHeldDuringRekey(false);
+          setLoadingJobs(true);
+        }
+      }, PROVISIONAL_ROWS_MAX_MS);
+    }
+    // Every way an attempt can end closes the provisional window: the answer, an error, or the deadline above.
+    const finishAttempt = () => {
+      if (provisionalRowsTimerRef.current) {
+        clearTimeout(provisionalRowsTimerRef.current);
+        provisionalRowsTimerRef.current = null;
+      }
+      setRowsHeldDuringRekey(false);
+      setLoadingJobs(false);
+    };
+    setRowsHeldDuringRekey(keepRowsOnScreen);
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
     setLoadingJobs(!keepRowsOnScreen);
     setPage(1);
@@ -1300,7 +1359,7 @@ function JobsPageInner() {
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
           setAppliedEligibility(res.appliedEligibility || null);
-          setLoadingJobs(false);
+          finishAttempt();
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
           if (isRecommended && res.hasNextPage && !res.isDegraded && !res.error) {
             refillTargetRef.current = PREFETCH_PAGES;
@@ -1357,23 +1416,23 @@ function JobsPageInner() {
                 hasNextPageRef.current = Boolean(res.hasNextPage);
                 setAppliedEligibility(res.appliedEligibility || null);
                 setIsDegraded(false);
-                setLoadingJobs(false);
+                finishAttempt();
               } else if (isCurrentAttempt()) {
                 setIsDegraded(!keepRowsOnScreen);
-                setLoadingJobs(false);
+                finishAttempt();
               }
             })
             .catch(() => {
               if (isCurrentAttempt()) {
                 setIsDegraded(!keepRowsOnScreen);
-                setLoadingJobs(false);
+                finishAttempt();
               }
             });
           return;
         }
         if (!isCurrentAttempt()) return;
         setIsDegraded(!keepRowsOnScreen);
-        setLoadingJobs(false);
+        finishAttempt();
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2830,7 +2889,9 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
-                  {loadingJobs || awaitingFirstRows ? (
+                  {/* A loading flag must not empty a column that has content: the skeleton is for a query with
+                      nothing to show, and rowsHeldDuringRekey covers the re-key that keeps the reader's rows. */}
+                  {(loadingJobs || awaitingFirstRows) && !rowsHeldDuringRekey ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
                       {[1, 2, 3, 4, 5].map((i) => (
