@@ -84,6 +84,7 @@ import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlPa
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
+import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
   consumeFirstRunMarker,
@@ -1106,6 +1107,25 @@ function JobsPageInner() {
       return;
     }
 
+    // The saved preferences the feed service folds into the request: the saved level, the saved date window,
+    // the saved company/skill/industry/exclusion predicates. They are not page state, so they are not among the
+    // filter fields below, but they narrow or widen the result set exactly like a filter does - a preference
+    // sheet save has to clear the rows. Gated the way the service gates them, so a deployment with the owner
+    // flag off does not clear rows for preferences the server ignores.
+    const savedFeedScope = savedFeedConstraintsEnforced() && effectiveSortBy === "match"
+      ? {
+          level: preferences?.experienceLevel ?? null,
+          datePosted: preferences?.datePosted ?? null,
+          excludedTitles: preferences?.excludedTitles ?? null,
+          includedCompanies: preferences?.includedCompanies ?? null,
+          excludedCompanies: preferences?.excludedCompanies ?? null,
+          excludedSkills: preferences?.excludedSkills ?? null,
+          industriesInclude: preferences?.preferredIndustries ?? null,
+          industriesExclude: preferences?.excludedIndustries ?? null,
+          exclusions: preferences?.preferenceExclusions ?? null,
+        }
+      : null;
+
     const queryFields = {
       retryNonce,
       tab: activeTab,
@@ -1128,6 +1148,7 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
+      savedFeedScope,
       // Not the billing answer: both routes resolve entitlement on the server and answer with the isPro they
       // used, and the page adopts that answer below. Keying on it refired the feed the moment billing landed,
       // which is the second request (and the race) this key exists to avoid.
@@ -1137,17 +1158,11 @@ function JobsPageInner() {
     };
     const queryKey = JSON.stringify(queryFields);
 
-    // One object, two views. The query the reader can see is the same fields without the retry counter and the
-    // two version markers that re-key the feed when a preferences or candidate version lands late. Derived, not
-    // written out again: a filter added above cannot leave this view behind, which would let a real filter change
-    // keep the old rows and never show skeletons.
-    const {
-      retryNonce: _retryNonce,
-      candidateUpdated: _candidateUpdated,
-      preferencesUpdated: _preferencesUpdated,
-      ...visibleFields
-    } = queryFields;
-    const visibleKey = JSON.stringify(visibleFields);
+    // One object, two views. The query key above carries everything, including the retry counter and the two
+    // version markers, so a preferences or candidate version landing late refires the feed. The visible key
+    // carries only the fields that decide which rows come back (see visibleFeedKey), because that is the one
+    // allowed to take the rows off screen: a field that cannot change the rows must not be able to clear them.
+    const visibleKey = visibleFeedKey(queryFields);
 
     if (queryKey === lastQueryKeyRef.current) {
       return;
