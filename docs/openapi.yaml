@@ -226,6 +226,18 @@ paths:
       responses:
         "200": { description: Job lookup payload }
         "403": { description: Not an admin }
+  /api/admin/jobs/hide:
+    post:
+      tags: [admin]
+      summary: Hide or unhide one job for moderation (audit-first, reason required to hide, restores the recorded prior state on unhide)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: New moderation state }
+        "400": { description: Missing jobId or action, or a hide with no reason }
+        "403": { description: Not an admin }
+        "404": { description: No job with that id }
+        "409": { description: Already hidden, not hidden, or not a live job }
+        "503": { description: Audit log unavailable, or the jobs.status CHECK does not allow 'hidden' yet; nothing changed }
   /api/admin/flags:
     get:
       tags: [admin]

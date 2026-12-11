@@ -41,7 +41,7 @@ export function Stat({ label, value }: { label: string; value: string | number |
 }
 
 /** Fetches an admin JSON endpoint (cookie session) and hands the parsed body to a render function. */
-export default function AdminDataView<T>({ title, subtitle, url, render }: { title: string; subtitle?: string; url: string; render: (data: T) => React.ReactNode }) {
+export default function AdminDataView<T>({ title, subtitle, url, render, reloadToken = 0 }: { title: string; subtitle?: string; url: string; render: (data: T) => React.ReactNode; reloadToken?: number }) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -57,7 +57,7 @@ export default function AdminDataView<T>({ title, subtitle, url, render }: { tit
       .catch((e: Error) => { if (!cancelled) setError(e.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [url]);
+  }, [url, reloadToken]);
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4">
       <div>
