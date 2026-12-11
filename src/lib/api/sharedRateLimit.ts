@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { rpcWithRetry } from "../db/rpcRetry";
+import { boundedFetch, supabaseFetchTimeoutMs } from "../db/boundedFetch";
 
 import { createLogger } from "@/lib/observability/logger";
 
@@ -36,7 +37,17 @@ export function getRateLimitClient(clientOverride?: any, envOverrides?: Record<s
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SERVICE_KEY;
   if (!url || !key) return null;
-  rlClient = createClient(url, key, { auth: { persistSession: false } });
+  rlClient = createClient(url, key, {
+    auth: { persistSession: false },
+    // The rate-limit RPC is the first await on every limited route: a stalled socket here hangs the request
+    // before the route has done any work at all.
+    global: {
+      fetch: (input: any, init?: any) =>
+        boundedFetch(input, init, {
+          timeoutMs: supabaseFetchTimeoutMs(envOverrides?.["SUPABASE_FETCH_TIMEOUT_MS"]),
+        }),
+    },
+  });
   return rlClient;
 }
 
