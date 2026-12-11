@@ -47,7 +47,7 @@ function getSupabaseAdmin() {
   });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   try {
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -106,4 +106,11 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
+}
+
+export async function POST(req: Request) {
+  // A private write of the caller's own profile must never be stored by any cache.
+  const res = await handlePost(req);
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
 }
