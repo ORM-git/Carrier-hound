@@ -6,7 +6,7 @@ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useR
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, enrichOnScreenJobs, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
@@ -447,6 +447,34 @@ function JobsPageInner() {
   useEffect(() => {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
+  // The pool select carries no company and no logo field, so a feed that went out before the billing answer landed
+  // has no logo source for any row and #44 hides every one of them. When the Pro answer arrives for rows already on
+  // screen, enrich exactly those rows: one small request for their ids, no second pool read, and nothing on failure.
+  // Once per id set: a page 2 or a filter change earns one more call, a re-render of the same rows does not.
+  const enrichedIdSetRef = useRef<string>("");
+  useEffect(() => {
+    if (!isPro || !isProDefinitive) return;
+    const rows = liveJobsRef.current;
+    if (rows.length === 0) return;
+    const idSet = rows.map((j) => j.id).filter(Boolean).sort().join(",");
+    if (!idSet || idSet === enrichedIdSetRef.current) return;
+    enrichedIdSetRef.current = idSet;
+    let cancelled = false;
+    enrichOnScreenJobs(rows)
+      .then((changed) => {
+        if (cancelled || changed.length === 0) return;
+        const byId = new Map(changed.map((j) => [j.id, j]));
+        const merged = liveJobsRef.current.map((j) => byId.get(j.id) ?? j);
+        liveJobsRef.current = merged;
+        setLiveJobs(merged);
+      })
+      .catch(() => {
+        // Silent by contract: the rows stay exactly as they are and #44 decides what renders.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPro, isProDefinitive, liveJobs]);
   // null = unknown (a degraded answer reported no total). Never a row count in place of it.
   const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");

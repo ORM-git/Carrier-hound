@@ -1431,111 +1431,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       });
 
       // If user is verified as Pro on the client, fetch unlocked details from server endpoint
-      if (isPro && mappedJobs.length > 0) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const token = session?.access_token;
-          if (token) {
-            let proRes: Response | null = null;
-            try {
-              proRes = await fetch("/api/jobs/pro", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id), lean: true }),
-              });
-            } catch (netErr: any) {
-              log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
-              mappedJobs.forEach((j) => {
-                j.proUnlockError = { isNetworkError: true, message: "Network connection error while unlocking Pro job details." };
-              });
-            }
-
-            if (proRes) {
-              if (proRes.ok) {
-                const proData = await proRes.json();
-                if (Array.isArray(proData.jobs)) {
-                  const unlockedMap = new Map<string, any>(
-                    proData.jobs.map((pj: any) => [pj.id, pj])
-                  );
-                  mappedJobs.forEach((job) => {
-                    const u = unlockedMap.get(job.id);
-                    if (u) {
-                      job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores.get(job.id) ?? null;
-                      if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
-                      if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
-                      if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
-                      if (u.salary_text || u.salary_min != null) {
-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
-                        job.salary_display = u.salary_display || null;
-                        job.salary_original = u.salary_original || null;
-                      }
-                      job.comp_masked = u.comp_masked === true;
-                      if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
-                      job.applyDestination = classifyApplyDestination(job.applyUrl);
-                      // Lean batch (requested above): the server omits the description and sends the Experience buckets.
-                      // An older server that still sends it is handled the same way: buckets derived here, description dropped.
-                      if (u.lean === true && Array.isArray(u.experienceBuckets)) {
-                        job.experienceBuckets = u.experienceBuckets;
-                        if (Array.isArray(u.evidencedSkills)) {
-                          job.evidencedSkills = u.evidencedSkills;
-                        } else {
-                          // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
-                          // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
-                          job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
-                        }
-                        job.lean = true;
-                        job.description = "";
-                      } else if (u.description || u.skills) {
-                        job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
-                        job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
-                        job.lean = true;
-                        job.description = "";
-                      }
-                      // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
-                      if (u.skills && !job.lean) job.skills = u.skills;
-                      if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
-                        job.top_keywords = u.top_keywords.slice(0, 8);
-                      } else if (u.description || u.skills) {
-                        job.top_keywords = extractTopKeywords(job.title, u.description, u.skills, 8);
-                      }
-                      if (u.role_category) job.role_category = u.role_category;
-                      // Same resolution as the search / recommended serializers: job logo, then companies.*.
-                      const unlockedLogo = u.logo_url || u.logoUrl || u.companies?.logo_url || null;
-                      if (unlockedLogo) {
-                        job.logoUrl = unlockedLogo;
-                        job.logo_url = unlockedLogo;
-                      }
-                      if (u.companies?.logo_url) job.companyLogoUrl = u.companies.logo_url;
-                      if (u.companies?.domain) job.companyDomain = u.companies.domain;
-                    }
-                  });
-                }
-              } else {
-                log.error(`[API /jobs/pro error]: Pro batch unlock failed with status ${proRes.status}`);
-                if (proRes.status === 401) {
-                  // Only redirect if getSession shows no session (prevents redirect loop)
-                  const { data: { session: currentSession } } = await supabase.auth.getSession();
-                  if (!currentSession && typeof window !== "undefined") {
-                    const returnTo = window.location.pathname + window.location.search;
-                    window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
-                  }
-                }
-                mappedJobs.forEach((j) => {
-                  j.proUnlockError = {
-                    status: proRes.status,
-                    message: `Pro unlock request failed with status ${proRes.status}`,
-                  };
-                });
-              }
-            }
-          }
-        } catch (proErr: any) {
-          log.error(`[API /jobs/pro error]: Unexpected batch Pro unlock error (${proErr?.message || "error"})`);
-        }
-      }
+      // If user is verified as Pro on the client, fetch unlocked details from server endpoint
+      if (isPro) await runProUnlock(mappedJobs, rankedScores);
 
       const isInternCat = category && category.toLowerCase().trim() === "internships";
       const filteredJobs = isInternCat
@@ -1588,6 +1485,145 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
 const detailInFlight = new Map<string, Promise<LiveJob | null>>();
 
 /** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
+/**
+ * The one place a Pro unlock is requested and applied. The pool select carries no company and no logo field, so
+ * this is the only source of a logo for a row: anything that needs those fields on rows already in hand comes here.
+ * Bounded and silent by contract: a failed request leaves the rows exactly as they were and says nothing.
+ */
+async function runProUnlock(jobs: LiveJob[], rankedScores?: Map<string, number>): Promise<void> {
+  if (jobs.length === 0) return;
+  const supabase = createClient();
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (token) {
+      let proRes: Response | null = null;
+      try {
+        proRes = await fetch("/api/jobs/pro", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ ids: jobs.map((j) => j.id), lean: true }),
+        });
+      } catch (netErr: any) {
+        log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
+        jobs.forEach((j) => {
+          j.proUnlockError = { isNetworkError: true, message: "Network connection error while unlocking Pro job details." };
+        });
+      }
+
+      if (proRes) {
+        if (proRes.ok) {
+          const proData = await proRes.json();
+          if (Array.isArray(proData.jobs)) {
+            const unlockedMap = new Map<string, any>(
+              proData.jobs.map((pj: any) => [pj.id, pj])
+            );
+            jobs.forEach((job) => {
+              const u = unlockedMap.get(job.id);
+              if (u) {
+                job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
+                if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
+                if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
+                if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
+                if (u.salary_text || u.salary_min != null) {
+                  job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
+                  job.salary_display = u.salary_display || null;
+                  job.salary_original = u.salary_original || null;
+                }
+                job.comp_masked = u.comp_masked === true;
+                if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
+                job.applyDestination = classifyApplyDestination(job.applyUrl);
+                // Lean batch (requested above): the server omits the description and sends the Experience buckets.
+                // An older server that still sends it is handled the same way: buckets derived here, description dropped.
+                if (u.lean === true && Array.isArray(u.experienceBuckets)) {
+                  job.experienceBuckets = u.experienceBuckets;
+                  if (Array.isArray(u.evidencedSkills)) {
+                    job.evidencedSkills = u.evidencedSkills;
+                  } else {
+                    // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
+                    // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
+                    job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
+                  }
+                  job.lean = true;
+                  job.description = "";
+                } else if (u.description || u.skills) {
+                  job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
+                  job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
+                  job.lean = true;
+                  job.description = "";
+                }
+                // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
+                if (u.skills && !job.lean) job.skills = u.skills;
+                if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
+                  job.top_keywords = u.top_keywords.slice(0, 8);
+                } else if (u.description || u.skills) {
+                  job.top_keywords = extractTopKeywords(job.title, u.description, u.skills, 8);
+                }
+                if (u.role_category) job.role_category = u.role_category;
+                // Same resolution as the search / recommended serializers: job logo, then companies.*.
+                const unlockedLogo = u.logo_url || u.logoUrl || u.companies?.logo_url || null;
+                if (unlockedLogo) {
+                  job.logoUrl = unlockedLogo;
+                  job.logo_url = unlockedLogo;
+                }
+                if (u.companies?.logo_url) job.companyLogoUrl = u.companies.logo_url;
+                if (u.companies?.domain) job.companyDomain = u.companies.domain;
+              }
+            });
+          }
+        } else {
+          log.error(`[API /jobs/pro error]: Pro batch unlock failed with status ${proRes.status}`);
+          if (proRes.status === 401) {
+            // Only redirect if getSession shows no session (prevents redirect loop)
+            const { data: { session: currentSession } } = await supabase.auth.getSession();
+            if (!currentSession && typeof window !== "undefined") {
+              const returnTo = window.location.pathname + window.location.search;
+              window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+            }
+          }
+          jobs.forEach((j) => {
+            j.proUnlockError = {
+              status: proRes.status,
+              message: `Pro unlock request failed with status ${proRes.status}`,
+            };
+          });
+        }
+      }
+    }
+  } catch (proErr: any) {
+    log.error(`[API /jobs/pro error]: Unexpected batch Pro unlock error (${proErr?.message || "error"})`);
+  }
+}
+
+/**
+ * Enrich rows that are already on screen, for the case where the billing answer lands after the feed rendered: the
+ * rows came back with no logo source at all, so #44 hides them. One POST for these ids and nothing else - no pool
+ * read, no count, no retry. Rows that already carry their Pro data are skipped, so a warm load costs no request.
+ * Returns only the rows that actually changed; an empty list means there was nothing to do or the request failed.
+ */
+export async function enrichOnScreenJobs(jobs: LiveJob[]): Promise<LiveJob[]> {
+  const seen = new Set<string>();
+  const wanted = jobs.filter((j) => {
+    if (!j || !j.id || seen.has(j.id)) return false;
+    // lean marks a row the applier below has already been through; a failed unlock is not retried from here.
+    if (j.lean === true || j.proUnlockError) return false;
+    seen.add(j.id);
+    return true;
+  });
+  if (wanted.length === 0) return [];
+  const before = new Map(wanted.map((j) => [j.id, proFingerprint(j)]));
+  await runProUnlock(wanted);
+  return wanted.filter((j) => proFingerprint(j) !== before.get(j.id));
+}
+
+// What a Pro unlock can change on a row, cheap enough to compare before and after: the fields #44 reads plus salary.
+function proFingerprint(j: LiveJob): string {
+  return [j.company, j.logoUrl || j.logo_url || "", j.companyLogoUrl || "", j.salary || ""].join("\u0001");
+}
+
 export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
   const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
   let pending = detailInFlight.get(key);
