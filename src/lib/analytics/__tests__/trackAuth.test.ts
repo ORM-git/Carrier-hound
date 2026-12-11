@@ -24,11 +24,15 @@ describe("readTrackSession", () => {
 
 describe("PageViewTracker wiring", () => {
   const src = readFileSync(join(process.cwd(), "src/components/analytics/PageViewTracker.tsx"), "utf8");
-  it("keeps the consent gate before any send, and sends Bearer only when a token exists", () => {
+  // Owner, 11 Dec: the page view no longer sends its own request - it queues with the web-vitals metrics so a load
+  // issues one /api/track instead of six. The consent gate still comes before anything is read or queued, and the
+  // session token is attached by the queue at flush time (see trackQueueAuth.test.ts).
+  it("keeps the consent gate first and queues the page view instead of sending it", () => {
     expect(src.indexOf("readCookieConsent()")).toBeGreaterThan(-1);
     expect(src.indexOf("readCookieConsent()")).toBeLessThan(src.indexOf("readClientSession("));
-    expect(src).toContain("Authorization: `Bearer ${session.accessToken}`");
-    expect(src).toContain("!session?.accessToken && typeof navigator");
+    expect(src).toContain("enqueueTrackEvent(");
+    expect(src).not.toContain('fetch("/api/track"');
+    expect(src).not.toContain('navigator.sendBeacon("/api/track"');
   });
 });
 
