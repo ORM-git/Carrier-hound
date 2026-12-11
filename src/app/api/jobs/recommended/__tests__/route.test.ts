@@ -567,10 +567,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     it("every pool query over budget: serves the recent windowed pool with an honest flag, not an empty list", async () => {
       // Owner, 10 Dec: /api/jobs/recommended answered 200 with {"jobs":[],"degraded":"pool-timeout"} in 8.7s and 9.1s
       // on repeats of one country-filtered URL. The tiers spent the whole budget and the request ended with nothing.
-      // Now the tail of the budget is reserved for one windowed pool query, and the response says which pool it is.
+      // Now the tail of the budget is reserved for the windowed ladder, and the response says which rung it is.
+      // Owner, 11 Dec: the first rung is 7 days (was one 14-day attempt), so the honest flag names 7.
       const now = Date.now();
       const corpus = generateTestCorpus(320);
-      // 40 rows inside the 14-day window, the rest far outside it: only the floor can explain a non-empty page.
+      // 40 rows inside the 7-day rung, the rest far outside it: only the floor can explain a non-empty page.
       corpus.forEach((j: any, i: number) => {
         j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
         j.created_at = j.posted_at;
@@ -608,7 +609,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         ...db,
         from: (table: string) => {
           const builder = db.from(table);
-          // The strict pool and the plain-pool fallback hang; the windowed last resort is the third jobs query.
+          // The strict pool and the plain-pool fallback hang; the windowed ladder's first rung is the third jobs query.
           if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 2) return hang(builder);
           return builder;
         },
@@ -619,16 +620,17 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
-        expect(res.headers.get("x-cm-windowed")).toBe("14");
+        expect(res.headers.get("x-cm-windowed")).toBe("7");
+        expect(res.headers.get("Server-Timing")).toContain("window7d;dur=");
         const body = await res.json();
         // Same flag shape the search route emits when it serves a windowed page (#1571).
         expect(body.degraded).toBe("pool-timeout");
         expect(body.windowed).toBe(true);
-        expect(body.windowDays).toBe(14);
+        expect(body.windowDays).toBe(7);
         expect(body.jobs.length).toBeGreaterThan(0);
         // Every row served came from inside the window: the floor was applied, this is not the whole-table pool.
         const oldest = Math.min(...body.jobs.map((j: any) => Date.parse(j.postedAt)));
-        expect(now - oldest).toBeLessThan(15 * 864e5);
+        expect(now - oldest).toBeLessThan(8 * 864e5);
       } finally {
         delete (globalThis as any).__mockSupabaseClient;
       }
@@ -637,7 +639,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     // Owner, 11 Dec: /api/jobs/recommended answered 200 with jobs: [] when it ran long (hr at 9.78s and 10.04s,
     // logistics at 8.84s, while /api/jobs/search answered normally in the same seconds), and the page rendered
     // "Couldn't load jobs" over zero cards. The pool, the plain pool and the windowed pool are budgeted; the
-    // answer to losing that race is now one cheap recent read, and only a real failure is a non-2xx.
+    // answer to losing that race is now the 7/2/1-day windowed ladder, and only a real failure is a non-2xx.
     const hangFirstJobsQueries = async (hangCount: number) => {
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
@@ -676,49 +678,64 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       return () => { delete (globalThis as any).__mockSupabaseClient; };
     };
 
-    it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {
+    it("pool, plain pool and every windowed rung time out: a real 503, never a filterless page", async () => {
+      // Owner, 11 Dec: the old last resort was a filterless "cheap recent read", and it served rows that contradicted
+      // the chips (country=US + jobType=full-time answered 8 rows, 8 of them not full-time). It is gone: every rung
+      // now carries the full filter set, so the answer to losing the whole race is the retry card, not a page that
+      // disagrees with its own filter bar.
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-      const restore = await hangFirstJobsQueries(3);
+      const restore = await hangFirstJobsQueries(5);
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
         );
-        expect(res.status).toBe(200);
-        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
-        expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
         const body = await res.json();
-        expect(body.degraded).toBe("pool-timeout-fallback");
-        expect(body.jobs.length).toBe(5);
-        // Still the masked shape: the fallback changes which rows are served, never what a Free/guest row exposes.
-        expect(body.jobs[0].company).toBe("Verified Employer");
-        expect(body.jobs[0].applyUrl).toBe("");
+        expect(body.jobs).toEqual([]);
+        expect(body.degraded).toBe("pool-timeout-empty");
+        // Every rung that was tried is on the timing header, so which floors ran is measurable after the fact.
+        const timing = res.headers.get("Server-Timing") || "";
+        for (const days of [7, 2, 1]) expect(timing).toContain(`window${days}d;dur=`);
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       }
     }, 25000);
 
-    it("the cheap read is the category's own rows, never another category's", async () => {
+    it("the windowed rung keeps the category's own rows, never another category's", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-      const restore = await hangFirstJobsQueries(3);
+      const now = Date.now();
+      const corpus = generateTestCorpus(40);
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - 3600e3).toISOString();
+        j.created_at = j.posted_at;
+        j.category = i < 20 ? "engineering" : "sales";
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+      const restore = await hangFirstJobsQueries(2);
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=engineering", "tok-user-no-answers")
         );
         expect(res.status).toBe(200);
-        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("x-cm-windowed")).toBe("7");
         const body = await res.json();
-        expect(body.degraded).toBe("pool-timeout-fallback");
         expect(body.jobs.length).toBeGreaterThan(0);
         // The page is a degraded page, not a different category's page: every card is filed under the chip asked for.
         for (const job of body.jobs) expect(job.category).toBe("engineering");
+        // And it is one page, not a 1000-row pool: the degraded rung is capped at pageSize + the hasNextPage probe.
+        expect(body.jobs.length).toBeLessThanOrEqual(5);
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       }
     }, 25000);
 
-    it("a category with no cheap rows answers 503, never another category's jobs under that heading", async () => {
+    it("a category with nothing inside any window answers 503, never another category's jobs under that heading", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);
       try {
@@ -739,7 +756,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("when the cheap read finds nothing either, the answer is a real 503 so the page offers a retry", async () => {
+    it("when no window holds a single matching row, the answer is a real 503 so the page offers a retry", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(4);
       try {
