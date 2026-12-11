@@ -7,6 +7,8 @@ import { verifyAdminSession, isUserBlocked } from "../src/lib/admin/auth";
 import {
   isVerifiedAdminUser,
   isEmailInAdminList,
+} from "../src/lib/admin/allowList.server";
+import {
   isUserEmailVerified,
   hasAdminGoogleProvider,
 } from "../src/lib/admin/constants";
@@ -66,13 +68,13 @@ async function run() {
     console.log("\n--- (a) Testing Admin Routes & APIs Server-Side Verification ---");
 
     const constantsSrc = fs.readFileSync(
-      path.resolve(process.cwd(), "src/lib/admin/constants.ts"),
+      path.resolve(process.cwd(), "src/lib/admin/allowList.server.ts"),
       "utf-8"
     );
     assert.ok(
       !constantsSrc.includes("user_metadata.email_verified") &&
         !constantsSrc.includes("user_metadata?.email_verified"),
-      "src/lib/admin/constants.ts must not check user_metadata.email_verified"
+      "src/lib/admin/allowList.server.ts must not check user_metadata.email_verified"
     );
 
     assert.strictEqual(isEmailInAdminList("xbsuryakant@gmail.com"), true);
@@ -347,9 +349,16 @@ async function run() {
       !adminLayoutSrc.includes("localStorage.getItem"),
       "src/app/admin/layout.tsx must not use client-only localStorage admin checks"
     );
+    // The allow-list is server-only now, so the client shell must not run the check itself: it asks
+    // /api/admin/me, which applies isVerifiedAdminUser on the server. This assertion is inverted from the old
+    // "layout must use isVerifiedAdminUser" on purpose - that import is exactly what shipped the address.
     assert.ok(
-      adminLayoutSrc.includes("isVerifiedAdminUser"),
-      "src/app/admin/layout.tsx must use isVerifiedAdminUser"
+      adminLayoutSrc.includes('fetch("/api/admin/me"'),
+      "src/app/admin/layout.tsx must take its verdict from GET /api/admin/me"
+    );
+    assert.ok(
+      !adminLayoutSrc.includes("isVerifiedAdminUser") && !adminLayoutSrc.includes("ADMIN_EMAIL"),
+      "src/app/admin/layout.tsx must not import the admin allow-list: the address must never reach the client bundle"
     );
     console.log("  [PASS] (a) Admin routes & APIs enforce admin list + email_confirmed_at/confirmed_at + Google provider (403 otherwise)");
 
