@@ -15,10 +15,12 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from scripts.scraper import engine as engine_module
 from scripts.scraper.engine import (
     SupabaseSetDiffWriter,
     changed_columns_only,
     compute_content_fingerprint,
+    fingerprint_instant,
     ingestion_has_errors,
     load_company_seeds,
     partition_set_diff,
@@ -1178,6 +1180,13 @@ class WriteErrorBudgetTests(unittest.TestCase):
 
     SOURCE = "greenhouse:stripe"
 
+    def setUp(self) -> None:
+        self._delays = engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = (0.0, 0.0)
+
+    def tearDown(self) -> None:
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = self._delays
+
     def _jobs(self, count: int, source_id: str | None = None) -> list[dict]:
         sid = source_id or self.SOURCE
         return [
@@ -1303,3 +1312,127 @@ class WriteErrorBudgetTests(unittest.TestCase):
         self.assertEqual(result["updated"], 5)
         self.assertEqual(result["write_errors_by_source"][self.SOURCE], 1)
         self.assertTrue(result["tolerated_write_errors"][0].startswith(self.SOURCE + ":"))
+
+
+class FingerprintInstantTests(unittest.TestCase):
+    """A timestamp compares as an instant, not as a string.
+
+    The source states its own offset ("2026-10-25T22:42:49-04:00") and Postgres stores the same moment in UTC
+    ("2026-10-26T02:42:49+00:00"). Compared as strings those never matched, so every row the pipeline re-read
+    counted as changed: 6,372 full-row updates for 6,618 rows and zero unchanged on the 2026-12-11 non-workday
+    cohort. The fix changes only the comparison; what gets written is untouched.
+    """
+
+    def _row(self, **over: object) -> dict:
+        row = {
+            "company": "Stripe",
+            "title": "Software Engineer",
+            "source_id": "greenhouse:stripe",
+            "source_job_id": "stripe-8318509",
+            "source_priority": 1,
+            "location": "Remote",
+            "description": "x",
+            "apply_url": "https://stripe.com/jobs/1",
+            "posted_at": "2026-10-25T22:42:49-04:00",
+        }
+        row.update(over)
+        return row
+
+    def test_the_same_instant_in_two_offsets_is_the_same_row(self) -> None:
+        stored = self._row(posted_at="2026-10-26T02:42:49+00:00")
+        incoming = self._row(posted_at="2026-10-25T22:42:49-04:00")
+        self.assertEqual(compute_content_fingerprint(stored), compute_content_fingerprint(incoming))
+        to_insert, to_update, unchanged = partition_set_diff([incoming], [dict(stored, id="job-1")])
+        self.assertEqual(len(to_insert), 0)
+        self.assertEqual(len(to_update), 0, "an unchanged row must not be rewritten")
+        self.assertEqual(unchanged, ["job-1"])
+
+    def test_a_real_change_is_still_a_change(self) -> None:
+        stored = self._row(posted_at="2026-10-26T02:42:49+00:00")
+        changed = self._row(posted_at="2026-10-25T22:42:49-04:00", title="Staff Software Engineer")
+        self.assertNotEqual(compute_content_fingerprint(stored), compute_content_fingerprint(changed))
+
+    def test_z_suffix_and_microseconds_compare_as_instants(self) -> None:
+        self.assertEqual(fingerprint_instant("2026-10-26T02:42:49Z"), fingerprint_instant("2026-10-25T22:42:49-04:00"))
+        self.assertEqual(fingerprint_instant("2026-10-26T02:42:49.000000+00:00"), fingerprint_instant("2026-10-26T02:42:49+00:00"))
+        self.assertNotEqual(fingerprint_instant("2026-10-26T02:42:49+00:00"), fingerprint_instant("2026-10-26T02:42:50+00:00"))
+
+    def test_an_unparseable_timestamp_still_compares_as_before(self) -> None:
+        self.assertEqual(fingerprint_instant("not a date"), "not a date")
+
+
+class StatementTimeoutRetryTests(unittest.TestCase):
+    """A 57014 is the database cancelling our statement, not a bad row: it gets a retry before it is counted."""
+
+    SOURCE = "greenhouse:stripe"
+
+    def setUp(self) -> None:
+        self._delays = engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = (0.0, 0.0)
+
+    def tearDown(self) -> None:
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = self._delays
+
+    def _jobs(self, count: int) -> list[dict]:
+        return [
+            {
+                "source_type": "greenhouse",
+                "source_id": self.SOURCE,
+                "source_job_id": f"stripe-{index}",
+                "source_priority": 1,
+                "company": "Stripe",
+                "company_slug": "stripe",
+                "title": f"New title {index}",
+            }
+            for index in range(count)
+        ]
+
+    def _run(self, jobs: list[dict], first_response: httpx.Response) -> tuple[dict, list[str]]:
+        existing = [
+            {
+                "id": f"id-{job['source_job_id']}",
+                "source_job_id": job["source_job_id"],
+                "source_id": job["source_id"],
+                "title": "Old title",
+            }
+            for job in jobs
+        ]
+        attempts: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "salary_annual_min" in url:
+                return httpx.Response(400, json={})
+            if request.method == "GET":
+                return httpx.Response(200, json=existing)
+            if request.method == "PATCH":
+                target = url.split("id=eq.", 1)[-1]
+                attempts.append(target)
+                if attempts.count(target) == 1:
+                    return first_response
+                return httpx.Response(200, json=[{"id": target}])
+            return httpx.Response(201, json=[])
+
+        async def run() -> dict:
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, jobs, {})
+
+        return asyncio.run(run()), attempts
+
+    def test_a_statement_timeout_is_retried_before_it_counts_as_a_failed_write(self) -> None:
+        timeout = httpx.Response(500, json={"code": "57014", "message": "canceling statement due to statement timeout"})
+        result, attempts = self._run(self._jobs(2), timeout)
+        self.assertEqual(result["updated"], 2)
+        self.assertEqual(result["write_errors"], [])
+        self.assertEqual(result["tolerated_write_errors"], [], "a retried timeout is not a failed write")
+        self.assertEqual(result["statement_timeout_retries"], 2)
+        self.assertEqual(attempts.count("id-stripe-0"), 2, "one retry after the timeout")
+        self.assertFalse(result["persistence_failed"])
+
+    def test_another_server_error_is_not_retried(self) -> None:
+        other = httpx.Response(500, json={"code": "XX000", "message": "internal error"})
+        result, attempts = self._run(self._jobs(1), other)
+        self.assertEqual(attempts.count("id-stripe-0"), 1, "only 57014 is retried")
+        self.assertEqual(len(result["tolerated_write_errors"]), 1)
+        self.assertEqual(result["statement_timeout_retries"], 0)

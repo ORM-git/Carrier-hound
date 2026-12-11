@@ -118,6 +118,79 @@ describe("posthog facade", () => {
     expect(posthogMock.capture).toHaveBeenCalledWith("filter_changed", { path: "/jobs" });
   });
 
+  it("marks our own accounts at identify, and never sends the address", async () => {
+    consent(true);
+    const ph = await freshFacade();
+    await ph.initPostHog();
+    const props = await ph.internalTrafficProperties("Suryakant@CareerMonke.com");
+    expect(props).toEqual({ $internal_or_test_user: true });
+    ph.phIdentify("u-owner", props);
+    expect(posthogMock.identify).toHaveBeenCalledWith("u-owner", { $internal_or_test_user: true });
+    // The address itself is never a property value.
+    expect(JSON.stringify(posthogMock.identify.mock.calls)).not.toContain("careermonke.com");
+    expect(JSON.stringify(posthogMock.identify.mock.calls)).not.toContain("xbsuryakant");
+  });
+
+  it("decides internal traffic from the email: our domain, our second address, nobody else", async () => {
+    const ph = await freshFacade();
+    for (const email of [
+      "suryakant@careermonke.com",
+      "SURYAKANT@CAREERMONKE.COM",
+      "someone@mail.careermonke.com",
+      "xbsuryakant@gmail.com",
+      "  xbsuryakant@gmail.com  ",
+    ]) {
+      expect(await ph.internalTrafficProperties(email), email).toEqual({ $internal_or_test_user: true });
+    }
+    for (const email of [
+      "customer@gmail.com",
+      "notcareermonke.com@example.com",
+      "someone@careermonke.com.evil.test",
+      "someone@sub.gmail.com",
+      "",
+      null,
+      undefined,
+      "@careermonke.com",
+      "careermonke.com",
+    ]) {
+      expect(await ph.internalTrafficProperties(email as any), String(email)).toEqual({});
+    }
+  });
+
+  it("the client module carries no plaintext personal address, only its digest", async () => {
+    // The bundle is public JS. The domain list is readable on purpose (a domain is public); a personal address
+    // must exist only as a SHA-256 digest, so this asserts on the source the browser build is made from.
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const source = readFileSync(join(process.cwd(), "src/lib/analytics/posthog.ts"), "utf8");
+    expect(source).not.toContain("xbsuryakant");
+    expect(source).not.toMatch(/@gmail\.com/i);
+    expect(source).toContain("INTERNAL_EMAIL_SHA256");
+  });
+
+  it("an external account is identified with no properties at all", async () => {
+    consent(true);
+    const ph = await freshFacade();
+    await ph.initPostHog();
+    ph.phIdentify("u-customer", await ph.internalTrafficProperties("customer@gmail.com"));
+    expect(posthogMock.identify).toHaveBeenCalledWith("u-customer");
+    expect(posthogMock.identify.mock.calls[0]).toHaveLength(1);
+  });
+
+  it("the internal marker survives the pre-init queue", async () => {
+    consent(true);
+    let idle: (() => void) | null = null;
+    (window as any).requestIdleCallback = (cb: () => void) => {
+      idle = cb;
+    };
+    const ph = await freshFacade();
+    const pending = ph.initPostHog();
+    ph.phIdentify("u-early-owner", await ph.internalTrafficProperties("suryakant@careermonke.com"));
+    idle!();
+    await pending;
+    expect(posthogMock.identify).toHaveBeenCalledWith("u-early-owner", { $internal_or_test_user: true });
+  });
+
   it("consent revoked after init: capture and identify stop, reset still allowed", async () => {
     consent(true);
     const ph = await freshFacade();

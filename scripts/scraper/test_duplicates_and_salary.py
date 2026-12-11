@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -325,6 +327,89 @@ class RunTests(unittest.TestCase):
     def test_clean_board_still_expires(self):
         report, _ = self.run_cohort([row("greenhouse:acme", 1), row("greenhouse:acme", 2)], [])
         self.assertEqual(report["expiry_reports"][0]["status"], "completed")
+
+
+class WriteRaceReportingTests(unittest.TestCase):
+    """A skipped compare-and-swap write must be visible, and must never fail the run."""
+
+    def test_a_lost_race_is_announced_and_written_to_the_step_summary(self):
+        report = {
+            "write_race_skipped_count": 2,
+            "write_race_skipped": [{"source_key": "greenhouse:acme/1"}, {"source_key": "greenhouse:acme/2"}],
+        }
+        with tempfile.NamedTemporaryFile("r", suffix=".md", delete=False) as fh:
+            path = fh.name
+        try:
+            err = io.StringIO()
+            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": path}), contextlib.redirect_stderr(err):
+                run_ingestion.report_write_races(report)
+            self.assertIn("::warning::", err.getvalue(), "an annotation is what a person sees on the run page")
+            self.assertIn("2 write(s) lost a compare-and-swap race", err.getvalue())
+            written = open(path, encoding="utf-8").read()
+            self.assertIn("Write races skipped", written)
+            self.assertIn("greenhouse:acme/1", written)
+        finally:
+            os.unlink(path)
+
+    def test_no_race_means_no_annotation(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            run_ingestion.report_write_races({"write_race_skipped_count": 0, "write_race_skipped": []})
+        self.assertEqual(err.getvalue(), "", "no races must stay silent, so the two states stay distinguishable")
+
+    def test_a_skipped_race_does_not_change_the_exit_code(self):
+        report = {"write_race_skipped_count": 3, "write_race_skipped": [], "failed_sources": [], "db": {}}
+        self.assertEqual(run_ingestion.exit_code_for(report), 0)
+class PythonIngestRunRecordTests(unittest.TestCase):
+    """The source-health gate reads ingest_runs; the Python pipeline must produce a row it can judge."""
+
+    def test_the_two_cohorts_form_one_complete_cycle_the_gate_can_judge(self):
+        run_id = "48726914615"
+        rows = [run_ingestion.python_run_coverage(c, run_id) for c in ("non-workday", "workday")]
+        self.assertEqual({r["cycle_id"] for r in rows}, {f"{run_id}-python"})
+        covered = rows[0]["covered_shards"]
+        self.assertEqual(covered, [0, 1])
+        self.assertEqual(rows[0]["expected_shards"], len(covered))
+        self.assertEqual(sorted(r["shard_id"] for r in rows), covered,
+                         "every shard the cycle claims must be reported, or the gate calls it incomplete")
+
+    def test_a_recorded_run_carries_the_coverage_the_gate_reads(self):
+        captured = {}
+
+        class Resp:
+            status_code = 201
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["url"], captured["row"] = url, json[0]
+            return Resp()
+
+        report = {
+            "cohort": "non-workday",
+            "started_at": "2026-12-11T06:44:11+00:00",
+            "finished_at": "2026-12-11T07:37:39+00:00",
+            "sources": [{"source": "greenhouse:acme", "source_type": "greenhouse", "inserted": 2, "updated": 3}],
+            "failed_sources": [],
+        }
+        with patch.object(run_ingestion.httpx, "post", side_effect=fake_post), patch.dict(os.environ, {"GITHUB_RUN_ID": "48726914615"}):
+            self.assertTrue(run_ingestion.record_ingest_run(("https://x.supabase.co", "key"), report))
+        row = captured["row"]
+        self.assertIn("/rest/v1/ingest_runs", captured["url"])
+        self.assertEqual(row["status"], "success")
+        self.assertEqual(row["coverage"]["cycle_id"], "48726914615-python")
+        self.assertEqual(row["coverage"]["covered_shards"], [0, 1])
+        self.assertEqual(row["per_source_counts"]["greenhouse:acme"], 5)
+        self.assertEqual(row["duration_seconds"], 3208)
+
+    def test_a_failed_insert_is_announced_not_silent(self):
+        class Resp:
+            status_code = 500
+
+        err = io.StringIO()
+        report = {"cohort": "workday", "sources": [], "failed_sources": []}
+        with patch.object(run_ingestion.httpx, "post", return_value=Resp()), contextlib.redirect_stderr(err):
+            self.assertFalse(run_ingestion.record_ingest_run(("https://x.supabase.co", "key"), report))
+        self.assertIn("::warning::", err.getvalue())
+        self.assertIn("HTTP 500", err.getvalue())
 
 
 if __name__ == "__main__":

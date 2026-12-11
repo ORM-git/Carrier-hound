@@ -49,7 +49,14 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/**
+ * A job with no salary recorded is unknown, not too low. 82.5% of active jobs carry no salary_min (111,672 of
+ * 638,738 on 11 Dec), so excluding nulls removes most of the population instead of refining it: on the owner's own
+ * screen a saved floor turned 825 marketing jobs in India into one card. Unknown rows are kept and simply rank
+ * below rows that clear the floor. This is the shape the years and skills filters already use
+ * (or(is.null, ...)), so the salary clause was the outlier.
+ */
 export function applySalaryMin(query: any, minVal: number, normalized: boolean): any {
-  if (!normalized) return query.not("salary_min", "is", null).gte("salary_min", minVal);
-  return query.not("salary_min", "is", null).or(salaryMinOrExpression(minVal));
+  if (!normalized) return query.or(`salary_min.is.null,salary_min.gte.${minVal}`);
+  return query.or(`salary_min.is.null,${salaryMinOrExpression(minVal)}`);
 }
