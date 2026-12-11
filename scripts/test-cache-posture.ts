@@ -103,6 +103,16 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
     needsRemediation: false,
   },
+  "src/app/api/admin/me/route.ts": {
+    filePath: "src/app/api/admin/me/route.ts",
+    authRequirement: "Admin Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    handlerDelegatePath: "src/lib/admin/routeGuard.ts",
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
   "src/app/api/admin/ai-usage/route.ts": {
     filePath: "src/app/api/admin/ai-usage/route.ts",
     authRequirement: "Admin Auth (Bearer)",
