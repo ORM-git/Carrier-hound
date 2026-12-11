@@ -19,6 +19,9 @@ interface Case {
   readStart: string;
   readEnd: string;
   vars: string[];
+  /** Extra windows whose field reads also count: a reader that hands its row to shared code
+   *  still has to select every field that code reads. */
+  extraReadFiles?: Array<{ file: string; start: string; end: string }>;
 }
 
 const CASES: Case[] = [
@@ -124,7 +127,7 @@ describe("billing narrowed select lists (DB sheet rank 72)", () => {
         });
       };
       collect(readWin);
-      for (const extra of (c as any).extraReadFiles || []) {
+      for (const extra of c.extraReadFiles || []) {
         collect(windowOf(extra.file, extra.start, extra.end));
       }      expect(selected, `${c.label}: select list must equal the fields read`).toEqual(read.sort());
     });
