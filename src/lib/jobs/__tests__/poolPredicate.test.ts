@@ -212,3 +212,26 @@ describe("the client-side pool carries the reader's country and job type", () =>
     expect(res.jobs.map((j) => j.id)).toContain("in-1");
   });
 });
+
+describe("a dismissed saved Work model stops being used, ranking included", () => {
+  const recommendedUrl = async (over: Record<string, unknown>) => {
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: any) => {
+      seen.push(String(u));
+      return new Response(JSON.stringify({ jobs: [], totalCount: 0 }), { status: 200 });
+    }));
+    const { getLiveJobs } = await import("@/lib/jobs/service");
+    await getLiveJobs({ baseUrl: "http://t", sortBy: "match", preferences: { ...preferences, remotePreference: "remote" }, ...over } as any);
+    vi.unstubAllGlobals();
+    return seen[0] || "";
+  };
+
+  it("sends the saved remote preference while the chip is still on", async () => {
+    expect(await recommendedUrl({})).toContain("remotePreference=remote");
+  });
+
+  it("stops sending it once the reader removes the chip (workModel=all)", async () => {
+    const url = await recommendedUrl({ workModel: "all" });
+    expect(url).not.toContain("remotePreference=");
+  });
+});

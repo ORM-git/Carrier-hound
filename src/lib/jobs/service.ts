@@ -716,7 +716,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         });
         if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
-        if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
+        // A saved Work model the reader removed arrives as workModel="all". It is not a hard filter, so there is
+        // no clause to drop - but it is a RANKING input, and a chip you can dismiss that still reorders the list
+        // is the same lie as one that still filters. If they removed it, it stops being used.
+        if (preferences?.remotePreference && workModel !== "all") recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
         // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
         if (preferences?.employmentTypes?.length && jobType !== "all") recParams.set("employmentTypes", preferences.employmentTypes.join(","));
