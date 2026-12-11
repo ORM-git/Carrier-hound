@@ -48,6 +48,7 @@ import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
+import { hydrateProPage } from "@/lib/jobs/proHydrate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -333,6 +334,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
     // other-countries guarantee: worldwide/open remote rows only, never restricted-region or on-site.
+    // Owner, 11 Dec: an explicit category is the reader's own relevance statement. Everything downstream of the SQL
+    // (the pool pre-filter and the profile's role/field gate) must not narrow it.
+    const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
+
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
@@ -563,7 +568,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 14. Relevance pre-filter: only jobs whose title (or trusted category) can match the user's target role,
     // field or skills enter the pool, so the pool is the latest RECOMMENDED_POOL_SIZE *relevant* jobs rather
     // than the latest jobs overall. The relevance gate in the shared scorer then decides per job.
-    const relevancePrefilter = skipRelevance ? null : buildRelevancePrefilter(tierAnswers);
+    // Owner, 11 Dec: this narrows on the account's saved roles, resume titles, fields and skills - none of which the
+    // reader filtered - and ANDs that with the filter they DID set. With an explicit category the reader has already
+    // said what they want, so the pre-filter is off: that AND is what turned a category with hundreds of rows into a
+    // page of 19 for a paying account whose profile is about something else. Ranking still scores the full profile.
+    const relevancePrefilter = skipRelevance || explicitCategory ? null : buildRelevancePrefilter(tierAnswers);
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter.orClause);
     }
@@ -813,7 +822,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
     const rankPool = (candidateJobs: any[], tierAnswers: OnboardingAnswers) => {
-      const rankedJobs = isPersonalized || hasResume
+      // Owner, 11 Dec: with an explicit category the reader has already stated what they want, so the profile's
+      // role/field gate must not reject the rows inside it. rankContinuation is exactly that relaxation - the hard
+      // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
+      // is why a category with 1,935 matching rows was returning 19.
+      const rankedJobs = explicitCategory && (isPersonalized || hasResume)
+        ? rankContinuation(candidateJobs, tierAnswers, scoredAt)
+        : isPersonalized || hasResume
         ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt)
         : rankJobsByRecommendation(candidateJobs, null, scoredAt);
 
@@ -963,6 +978,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let tailRows: any[] = [];
     let tailHasNext = false;
     let tailActive = false;
+    // Rows from the keyset tail: appended after Pro hydration, never hydrated themselves.
+    let tailPageRows: any[] = [];
     const poolRaw: any[] = rawJobs || [];
     const lastPoolRow = poolRaw[poolRaw.length - 1];
     if (dbTail && !dbPaging && !cachedIds && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
@@ -1012,7 +1029,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       paginatedJobs = composed.slice(from, to + 1);
     } else {
       paginatedJobs = dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
-      if (tailActive) paginatedJobs = [...paginatedJobs, ...rankContinuation(tailRows, answers, scoredAt)];
+      if (tailActive) {
+        // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
+        // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
+        // not see them at all. They are appended after hydration instead, untouched.
+        tailPageRows = rankContinuation(tailRows, answers, scoredAt);
+        paginatedJobs = [...paginatedJobs, ...tailPageRows];
+      }
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
 
@@ -1033,25 +1056,45 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
-    if (isPro && hasServiceKey && paginatedJobs.length > 0) {
+    // Tail rows are excluded: they carry their own columns already (see tailPageRows above).
+    const pageRowsForHydration = tailPageRows.length > 0 ? paginatedJobs.slice(0, paginatedJobs.length - tailPageRows.length) : paginatedJobs;
+    if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       timing.begin("hydrate");
-      const { data: details, error: detailError } = await supabaseAdmin
-        .from("jobs")
-        .select(PRO_HYDRATE_COLS).or(VISIBLE_SOURCE_FILTER)
-        .in("id", paginatedJobs.map((row: any) => row.id))
-        // Same eligibility as the candidate query: a job that went inactive after it was ranked is not returned.
-        .eq("status", "active")
-        .eq("is_active", true);
-      if (detailError) {
-        log.error("Failed to load details for recommended jobs", { error: detailError.message || detailError });
+      const hydrate = async (ids: string[]) => {
+        const { data: details, error: detailError } = await supabaseAdmin
+          .from("jobs")
+          .select(PRO_HYDRATE_COLS).or(VISIBLE_SOURCE_FILTER)
+          .in("id", ids)
+          // Same eligibility as the candidate query: a job that went inactive after it was ranked is not returned.
+          .eq("status", "active")
+          .eq("is_active", true);
+        if (detailError) throw detailError;
+        // Narrow detail rows only: hydrateProPage merges each onto the row the page was built from, which for a tail
+        // row is the row on the page rather than anything in the ranked pool.
+        return new Map<string, any>((details || []).map((d: any) => [String(d.id), d]));
+      };
+      try {
+        // Owner, 11 Dec: a hydration miss used to shorten the page (25 ranked rows came back as 19 cards) while the
+        // pool still held hundreds. The eligibility check stays; the page refills from the pool instead of shrinking.
+        const hydrated = await hydrateProPage({
+          pageRows: pageRowsForHydration,
+          // Only the rows after this page can refill it: walking the whole ranked list would re-serve page 1's first row
+          // on page 2 and still look like the right count.
+          refillRows: cappedJobs.slice(to + 1),
+          hydrate,
+          idOf: (row: any) => String(row.id),
+        });
+        paginatedJobs = [...hydrated.rows, ...tailPageRows];
+        if (hydrated.refilled > 0 || hydrated.dropped > 0) {
+          log.warn("Pro page refilled after hydration misses", { dropped: hydrated.dropped, refilled: hydrated.refilled, returned: paginatedJobs.length });
+        }
+      } catch (detailError: any) {
+        log.error("Failed to load details for recommended jobs", { error: detailError?.message || detailError });
         return respond(
           { error: "Database service unavailable", jobs: [], totalCount: null },
           { status: 503 }
         );
       }
-      const byId = new Map<string, any>((details || []).map((d: any) => [d.id, d]));
-      // A row missing here was deleted or went inactive after ranking: leave it out, keep the rest in order.
-      paginatedJobs = paginatedJobs.filter((row: any) => byId.has(row.id)).map((row: any) => ({ ...row, ...byId.get(row.id), id: row.id }));
     }
 
     timing.rows("rankedRows", cappedJobs.length);
