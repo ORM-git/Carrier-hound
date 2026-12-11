@@ -538,7 +538,7 @@ describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", (
     expect(screen.getByTestId("input-linkedin-url-mobile")).toBeTruthy();
     expect(screen.getByTestId("resume-dropzone-mobile")).toBeTruthy();
     expect(finishBtn().textContent).toBe(RESUME_REQUIRED_ACTION);
-    expect(finishBtn().disabled).toBe(true);
+    expect((finishBtn() as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("resume-required-hint-mobile").textContent).toBe(RESUME_REQUIRED_HINT);
     fireEvent.click(finishBtn());
     expect(onFinish).not.toHaveBeenCalled();
@@ -564,7 +564,7 @@ describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", (
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: URL_IN } });
     expect(finishBtn().textContent).toBe(RESUME_REQUIRED_ACTION);
-    expect(finishBtn().disabled).toBe(true);
+    expect((finishBtn() as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("both filled: saved CV plus saved LinkedIn shows Finish and both stay marked saved", async () => {
@@ -813,7 +813,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(screen.queryByTestId("resume-saved-badge-mobile")).toBeNull();
     expect(onResumeSaved).not.toHaveBeenCalled();
     expect(finish().textContent).toBe(RESUME_REQUIRED_ACTION);
-    expect(finish().disabled).toBe(true);
+    expect((finish() as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(finish());
     expect(onFinish).not.toHaveBeenCalled();
   });

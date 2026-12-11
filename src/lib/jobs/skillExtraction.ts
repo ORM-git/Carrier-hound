@@ -114,5 +114,5 @@ export function extractJobSkills(input: SkillExtractionInput): SkillExtractionRe
     if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: [...found], fromTitle, contextRejected, descriptionChars: description.length };
+  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: description.length };
 }
