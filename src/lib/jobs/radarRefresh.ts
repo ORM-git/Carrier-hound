@@ -116,3 +116,30 @@ export function projectRefFromUrl(url: string | undefined): string | null {
   const m = /^https?:\/\/([a-z0-9]+)\.supabase\.co/i.exec(url.trim());
   return m ? m[1] : null;
 }
+
+export type RadarReadPath = 'management-api' | 'postgrest';
+
+/**
+ * Which read path the rebuild takes, or why it must not run.
+ *
+ * The PostgREST path measures 12.5-14.7s against the authenticator role's 15s statement_timeout. That is luck, not
+ * margin, so a production run must not quietly fall back to it: a job that fails loudly is better than one that
+ * intermittently writes a snapshot and sometimes does not. Locally the fallback is fine; in CI it needs a deliberate
+ * RADAR_ALLOW_POSTGREST=1 to be taken.
+ */
+export function chooseRadarReadPath(
+  env: Record<string, string | undefined>
+): { path: RadarReadPath } | { error: string } {
+  const hasToken = Boolean(env.SUPABASE_ACCESS_TOKEN && env.SUPABASE_ACCESS_TOKEN.trim());
+  if (hasToken) return { path: 'management-api' };
+  const inCI = env.GITHUB_ACTIONS === 'true' || env.CI === 'true';
+  if (inCI && env.RADAR_ALLOW_POSTGREST !== '1') {
+    return {
+      error:
+        'refusing the PostgREST read path in CI: the grouped aggregate measures 12.5-14.7s against the authenticator ' +
+        "role's 15s statement_timeout, so this run would be a coin flip. Set SUPABASE_ACCESS_TOKEN (the sbp_ personal " +
+        'access token) so the rebuild uses the Management API, or set RADAR_ALLOW_POSTGREST=1 to accept the risk on purpose.',
+    };
+  }
+  return { path: 'postgrest' };
+}

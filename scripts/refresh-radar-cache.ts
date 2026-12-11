@@ -15,7 +15,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 import { fetchRadarGroups } from "../src/lib/jobs/radarAggregate";
-import { fetchRadarGroupsViaManagementApi, projectRefFromUrl, runRadarRefresh } from "../src/lib/jobs/radarRefresh";
+import { chooseRadarReadPath, fetchRadarGroupsViaManagementApi, projectRefFromUrl, runRadarRefresh } from "../src/lib/jobs/radarRefresh";
 import { writeRadarCacheRow } from "../src/lib/cache/radarAggregateRow";
 
 async function main() {
@@ -26,7 +26,14 @@ async function main() {
     process.exit(1);
   }
 
-  const token = process.env.SUPABASE_ACCESS_TOKEN;
+  // Fails loudly rather than quietly taking the 12.5-14.7s PostgREST path against a 15s cap. See chooseRadarReadPath.
+  const choice = chooseRadarReadPath(process.env);
+  if ("error" in choice) {
+    console.error(choice.error);
+    process.exit(1);
+  }
+
+  const token = choice.path === "management-api" ? process.env.SUPABASE_ACCESS_TOKEN : undefined;
   const projectRef = process.env.SUPABASE_PROJECT_REF || projectRefFromUrl(url);
   if (token && !projectRef) {
     console.error("SUPABASE_ACCESS_TOKEN is set but the project ref could not be resolved; set SUPABASE_PROJECT_REF");
@@ -34,7 +41,7 @@ async function main() {
   }
 
   const supabase = createClient(url, key, { auth: { persistSession: false } });
-  const source = token ? "management-api" : "postgrest";
+  const source = choice.path;
   const started = Date.now();
 
   const result = await runRadarRefresh({

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { fetchRadarGroupsViaManagementApi, projectRefFromUrl, runRadarRefresh } from "@/lib/jobs/radarRefresh";
+import { chooseRadarReadPath, fetchRadarGroupsViaManagementApi, projectRefFromUrl, runRadarRefresh } from "@/lib/jobs/radarRefresh";
 
 const groups = [
   { country_code: "IN", location: "Bengaluru, India", remote_scope: null, remote_eligibility: null, total_count: 4, verified_count: 3 },
@@ -74,5 +74,29 @@ describe("the Management API read", () => {
   it("resolves the project ref from the Supabase URL", () => {
     expect(projectRefFromUrl("https://szakevhxhwpeskidvtfs.supabase.co")).toBe("szakevhxhwpeskidvtfs");
     expect(projectRefFromUrl(undefined)).toBeNull();
+  });
+});
+
+describe("the read path is chosen, not fallen back to", () => {
+  it("uses the Management API when a token is present", () => {
+    expect(chooseRadarReadPath({ SUPABASE_ACCESS_TOKEN: "sbp_x", GITHUB_ACTIONS: "true" })).toEqual({ path: "management-api" });
+  });
+
+  it("refuses the PostgREST path in CI rather than risking the 15s cap", () => {
+    const out = chooseRadarReadPath({ GITHUB_ACTIONS: "true" });
+    expect("error" in out && out.error).toMatch(/refusing the PostgREST read path/);
+    expect("error" in out && out.error).toMatch(/SUPABASE_ACCESS_TOKEN/);
+  });
+
+  it("allows the PostgREST path locally", () => {
+    expect(chooseRadarReadPath({})).toEqual({ path: "postgrest" });
+  });
+
+  it("allows it in CI only when someone says so on purpose", () => {
+    expect(chooseRadarReadPath({ GITHUB_ACTIONS: "true", RADAR_ALLOW_POSTGREST: "1" })).toEqual({ path: "postgrest" });
+  });
+
+  it("treats a blank token as no token", () => {
+    expect("error" in chooseRadarReadPath({ SUPABASE_ACCESS_TOKEN: "   ", GITHUB_ACTIONS: "true" })).toBe(true);
   });
 });
