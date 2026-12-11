@@ -161,6 +161,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
     let isSignedIn = false;
+    // Step 2 flag, read once: it decides whether a resume profile was loaded at all, and the response
+    // reports whether a signed-in viewer still needs a resume (the guest-feed nudge).
+    const step2Enabled = isOnboardingStep2EnabledServer(cfEnv);
     let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
@@ -185,7 +188,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
               .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
               .eq("user_id", user.id)
               .maybeSingle(),
-            isOnboardingStep2EnabledServer(cfEnv) ? loadResumeProfileForRanking(supabaseAdmin, user.id) : Promise.resolve(null),
+            step2Enabled ? loadResumeProfileForRanking(supabaseAdmin, user.id) : Promise.resolve(null),
           ]);
           isPro = Boolean(entitlement.isPro);
           displayAnswers = loadedDisplayAnswers;
@@ -209,7 +212,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // Parsed onboarding resume / LinkedIn PDF: soft ranking boost, behind the Step 2 flag.
           // Read server-side for this user only (loaded above with the other per-user reads);
           // null on any error, so ranking never breaks.
-          if (isOnboardingStep2EnabledServer(cfEnv)) {
+          if (step2Enabled) {
             dbAnswers.resumeProfile = resumeProfile;
           }
           // Preferred skills: ranking only. ONE read per request (the display answers above), reused for ordering so a
@@ -1209,6 +1212,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       personalized: isPersonalized || hasResume,
+      // Signed-in viewer with no resume: the feed shows one inline prompt to add one. Derived from the
+      // profile this request already loaded, so no extra query and nothing on the hot path. Present only
+      // when true, so every other response body stays byte-identical.
+      ...(isSignedIn && !hasResume && step2Enabled ? { needsResume: true } : {}),
       isPro,
       page,
       pageSize,
