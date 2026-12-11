@@ -375,6 +375,17 @@ async function runTests() {
   const breezyNoPay = breezySalaryColumns(undefined, 'DevOps Lead', 'Toronto');
   assert(breezyNoPay.salary_min === null && breezyNoPay.salary_max === null, 'Breezy with no published pay stays empty');
   assert(breezyNoPay.salary_period === undefined, 'Breezy with no published pay does not assert a period');
+  // The live feed sends published_date, not published_at: on 11 Dec 2026 one real board returned 2,760 jobs and every
+  // one stored posted_at null, so they sorted to the bottom of the feed. This fails if that mapping is removed.
+  {
+    const saved = BREEZY_FIXTURE[0] as any;
+    const { published_at, ...withoutAt } = saved;
+    BREEZY_FIXTURE[0] = { ...withoutAt, published_date: '2026-12-06T10:48:12.128Z' } as any;
+    const dated = await new BreezyAdapter().fetchJobs(breezySource);
+    assert(Boolean(dated[0].posted_at), 'Breezy maps published_date to posted_at');
+    assert(String(dated[0].posted_at).startsWith('2026-12-06'), 'Breezy posted_at is the published_date');
+    BREEZY_FIXTURE[0] = saved;
+  }
   const breezyWordsOnly = breezySalaryColumns('Competitive', 'DevOps Lead', 'Toronto');
   assert(breezyWordsOnly.salary_min === null, 'Breezy pay word with no amount is not a salary');
 
