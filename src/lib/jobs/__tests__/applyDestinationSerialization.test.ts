@@ -95,6 +95,8 @@ beforeEach(async () => {
   db.tables = {
     jobs: [structuredClone(job)],
     jobs_public: [structuredClone(viewRow)],
+    // The feed pool reads jobs_feed_public: a plain projection of the same columns.
+    jobs_feed_public: [structuredClone(viewRow)],
     subscriptions: [{ user_id: "pro-1", status: "active", plan_id: "monthly", current_period_end: new Date(Date.now() + 864e6).toISOString(), grace_period_end: null, created_at: iso(24) }],
     user_preferences: [],
     job_descriptions: [],

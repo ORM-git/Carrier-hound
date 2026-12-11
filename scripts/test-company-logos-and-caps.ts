@@ -533,7 +533,13 @@ async function runSuite() {
 
   (globalThis as any).__mockSupabaseClient = {
     from: (table: string) => {
-      assert.strictEqual(table, "jobs_public", "getLiveJobs query must target jobs_public for public reads");
+      // The feed pool reads jobs_feed_public (plain projection of the same columns, no sensitive
+      // column present at all). The other client reads still use jobs_public. Raw public.jobs is
+      // still refused here: anon has no SELECT on it.
+      assert.ok(
+        table === "jobs_feed_public" || table === "jobs_public",
+        `getLiveJobs query must target a masked read surface, got "${table}"`
+      );
       return createMockQuery();
     },
     auth: {
