@@ -73,7 +73,7 @@ export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "OCCUPATION_CLASSIFIER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
   { envVar: "WORK_AUTH_REQUIREMENTS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "Row 29: stated sponsorship/citizenship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
+    description: "Row 29: stated sponsorship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
   { envVar: "RECOMMENDED_GUEST_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended: guest (no Authorization) responses are shared in Upstash for up to 120 s, keyed by the full query, so repeat guest visits skip the database. Needs RANKING_POOL_VERSION and Upstash. A hit is served before the per-IP rate limit. Personalised previews (any matchScore), degraded answers and signed-in requests are never stored." },
   { envVar: "STATS_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
@@ -126,7 +126,7 @@ export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "Owner 9 Dec: Preference-sheet exclusions (clearance, citizen-only, IC/manager, staffing agencies) apply as SQL filters on search/recommended. Unknown/unclear rows stay visible." },
+    description: "Owner 9 Dec: Preference-sheet exclusions (clearance, IC/manager, staffing agencies) apply as SQL filters on search/recommended. Unknown/unclear rows stay visible." },
   // Platform kill switches. Default OFF = today's behavior. These five are also the flags an admin can flip at
   // runtime from /admin/flags (public.admin_flag_overrides); see src/lib/flags/flagOverrides.ts.
   { envVar: "PLATFORM_JOBS_API_PAUSED", rule: "strict_true", defaultEnabled: false, scope: "server",

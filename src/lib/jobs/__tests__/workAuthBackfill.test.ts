@@ -4,10 +4,10 @@ import { extractWorkAuthorizationRequirements } from "../workAuthorizationRequir
 
 describe("work authorization backfill", () => {
   it("uses the same extractor as ingest", () => {
-    const d = "We are unable to sponsor visas. Applicants must be a US citizen.";
+    const d = "We are unable to sponsor visas. Active TS/SCI clearance required.";
     expect(classifyRow(d)).toEqual(extractWorkAuthorizationRequirements({ description: d }));
     expect(classifyRow(d)!.sponsorship.status).toBe("stated_no");
-    expect(classifyRow(d)!.citizenship.status).toBe("requirement_stated");
+    expect(classifyRow(d)!.clearance.status).toBe("requirement_stated");
   });
   it("a row with no description text returns null, so it is never stamped as not stated", () => {
     expect(classifyRow(null)).toBeNull();

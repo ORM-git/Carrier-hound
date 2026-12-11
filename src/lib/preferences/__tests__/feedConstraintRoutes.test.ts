@@ -449,10 +449,13 @@ describe.each([
     expect(t).toContain("Platform Engineer");
     expect(t).toContain("Sales Engineer");
   });
-  it("excludeCitizenOnly hides only stated citizenship requirements", async () => {
-    const t = titles((await call("pageSize=50&excludeCitizenOnly=true")).body);
-    expect(t).not.toContain("Backend Engineer");
-    expect(t).toContain("Frontend Engineer");
+  it("excludeCitizenOnly is gone: the parameter no longer removes anything", async () => {
+    // Removed by owner decision 2026-12-11: a citizenship filter on this data either misses the jobs it should
+    // catch or hides jobs that were open ("citizen or green card holder" admits non-citizens). The parameter is
+    // now ignored rather than honoured, so every row that was there without it is still there with it.
+    const withParam = titles((await call("pageSize=50&excludeCitizenOnly=true")).body);
+    const withoutParam = titles((await call("pageSize=50")).body);
+    expect(withParam).toEqual(withoutParam);
   });
   it("roleTrack=manager hides clear-IC titles, keeps manager and unclear titles", async () => {
     const t = titles((await call("pageSize=50&roleTrack=manager")).body);

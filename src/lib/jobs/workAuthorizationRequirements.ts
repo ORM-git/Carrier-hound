@@ -1,5 +1,5 @@
 /**
- * Row 29: what a job posting STATES about visa sponsorship, citizenship, security clearance and work authorisation.
+ * Row 29: what a job posting STATES about visa sponsorship, security clearance and work authorisation.
  * Deterministic, explicit statements only. Never reads the candidate's preference (src/lib/onboarding/workAuth.ts),
  * the employer, host, title or country, and is never used by any filter or ranking (policy: it cannot remove a job).
  *
@@ -20,7 +20,7 @@ export const WORK_AUTH_REQUIREMENTS_VERSION = "work-authorization-requirements-v
 export const WORK_AUTH_REQUIREMENTS_FLAG = "WORK_AUTH_REQUIREMENTS_ENABLED";
 
 export type WorkAuthStatus = "stated_yes" | "stated_no" | "requirement_stated";
-export type WorkAuthField = "sponsorship" | "citizenship" | "clearance" | "workAuthorization";
+export type WorkAuthField = "sponsorship" | "clearance" | "workAuthorization";
 
 export interface WorkAuthFinding {
   status: WorkAuthStatus | null;
@@ -35,12 +35,6 @@ export type WorkAuthRequirements = { version: string } & Record<WorkAuthField, W
 // Hedges turn any match in the same sentence into "ambiguous" (never a yes or a no).
 const HEDGE = /\b(may|might|could|possibly|potentially|case[- ]by[- ]case|in (?:the )?future|preferred|a plus|nice to have|ideally|depending|subject to|considered)\b/i;
 
-/**
- * A citizenship sentence that offers an alternative route is not a citizenship-only requirement:
- * "must be a US citizen or green card holder" admits non-citizens, so excluding on it would hide jobs the
- * candidate could take. Treated as ambiguous rather than as a requirement (never a guess in either direction).
- */
-const CITIZENSHIP_ALTERNATIVE = /\b(?:green\s*card|permanent\s+resident|work\s+permit|\bEAD\b|or\s+(?:be\s+)?(?:legally\s+)?authori[sz]ed)\b/i;
 
 type Rule = { status: WorkAuthStatus; re: RegExp };
 const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
@@ -49,12 +43,6 @@ const RULES: Record<WorkAuthField, { topic: RegExp; rules: Rule[] }> = {
     rules: [
       { status: "stated_no", re: /\b(?:unable to|cannot|can ?not|can't|will not|won't|do(?:es)? not|don't|are not able to|not able to)\s+(?:currently\s+|provide\s+|offer\s+)?(?:\w+\s+)?sponsor|\bno\s+(?:visa\s+)?sponsorship\b|\bsponsorship\s+(?:is\s+)?not\s+(?:available|offered|provided)|\bwithout\s+(?:the\s+need\s+for\s+)?(?:visa\s+)?sponsorship\b|\bnot\s+(?:offer|provide)\w*\s+(?:visa\s+)?sponsorship/i },
       { status: "stated_yes", re: /\b(?:visa\s+)?sponsorship\s+(?:is\s+)?(?:available|offered|provided)\b|\b(?:we|will|can|do)\s+(?:\w+\s+)?sponsor\s+(?:\w+\s+)?(?:visas?|h-?1b|work permits?|candidates?)\b|\bvisa\s+sponsorship\s+(?:offered|available|provided)\b|\boffer(?:s|ing)?\s+visa\s+sponsorship\b/i },
-    ],
-  },
-  citizenship: {
-    topic: /\bcitizen(?:s|ship)?\b/i,
-    rules: [
-      { status: "requirement_stated", re: /\b(?:must|need to|required to|have to|shall)\s+(?:be|hold|have)\s+(?:a\s+|an\s+)?(?:[\w.]+\s+){0,3}citizen(?:ship)?\b|\bcitizenship\s+(?:is\s+)?(?:required|mandatory)\b|\bonly\s+(?:\w+\s+){0,2}citizens\b|\bcitizens\s+only\b|\brestricted\s+to\s+(?:\w+\s+){0,2}citizens\b|\brequires?\s+(?:a\s+|an\s+)?(?:[\w.]+\s+){0,2}citizenship\b|\b(?:[\w.]+\s+){0,2}citizenship\s+(?:is\s+)?(?:required|mandatory)\b/i },
     ],
   },
   clearance: {
@@ -83,8 +71,7 @@ function findField(field: WorkAuthField, lines: string[]): WorkAuthFinding {
     if (!topic.test(line)) continue;
     const rule = rules.find((r) => r.re.test(line));
     if (!rule) { hits.push({ status: "ambiguous", quote: line }); continue; } // on topic, no explicit statement
-    const alternative = field === "citizenship" && CITIZENSHIP_ALTERNATIVE.test(line);
-    hits.push({ status: HEDGE.test(line) || alternative ? "ambiguous" : rule.status, quote: line });
+    hits.push({ status: HEDGE.test(line) ? "ambiguous" : rule.status, quote: line });
   }
   if (!hits.length) return { status: null, quotes: [], reason: "not stated", ambiguous: false };
   const quotes = hits.map((h) => h.quote);
@@ -101,7 +88,6 @@ export function extractWorkAuthorizationRequirements(row: { description?: unknow
   return {
     version: WORK_AUTH_REQUIREMENTS_VERSION,
     sponsorship: findField("sponsorship", lines),
-    citizenship: findField("citizenship", lines),
     clearance: findField("clearance", lines),
     workAuthorization: findField("workAuthorization", lines),
   };

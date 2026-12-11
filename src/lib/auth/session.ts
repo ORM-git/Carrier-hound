@@ -413,7 +413,6 @@ function normalizePreferenceExclusionsValue(v: any): UserPreferences["preference
   if (!v || typeof v !== "object") return undefined;
   return {
     excludeClearance: v.excludeClearance === true,
-    excludeCitizenOnly: v.excludeCitizenOnly === true,
     roleTrack: v.roleTrack === "ic" || v.roleTrack === "manager" ? v.roleTrack : null,
     excludeStaffingAgencies: v.excludeStaffingAgencies === true,
   };

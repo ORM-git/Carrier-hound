@@ -447,7 +447,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
 
-    // Preference exclusions (owner 9 Dec): clearance / citizen-only / IC-vs-manager / staffing agencies, applied as
+    // Preference exclusions (owner 9 Dec): clearance / IC-vs-manager / staffing agencies, applied as
     // SQL filters before paging so counts and cursors stay exact. Unknown/unclear rows stay visible. Flag OFF: params
     // ignored. Requires the service key (jobs_public lacks the columns), same as the other saved-constraint filters.
     const prefExclusionsRaw =

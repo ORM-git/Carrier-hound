@@ -84,7 +84,7 @@ describe("All Filters drawer (desktop, five sections)", () => {
     open();
     // Phone-sheet parity: one disabled "Unavailable" row per item, never an enabled control.
     for (const label of [
-      /^H1B sponsorship/, /Exclude jobs requiring security clearance/, /Exclude US-citizen-only jobs/,
+      /^H1B sponsorship/, /Exclude jobs requiring security clearance/,
       /Industries to include \/ exclude/, /^Skills/, /Individual contributor or manager/,
       /Company stage \(Early, Growth, Late, Public\)/, /Exclude staffing agencies/,
     ]) {

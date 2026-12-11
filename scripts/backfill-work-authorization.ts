@@ -72,7 +72,7 @@ export interface Tally {
   noDescription: number;
   /** Rows a concurrent writer classified first: the guarded update matched no row. */
   raced: number;
-  byField: Record<'sponsorship' | 'citizenship' | 'clearance' | 'workAuthorization', Record<string, number>>;
+  byField: Record<'sponsorship' | 'clearance' | 'workAuthorization', Record<string, number>>;
 }
 
 export const emptyTally = (): Tally => ({
@@ -81,11 +81,11 @@ export const emptyTally = (): Tally => ({
   failed: 0,
   noDescription: 0,
   raced: 0,
-  byField: { sponsorship: {}, citizenship: {}, clearance: {}, workAuthorization: {} },
+  byField: { sponsorship: {}, clearance: {}, workAuthorization: {} },
 });
 
 export function tallyResult(t: Tally, r: WorkAuthRequirements): void {
-  for (const f of ['sponsorship', 'citizenship', 'clearance', 'workAuthorization'] as const) {
+  for (const f of ['sponsorship', 'clearance', 'workAuthorization'] as const) {
     const key = r[f].status ?? (r[f].ambiguous ? 'ambiguous' : 'not_stated');
     t.byField[f][key] = (t.byField[f][key] ?? 0) + 1;
   }

@@ -2,6 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext, KnownJob } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { classifyDescription } from '../utils/descriptionClassification';
 import {
   cleanText,
   cleanAndTruncateDescription,

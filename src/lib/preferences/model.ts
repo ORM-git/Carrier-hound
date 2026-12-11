@@ -45,9 +45,8 @@ export interface PreferencesDraft {
   excludedSkills: string[];
   preferredIndustries: string[];
   excludedIndustries: string[];
-  /** Owner 9 Dec exclusions (PREFERENCE_EXCLUSIONS_ENABLED): cleared/citizen-only jobs, IC vs manager titles, staffing agencies. */
+  /** Owner 9 Dec exclusions (PREFERENCE_EXCLUSIONS_ENABLED): clearance-required jobs, IC vs manager titles, staffing agencies. */
   excludeClearance: boolean;
-  excludeCitizenOnly: boolean;
   roleTrack: "ic" | "manager" | null;
   excludeStaffingAgencies: boolean;
 }
@@ -76,7 +75,6 @@ export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
     preferredIndustries: normalizeIndustryList(p.preferredIndustries),
     excludedIndustries: normalizeIndustryList(p.excludedIndustries),
     excludeClearance: p.preferenceExclusions?.excludeClearance === true,
-    excludeCitizenOnly: p.preferenceExclusions?.excludeCitizenOnly === true,
     roleTrack: p.preferenceExclusions?.roleTrack === "ic" || p.preferenceExclusions?.roleTrack === "manager" ? p.preferenceExclusions.roleTrack : null,
     excludeStaffingAgencies: p.preferenceExclusions?.excludeStaffingAgencies === true,
   };
@@ -126,7 +124,6 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
           excludedIndustries: normalizeIndustryList(d.excludedIndustries),
           preferenceExclusions: {
             excludeClearance: d.excludeClearance === true,
-            excludeCitizenOnly: d.excludeCitizenOnly === true,
             roleTrack: d.roleTrack === "ic" || d.roleTrack === "manager" ? d.roleTrack : null,
             excludeStaffingAgencies: d.excludeStaffingAgencies === true,
           },

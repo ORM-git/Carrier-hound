@@ -770,7 +770,6 @@ export default function AllFiltersDrawer({
               </div>
               {pending("H1B sponsorship")}
               {pending("Exclude jobs requiring security clearance", "We don't have verified clearance requirements for jobs yet. Unknown isn't the same as \u201cnot required\u201d.")}
-              {pending("Exclude US-citizen-only jobs", "We don't have verified citizenship requirements for jobs yet.")}
             </section>
 
             {/* 3. AREAS OF INTERESTS */}
