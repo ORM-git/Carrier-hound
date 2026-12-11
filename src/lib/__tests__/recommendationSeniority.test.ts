@@ -93,7 +93,10 @@ describe("experience component = level + skills", () => {
         };
         const jobWithSkills = { ...job("m", "Frontend Engineer"), skills: ["React", "TypeScript", "Node.js"] };
         const scored = scoreJobRecommendation(jobWithSkills as any, answers);
-        expect(scored.breakdown.experienceScore).toBeGreaterThanOrEqual(scored.breakdown.experienceLevelScore ?? 0);
+        // The comparison is against the OLD component computed independently: the pure level helper called at its
+        // full 0-20 shape. It must NOT read scored.breakdown.experienceLevelScore, which is the same variable the
+        // component is built from - that version is tautological and stays green even with the bug reintroduced.
+        expect(scored.breakdown.experienceScore).toBeGreaterThanOrEqual(experienceLevelPoints(level, flags, 20));
         expect(experienceLevelPoints(level, flags, 20)).toBeGreaterThanOrEqual(experienceLevelPoints(level, flags));
       }
     }
