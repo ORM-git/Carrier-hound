@@ -243,6 +243,28 @@ describe("Level facet OR through the real search handlers", () => {
     );
   });
 
+  // Measured 11 Dec, and pinned so nobody rediscovers it during an outage: the ladder runs on the Next route and not in
+  // the Netlify handler, so for a signed-in reader the same filters return different sets depending on which path serves
+  // them. That divergence is a defect with its own fix; this case records it rather than endorsing it.
+  it("signed in, the Netlify path relaxes nothing and the Next path does", async () => {
+    const rows = JOBS.map((j) => ({ ...j, remote: false, remote_scope: "onsite" }));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+    const qs = "remoteOnly=true&sortBy=match&pageSize=10";
+
+    const next = await viaNext(qs, "tok-pro");
+    const netlify = await viaNetlify(qs, "tok-pro");
+    const relaxed = (b: any) => (b.jobs as any[]).filter((j) => j.relaxation).length;
+
+    expect(relaxed(next)).toBeGreaterThan(0); // the Next route continues past the strict miss
+    expect(relaxed(netlify)).toBe(0); // the Netlify handler never learned about the ladder
+    expect((netlify.jobs as any[]).length).toBe(0);
+
+    // Guests agree on both paths: the ladder is signed-in only, so there is nothing to diverge.
+    expect(relaxed(await viaNext(qs))).toBe(0);
+    expect(relaxed(await viaNetlify(qs))).toBe(0);
+  });
+
   it("evaluator sanity: the fake honors nested clauses the way Postgres would", () => {
     expect(matchesPostgrestOr("and(title.ilike.%a%,or(job_type.is.null,job_type.neq.internship))", { title: "a", job_type: null })).toBe(true);
     expect(matchesPostgrestOr("job_type.neq.internship", { job_type: null })).toBe(false); // SQL NULL
