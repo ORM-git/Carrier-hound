@@ -37,7 +37,7 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
-import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { applyLogoHidePolicy, isLogoHidden, logoHideAwaitsProData, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
@@ -1853,6 +1853,13 @@ function JobsPageInner() {
   // empty column never reads as "nothing here" while rows may still arrive.
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
+  // Hidden rows that are only waiting on their Pro data. The budget below exists to find a page with a logo, which
+  // another page can do for a genuinely logo-less employer but cannot do for a row the client has not been told about
+  // yet: those arrive with the employer masked, and the enrichment fills them in place.
+  const logoHidAwaitsPro = useMemo(() => {
+    const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
+    return logoHideAwaitsProData(liveJobs, args);
+  }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
@@ -1863,6 +1870,8 @@ function JobsPageInner() {
       if (hiddenFetchCapped) setHiddenFetchCapped(false);
       return;
     }
+    // Rows waiting on their Pro data are not a reason to spend a page: the next page is masked the same way.
+    if (logoHidAwaitsPro) return;
     if (!logoHidAny || !canLoadMore || loadingMore || loadingJobs || loadMoreError || autoLoadPaused || hiddenFetchCapped) return;
     if (autoHiddenFetchesRef.current >= MAX_AUTO_HIDDEN_FETCHES) {
       setHiddenFetchCapped(true);
@@ -1874,7 +1883,7 @@ function JobsPageInner() {
     void loadAhead();
     // handleLoadMore is a fresh closure each render over the same refs; the guards above own re-running.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logoHidAny, displayedJobs.length, canLoadMore, loadingMore, loadingJobs, loadMoreError, autoLoadPaused, hiddenFetchCapped]);
+  }, [logoHidAny, logoHidAwaitsPro, displayedJobs.length, canLoadMore, loadingMore, loadingJobs, loadMoreError, autoLoadPaused, hiddenFetchCapped]);
   const handleLoadMoreClick = () => {
     // A deliberate click buys exactly one normal refill batch; if every card is still hidden afterwards the
     // budget is spent again (no new automatic pages) and the button returns. A new query resets the budget.

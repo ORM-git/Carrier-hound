@@ -42,6 +42,20 @@ export function applyLogoHidePolicy<T extends LogoFields & { id: string }>(jobs:
 }
 
 /**
+ * A hidden row that is waiting on its Pro data rather than being genuinely logo-less. "Verified Employer" is the
+ * placeholder the masked mapper writes on a row that has not been through the Pro unlock, so such a row has no logo
+ * source because the client has not been told the employer yet. Another page cannot resolve it, and spending a fetch
+ * on one is what turned a single blank column into four full pool reads on the 11 Dec cold load.
+ */
+export function logoHideAwaitsProData<T extends LogoFields & { id: string } & { company?: string | null }>(
+  jobs: T[],
+  args: PolicyArgs,
+): boolean {
+  if (!shouldApplyLogoHidePolicy(args)) return false;
+  return jobs.some((j) => isLogoHidden(j, args) && !hasEmployerLogoSource(j) && (j.company || "").trim() === "Verified Employer");
+}
+
+/**
  * Count shown in the first-visit welcome ("We found N roles"). The server total counts jobs this policy may
  * hide, and the hidden share of unloaded pages is unknown, so once anything has been hidden no number is
  * claimed (null = generic copy) rather than an overstated or guessed one.
