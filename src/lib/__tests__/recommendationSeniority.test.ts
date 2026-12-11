@@ -82,6 +82,23 @@ describe("experience component = level + skills", () => {
     expect(scored.score).toBeGreaterThan(0);
   });
 
+  it("never scores the component below the level part alone (the construction that makes a drop impossible)", () => {
+    const flags = { isJuniorOrEntry: false, isSenior: false, isLeadOrPrincipal: false, isDirector: false };
+    for (const level of ["entry", "intern", "mid", "senior", "lead", "director"]) {
+      for (const skills of [[], ["React"], ["React", "TypeScript"]]) {
+        const answers: OnboardingAnswers = {
+          ...mid,
+          experienceLevel: level,
+          resumeProfile: { skills, jobTitles: [], preferredRoles: [] },
+        };
+        const jobWithSkills = { ...job("m", "Frontend Engineer"), skills: ["React", "TypeScript", "Node.js"] };
+        const scored = scoreJobRecommendation(jobWithSkills as any, answers);
+        expect(scored.breakdown.experienceScore).toBeGreaterThanOrEqual(scored.breakdown.experienceLevelScore ?? 0);
+        expect(experienceLevelPoints(level, flags, 20)).toBeGreaterThanOrEqual(experienceLevelPoints(level, flags));
+      }
+    }
+  });
+
   it("scores no skills part when the row lists none (the Free masked-row case)", () => {
     const answers: OnboardingAnswers = { ...mid, resumeProfile: { skills: ["react"], jobTitles: [], preferredRoles: [] } };
     const prepared: any = { answers };
