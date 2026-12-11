@@ -912,7 +912,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const ladderDeadline = strictSlow ? Date.now() + CHEAP_FALLBACK_BUDGET_MS : tierDeadline;
     const tierStart = Date.now();
-    if (tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv)) && !skipTierContinuation) {
+    // Signed-in readers only, the same rule the search route's ladder carries (owner's ask was his own feed; a guest's
+    // page is unchanged, and a guest never sees a row that fails a filter they set).
+    if (signedInUserId && tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv)) && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
       // filter stays strict, and the feed steps down one filter at a time. Explicit filter-bar choices
       // relax the same way, one at a time, only as continuation after the strict list is exhausted. Never
