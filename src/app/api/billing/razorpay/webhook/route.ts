@@ -616,7 +616,7 @@ export async function POST(req: Request) {
       // exact payment was granted before (provider retry), so it must not be counted twice.
       if (!(renewalRes as any).already_processed) {
         const renewalPlan = dbOrder?.plan_code || (renewalRes as any)?.plan_code || null;
-        await capturePaymentEvent({
+        const capture = await capturePaymentEvent({
           distinctId: (renewalRes as any)?.user_id || dbOrder?.user_id || null,
           event: "payment_completed",
           plan: renewalPlan,
@@ -627,7 +627,16 @@ export async function POST(req: Request) {
           transactionKey: cleanPaymentId,
           personProperties: paymentPersonProperties(renewalPlan, new Date()),
           env: await getCloudflareEnv(),
+          supabaseClient: supabaseAdmin,
         });
+        if (!capture.ok) {
+          log.warn("[Razorpay Webhook] renewal payment_completed not accepted by PostHog", {
+            paymentId: cleanPaymentId,
+            code: capture.code,
+            reason: capture.reason,
+            failedEventId: capture.failedEventId,
+          });
+        }
       }
 
       return NextResponse.json(
@@ -1090,7 +1099,7 @@ export async function POST(req: Request) {
       if (!(fulfilRes as any).already_paid) {
         const payEntity = payload.payload?.payment?.entity;
         const paidPlan = (dbOrder as any).addon_code || dbOrder.plan_code || null;
-        await capturePaymentEvent({
+        const capture = await capturePaymentEvent({
           distinctId: userId,
           event: "payment_completed",
           plan: paidPlan,
@@ -1101,7 +1110,17 @@ export async function POST(req: Request) {
           transactionKey: orderId,
           personProperties: paymentPersonProperties(paidPlan, new Date()),
           env: await getCloudflareEnv(),
+          supabaseClient: supabaseAdmin,
         });
+        // A lost billing fact is recoverable through failed_events, never silently dropped.
+        if (!capture.ok) {
+          log.warn("[Razorpay Webhook] payment_completed not accepted by PostHog", {
+            orderId,
+            code: capture.code,
+            reason: capture.reason,
+            failedEventId: capture.failedEventId,
+          });
+        }
       }
 
       return NextResponse.json(

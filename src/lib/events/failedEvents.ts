@@ -18,6 +18,11 @@ import { rpcWithRetry } from "../db/rpcRetry";
 import { withJitter } from "../reliability/jitter";
 
 import { createLogger } from "@/lib/observability/logger";
+import {
+  capturePaymentEvent,
+  paymentPersonProperties,
+  POSTHOG_CAPTURE_SOURCE,
+} from "@/lib/analytics/posthogServer";
 
 const log = createLogger({ context: { module: "events/failedEvents" } });
 
@@ -641,6 +646,56 @@ export async function recordEmailSuppression(
 }
 
 /**
+ * Report a payment the replay path has just granted, so recovering a webhook also recovers the billing fact.
+ * Reads the order row for plan/amount/currency - the same fields the webhook reads from dbOrder - and reuses
+ * the order id as `$insert_id`, so even a double path dedupes at PostHog. Never throws: a failed capture is
+ * recorded by capturePaymentEvent for another replay round.
+ */
+async function emitPaymentCompletedForReplayedOrder(args: {
+  client: any;
+  orderId: string;
+  userId: string | null;
+  mode: "test" | "live";
+  cfEnv?: Record<string, any>;
+}): Promise<void> {
+  try {
+    const { data: order } = await args.client
+      .from("payment_orders")
+      .select("user_id, plan_code, addon_code, amount_paise, currency, provider_order_id")
+      .eq("provider_order_id", args.orderId)
+      .maybeSingle();
+
+    const plan = order?.addon_code || order?.plan_code || null;
+    const result = await capturePaymentEvent({
+      distinctId: args.userId || order?.user_id || null,
+      event: "payment_completed",
+      plan,
+      kind: order?.addon_code ? "addon" : "plan",
+      mode: args.mode,
+      amountPaise: typeof order?.amount_paise === "number" ? order.amount_paise : null,
+      currency: order?.currency || null,
+      transactionKey: args.orderId,
+      personProperties: paymentPersonProperties(plan, new Date()),
+      env: args.cfEnv,
+      supabaseClient: args.client,
+    });
+    if (!result.ok) {
+      log.warn("Replayed fulfilment: payment_completed not accepted by PostHog", {
+        orderId: args.orderId,
+        code: result.code,
+        reason: result.reason,
+        failedEventId: result.failedEventId,
+      });
+    }
+  } catch (err: any) {
+    log.warn("Replayed fulfilment: payment_completed emission failed", {
+      orderId: args.orderId,
+      error: err?.message || "unknown error",
+    });
+  }
+}
+
+/**
  * Replays eligible pending failed events with exponential backoff and max 5 attempts.
  * Uses webhook_events idempotency table to ensure no event is applied twice.
  */
@@ -800,10 +855,15 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
             event.payload?.p_expected_mode || event.payload?.mode || "live";
 
           let fulfilOk = false;
+          // True only when THIS replay is the call that flipped the order to paid. It is the same fact the
+          // webhook guards its capture on (the fulfilment RPC's already_paid): a replay of an order that was
+          // already granted must not report the payment a second time.
+          let flippedByThisReplay = false;
 
           if (options.webhookFulfillHandler) {
             const hRes = await options.webhookFulfillHandler(orderId, userId, mode);
             fulfilOk = Boolean(hRes.success || hRes.already_paid);
+            flippedByThisReplay = Boolean(hRes.success);
             if (!fulfilOk) replayError = hRes.error || "Fulfillment handler failed";
           } else {
             const { data: rpcRes, error: rpcErr } = await rpcWithRetry(() => client.rpc("fulfil_payment_order", {
@@ -816,6 +876,7 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
               replayError = rpcErr.message;
             } else if (rpcRes?.success || rpcRes?.already_paid) {
               fulfilOk = true;
+              flippedByThisReplay = Boolean(rpcRes?.success);
             } else {
               replayError = rpcRes?.error || "fulfil_payment_order returned unsuccessful";
             }
@@ -831,8 +892,44 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
               },
               { onConflict: "event_id" }
             );
+            // A payment granted here is a payment that happened: report it, or the replay grants access and
+            // leaves the funnel blind. Only when this call did the granting - already_paid means whoever
+            // fulfilled it already emitted, and $insert_id still dedupes at PostHog as a second line.
+            if (flippedByThisReplay) {
+              await emitPaymentCompletedForReplayedOrder({
+                client,
+                orderId,
+                userId,
+                mode,
+                cfEnv: options.cfEnv,
+              });
+            }
             replaySuccess = true;
           }
+        }
+      } else if (event.source === POSTHOG_CAPTURE_SOURCE) {
+        // A billing event PostHog never accepted (capturePaymentEvent records one row per lost payment).
+        // Re-send the exact event; the replay loop owns this row's attempt bookkeeping, so the retry must not
+        // record a second row.
+        const lost: any = event.payload || {};
+        const resent = await capturePaymentEvent({
+          distinctId: lost.distinct_id ?? null,
+          event: lost.event === "payment_failed" ? "payment_failed" : "payment_completed",
+          plan: lost.plan ?? null,
+          kind: lost.kind ?? undefined,
+          mode: lost.mode === "test" ? "test" : "live",
+          amountPaise: typeof lost.amount_paise === "number" ? lost.amount_paise : null,
+          currency: lost.currency ?? null,
+          transactionKey: lost.transaction_key ?? null,
+          reason: lost.reason ?? null,
+          personProperties: lost.person_properties ?? null,
+          env: options.cfEnv,
+          supabaseClient: client,
+          recordFailure: false,
+        });
+        replaySuccess = resent.ok;
+        if (!replaySuccess) {
+          replayError = `${resent.code || "capture_failed"}: ${resent.reason || "PostHog did not accept the event"}`;
         }
       } else if (event.source === "early_access_digest" || event.source === "digest") {
         const notifyEmail = (
