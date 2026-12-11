@@ -1358,6 +1358,21 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
   });
 
+  // Owner, 11 Dec: the three-card recommended page. A saved salary floor is applied as a hard filter over a column
+  // that is 82.5% null, so a null-excluding clause leaves a handful of rows and the page says "end of list". The
+  // route reaches applySalaryMin (route.ts:525); this pins that a job with no salary recorded survives the floor
+  // and that a stated salary below it does not.
+  it("salaryMin keeps a job with no salary recorded and still drops one below the floor", async () => {
+    const unknown = mk("unknown-salary", "Software Engineer", { location: "Pune, India", country_code: "IN", salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null });
+    const below = mk("below-floor", "Software Engineer II", { location: "Pune, India", country_code: "IN", salary_min: 1000, salary_max: 2000, currency: "INR", salary_period: "month" });
+    state.tables.jobs = [unknown, below];
+    state.tables.jobs_public = [unknown, below];
+    const body = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=100000", TOKEN))).json();
+    const got = body.jobs.map((j: any) => j.id);
+    expect(got).toContain("unknown-salary");
+    expect(got).not.toContain("below-floor");
+  });
+
   const ids = (jobs: any[]) => new Set(jobs.map((j) => j.id));
   const expectEligibleMasked = (jobs: any[]) => {
     const got = ids(jobs);
