@@ -68,6 +68,10 @@ export interface CohortStatus {
   lastSuccessMinutesAgo?: number;
   lastAttemptMs?: number;
   lastAttemptMinutesAgo?: number;
+  /** The most recent attempt's ingest step failed: freshness must not be measured past it. */
+  lastAttemptFailed?: boolean;
+  /** The attempt before that failed too, which is what the cooldown is for. */
+  previousAttemptFailed?: boolean;
   status: "healthy" | "overdue" | "attempt_cooldown" | "never_succeeded";
 }
 
@@ -113,6 +117,25 @@ export function clearAlertCache(): void {
 /**
  * Validates environment configuration and enforces timing value bounds.
  */
+/**
+ * True when this cohort's ingest step failed, not merely when the job did.
+ *
+ * The ingest step ("Run ingestion") is the one that fetches, persists and expires. The steps after it
+ * (rate-limit report, cooldown state, cohort summary, artifact upload) can fail while the data is fresh,
+ * and a cancelled ingest never produced data at all. This is the same rule the workflow's own admission gate
+ * applies; the gate's version, attempt_failed(), lands in #1771 and does not exist on main yet, so the two
+ * agree by construction rather than by sharing code.
+ */
+export function ingestAttemptFailed(prodJob: any): boolean {
+  const steps = Array.isArray(prodJob?.steps) ? prodJob.steps : [];
+  for (const step of steps) {
+    if (step && step.name === "Run ingestion") {
+      return step.conclusion !== "success";
+    }
+  }
+  return prodJob?.conclusion !== "success";
+}
+
 export function validateConfig(env: Env): ValidatedConfig {
   const token = env.GITHUB_TOKEN?.trim();
   if (!token) {
@@ -498,10 +521,16 @@ export async function inspectIngestionStatus(
       );
 
       if (prodJob) {
-        // Track latest attempt
+        // Track latest attempt, and the outcome of the one before it: the cooldown holds back a second
+        // consecutive failure, not the first retry after a success.
         if (!cohorts[c].lastAttemptMs || runTime > cohorts[c].lastAttemptMs!) {
+          cohorts[c].previousAttemptFailed = cohorts[c].lastAttemptFailed;
           cohorts[c].lastAttemptMs = runTime;
           cohorts[c].lastAttemptMinutesAgo = Math.max(0, Math.floor((nowMs - runTime) / 60000));
+          cohorts[c].lastAttemptFailed = ingestAttemptFailed(prodJob);
+        } else if (cohorts[c].previousAttemptFailed === undefined) {
+          // Runs arrive newest first, so this is the attempt before the latest one.
+          cohorts[c].previousAttemptFailed = ingestAttemptFailed(prodJob);
         }
 
         if (prodJob.conclusion === "success") {
@@ -528,13 +557,19 @@ export async function inspectIngestionStatus(
 
   for (const c of ["non-workday", "workday"] as const) {
     const ch = cohorts[c];
-    const isHealthy = ch.lastSuccessMinutesAgo !== undefined && ch.lastSuccessMinutesAgo <= overdueThresholdMinutes;
+    // A failed attempt resets the clock: measuring freshness only from the last success turns one failed
+    // run into a hole the length of the threshold, and nothing is dispatched in it.
+    const isHealthy =
+      ch.lastSuccessMinutesAgo !== undefined &&
+      ch.lastSuccessMinutesAgo <= overdueThresholdMinutes &&
+      !ch.lastAttemptFailed;
 
     if (isHealthy) {
       ch.status = "healthy";
     } else {
       staleCohorts.push(c);
-      if (ch.lastAttemptMinutesAgo !== undefined && ch.lastAttemptMinutesAgo < attemptCooldownMinutes) {
+      const consecutiveFailures = ch.lastAttemptFailed === true && ch.previousAttemptFailed === true;
+      if (consecutiveFailures && ch.lastAttemptMinutesAgo !== undefined && ch.lastAttemptMinutesAgo < attemptCooldownMinutes) {
         ch.status = "attempt_cooldown";
         attemptCooldownActive = true;
       } else if (ch.lastSuccessMinutesAgo !== undefined) {
